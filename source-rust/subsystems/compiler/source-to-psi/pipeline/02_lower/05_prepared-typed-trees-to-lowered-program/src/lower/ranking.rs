@@ -55,7 +55,9 @@ impl Lowering<'_> {
             })
             .collect::<Vec<_>>();
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
-        self.member_rank_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+        if !ranking.fixed_bounds.is_empty() {
+            self.member_rank_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+        }
         let block = self.current()?;
         let missing = self.internal("ranked block has no construction row");
         *self.block_ranks.get_mut(block).ok_or(missing)? = Some(values.clone());
@@ -149,10 +151,12 @@ impl Lowering<'_> {
                     "recursive transfers must share the fixed ranking bound",
                 ));
             }
-            let before_bounds = self.member_rank_bounds.clone();
-            let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
-            for (before, after) in before_bounds.into_iter().zip(after_bounds) {
-                self.establish_fixed_rank_bound(before, after, source)?;
+            if !ranking.fixed_bounds.is_empty() {
+                let before_bounds = self.member_rank_bounds.clone();
+                let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+                for (before, after) in before_bounds.into_iter().zip(after_bounds) {
+                    self.establish_fixed_rank_bound(before, after, source)?;
+                }
             }
         }
         self.successor_ranks.push((self.current()?, member, values));
@@ -194,10 +198,12 @@ impl Lowering<'_> {
                 "recursive transfers must share the fixed ranking bound",
             ));
         }
-        let before_bounds = self.member_rank_bounds.clone();
-        let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
-        for (before_bound, after_bound) in before_bounds.into_iter().zip(after_bounds) {
-            self.establish_fixed_rank_bound(before_bound, after_bound, source)?;
+        if !ranking.fixed_bounds.is_empty() {
+            let before_bounds = self.member_rank_bounds.clone();
+            let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+            for (before_bound, after_bound) in before_bounds.into_iter().zip(after_bounds) {
+                self.establish_fixed_rank_bound(before_bound, after_bound, source)?;
+            }
         }
         let established = self.block(source);
         self.sources.predicate_establishments.push((
@@ -333,22 +339,21 @@ impl Lowering<'_> {
     ) -> Checked<Vec<Input>> {
         let mut scalar = scalars.iter();
         let mut places = structural.iter();
-        let inputs = signature
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(position, ty)| {
-                if signature.is_erased(position) {
-                    return Ok(Input::Unavailable);
-                }
+        let mut inputs = Vec::with_capacity(signature.parameters.len());
+        for (position, ty) in signature.parameters.iter().enumerate() {
+            if signature.is_erased(position) {
+                inputs.push(Input::Unavailable);
+                continue;
+            }
+            let input =
                 if signature.borrowed(position).is_some() || matches!(ty, ValueType::Record(..)) {
                     places.next().cloned().map(Input::Structural)
                 } else {
                     scalar.next().copied().map(Input::Scalar)
                 }
-                .ok_or_else(|| self.internal("rank substitution has a missing actual argument"))
-            })
-            .collect::<Checked<Vec<_>>>()?;
+                .ok_or_else(|| self.internal("rank substitution has a missing actual argument"))?;
+            inputs.push(input);
+        }
         if scalar.next().is_some() || places.next().is_some() {
             return Err(self.internal("rank substitution has surplus actual arguments"));
         }
@@ -630,8 +635,7 @@ impl Lowering<'_> {
                 }
                 let callee_signature = self.member_signature(callee)?;
                 let outcome =
-                    terminal_check_tables::row(self.outcomes, callee, self.id, Construct::Machine)?
-                        .clone();
+                    terminal_check_tables::row(self.outcomes, callee, self.id, Construct::Machine)?;
                 if callee_signature.termination != crate::body::Termination::Promised
                     || !callee_signature.borrowed.is_empty()
                     || !callee_signature.erased.is_empty()
@@ -767,6 +771,9 @@ impl Lowering<'_> {
         }
         let components = terminal_semantics::control_graph::control_cycle_members(machine)
             .map_err(|_| self.internal("ranking has an invalid completed control graph"))?;
+        if components.is_empty() {
+            return Ok(());
+        }
         let mut operations = self.sources.operations.map(|_, _| None);
         for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
             *operations
@@ -781,12 +788,16 @@ impl Lowering<'_> {
             .iter()
             .map(|head| (head.block, head.member))
             .collect::<Vec<_>>();
-        heads.sort_unstable_by_key(|(block, _)| *block);
+        if heads.len() > 1 {
+            heads.sort_unstable_by_key(|(block, _)| *block);
+        }
         let mut transfers = (0..self.successor_ranks.len()).collect::<Vec<_>>();
-        transfers.sort_unstable_by_key(|index| {
-            let (source, member, _) = &self.successor_ranks[*index];
-            (*source, *member)
-        });
+        if transfers.len() > 1 {
+            transfers.sort_unstable_by_key(|index| {
+                let (source, member, _) = &self.successor_ranks[*index];
+                (*source, *member)
+            });
+        }
         let mut cycles = Vec::with_capacity(components.len());
         for members in components {
             let mut cycle = TerminalNaturalCycle {
@@ -819,7 +830,7 @@ impl Lowering<'_> {
                         ));
                         refusal
                     })?;
-                let values = cycle.observations.insert_many(rank.clone());
+                let values = cycle.observations.insert_many(rank.iter().copied());
                 cycle.ranks.push(TerminalBlockNaturalRank {
                     block: *block,
                     values,
@@ -860,11 +871,14 @@ impl Lowering<'_> {
                         .get(target)
                         .and_then(Option::as_ref)
                         .ok_or_else(|| self.internal("cyclic target has no rank"))?;
-                    let assembly = self
-                        .assembly_rank_transfers
-                        .iter()
-                        .find(|(source, to, _)| *source == block.id && *to == target)
-                        .map(|(_, _, values)| values);
+                    let assembly = if self.assembly_rank_transfers.is_empty() {
+                        None
+                    } else {
+                        self.assembly_rank_transfers
+                            .iter()
+                            .find(|(source, to, _)| *source == block.id && *to == target)
+                            .map(|(_, _, values)| values)
+                    };
                     let successor = assembly
                         .or(transferred.map(|(_, _, values)| values))
                         .unwrap_or(target_rank);
@@ -873,24 +887,28 @@ impl Lowering<'_> {
                     // Those edges preserve rank; different SSA identities alone
                     // cannot demand strict descent. Both kinds of claim are
                     // still proved independently by the checker.
-                    let same = successor.len() == source_rank.len()
-                        && successor.iter().zip(source_rank).all(|(after, before)| {
-                            let mut budget = self.tables.values.len();
-                            after.integer_type == before.integer_type
-                                && same_rank_computation(
-                                    &self.tables.values,
-                                    &operations,
-                                    after.value,
-                                    before.value,
-                                    &mut budget,
-                                )
-                        });
-                    let comparison = if (transferred.is_some() || assembly.is_some()) && !same {
-                        TerminalNaturalRankComparison::Strict
+                    let comparison = if transferred.is_some() || assembly.is_some() {
+                        let same = successor.len() == source_rank.len()
+                            && successor.iter().zip(source_rank).all(|(after, before)| {
+                                let mut budget = self.tables.values.len();
+                                after.integer_type == before.integer_type
+                                    && same_rank_computation(
+                                        &self.tables.values,
+                                        &operations,
+                                        after.value,
+                                        before.value,
+                                        &mut budget,
+                                    )
+                            });
+                        if same {
+                            TerminalNaturalRankComparison::Preserving
+                        } else {
+                            TerminalNaturalRankComparison::Strict
+                        }
                     } else {
                         TerminalNaturalRankComparison::Preserving
                     };
-                    let successor_ranks = cycle.observations.insert_many(successor.clone());
+                    let successor_ranks = cycle.observations.insert_many(successor.iter().copied());
                     cycle.edges.push(TerminalNaturalRankEdge {
                         edge,
                         source: block.id,
