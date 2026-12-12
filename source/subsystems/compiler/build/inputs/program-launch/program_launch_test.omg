@@ -176,9 +176,11 @@ machine test_sorted_launch_grants_and_fixture_upsert()
 
     let path_b: [u8; 4] = [47u8, 98u8, 47u8, 120u8]; // "/b/x"
     let path_a: [u8; 4] = [47u8, 97u8, 47u8, 120u8]; // "/a/x"
+    let path_c: [u8; 4] = [47u8, 99u8, 47u8, 120u8]; // "/c/x"
+    let path_d: [u8; 4] = [47u8, 100u8, 47u8, 120u8]; // "/d/x"
 
-    // Insert in opposite orders; sorted tables agree under O(n) zip same_launch_grants.
-    let l1: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_b[..], 22u64, 5000u64);
+    // Insert across front, tail, and interior positions; sorted tables agree under O(n) zip same_launch_grants.
+    let l1: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_c[..], 33u64, 3000u64);
     assert_true(l1.status == |pl|::LAUNCH_OK);
     left_count = l1.new_count;
     left_used = l1.new_pool_used;
@@ -186,9 +188,17 @@ machine test_sorted_launch_grants_and_fixture_upsert()
     assert_true(l2.status == |pl|::LAUNCH_OK);
     left_count = l2.new_count;
     left_used = l2.new_pool_used;
+    let l3: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_d[..], 44u64, 4000u64);
+    assert_true(l3.status == |pl|::LAUNCH_OK);
+    left_count = l3.new_count;
+    left_used = l3.new_pool_used;
+    let l4: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_b[..], 22u64, 5000u64);
+    assert_true(l4.status == |pl|::LAUNCH_OK);
+    left_count = l4.new_count;
+    left_used = l4.new_pool_used;
 
-    // Duplicate logical path is rejected.
-    let ldup: |pl|::TableMutation = |pl|::insert_launch_grant(
+    // Duplicate logical paths (first, interior, tail) are rejected.
+    let ldup_first: |pl|::TableMutation = |pl|::insert_launch_grant(
         @mutable left_rows[..],
         left_count,
         @mutable left_pool[..],
@@ -197,7 +207,27 @@ machine test_sorted_launch_grants_and_fixture_upsert()
         99u64,
         1000u64
     );
-    assert_true(ldup.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup.new_count == 2u64);
+    assert_true(ldup_first.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_first.new_count == 4u64);
+    let ldup_mid: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_b[..],
+        99u64,
+        1000u64
+    );
+    assert_true(ldup_mid.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_mid.new_count == 4u64);
+    let ldup_last: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_d[..],
+        99u64,
+        1000u64
+    );
+    assert_true(ldup_last.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_last.new_count == 4u64);
 
     let r1: |pl|::TableMutation = |pl|::insert_launch_grant(
         @mutable right_rows[..],
@@ -221,6 +251,28 @@ machine test_sorted_launch_grants_and_fixture_upsert()
     );
     right_count = r2.new_count;
     right_used = r2.new_pool_used;
+    let r3: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable right_rows[..],
+        right_count,
+        @mutable right_pool[..],
+        right_used,
+        @path_c[..],
+        33u64,
+        3000u64
+    );
+    right_count = r3.new_count;
+    right_used = r3.new_pool_used;
+    let r4: |pl|::TableMutation = |pl|::insert_launch_grant(
+        @mutable right_rows[..],
+        right_count,
+        @mutable right_pool[..],
+        right_used,
+        @path_d[..],
+        44u64,
+        4000u64
+    );
+    right_count = r4.new_count;
+    right_used = r4.new_pool_used;
 
     assert_true(|pl|::same_launch_grants(@left_rows[..], left_count, @left_pool[..], @right_rows[..], right_count, @right_pool[..]));
 
