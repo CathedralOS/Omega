@@ -1,0 +1,276 @@
+// 1:1 port of Stage 03 `types/type_reference/const_arguments.rs` domain-index
+// canonicalization fast paths, arity-mismatch demand prechecking, and
+// deferred-holder deduplication.
+
+public const DOMAIN_NORM_EMPTY_FAST_PATH: u8 = 0u8;
+public const DOMAIN_NORM_BORROW_NO_ADMISSION: u8 = 1u8;
+public const DOMAIN_NORM_DIRECT_BORROW_INDICES: u8 = 2u8;
+public const DOMAIN_NORM_EXTRACT_IMPLICIT_CARRIER: u8 = 3u8;
+
+public const MISMATCH_ACTION_SKIP: u8 = 0u8;
+public const MISMATCH_ACTION_DEFER: u8 = 1u8;
+
+public const HOLDER_ACTION_REFUSE_UNHELD: u8 = 0u8;
+public const HOLDER_ACTION_RECORD_REFUSALS: u8 = 1u8;
+
+public data IndexSlot [copy] {
+    arena_index: u32;
+    needs_admission: bool;
+}
+
+public data DomainNormalizationPlan [copy] {
+    strategy: u8;
+    needs_domain_clone: bool;
+    needs_complete_vec: bool;
+    admission_count: u64;
+}
+
+public data ArityMismatchDemandPlan [copy] {
+    action: u8;
+    demanded_count: u64;
+}
+
+public data HolderDedupSummary [copy] {
+    action: u8;
+    unique_count: u64;
+    was_already_sorted: bool;
+}
+
+machine count_needing_admission(
+    indices: @[IndexSlot],
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires indices.length <= 4096u64
+    requires cursor <= indices.length
+    requires acc <= cursor
+    terminates by indices.length - cursor
+{
+    transition cursor == indices.length {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match indices[cursor].needs_admission {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_needing_admission(indices, cursor + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors `selected_domain_application` and `canonical_domain_indices`:
+// - empty supplied span takes the zero-alloc fast path
+// - supplied indices with none needing admission stay borrowed
+// - concrete-carrier domains (`has_carrier_binding == false`) normalize without
+//   cloning `DomainDefinition` or allocating an extra `complete` argument Vec
+// - generic-carrier domains extract the implicit carrier argument first
+public machine plan_domain_index_normalization(
+    indices: @[IndexSlot],
+    has_carrier_binding: bool
+) -> DomainNormalizationPlan
+    requires indices.length <= 4096u64
+{
+    transition indices.length == 0u64 {
+        true -> DomainNormalizationPlan {
+                strategy: DOMAIN_NORM_EMPTY_FAST_PATH,
+                needs_domain_clone: false,
+                needs_complete_vec: false,
+                admission_count: 0u64
+            },
+        false -> {
+            let need_count: u64 = count_needing_admission(indices, 0u64, 0u64);
+            transition need_count == 0u64 {
+                true ->
+                    DomainNormalizationPlan {
+                        strategy: DOMAIN_NORM_BORROW_NO_ADMISSION,
+                        needs_domain_clone: false,
+                        needs_complete_vec: false,
+                        admission_count: 0u64
+                    },
+                false -> {
+                    transition has_carrier_binding {
+                        false ->
+                            DomainNormalizationPlan {
+                                strategy: DOMAIN_NORM_DIRECT_BORROW_INDICES,
+                                needs_domain_clone: false,
+                                needs_complete_vec: false,
+                                admission_count: need_count
+                            },
+                        true ->
+                            DomainNormalizationPlan {
+                                strategy: DOMAIN_NORM_EXTRACT_IMPLICIT_CARRIER,
+                                needs_domain_clone: true,
+                                needs_complete_vec: true,
+                                admission_count: need_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_frontier_demanded(
+    arguments: @[IndexSlot],
+    frontier: u32,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires arguments.length <= 4096u64
+    requires cursor <= arguments.length
+    requires acc <= cursor
+    terminates by arguments.length - cursor
+{
+    transition cursor == arguments.length {
+        true -> acc,
+        false -> {
+            let slot: IndexSlot = arguments[cursor];
+            let demanded: bool = slot.arena_index > frontier && slot.needs_admission;
+            let next_acc: u64 = match demanded {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_frontier_demanded(arguments, frontier, cursor + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors `replacements_in_cohort` arity-mismatch precheck: avoids allocating
+// a demanded-arguments Vec when no argument past `frontier` requires admission.
+public machine plan_arity_mismatch_demand(
+    arguments: @[IndexSlot],
+    frontier: u32
+) -> ArityMismatchDemandPlan
+    requires arguments.length <= 4096u64
+{
+    let count: u64 = count_frontier_demanded(arguments, frontier, 0u64, 0u64);
+    ArityMismatchDemandPlan {
+        action: match count > 0u64 {
+            true -> MISMATCH_ACTION_DEFER,
+            false -> MISMATCH_ACTION_SKIP
+        },
+        demanded_count: count
+    }
+}
+
+machine check_sorted_valid_loop(
+    raw_holders: @[u32],
+    cursor: u64,
+    has_prev: bool,
+    prev: u32
+) -> bool
+    requires raw_holders.length <= 4096u64
+    requires cursor <= raw_holders.length
+    terminates by raw_holders.length - cursor
+{
+    transition cursor == raw_holders.length {
+        true -> true,
+        false -> {
+            let h: u32 = raw_holders[cursor];
+            transition h == 0u32 {
+                true -> check_sorted_valid_loop(raw_holders, cursor + 1u64, has_prev, prev),
+                false -> {
+                    transition has_prev && h < prev {
+                        true -> false,
+                        false -> check_sorted_valid_loop(raw_holders, cursor + 1u64, true, h)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_unique(
+    out: @mutable [u32],
+    len: u64,
+    value: u32,
+    pos: u64
+) -> u64
+    requires out.length <= 4096u64
+    requires len < out.length
+    requires pos <= len
+    terminates by len - pos
+    ensures result <= out.length
+{
+    transition pos == len {
+        true -> {
+            out[len] = value;
+            len + 1u64
+        },
+        false -> {
+            let existing: u32 = out[pos];
+            transition existing == value {
+                true -> len,
+                false -> {
+                    transition value < existing {
+                        true -> {
+                            out[pos] = value;
+                            insert_sorted_unique(out, len, existing, pos + 1u64)
+                        },
+                        false -> insert_sorted_unique(out, len, value, pos + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_unique_holders_loop(
+    raw_holders: @[u32],
+    cursor: u64,
+    out: @mutable [u32],
+    unique_len: u64
+) -> u64
+    requires raw_holders.length <= 4096u64
+    requires out.length <= 4096u64
+    requires raw_holders.length <= out.length
+    requires cursor <= raw_holders.length
+    requires unique_len <= cursor
+    terminates by raw_holders.length - cursor
+    ensures result <= out.length
+{
+    transition cursor == raw_holders.length {
+        true -> unique_len,
+        false -> {
+            let h: u32 = raw_holders[cursor];
+            transition h == 0u32 {
+                true -> collect_unique_holders_loop(raw_holders, cursor + 1u64, out, unique_len),
+                false -> {
+                    transition unique_len < out.length {
+                        true -> {
+                            let next_len: u64 = insert_sorted_unique(out, unique_len, h, 0u64);
+                            transition next_len <= cursor + 1u64 {
+                                true -> collect_unique_holders_loop(raw_holders, cursor + 1u64, out, next_len),
+                                false -> unique_len
+                            }
+                        },
+                        false -> unique_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `defer_to_holders`: filters invalid (0) holder symbols, preserves
+// sorted-order fast detection, deduplicates holders into `unique_out`, and
+// refuses unheld requests when no valid holder exists.
+public machine dedup_deferred_holders(
+    raw_holders: @[u32],
+    unique_out: @mutable [u32]
+) -> HolderDedupSummary
+    requires raw_holders.length <= 4096u64
+    requires unique_out.length <= 4096u64
+    requires raw_holders.length <= unique_out.length
+{
+    let already_sorted: bool = check_sorted_valid_loop(raw_holders, 0u64, false, 0u32);
+    let count: u64 = collect_unique_holders_loop(raw_holders, 0u64, unique_out, 0u64);
+    HolderDedupSummary {
+        action: match count > 0u64 {
+            true -> HOLDER_ACTION_RECORD_REFUSALS,
+            false -> HOLDER_ACTION_REFUSE_UNHELD
+        },
+        unique_count: count,
+        was_already_sorted: already_sorted
+    }
+}

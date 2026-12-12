@@ -112,20 +112,16 @@ pub(crate) mod closed_applications {
         // A qualifier applies the selected domain's parameters; resolve it with the
         // same base type and visibility that determine its semantic identity.
         for (site, carrier, constraints) in constrained_sites {
-            let domain_constraints: Vec<_> = program
-                .type_reference_table
-                .constraints(constraints)
-                .iter()
-                .filter_map(|constraint| match constraint {
-                    crate::source_state::types::TypeConstraintNode::Domain(domain)
-                        if domain_constraint_has_const_argument(program, domain) =>
-                    {
-                        Some(domain.clone())
-                    }
-                    _ => None,
-                })
-                .collect();
-            for domain in domain_constraints {
+            let site_owner = program.type_reference_table.operand_lifetime_owner(site);
+            let mut deferred_carrier_domains = Vec::new();
+            for constraint in program.type_reference_table.constraints(constraints) {
+                let crate::source_state::types::TypeConstraintNode::Domain(domain) = constraint
+                else {
+                    continue;
+                };
+                if !domain_constraint_has_const_argument(program, domain) {
+                    continue;
+                }
                 let reference = domain
                     .source_selection
                     .map(|selection| selection.source_span)
@@ -141,20 +137,30 @@ pub(crate) mod closed_applications {
                         &domain.arguments,
                     );
                 if let [selected] = candidates.as_slice() {
-                    let mut arguments = Vec::with_capacity(domain.arguments.len() + 1);
-                    if let Some(implicit) = crate::source_state::domain::extract_carrier_argument(
-                        program, selected, carrier,
-                    )? {
-                        arguments.push(implicit);
+                    if crate::source_state::domain::carrier_binding(program, selected).is_none() {
+                        if has_frontier_work(program, selected.symbol, &domain.arguments, frontier)
+                        {
+                            applications.push((
+                                selected.symbol,
+                                domain.arguments.clone(),
+                                site_owner,
+                            ));
+                        }
+                    } else {
+                        deferred_carrier_domains.push((selected.clone(), domain.arguments.clone()));
                     }
-                    arguments.extend_from_slice(&domain.arguments);
-                    if has_frontier_work(program, selected.symbol, &arguments, frontier) {
-                        applications.push((
-                            selected.symbol,
-                            arguments,
-                            program.type_reference_table.operand_lifetime_owner(site),
-                        ));
-                    }
+                }
+            }
+            for (selected, domain_arguments) in deferred_carrier_domains {
+                let mut arguments = Vec::with_capacity(domain_arguments.len() + 1);
+                if let Some(implicit) = crate::source_state::domain::extract_carrier_argument(
+                    program, &selected, carrier,
+                )? {
+                    arguments.push(implicit);
+                }
+                arguments.extend_from_slice(&domain_arguments);
+                if has_frontier_work(program, selected.symbol, &arguments, frontier) {
+                    applications.push((selected.symbol, arguments, site_owner));
                 }
             }
         }
@@ -296,26 +302,37 @@ pub(crate) mod closed_applications {
         ),
         Diagnostic,
     > {
+        if supplied.is_empty() {
+            let id = program.retain_domain_application(declaration, carrier, &[])?;
+            return Ok((id, supplied));
+        }
         let mut indices = program
             .type_reference_table
             .type_reference_handles(supplied)
             .to_vec();
         let mut normalized = supplied;
         if indices.iter().any(|index| needs_admission(program, *index)) {
-            let domain = program
-                .domain_definition(declaration)
-                .ok_or_else(|| {
+            let carrier_domain = {
+                let domain = program.domain_definition(declaration).ok_or_else(|| {
                     Diagnostic::error("domain application lost its declaration")
                         .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
-                })?
-                .clone();
-            let mut complete = Vec::with_capacity(indices.len() + 1);
-            if let Some(implicit) =
-                crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?
-            {
-                complete.push(implicit);
-            }
-            complete.extend_from_slice(&indices);
+                })?;
+                crate::source_state::domain::carrier_binding(program, domain)
+                    .is_some()
+                    .then(|| domain.clone())
+            };
+            let complete = if let Some(domain) = carrier_domain {
+                let mut complete = Vec::with_capacity(indices.len() + 1);
+                if let Some(implicit) = crate::source_state::domain::extract_carrier_argument(
+                    program, &domain, carrier,
+                )? {
+                    complete.push(implicit);
+                }
+                complete.extend_from_slice(&indices);
+                complete
+            } else {
+                indices.clone()
+            };
             let values = replacements_in_cohort(
                 program,
                 &crate::lowerer::TypingCohort::default(),
@@ -377,15 +394,18 @@ pub(crate) mod closed_applications {
             let arity_matches = parameter_declarations_ref(program, declaration)
                 .is_some_and(|parameters| parameters.len() == arguments.len());
             if !arity_matches {
-                let demanded = arguments
-                    .iter()
-                    .copied()
-                    .filter(|argument| {
-                        argument.arena_index() as usize > frontier
-                            && needs_admission(program, *argument)
-                    })
-                    .collect::<Vec<_>>();
-                if !demanded.is_empty() {
+                if arguments.iter().any(|argument| {
+                    argument.arena_index() as usize > frontier
+                        && needs_admission(program, *argument)
+                }) {
+                    let demanded = arguments
+                        .iter()
+                        .copied()
+                        .filter(|argument| {
+                            argument.arena_index() as usize > frontier
+                                && needs_admission(program, *argument)
+                        })
+                        .collect::<Vec<_>>();
                     defer_to_holders(
                         program,
                         cohort,
@@ -542,21 +562,41 @@ pub(crate) mod closed_applications {
         if !indices.iter().any(|index| needs_admission(program, *index)) {
             return Ok(indices);
         }
-        let domain = program
-            .domain_definition(declaration)
-            .ok_or_else(|| {
+        let carrier_domain = {
+            let domain = program.domain_definition(declaration).ok_or_else(|| {
                 Diagnostic::error("domain application lost its declaration")
                     .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
-            })?
-            .clone();
-        let implicit =
-            crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?;
-        let arguments: Vec<_> = implicit
-            .into_iter()
-            .chain(indices.iter().copied())
-            .collect();
+            })?;
+            crate::source_state::domain::carrier_binding(program, domain)
+                .is_some()
+                .then(|| domain.clone())
+        };
+        let implicit = match &carrier_domain {
+            Some(domain) => {
+                crate::source_state::domain::extract_carrier_argument(program, domain, carrier)?
+            }
+            None => None,
+        };
+        let owned_arguments;
+        let arguments: &[TypeReferenceHandle] = match implicit {
+            Some(implicit) => {
+                let mut combined = Vec::with_capacity(indices.len() + 1);
+                combined.push(implicit);
+                combined.extend_from_slice(&indices);
+                owned_arguments = combined;
+                &owned_arguments
+            }
+            None => &indices,
+        };
         let rewrites = {
-            let parameters = program.domain_type_parameters(&domain);
+            let domain = match &carrier_domain {
+                Some(domain) => domain,
+                None => program.domain_definition(declaration).ok_or_else(|| {
+                    Diagnostic::error("domain application lost its declaration")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                })?,
+            };
+            let parameters = program.domain_type_parameters(domain);
             if parameters.len() != arguments.len() {
                 return Ok(indices);
             }
@@ -569,7 +609,7 @@ pub(crate) mod closed_applications {
                     &parameters[first + position],
                     index,
                     parameters,
-                    &arguments,
+                    arguments,
                 )? {
                     rewrites.push((position, index, spelling));
                 }
@@ -728,14 +768,21 @@ pub(crate) mod closed_applications {
                 "the selected constant or receiving carrier is stale",
             ));
         }
-        let substitutions = parameters
-            .iter()
-            .zip(arguments)
-            .map(|(parameter, argument)| (parameter.symbol, *argument))
-            .collect::<Vec<_>>();
+        let owned_substitutions;
+        let substitutions: &[(SymbolHandle, TypeReferenceHandle)] =
+            if parameters.is_empty() || arguments.is_empty() {
+                &[]
+            } else {
+                owned_substitutions = parameters
+                    .iter()
+                    .zip(arguments)
+                    .map(|(parameter, argument)| (parameter.symbol, *argument))
+                    .collect::<Vec<_>>();
+                &owned_substitutions
+            };
         let expected = program.type_identity_with_simultaneous_substitutions(
             crate::source_state::type_identity::TypeIdentityRequest {
-                substitutions: &substitutions,
+                substitutions,
                 ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(carrier)
             },
         );
@@ -830,8 +877,12 @@ pub(crate) mod closed_applications {
             .chain([owner])
             .filter(|holder| holder.is_valid())
             .collect::<Vec<_>>();
-        holders.sort_unstable_by_key(|holder| (holder.arena_index(), holder.generation()));
-        holders.dedup();
+        if holders.len() > 1 {
+            if !holders.is_sorted_by_key(|holder| (holder.arena_index(), holder.generation())) {
+                holders.sort_unstable_by_key(|holder| (holder.arena_index(), holder.generation()));
+            }
+            holders.dedup();
+        }
         let source_span = arguments
             .iter()
             .find_map(
