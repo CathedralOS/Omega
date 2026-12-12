@@ -75,3 +75,9 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Omega lowering calls earlier compiler stages for contract and parameter lookups
+- Category: Knowledge crossing a boundary.
+- Where: [lower.omg:1017](source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg#L1017), [lower_rank.omg:387](source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_rank.omg#L387)
+- Saw: Lowering calls analysis's `machine_contract_substitution` and ingest's `find_param_index` directly. Both imports fail `mbx xtask check-boundary` on `9e0d1c82688`.
+- Cost: Changes to ingest and analysis internals can break lowering even when the prepared program stays the same.
+- Reported: 2026-12-12, Codex, while verifying the construction compiler's self-rebuild.
