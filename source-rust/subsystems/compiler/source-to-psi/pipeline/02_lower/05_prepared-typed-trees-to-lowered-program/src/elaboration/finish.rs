@@ -460,18 +460,41 @@ pub(super) fn finish_reading_into<'source>(
     // must exist before a crossing can name the borrower's live backing.
     lower::suspension::publish_crossings(&mut elaboration.module).map_err(declaration_error)?;
     if !caller_entries.is_empty() {
-        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-        for plan in &elaboration.module.execution.suspension_call_plans {
-            for live in &plan.live_values {
-                if let terminal_psi::TerminalSuspensionValueType::Scalar(scalar) = live.value_type
-                    && let Some(key) =
-                        terminal_semantics::calls::owned_activation::scalar_identity(scalar)
-                {
-                    let _ = identities.intern(&key);
+        let needs_scalar_identities = elaboration
+            .module
+            .execution
+            .suspension_call_plans
+            .iter()
+            .any(|plan| {
+                plan.live_values.iter().any(|live| {
+                    matches!(
+                        live.value_type,
+                        terminal_psi::TerminalSuspensionValueType::Scalar(scalar)
+                            if terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+                                .is_some()
+                    )
+                })
+            });
+        if needs_scalar_identities {
+            let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+            for plan in &elaboration.module.execution.suspension_call_plans {
+                for live in &plan.live_values {
+                    if let terminal_psi::TerminalSuspensionValueType::Scalar(scalar) =
+                        live.value_type
+                        && let Some(key) =
+                            terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+                    {
+                        let _ = identities.intern(&key);
+                    }
                 }
             }
+            elaboration.module.identities = identities.build();
         }
-        elaboration.module.identities = identities.build();
+        elaboration
+            .module
+            .execution
+            .task_activation_demands
+            .reserve(caller_entries.len());
     }
     for entry in caller_entries {
         let demand =
@@ -566,6 +589,9 @@ fn static_interrupt_install_work(
     use language_core::sealed_intrinsics::SealedIntrinsic;
     use language_core::static_interrupts::StaticInterruptOperation;
 
+    if program.boundaries.rows.is_empty() {
+        return Vec::new();
+    }
     let typed = program.typed;
     let mut pairs = Vec::new();
     for (boundary_id, row) in program.boundaries.rows.iter() {

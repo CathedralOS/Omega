@@ -890,3 +890,287 @@ public machine publish_forwarded_callback_relations(
         false -> publish_forwarded_apps_step(relations, applications, args, ensures_roots, nodes, children, app_decls, 0u64, out_applied, 0u64, 0u64)
     }
 }
+
+// Mirrors Rust `elaboration/program.rs`: zero-alloc O(N) check whether
+// `requirements` is already strictly ascending (both unique and binary-searchable).
+public machine requirements_strictly_ascending(
+    requirements: @[u64]
+) -> bool {
+    match requirements.length <= 1u64 {
+        true -> true,
+        false -> check_step(requirements, 1u64)
+    }
+
+    machine check_step(
+        requirements: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= requirements.length
+        terminates by requirements.length - idx
+    {
+        match idx >= requirements.length {
+            true -> true,
+            false ->
+                match requirements[idx - 1u64] < requirements[idx] {
+                    false -> false,
+                    true -> check_step(requirements, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Adaptive membership test: O(log N) binary probe when requirements are strictly
+// ascending and length > 8, otherwise linear scan.
+public machine is_requirement_member(
+    requirements: @[u64],
+    strictly_ascending: bool,
+    target: u64
+) -> bool {
+    match strictly_ascending && (requirements.length > 8u64) {
+        true -> binary_probe(requirements, 0u64, requirements.length, target),
+        false -> linear_probe(requirements, 0u64, target)
+    }
+
+    machine linear_probe(
+        requirements: @[u64],
+        idx: u64,
+        target: u64
+    ) -> bool
+        requires idx <= requirements.length
+        terminates by requirements.length - idx
+    {
+        match idx >= requirements.length {
+            true -> false,
+            false ->
+                match requirements[idx] == target {
+                    true -> true,
+                    false -> linear_probe(requirements, idx + 1u64, target)
+                }
+        }
+    }
+
+    machine binary_probe(
+        requirements: @[u64],
+        low: u64,
+        high: u64,
+        target: u64
+    ) -> bool
+        requires low <= high
+        requires high <= requirements.length
+        terminates by high - low
+    {
+        match low >= high {
+            true -> false,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let cur: u64 = requirements[mid];
+                match cur == target {
+                    true -> true,
+                    false ->
+                        match cur < target {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                match high - next_low < high - low {
+                                    true -> binary_probe(requirements, next_low, high, target),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match mid - low < high - low {
+                                    true -> binary_probe(requirements, low, mid, target),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public const SUMMARY_MERGE_SKIP_OTHER_EMPTY: u8 = 0u8;
+public const SUMMARY_MERGE_MOVE_INTO_EMPTY: u8 = 1u8;
+public const SUMMARY_MERGE_ELEMENTWISE: u8 = 2u8;
+
+public const SUMMARY_INSERT_APPENDED_TAIL: u8 = 0u8;
+public const SUMMARY_INSERT_MERGED_TAIL: u8 = 1u8;
+public const SUMMARY_INSERT_BINARY: u8 = 2u8;
+public const SUMMARY_INSERT_FULL: u8 = 3u8;
+
+public data CalleeSummaryRow [copy] {
+    key: u64;
+    present: bool;
+    completes_normally: bool;
+    fixed_inputs: bool;
+}
+
+public data CalleeSummaryInsertResult [copy] {
+    path_kind: u8;
+    new_count: u64;
+}
+
+// Mirrors Rust `CalleeSummaries::merge`: skip when `other` is empty, move in O(1)
+// when `self` is empty, otherwise merge elementwise.
+public machine classify_callee_summaries_merge(
+    self_len: u64,
+    other_len: u64
+) -> u8 {
+    match other_len == 0u64 {
+        true -> SUMMARY_MERGE_SKIP_OTHER_EMPTY,
+        false ->
+            match self_len == 0u64 {
+                true -> SUMMARY_MERGE_MOVE_INTO_EMPTY,
+                false -> SUMMARY_MERGE_ELEMENTWISE
+            }
+    }
+}
+
+machine merge_summary_row(
+    existing: CalleeSummaryRow,
+    incoming: CalleeSummaryRow
+) -> CalleeSummaryRow {
+    match !existing.present || !incoming.present {
+        true -> CalleeSummaryRow {
+                key: existing.key,
+                present: false,
+                completes_normally: false,
+                fixed_inputs: false
+            },
+        false ->
+            match existing.completes_normally != incoming.completes_normally {
+                true -> CalleeSummaryRow {
+                        key: existing.key,
+                        present: false,
+                        completes_normally: false,
+                        fixed_inputs: false
+                    },
+                false ->
+                    CalleeSummaryRow {
+                        key: existing.key,
+                        present: true,
+                        completes_normally: existing.completes_normally,
+                        fixed_inputs: existing.fixed_inputs && incoming.fixed_inputs
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `CalleeSummaries::insert_key` / `block_key` O(1) monotonic-tail fast path.
+public machine insert_callee_summary_row(
+    rows: @mutable [CalleeSummaryRow],
+    count: u64,
+    incoming: CalleeSummaryRow
+) -> CalleeSummaryInsertResult
+    requires count <= rows.length
+    ensures result.new_count <= rows.length
+{
+    match count == 0u64 {
+        true ->
+            match rows.length == 0u64 {
+                true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: 0u64 },
+                false -> {
+                    rows[0u64] = incoming;
+                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_APPENDED_TAIL, new_count: 1u64 }
+                }
+            },
+        false -> {
+            let last_idx: u64 = count - 1u64;
+            let last: CalleeSummaryRow = rows[last_idx];
+            match incoming.key > last.key {
+                true ->
+                    match count >= rows.length {
+                        true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count },
+                        false -> {
+                            rows[count] = incoming;
+                            CalleeSummaryInsertResult {
+                                path_kind: SUMMARY_INSERT_APPENDED_TAIL,
+                                new_count: count + 1u64
+                            }
+                        }
+                    },
+                false ->
+                    match incoming.key == last.key {
+                        true -> {
+                            rows[last_idx] = merge_summary_row(last, incoming);
+                            CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_MERGED_TAIL, new_count: count }
+                        },
+                        false -> {
+                            let pos: u64 = find_pos(@rows[..], 0u64, count, incoming.key);
+                            match pos < count {
+                                true ->
+                                    match rows[pos].key == incoming.key {
+                                        true -> {
+                                            rows[pos] = merge_summary_row(rows[pos], incoming);
+                                            CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_BINARY, new_count: count }
+                                        },
+                                        false ->
+                                            match count >= rows.length {
+                                                true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count },
+                                                false -> {
+                                                    shift_rows_right(rows, count, pos);
+                                                    rows[pos] = incoming;
+                                                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_BINARY, new_count: count + 1u64 }
+                                                }
+                                            }
+                                    },
+                                false -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_pos(
+        rows: @[CalleeSummaryRow],
+        low: u64,
+        high: u64,
+        key: u64
+    ) -> u64
+        requires low <= high
+        requires high <= rows.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match rows[mid].key < key {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> find_pos(rows, next_low, high, key),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> find_pos(rows, low, mid, key),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_rows_right(
+        rows: @mutable [CalleeSummaryRow],
+        write_idx: u64,
+        stop_idx: u64
+    )
+        requires stop_idx <= write_idx
+        requires write_idx < rows.length
+        terminates by write_idx - stop_idx
+    {
+        match write_idx <= stop_idx {
+            true -> {
+            },
+            false -> {
+                let prev: u64 = write_idx - 1u64;
+                rows[write_idx] = rows[prev];
+                shift_rows_right(rows, prev, stop_idx)
+            }
+        }
+    }
+}

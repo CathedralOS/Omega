@@ -665,3 +665,38 @@ public machine with_provisional_provider_selections(
         }
     }
 }
+
+public data SuspensionPlanScalarCounts [copy] {
+    scalar_live_with_identity: u64;
+    other_live_values: u64;
+}
+
+// Mirrors Rust `elaboration/finish.rs`: skip tearing down and rebuilding the
+// module identity table when no caller entries exist or no suspension call plan
+// carries a scalar live value with an internable identity.
+public machine needs_scalar_activation_identities(
+    caller_entry_count: u64,
+    plans: @[SuspensionPlanScalarCounts]
+) -> bool {
+    match (caller_entry_count == 0u64) || (plans.length == 0u64) {
+        true -> false,
+        false -> scan_plans(plans, 0u64)
+    }
+
+    machine scan_plans(
+        plans: @[SuspensionPlanScalarCounts],
+        idx: u64
+    ) -> bool
+        requires idx <= plans.length
+        terminates by plans.length - idx
+    {
+        match idx >= plans.length {
+            true -> false,
+            false ->
+                match plans[idx].scalar_live_with_identity > 0u64 {
+                    true -> true,
+                    false -> scan_plans(plans, idx + 1u64)
+                }
+        }
+    }
+}
