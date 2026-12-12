@@ -209,6 +209,45 @@ machine filter_restated_step(
     }
 }
 
+machine has_obligation_kind(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    target_kind: u8,
+    obligation_index: u64
+) -> bool
+    requires obligation_index <= count && count <= unproved.length
+    terminates by count - obligation_index
+{
+    match obligation_index < count {
+        false -> false,
+        true ->
+            match unproved[obligation_index].kind == target_kind {
+                true -> true,
+                false -> has_obligation_kind(unproved, count, target_kind, obligation_index + 1u64)
+            }
+    }
+}
+
+machine copy_unproved_step(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    obligation_index: u64,
+    out: @mutable [UnprovedObligation]
+) -> u64
+    requires obligation_index <= count && count <= unproved.length
+    requires obligation_index <= out.length
+    ensures result <= out.length
+    terminates by count - obligation_index
+{
+    match obligation_index < count && obligation_index < out.length {
+        false -> obligation_index,
+        true -> {
+            out[obligation_index] = unproved[obligation_index];
+            copy_unproved_step(unproved, count, obligation_index + 1u64, out)
+        }
+    }
+}
+
 // 1:1 port of `verdict/diagnostics.rs::without_restated_clauses`.
 public machine without_restated_clauses(
     unproved: @[UnprovedObligation],
@@ -218,7 +257,15 @@ public machine without_restated_clauses(
     requires count <= unproved.length
     ensures result <= out.length
 {
-    filter_restated_step(unproved, count, 0u64, out, 0u64)
+    match count <= 1u64 || !has_obligation_kind(unproved, count, OBL_PUBLISHED_GUARANTEE, 0u64) || !has_obligation_kind(
+            unproved,
+            count,
+            OBL_NORMAL_GUARANTEE,
+            0u64
+        ) {
+        true -> copy_unproved_step(unproved, count, 0u64, out),
+        false -> filter_restated_step(unproved, count, 0u64, out, 0u64)
+    }
 }
 
 machine all_incomplete(
