@@ -573,20 +573,19 @@ public machine check_protocol_progress(
         slice: ParticipantSlice,
         cur_pc: u64,
         pc_out: @mutable [u64],
-        p_idx: u64,
-        fuel: u64
+        p_idx: u64
     ) -> u64
-        requires pool_count <= 16u64 && pool_count <= pool_caps.length && steps.length <= 64u64 && pc_out.length == 16u64 && p_idx < 16u64
-        terminates by fuel
+        requires pool_count <= 16u64 && pool_count <= pool_caps.length && steps.length <= 64u64 && pc_out.length == 16u64 && p_idx < 16u64 && cur_pc <= 64u64
+        terminates by 64u64 - cur_pc
     {
-        let can_step: bool = fuel > 0u64 && cur_pc < slice.len && slice.start <= steps.length && cur_pc < steps.length - slice.start;
+        let can_step: bool = cur_pc < slice.len && slice.start <= steps.length && cur_pc < steps.length - slice.start;
         transition can_step {
             true -> {
                 let st: ProtocolStep = steps[slice.start + cur_pc];
                 match st.kind == STEP_ENABLE_SIGNAL {
                     true -> {
                         pc_out[p_idx] = cur_pc + 1u64;
-                        advance_one(enabled | st.signal_mask, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx, fuel - 1u64)
+                        advance_one(enabled | st.signal_mask, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
                     },
                     _ ->
                         match st.kind == STEP_RELEASE_CAP {
@@ -606,7 +605,7 @@ public machine check_protocol_progress(
                                     }
                                 };
                                 pc_out[p_idx] = cur_pc + 1u64;
-                                advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx, fuel - 1u64)
+                                advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
                             },
                             _ ->
                                 match st.kind == STEP_ACQUIRE_CAP {
@@ -618,7 +617,7 @@ public machine check_protocol_progress(
                                                     true -> {
                                                         pool_caps[st.pool] = cur_cap - st.permits;
                                                         pc_out[p_idx] = cur_pc + 1u64;
-                                                        advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx, fuel - 1u64)
+                                                        advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
                                                     },
                                                     _ -> enabled
                                                 }
@@ -631,7 +630,7 @@ public machine check_protocol_progress(
                                                 match (enabled & st.signal_mask) != 0u64 {
                                                     true -> {
                                                         pc_out[p_idx] = cur_pc + 1u64;
-                                                        advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx, fuel - 1u64)
+                                                        advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
                                                     },
                                                     _ -> enabled
                                                 },
@@ -643,17 +642,7 @@ public machine check_protocol_progress(
                                                         match sig_ok || to_ok {
                                                             true -> {
                                                                 pc_out[p_idx] = cur_pc + 1u64;
-                                                                advance_one(
-                                                                    enabled,
-                                                                    pool_caps,
-                                                                    pool_count,
-                                                                    steps,
-                                                                    slice,
-                                                                    cur_pc + 1u64,
-                                                                    pc_out,
-                                                                    p_idx,
-                                                                    fuel - 1u64
-                                                                )
+                                                                advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
                                                             },
                                                             _ -> enabled
                                                         }
@@ -690,7 +679,11 @@ public machine check_protocol_progress(
     {
         transition p < part_count {
             true -> {
-                let next_en: u64 = advance_one(enabled, pool_caps, pool_count, steps, participants[p], pc[p], pc, p, 64u64);
+                let cur_p_pc: u64 = pc[p];
+                let next_en: u64 = match cur_p_pc <= 64u64 {
+                    true -> advance_one(enabled, pool_caps, pool_count, steps, participants[p], cur_p_pc, pc, p),
+                    _ -> enabled
+                };
                 sweep_parts(next_en, pool_caps, pool_count, steps, participants, part_count, pc, p + 1u64)
             },
             _ -> enabled

@@ -403,35 +403,38 @@ machine collect_exposed_loop(
     exposed_count: @mutable u64,
     worklist: @mutable [FlowPosition],
     work_len: @mutable u64,
-    fuel: u64
+    wl: u64,
+    rem_slots: u64
 ) -> bool
-    terminates by fuel
+    requires worklist.length <= 4096u64 && wl <= worklist.length && rem_slots <= 4096u64
+    terminates by 4097u64 * rem_slots + wl
 {
-    let wl: u64 = $work_len;
     match wl == 0u64 {
         true -> true,
-        false ->
-            match fuel == 0u64 {
-                true -> false,
+        false -> {
+            let top_idx: u64 = wl - 1u64;
+            let pos: FlowPosition = worklist[top_idx];
+            $work_len = top_idx;
+            let already: bool = position_set_contains(exposed, $exposed_count, pos);
+            match already {
+                true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, work_len, top_idx, rem_slots),
                 false ->
-                    match wl <= worklist.length {
-                        false -> false,
-                        true -> {
-                            let top_idx: u64 = wl - 1u64;
-                            let pos: FlowPosition = worklist[top_idx];
-                            $work_len = top_idx;
-                            let already: bool = position_set_contains(exposed, $exposed_count, pos);
-                            match already {
-                                true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, work_len, fuel - 1u64),
-                                false -> {
-                                    let inserted: bool = position_set_insert(exposed, exposed_count, pos);
-                                    match inserted {
+                    match rem_slots == 0u64 {
+                        true -> false,
+                        false -> {
+                            let inserted: bool = position_set_insert(exposed, exposed_count, pos);
+                            match inserted {
+                                false -> false,
+                                true -> {
+                                    let pushed: bool = push_successors_loop(edges, pos, 0u64, worklist, work_len);
+                                    match pushed {
                                         false -> false,
                                         true -> {
-                                            let pushed: bool = push_successors_loop(edges, pos, 0u64, worklist, work_len);
-                                            match pushed {
+                                            let next_wl: u64 = $work_len;
+                                            let next_rem: u64 = rem_slots - 1u64;
+                                            match next_wl <= worklist.length && 4097u64 * next_rem + next_wl < 4097u64 * rem_slots + wl {
                                                 false -> false,
-                                                true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, work_len, fuel - 1u64)
+                                                true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, work_len, next_wl, next_rem)
                                             }
                                         }
                                     }
@@ -440,6 +443,7 @@ machine collect_exposed_loop(
                         }
                     }
             }
+        }
     }
 }
 
@@ -456,7 +460,23 @@ public machine collect_exposed_positions(
     let seeded: bool = seed_worklist_loop(seeds, 0u64, worklist, @mutable work_len);
     match seeded {
         false -> false,
-        true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, @mutable work_len, fuel)
+        true -> {
+            let wl0: u64 = work_len;
+            match fuel == 0u64 {
+                true -> wl0 == 0u64,
+                false ->
+                    match worklist.length <= 4096u64 && wl0 <= worklist.length {
+                        false -> false,
+                        true -> {
+                            let slots: u64 = match exposed.length <= 4096u64 {
+                                true -> exposed.length,
+                                false -> 4096u64
+                            };
+                            collect_exposed_loop(edges, exposed, exposed_count, worklist, @mutable work_len, wl0, slots)
+                        }
+                    }
+            }
+        }
     }
 }
 

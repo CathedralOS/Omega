@@ -158,7 +158,53 @@ public machine compute_live_in(
         && num_blocks <= succ_masks.length
         && num_blocks <= live_in.length
 {
-    let _iters: u64 = iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, 65u64);
+    let init_unset: u64 = total_unset_bits(num_blocks, @live_in[..], 0u64, 0u64);
+    let _iters: u64 = iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, init_unset);
+
+    machine unset_bits_u64(
+        mask: u64,
+        bit: u64,
+        acc: u64
+    ) -> u64
+        requires bit <= 64u64 && acc <= bit
+        ensures result <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            true -> {
+                let next_acc: u64 = match (mask & bit_u64(bit)) != 0u64 {
+                    true -> acc,
+                    _ -> acc + 1u64
+                };
+                unset_bits_u64(mask, bit + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine total_unset_bits(
+        num_blocks: u64,
+        live_in: @[u64],
+        b: u64,
+        acc: u64
+    ) -> u64
+        requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && b <= num_blocks && acc <= 4096u64
+        ensures result <= 4096u64
+        terminates by num_blocks - b
+    {
+        transition b < num_blocks {
+            true -> {
+                let add: u64 = unset_bits_u64(live_in[b], 0u64, 0u64);
+                let next_acc: u64 = acc +% add;
+                let clamped: u64 = match next_acc <= 4096u64 {
+                    true -> next_acc,
+                    _ -> 4096u64
+                };
+                total_unset_bits(num_blocks, live_in, b + 1u64, clamped)
+            },
+            _ -> acc
+        }
+    }
 
     machine union_succs(
         num_blocks: u64,
@@ -219,20 +265,27 @@ public machine compute_live_in(
         block_defs: @[u64],
         succ_masks: @[u64],
         live_in: @mutable [u64],
-        fuel: u64
+        rem_unset: u64
     ) -> u64
         requires num_blocks <= MAX_BLOCKS
             && num_blocks <= block_uses.length
             && num_blocks <= block_defs.length
             && num_blocks <= succ_masks.length
             && num_blocks <= live_in.length
-        terminates by fuel
+            && rem_unset <= 4096u64
+        terminates by rem_unset
     {
-        transition fuel > 0u64 {
+        transition rem_unset > 0u64 {
             true ->
                 match sweep_rev(num_blocks, block_uses, block_defs, succ_masks, live_in, num_blocks, false) {
-                    true -> iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, fuel - 1u64),
-                    _ -> fuel
+                    true -> {
+                        let next_unset: u64 = total_unset_bits(num_blocks, @live_in[..], 0u64, 0u64);
+                        match next_unset < rem_unset {
+                            true -> iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, next_unset),
+                            _ -> 0u64
+                        }
+                    },
+                    _ -> rem_unset
                 },
             _ -> 0u64
         }
