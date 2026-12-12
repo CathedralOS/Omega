@@ -110,6 +110,86 @@ public machine test_shift_chain_witness_validation()
     require_true(!cyc_res.ok);
     require_true(cyc_res.err_code == 13u8);
 
+    // Non-ascending value IDs (50 -> 20 -> 35 -> 60 -> 35) exercise head prepend,
+    // interior sorted insert, tail append, and interior cycle detection.
+    let non_asc_axioms: [|sc|::ShiftAxiom; 4] = [
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftLeft,
+            target_id: 20u64,
+            operand_id: 50u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 1i64,
+            count_term_id: 0u64
+        },
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftLeft,
+            target_id: 35u64,
+            operand_id: 20u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 2i64,
+            count_term_id: 0u64
+        },
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftRight,
+            target_id: 60u64,
+            operand_id: 35u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 1i64,
+            count_term_id: 0u64
+        },
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftRight,
+            target_id: 35u64,
+            operand_id: 60u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 1i64,
+            count_term_id: 0u64
+        }
+    ];
+    let non_asc_steps: [|sc|::ShiftStepWitness; 3] = [
+        |sc|::ShiftStepWitness {
+            definition_axiom: 0u64,
+            has_count_axiom: false,
+            count_axiom: 0u64
+        },
+        |sc|::ShiftStepWitness {
+            definition_axiom: 1u64,
+            has_count_axiom: false,
+            count_axiom: 0u64
+        },
+        |sc|::ShiftStepWitness {
+            definition_axiom: 2u64,
+            has_count_axiom: false,
+            count_axiom: 0u64
+        }
+    ];
+    let non_asc_ok: |sc|::ShiftChainResult = |sc|::check_shift_chain(@non_asc_axioms[..], 50u64, 60u64, 32u16, @non_asc_steps[..], @mutable seen[..]);
+    require_true(non_asc_ok.ok && non_asc_ok.step_count == 3u64 && non_asc_ok.total_left == 3u64 && non_asc_ok.total_right == 1u64);
+    let non_asc_cyc_steps: [|sc|::ShiftStepWitness; 4] = [
+        non_asc_steps[0u64],
+        non_asc_steps[1u64],
+        non_asc_steps[2u64],
+        |sc|::ShiftStepWitness {
+            definition_axiom: 3u64,
+            has_count_axiom: false,
+            count_axiom: 0u64
+        }
+    ];
+    let non_asc_cyc: |sc|::ShiftChainResult = |sc|::check_shift_chain(@non_asc_axioms[..], 50u64, 35u64, 32u16, @non_asc_cyc_steps[..], @mutable seen[..]);
+    require_true(!non_asc_cyc.ok && non_asc_cyc.err_code == 13u8);
+
     // Count outside value width (count = 32 on 32-bit carrier) must fail with code 12
     axioms[1u64].inline_count = 32i64;
     let oob_res: |sc|::ShiftChainResult = |sc|::check_shift_chain(@axioms[..], 10u64, 12u64, 32u16, @steps[..], @mutable seen[..]);

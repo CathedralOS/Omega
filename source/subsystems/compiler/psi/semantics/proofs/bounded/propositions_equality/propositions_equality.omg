@@ -428,11 +428,32 @@ public machine transitivity_evidence(
 data IdentityGraph {
     verts: [u32; 32];
     vert_count: u32;
+    term_to_vert: [u32; 128];
+    term_map_len: u32;
     adj_head: [u32; 32];
     edge_to: [u32; 64];
     edge_eq: [Equation; 64];
     edge_next: [u32; 64];
     edge_count: u32;
+}
+
+machine graph_init_term_map(
+    g: @mutable IdentityGraph,
+    limit: u32,
+    idx: u32
+)
+    requires limit <= 128u32 && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> {
+        },
+        _ -> {
+            g.term_to_vert[idx as u64] = INVALID_U32;
+            graph_init_term_map(g, limit, idx + 1u32)
+        }
+    }
 }
 
 machine graph_find_vert_loop(
@@ -454,13 +475,25 @@ machine graph_find_vert_loop(
     }
 }
 
+machine graph_find_vert(
+    g: @IdentityGraph,
+    term: u32
+) -> u32
+    reaches none
+{
+    match term < g.term_map_len && term < 128u32 {
+        true -> g.term_to_vert[term as u64],
+        _ -> graph_find_vert_loop(g, term, 0u32)
+    }
+}
+
 machine graph_intern_vert(
     g: @mutable IdentityGraph,
     term: u32
 ) -> u32
     reaches none
 {
-    let found: u32 = graph_find_vert_loop(g, term, 0u32);
+    let found: u32 = graph_find_vert(g, term);
     match found != INVALID_U32 {
         true -> found,
         _ ->
@@ -471,6 +504,13 @@ machine graph_intern_vert(
                     g.verts[id as u64] = term;
                     g.adj_head[id as u64] = INVALID_U32;
                     g.vert_count = id + 1u32;
+                    match term < g.term_map_len && term < 128u32 {
+                        true -> {
+                            g.term_to_vert[term as u64] = id;
+                        },
+                        _ -> {
+                        }
+                    };
                     id
                 }
             }
@@ -747,9 +787,15 @@ public machine identity_chain_evidence(
                     mutable g: IdentityGraph;
                     g.vert_count = 0u32;
                     g.edge_count = 0u32;
+                    let map_limit: u32 = match a.count <= 128u32 {
+                        true -> a.count,
+                        _ -> 128u32
+                    };
+                    g.term_map_len = map_limit;
+                    graph_init_term_map(@mutable g, map_limit, 0u32);
                     graph_build_loop(a, @mutable g, gt.a, id_types, id_evs, 0u64);
-                    let start_v: u32 = graph_find_vert_loop(@g, gt.b, 0u32);
-                    let end_v: u32 = graph_find_vert_loop(@g, gt.c, 0u32);
+                    let start_v: u32 = graph_find_vert(@g, gt.b);
+                    let end_v: u32 = graph_find_vert(@g, gt.c);
                     match start_v == INVALID_U32 || end_v == INVALID_U32 {
                         true -> INVALID_U32,
                         _ -> {

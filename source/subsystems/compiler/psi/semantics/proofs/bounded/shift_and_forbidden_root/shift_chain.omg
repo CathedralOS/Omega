@@ -80,22 +80,90 @@ machine steps_strictly_ascending(
     }
 }
 
-machine seen_contains(
+machine seen_lower_bound(
     seen: @[u64],
     count: u64,
-    target: u64,
-    index: u64
-) -> bool
-    requires count <= seen.length && index <= count
-    terminates by count - index
+    target: u64
+) -> u64
+    requires count <= seen.length
+    ensures result <= count
 {
-    match index == count {
-        true -> false,
-        false ->
-            match seen[index] == target {
-                true -> true,
-                false -> seen_contains(seen, count, target, index + 1u64)
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = seen[0u64];
+            match target <= first {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    let last: u64 = seen[last_index];
+                    match target > last {
+                        true -> count,
+                        false ->
+                            match target == last {
+                                true -> last_index,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> 1u64,
+                                        false -> search(seen, count, 1u64, last_index - 1u64, target)
+                                    }
+                            }
+                    }
+                }
             }
+        }
+    }
+
+    machine search(
+        seen: @[u64],
+        limit: u64,
+        lo: u64,
+        span: u64,
+        target: u64
+    ) -> u64
+        requires limit <= seen.length && lo <= limit && span <= limit - lo
+        ensures result <= limit
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= limit - lo && rem >= 1u64 {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match mid < limit {
+                            false -> lo,
+                            true ->
+                                match seen[mid] < target {
+                                    true -> search(seen, limit, mid + 1u64, rem - 1u64, target),
+                                    false -> search(seen, limit, lo, half, target)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seen_shift_right(
+    seen: @mutable [u64],
+    slot: u64,
+    cur: u64
+)
+    requires slot <= cur && cur < seen.length
+    terminates by cur - slot
+{
+    transition cur > slot {
+        true -> {
+            seen[cur] = seen[cur - 1u64];
+            seen_shift_right(seen, slot, cur - 1u64)
+        },
+        _ -> {
+        }
     }
 }
 
@@ -310,7 +378,8 @@ machine finish_shift_step(
                     },
                 false -> {
                     let count_u64: u64 = count_val as u64;
-                    match seen_contains(seen, seen_len, next_id, 0u64) {
+                    let slot: u64 = seen_lower_bound(seen, seen_len, next_id);
+                    match slot < seen_len && seen[slot] == next_id {
                         true -> ShiftChainResult {
                                 ok: false,
                                 err_code: 13u8,
@@ -328,7 +397,8 @@ machine finish_shift_step(
                                         total_right: total_right
                                     },
                                 false -> {
-                                    seen[seen_len] = next_id;
+                                    seen_shift_right(seen, slot, seen_len);
+                                    seen[slot] = next_id;
                                     let next_left: u64 = match is_left && total_left <= 1000000u64 {
                                         true -> total_left + count_u64,
                                         false -> total_left

@@ -50,23 +50,21 @@ impl IdentityGraph {
     fn index(&self, term: TermHandle) -> Option<usize> {
         let key = term.arena_index();
         let first = self.terms.first()?.arena_index();
-        if key < first {
-            return None;
-        }
-        if key == first {
-            return Some(0);
+        if key <= first {
+            return (key == first).then_some(0);
         }
         let last_slot = self.terms.len() - 1;
         let last = self.terms[last_slot].arena_index();
-        if key > last {
+        if key >= last {
+            return (key == last).then_some(last_slot);
+        }
+        if last_slot <= 1 {
             return None;
         }
-        if key == last {
-            return Some(last_slot);
-        }
-        self.terms
+        self.terms[1..last_slot]
             .binary_search_by_key(&key, |t| t.arena_index())
             .ok()
+            .map(|offset| 1 + offset)
     }
 
     // Search from the end so each predecessor leads toward the desired endpoint.
