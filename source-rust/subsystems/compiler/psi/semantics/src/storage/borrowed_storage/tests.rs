@@ -301,6 +301,54 @@ fn successive_windows_from_one_site_keep_their_source_without_claiming_an_offset
 }
 
 #[test]
+fn complete_addresses_validate_every_capture_after_a_window() {
+    let block = BlockId::new(1).unwrap();
+    let window = Projection::window(
+        ValueId::new(1).unwrap(),
+        ValueId::new(2).unwrap(),
+        (block, 1),
+    );
+    let selector = StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(3).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let selection = Projection::new(&[selector]).at((block, 2));
+    assert!(matches!(
+        selection.finite_captured_path(|_| true),
+        Ok(Some(std::borrow::Cow::Borrowed(_)))
+    ));
+    let through = window.then(&selection);
+    assert_eq!(
+        through.validate_captured_storage_address(|_| true),
+        Ok(None)
+    );
+    assert!(
+        through
+            .captured_window_or_storage_address(|_| true)
+            .is_none()
+    );
+    assert_eq!(
+        through.validate_captured_storage_address(|position| position.1 == 1),
+        Err("captured storage selector formation position is stale")
+    );
+    let nested = through.with_window(
+        ValueId::new(4).unwrap(),
+        ValueId::new(5).unwrap(),
+        (block, 3),
+    );
+    assert!(
+        nested
+            .captured_window_or_storage_address(|_| true)
+            .is_none()
+    );
+    assert_eq!(
+        nested.validate_captured_storage_address(|position| position.1 != 3),
+        Err("captured storage window formation position is stale")
+    );
+    assert_eq!(nested.validate_captured_storage_address(|_| true), Ok(None));
+}
+
+#[test]
 fn full_captured_address_keeps_reference_crossings_without_inline_permission() {
     let path = vec![
         StructuralPathSegment::Referent,

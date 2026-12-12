@@ -100,6 +100,30 @@ public machine test_view_backing_prefix()
     assert_true(|ra|::view_backing_length(@path[..]) == 3u64);
 }
 
+public machine test_complete_address_after_a_window()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let path: [|ra|::PathSegment; 1] = [|ra|::PathSegment::RuntimeIndex { selector: 3u64, obligation: 1u64 }];
+    let positions: [bool; 3] = [true, true, true];
+    mutable steps: [|ra|::ViewAddressStep; 3] = [
+        |ra|::ViewAddressStep::Window { position: 1u64 },
+        |ra|::ViewAddressStep::Path { end: 1u64, position: 2u64 },
+        |ra|::ViewAddressStep::Window { position: 3u64 }
+    ];
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[1u64..2u64], @positions[..]) == |ra|::CapturedAddressShape::Finite);
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[1u64..], @positions[..]) == |ra|::CapturedAddressShape::TrailingWindows);
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[..2u64], @positions[..]) == |ra|::CapturedAddressShape::InteriorWindow);
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[..], @positions[..]) == |ra|::CapturedAddressShape::InteriorWindow);
+    assert_true(invalid_path(|ra|::captured_view_backing(@path[..], @steps[..], @positions[..])));
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[..2u64], @positions[..1u64]) == |ra|::CapturedAddressShape::Invalid);
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[..], @positions[..2u64]) == |ra|::CapturedAddressShape::Invalid);
+    steps[0u64] = |ra|::ViewAddressStep::ErasedWindow;
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[..], @positions[..]) == |ra|::CapturedAddressShape::InteriorWindow);
+    steps[1u64] = |ra|::ViewAddressStep::Invalid;
+    assert_true(|ra|::captured_address_shape(@path[..], @steps[..], @positions[..]) == |ra|::CapturedAddressShape::Invalid);
+}
+
 public machine test_captured_view_backing()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap

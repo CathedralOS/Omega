@@ -1292,7 +1292,7 @@ impl DescriptorDataflow<'_> {
                         .incoming_targets_at(machine, state, query, base_type, &steps, depth);
                 }
                 let raw_path = projection
-                    .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
+                    .finite_captured_path(|at| machine.flow.contains_key(&at))
                     .ok()??;
                 if raw_path.is_empty() {
                     return None;
@@ -1374,7 +1374,7 @@ impl DescriptorDataflow<'_> {
                     return self.contents_targets_at(machine, state, &backing, suffix, depth, None);
                 }
                 let raw_path = projection
-                    .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
+                    .finite_captured_path(|at| machine.flow.contains_key(&at))
                     .ok()??;
                 if !crate::reference_source_projection_compatible(
                     &*self.type_index,
