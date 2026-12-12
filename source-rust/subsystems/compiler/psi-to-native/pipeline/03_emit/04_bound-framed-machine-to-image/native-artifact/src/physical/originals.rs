@@ -58,12 +58,14 @@ impl NativePhysicalOriginals {
     pub fn new(
         private: Vec<(MachineFunctionIdentity, PrivatePhysicalOriginal)>,
     ) -> Result<Self, &'static str> {
-        for (position, (identity, _)) in private.iter().enumerate() {
-            if private[..position]
-                .iter()
-                .any(|(previous, _)| previous == identity)
-            {
-                return Err("physical verification repeats a private body original");
+        if private.len() > 1 {
+            for (position, (identity, _)) in private.iter().enumerate() {
+                if private[..position]
+                    .iter()
+                    .any(|(previous, _)| previous == identity)
+                {
+                    return Err("physical verification repeats a private body original");
+                }
             }
         }
         Ok(Self { private })
@@ -83,9 +85,12 @@ impl NativePhysicalOriginals {
         &self,
         object: &image_emission::ObjectArtifact,
     ) -> Result<(), &'static str> {
+        if self.private.is_empty() {
+            return Ok(());
+        }
+        let private_functions = object.private_functions();
         if self.private.iter().any(|(identity, _)| {
-            !object
-                .private_functions()
+            !private_functions
                 .iter()
                 .any(|body| body.identity == *identity)
         }) {
