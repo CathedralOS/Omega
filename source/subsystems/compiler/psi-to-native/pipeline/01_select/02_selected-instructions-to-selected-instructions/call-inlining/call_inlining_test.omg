@@ -1,5 +1,6 @@
 use inlining_policy.omg as ip;
 use baseline_simd_and_provenance.omg as bsp;
+use cfg_cleanup.omg as cfg;
 
 public trait CallInliningTests {
     machine run()
@@ -234,4 +235,183 @@ public machine test_split_call_site_provenance()
     bad_call.edge_count = 1;
     bad_call.edges[0] = 55;
     require_true(!|bsp|::split_call_site_provenance(@bad_call).valid);
+}
+
+public machine test_cfg_cleanup_edge_transfer_and_threading()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Edge-transfer bypass vs fold-into-A classification.
+    mutable cand: |cfg|::EdgeTransferCandidate;
+    cand.a_index = 0;
+    cand.e_index = 1;
+    cand.b_index = 2;
+    cand.entry_block_index = 0;
+    cand.a_origin = |cfg|::ORIGIN_SOURCE;
+    cand.a_source_block = 10;
+    cand.a_is_jump = true;
+    cand.e_origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    cand.e_pred_count = 1;
+    cand.e_is_jump = true;
+    cand.e_all_bindings_reg_or_unused = true;
+    cand.e_has_register_binding = true;
+    cand.e_all_reg_classes_copyable = true;
+    cand.b_origin = |cfg|::ORIGIN_SOURCE;
+    cand.b_source_block = 10;
+    cand.b_pred_count = 2;
+    cand.b_terminator_kind = |cfg|::TERM_RETURN;
+    cand.b_all_params_bound = true;
+
+    // Empty edge transfer with multi-pred Source B -> Bypass.
+    require_true(|cfg|::classify_edge_transfer_action(@cand) == |cfg|::EDGE_ACTION_BYPASS);
+
+    // Non-empty E with single-pred B -> FoldIntoA.
+    mutable fold_cand: |cfg|::EdgeTransferCandidate = cand;
+    fold_cand.e_inst_count = 1;
+    fold_cand.b_pred_count = 1;
+    require_true(|cfg|::classify_edge_transfer_action(@fold_cand) == |cfg|::EDGE_ACTION_FOLD_INTO_A);
+
+    // Cross-source OperationContinuation in B refuses FoldIntoA.
+    mutable cross_cont: |cfg|::EdgeTransferCandidate = fold_cand;
+    cross_cont.b_source_block = 20;
+    cross_cont.b_has_operation_continuation = true;
+    require_true(|cfg|::classify_edge_transfer_action(@cross_cont) == |cfg|::EDGE_ACTION_NONE);
+
+    // 2. Trivial jump chain resolution + fallthrough cycle guard.
+    mutable blocks: [|cfg|::TrivialJumpBlockRow; 16];
+    blocks[0].block_id = 10;
+    blocks[0].origin = |cfg|::ORIGIN_SOURCE;
+    blocks[0].inst_count = 1;
+
+    blocks[1].block_id = 11;
+    blocks[1].origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    blocks[1].is_jump = true;
+    blocks[1].jump_target_block_id = 12;
+
+    blocks[2].block_id = 12;
+    blocks[2].origin = |cfg|::ORIGIN_OPERATION;
+    blocks[2].is_jump = true;
+    blocks[2].jump_target_block_id = 13;
+
+    blocks[3].block_id = 13;
+    blocks[3].origin = |cfg|::ORIGIN_SOURCE;
+    blocks[3].inst_count = 2;
+
+    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks, 4, 10, 1);
+    require_true(chain.resolved && chain.target_block_index == 3 && chain.hops == 2);
+
+    // Fallthrough chain 3 -> 0 would form a cycle when threading 0 -> 3.
+    mutable ft_next: [u64; 16];
+    mutable has_ft: [bool; 16];
+    ft_next[3] = 0;
+    has_ft[3] = true;
+    require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next, @has_ft, 4, 1));
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 1, @ft_next, @has_ft, 4, 1));
+    has_ft[3] = false;
+    require_true(|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 0));
+}
+
+public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Single-predecessor block merge admission & fallthrough cycle refusal.
+    mutable merge: |cfg|::SinglePredMergeCandidate;
+    merge.same_source_only = false;
+    merge.b1_index = 0;
+    merge.b2_index = 1;
+    merge.entry_block_index = 0;
+    merge.b1_origin = |cfg|::ORIGIN_SOURCE;
+    merge.b1_source_block = 10;
+    merge.b1_is_jump = true;
+    merge.b1_jump_has_any_payload = true;
+    merge.b2_origin = |cfg|::ORIGIN_SOURCE;
+    merge.b2_source_block = 20;
+    merge.b2_pred_count = 1;
+    merge.b2_terminator_kind = |cfg|::TERM_COND_BRANCH;
+    merge.b2_has_fallthrough = true;
+    merge.b2_fallthrough_index = 2;
+
+    mutable ft_next: [u64; 16];
+    mutable has_ft: [bool; 16];
+    require_true(|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 0));
+
+    // Adding fallthrough 2 -> 0 creates cycle 0 -> 2 -> 0 -> refused.
+    ft_next[2] = 0;
+    has_ft[2] = true;
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 1));
+
+    // 2. IEEE-754 float minmax diamond classification.
+    mutable diamond: |cfg|::FloatMinMaxDiamondInput;
+    diamond.is_x86_64 = true;
+    diamond.has_float_and_jump_rows = true;
+    diamond.c_is_source_cond_branch = true;
+    diamond.branch_targets_distinct = true;
+    diamond.branch_edges_clean = true;
+    diamond.branch_work_units_equal = true;
+    diamond.cmp_tail_kind = |cfg|::CMP_TAIL_MATERIALIZE_ONE_COMPARE;
+    diamond.materialize_one_single_use_clean = true;
+    diamond.cmp_op = |cfg|::FLOAT_CMP_LESS;
+    diamond.cmp_lhs_vreg = 5;
+    diamond.cmp_rhs_vreg = 6;
+    diamond.cmp_bool_single_use_clean = true;
+    diamond.true_edge_has_psi_edge = true;
+    diamond.arms_same_join_and_work = true;
+    diamond.binding_count = 2;
+    diamond.true_arm_args[0] = 9;
+    diamond.false_arm_args[0] = 9;
+    diamond.true_arm_args[1] = 6;
+    diamond.false_arm_args[1] = 5;
+
+    // (lhs < rhs) ? rhs : lhs  ==>  Maximum(rhs, lhs) with pop_count 3.
+    let mm: |cfg|::FloatMinMaxMatchResult = |cfg|::classify_float_minmax_diamond(@diamond);
+    require_true(mm.matched && mm.float_op == |cfg|::FLOAT_OP_MAXIMUM);
+    require_true(mm.op0_vreg == 6 && mm.op1_vreg == 5 && mm.diff_binding_index == 1 && mm.pop_count == 3);
+
+    // 3. Float-bit roundtrip cancellation across CopyI64.
+    mutable insts: [|cfg|::RoundtripInstRow; 16];
+    // v1 = Float32ToBits(v0); v2 = CopyI64(v1); v3 = BitsToFloat32(v2) -> aliases v3 -> v0
+    insts[0] = |cfg|::RoundtripInstRow {
+        kind: |cfg|::INST_FLOAT32_TO_BITS,
+        src_vreg: 0,
+        dst_vreg: 1,
+        has_fixed_or_early_clobber: false,
+        has_distinct_other_scratch: false,
+        dst_used_after_rewrite: false
+    };
+    insts[1] = |cfg|::RoundtripInstRow {
+        kind: |cfg|::INST_COPY_I64,
+        src_vreg: 1,
+        dst_vreg: 2,
+        has_fixed_or_early_clobber: false,
+        has_distinct_other_scratch: false,
+        dst_used_after_rewrite: false
+    };
+    insts[2] = |cfg|::RoundtripInstRow {
+        kind: |cfg|::INST_BITS_TO_FLOAT32,
+        src_vreg: 2,
+        dst_vreg: 3,
+        has_fixed_or_early_clobber: false,
+        has_distinct_other_scratch: false,
+        dst_used_after_rewrite: false
+    };
+
+    mutable defs: [u64; 32];
+    defs[0] = 1;
+    defs[1] = 1;
+    defs[2] = 1;
+    defs[3] = 1;
+    mutable classes: [u64; 32];
+    classes[0] = 2;
+    classes[1] = 1;
+    classes[2] = 1;
+    classes[3] = 2;
+
+    let rt: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, false);
+    require_true(rt.alias_count == 1 && rt.aliased_dst_vregs[0] == 3 && rt.aliased_target_vregs[0] == 0);
+    require_true(rt.deleted_count == 2);
+
+    // Settlement block preserves dead transfer instructions.
+    let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, true);
+    require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
 }
