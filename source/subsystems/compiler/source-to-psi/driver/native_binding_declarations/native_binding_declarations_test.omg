@@ -1,0 +1,194 @@
+use native_binding_declarations.omg as bindings;
+
+public trait CompilerDriverNativeBindingDeclarationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sorted_native_binding_admission_and_conflict_refusal()
+    satisfies CompilerDriverNativeBindingDeclarationsTests::run
+    crashes? Trap
+{
+    let declared_rows: [|bindings|::DeclaredNativeBindingRow; 2] = [
+        |bindings|::DeclaredNativeBindingRow {
+            span_key: |bindings|::BindingSpanKey { source_id: 0u64, span_start: 10u64, span_end: 25u64 },
+            request_signature_id: 101u64,
+            author_symbol_id: 50u64,
+            subject_symbol_id: 300u64,
+            requirement_symbol_id: 301u64,
+            has_application: false,
+            application_id: 0u64
+        },
+        |bindings|::DeclaredNativeBindingRow {
+            span_key: |bindings|::BindingSpanKey { source_id: 1u64, span_start: 40u64, span_end: 60u64 },
+            request_signature_id: 102u64,
+            author_symbol_id: 50u64,
+            subject_symbol_id: 400u64,
+            requirement_symbol_id: 401u64,
+            has_application: true,
+            application_id: 90u64
+        }
+    ];
+
+    // Identical repeated binding locator on same requirement/target/supplier is permitted
+    let valid_events: [|bindings|::ExecutedNativeBindingEvent; 3] = [
+        |bindings|::ExecutedNativeBindingEvent {
+            span_key: declared_rows[0u64].span_key,
+            request_signature_id: 101u64,
+            has_valid_author: true,
+            author_symbol_id: 50u64,
+            has_supplier_package: true,
+            supplier_package_id: 777u64,
+            target_id: 1u64,
+            locator_id: 5000u64,
+            has_requirement_signature: true,
+            function_field_valid: true
+        },
+        |bindings|::ExecutedNativeBindingEvent {
+            span_key: declared_rows[0u64].span_key,
+            request_signature_id: 101u64,
+            has_valid_author: true,
+            author_symbol_id: 50u64,
+            has_supplier_package: true,
+            supplier_package_id: 777u64,
+            target_id: 1u64,
+            locator_id: 5000u64,
+            has_requirement_signature: true,
+            function_field_valid: true
+        },
+        |bindings|::ExecutedNativeBindingEvent {
+            span_key: declared_rows[1u64].span_key,
+            request_signature_id: 102u64,
+            has_valid_author: true,
+            author_symbol_id: 50u64,
+            has_supplier_package: true,
+            supplier_package_id: 777u64,
+            target_id: 2u64,
+            locator_id: 6000u64,
+            has_requirement_signature: true,
+            function_field_valid: true
+        }
+    ];
+
+    mutable admitted: |bindings|::AdmittedNativeBindingSet;
+    let status: u8 = |bindings|::admit_native_bindings(true, declared_rows[0u64..2u64], valid_events[0u64..3u64], @mutable admitted);
+    require_true(status == |bindings|::NATIVE_OK && admitted.count == 3u64);
+    require_true(admitted.rows[2u64].has_application && admitted.rows[2u64].application_id == 90u64);
+
+    // Negative twin 1: conflicting locator on same requirement/target/supplier refuses
+    let conflicting_events: [|bindings|::ExecutedNativeBindingEvent; 2] = [
+        valid_events[0u64],
+        |bindings|::ExecutedNativeBindingEvent {
+            span_key: declared_rows[0u64].span_key,
+            request_signature_id: 101u64,
+            has_valid_author: true,
+            author_symbol_id: 50u64,
+            has_supplier_package: true,
+            supplier_package_id: 777u64,
+            target_id: 1u64,
+            locator_id: 5001u64,
+            has_requirement_signature: true,
+            function_field_valid: true
+        }
+    ];
+    mutable conflict_set: |bindings|::AdmittedNativeBindingSet;
+    let conflict_status: u8 = |bindings|::admit_native_bindings(true, declared_rows[0u64..2u64], conflicting_events[0u64..2u64], @mutable conflict_set);
+    require_true(conflict_status == |bindings|::NATIVE_BINDING_CONFLICT);
+
+    // Negative twin 2: executed event with no matching declared request refuses
+    let unauthored: [|bindings|::ExecutedNativeBindingEvent; 1] = [|bindings|::ExecutedNativeBindingEvent { span_key: declared_rows[0u64].span_key, request_signature_id: 999u64, has_valid_author: true, author_symbol_id: 50u64, has_supplier_package: true, supplier_package_id: 777u64, target_id: 1u64, locator_id: 5000u64, has_requirement_signature: true, function_field_valid: true }];
+    mutable missing_set: |bindings|::AdmittedNativeBindingSet;
+    let missing_status: u8 = |bindings|::admit_native_bindings(true, declared_rows[0u64..2u64], unauthored[0u64..1u64], @mutable missing_set);
+    require_true(missing_status == |bindings|::NATIVE_OCCURRENCE_MISSING);
+}
+
+public machine test_captured_native_declaration_scope_and_toolchain_rules()
+    satisfies CompilerDriverNativeBindingDeclarationsTests::run
+    crashes? Trap
+{
+    // Unloaded requirement is skipped cleanly
+    let unloaded: |bindings|::CapturedNativeScopeInput = |bindings|::CapturedNativeScopeInput {
+        requirement_loaded: false,
+        rejoined_ok: false,
+        has_source_map: true,
+        supplier_package_id: 10u64,
+        has_resolved_dependency: false,
+        resolved_dependency_alias_id: 0u64,
+        resolved_dependency_package_id: 0u64,
+        has_saved_dependency_alias: false,
+        saved_dependency_alias_id: 0u64,
+        owner_is_public: true,
+        source_origin: |bindings|::ORIGIN_USER,
+        source_stratum: |bindings|::STRATUM_BASE,
+        source_dependency_scope: |bindings|::SCOPE_PRODUCT,
+        has_symbol_product_package: true,
+        symbol_product_package_id: 10u64,
+        saved_requirement_identity_id: 500u64,
+        resolved_requirement_identity_id: 500u64
+    };
+    require_true(|bindings|::validate_captured_native_declaration(unloaded) == |bindings|::NATIVE_CAPTURED_SKIPPED_UNLOADED);
+
+    // Public toolchain Product requirement admitted without package identity
+    let public_toolchain: |bindings|::CapturedNativeScopeInput = |bindings|::CapturedNativeScopeInput {
+        requirement_loaded: true,
+        rejoined_ok: true,
+        has_source_map: true,
+        supplier_package_id: 10u64,
+        has_resolved_dependency: false,
+        resolved_dependency_alias_id: 0u64,
+        resolved_dependency_package_id: 0u64,
+        has_saved_dependency_alias: false,
+        saved_dependency_alias_id: 0u64,
+        owner_is_public: true,
+        source_origin: |bindings|::ORIGIN_TOOLCHAIN,
+        source_stratum: |bindings|::STRATUM_BASE,
+        source_dependency_scope: |bindings|::SCOPE_PRODUCT,
+        has_symbol_product_package: false,
+        symbol_product_package_id: 0u64,
+        saved_requirement_identity_id: 500u64,
+        resolved_requirement_identity_id: 500u64
+    };
+    require_true(|bindings|::validate_captured_native_declaration(public_toolchain) == |bindings|::NATIVE_OK);
+
+    // Negative twin 1: private dependency owner refuses scope check
+    let private_dep: |bindings|::CapturedNativeScopeInput = |bindings|::CapturedNativeScopeInput {
+        requirement_loaded: true,
+        rejoined_ok: true,
+        has_source_map: true,
+        supplier_package_id: 10u64,
+        has_resolved_dependency: true,
+        resolved_dependency_alias_id: 2u64,
+        resolved_dependency_package_id: 20u64,
+        has_saved_dependency_alias: true,
+        saved_dependency_alias_id: 2u64,
+        owner_is_public: false,
+        source_origin: |bindings|::ORIGIN_USER,
+        source_stratum: |bindings|::STRATUM_BASE,
+        source_dependency_scope: |bindings|::SCOPE_PRODUCT,
+        has_symbol_product_package: true,
+        symbol_product_package_id: 20u64,
+        saved_requirement_identity_id: 500u64,
+        resolved_requirement_identity_id: 500u64
+    };
+    require_true(|bindings|::validate_captured_native_declaration(private_dep) == |bindings|::NATIVE_CAPTURED_SCOPE_INVALID);
+
+    // Negative twin 2: drifted requirement identity refuses
+    mutable drifted_id: |bindings|::CapturedNativeScopeInput = public_toolchain;
+    drifted_id.resolved_requirement_identity_id = 501u64;
+    require_true(|bindings|::validate_captured_native_declaration(drifted_id) == |bindings|::NATIVE_CAPTURED_IDENTITY_MISMATCH);
+}
