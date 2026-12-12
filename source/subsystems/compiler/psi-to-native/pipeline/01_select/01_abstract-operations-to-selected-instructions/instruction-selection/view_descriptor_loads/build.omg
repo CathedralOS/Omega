@@ -1,0 +1,8 @@
+use view_descriptor_loads_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "view_descriptor_loads" };
+    _ = builder.tests.group::<|tests|::ViewDescriptorLoadsTests::run>();
+}

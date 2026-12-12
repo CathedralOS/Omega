@@ -1,0 +1,802 @@
+/*
+view_descriptor_loads.omg:
+1:1 Omega port of the core algorithms in
+`instruction-selection/src/instruction_selection/selection/transport/view_descriptor_loads.rs`:
+- Target callee-saved FP register counts and cross-call FP constant reuse budgets
+- Iterative Cooper-Harvey-Kennedy immediate dominators (`compute_dominators_and_loops`)
+  with RPO dominance short-circuiting (`rpo_num[h] <= rpo_num[u]`) and natural-loop marking
+- Call-free dominance path check (`is_call_free_from_idom`) with epoch-stamped reachability
+- Descriptor word invalidation across writes, internal Omega calls, and opaque calls
+- Pure SSA expression canonicalization (commutative operand sorting, same-block-only classification)
+
+Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
+*/
+
+public const UNREACHABLE_BLOCK: u64 = 18446744073709551615u64;
+
+// Target arch & object-format tags for `callee_saved_fp_registers`.
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+
+// Descriptor invalidation event tags.
+public const EVENT_NON_WRITING: u8 = 0u8;
+public const EVENT_INTERNAL_OMEGA_CALL: u8 = 1u8;
+public const EVENT_OPAQUE_WRITE_OR_FOREIGN_CALL: u8 = 2u8;
+public const EVENT_BACKING_ELEMENT_WRITE: u8 = 3u8;
+public const EVENT_WRITE_PLACE: u8 = 4u8;
+public const EVENT_WRITE_LOCAL_SLOT: u8 = 5u8;
+
+// Pure SSA expression tags.
+public const EXPR_ADD_I64: u8 = 1u8;
+public const EXPR_SUB_I64: u8 = 2u8;
+public const EXPR_MUL_I64: u8 = 3u8;
+public const EXPR_BIT_AND: u8 = 4u8;
+public const EXPR_BIT_OR: u8 = 5u8;
+public const EXPR_BIT_XOR: u8 = 6u8;
+public const EXPR_MULTIPLY_ADD_I64: u8 = 7u8;
+public const EXPR_MATERIALIZE_I64: u8 = 8u8;
+public const EXPR_BITS_TO_FLOAT64: u8 = 9u8;
+public const EXPR_BITS_TO_FLOAT32: u8 = 10u8;
+public const EXPR_MATERIALIZE_FLOAT_IMM: u8 = 11u8;
+
+public data BlockEdges [copy] {
+    succ_start: u64;
+    succ_count: u64;
+    pred_start: u64;
+    pred_count: u64;
+}
+
+public data DescriptorWordEntry [copy] {
+    place_id: u32;
+    has_local_slot: bool;
+    local_slot: u32;
+    byte_offset: u32;
+    value_register: u32;
+    is_function_immutable: bool;
+}
+
+public data PureExprKey [copy] {
+    expr_kind: u8;
+    operand0: u32;
+    operand1: u32;
+    operand2: u32;
+    immediate: u64;
+}
+
+// Mirrors `callee_saved_fp_registers`.
+public machine callee_saved_fp_registers(
+    arch: u8,
+    object_format: u8
+) -> u64 {
+    match arch == ARCH_X86_64 && object_format == FMT_COFF {
+        true -> 10u64,
+        false ->
+            match arch == ARCH_AARCH64 {
+                true -> 8u64,
+                false -> 0u64
+            }
+    }
+}
+
+// Mirrors `max_cross_call_fp_consts` budget in `reuse_pure_expressions`.
+public machine max_cross_call_fp_constants(
+    callee_saved_fp_regs: u64
+) -> u64 {
+    match callee_saved_fp_regs >= 10u64 {
+        true -> 3u64,
+        false ->
+            match callee_saved_fp_regs > 0u64 {
+                true -> 2u64,
+                false -> 0u64
+            }
+    }
+}
+
+// Mirrors `PureExpr::is_same_block_only`.
+public machine pure_expr_is_same_block_only(
+    expr_kind: u8
+) -> bool {
+    expr_kind == EXPR_MATERIALIZE_I64 || expr_kind == EXPR_BITS_TO_FLOAT64 || expr_kind == EXPR_BITS_TO_FLOAT32 || expr_kind == EXPR_MATERIALIZE_FLOAT_IMM
+}
+
+// Mirrors commutative operand ordering in `pure_expr_of`.
+public machine canonicalize_pure_expr(
+    expr_kind: u8,
+    operand0: u32,
+    operand1: u32,
+    operand2: u32,
+    immediate: u64
+) -> PureExprKey {
+    let commutative_pair: bool = expr_kind == EXPR_ADD_I64 || expr_kind == EXPR_MUL_I64 || expr_kind == EXPR_BIT_AND || expr_kind == EXPR_BIT_OR
+        || expr_kind == EXPR_BIT_XOR || expr_kind == EXPR_MULTIPLY_ADD_I64;
+    let lo: u32 = match commutative_pair && operand1 < operand0 {
+        true -> operand1,
+        false -> operand0
+    };
+    let hi: u32 = match commutative_pair && operand1 < operand0 {
+        true -> operand0,
+        false -> operand1
+    };
+    PureExprKey {
+        expr_kind: expr_kind,
+        operand0: lo,
+        operand1: hi,
+        operand2: operand2,
+        immediate: immediate
+    }
+}
+
+// Mirrors `CfgDominators::dominates` with bounded walk.
+public machine block_dominates(
+    idom: @[u64],
+    entry_block: u64,
+    ancestor: u64,
+    node: u64
+) -> bool {
+    climb(idom, entry_block, ancestor, node, idom.length)
+
+    machine climb(
+        idom: @[u64],
+        entry: u64,
+        ancestor: u64,
+        curr: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition curr < idom.length && idom[curr] != UNREACHABLE_BLOCK {
+            false -> false,
+            true ->
+                match curr == ancestor {
+                    true -> true,
+                    false ->
+                        match curr == entry {
+                            true -> false,
+                            false -> {
+                                transition budget > 0u64 {
+                                    false -> false,
+                                    true -> climb(idom, entry, ancestor, idom[curr], budget - 1u64)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+machine intersect_idom(
+    idom: @[u64],
+    rpo_num: @[u64],
+    a: u64,
+    b: u64,
+    budget: u64
+) -> u64
+    requires idom.length == rpo_num.length
+    terminates by budget
+{
+    match a == b {
+        true -> a,
+        false -> {
+            transition budget > 0u64 && a < idom.length && b < idom.length {
+                false -> a,
+                true -> {
+                    let ra: u64 = rpo_num[a];
+                    let rb: u64 = rpo_num[b];
+                    match ra > rb {
+                        true -> intersect_idom(idom, rpo_num, idom[a], b, budget - 1u64),
+                        false ->
+                            match rb > ra {
+                                true -> intersect_idom(idom, rpo_num, a, idom[b], budget - 1u64),
+                                false -> a
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Cooper-Harvey-Kennedy iterative `idom` + RPO-guarded natural loop marking
+// in `CfgDominators::compute`. Caller supplies `rpo_order` and `rpo_num` for reachable blocks.
+public machine compute_dominators_and_loops(
+    blocks: @[BlockEdges],
+    succ_pool: @[u64],
+    pred_pool: @[u64],
+    entry_block: u64,
+    rpo_order: @[u64],
+    rpo_count: u64,
+    rpo_num: @[u64],
+    idom: @mutable [u64],
+    in_loop: @mutable [bool],
+    worklist: @mutable [u64]
+) -> u64
+    requires
+    blocks.length == rpo_num.length
+    requires
+    blocks.length == idom.length
+    requires
+    blocks.length == in_loop.length
+    requires
+    blocks.length <= worklist.length
+    requires rpo_count <= rpo_order.length
+{
+    init_arrays(idom, in_loop, 0u64);
+    transition entry_block < idom.length && blocks.length <= 1048576u64 {
+        false -> 0u64,
+        true -> {
+            idom[entry_block] = entry_block;
+            let iters: u64 = fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, 0u64, blocks.length + 2u64);
+            mark_loops_over_blocks(blocks, succ_pool, pred_pool, entry_block, rpo_num, @idom[..], in_loop, worklist, 0u64);
+            iters
+        }
+    }
+
+    machine init_arrays(
+        idom: @mutable [u64],
+        in_loop: @mutable [bool],
+        block_index: u64
+    )
+        requires idom.length == in_loop.length && block_index <= idom.length
+        terminates by idom.length - block_index
+    {
+        transition block_index < idom.length {
+            false -> {
+            },
+            true -> {
+                idom[block_index] = UNREACHABLE_BLOCK;
+                in_loop[block_index] = false;
+                init_arrays(idom, in_loop, block_index + 1u64)
+            }
+        }
+    }
+
+    machine compute_new_idom(
+        pred_pool: @[u64],
+        pred_start: u64,
+        pred_count: u64,
+        edge_index: u64,
+        rpo_num: @[u64],
+        idom: @[u64],
+        acc: u64
+    ) -> u64
+        requires idom.length == rpo_num.length && idom.length <= 1048576u64
+        requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
+        requires edge_index <= pred_count
+        terminates by pred_count - edge_index
+    {
+        transition edge_index < pred_count {
+            false -> acc,
+            true -> {
+                let pred_block: u64 = pred_pool[pred_start + edge_index];
+                let next_acc: u64 = match pred_block < idom.length && idom[pred_block] != UNREACHABLE_BLOCK {
+                    false -> acc,
+                    true ->
+                        match acc == UNREACHABLE_BLOCK {
+                            true -> pred_block,
+                            false -> intersect_idom(idom, rpo_num, pred_block, acc, idom.length * 2u64)
+                        }
+                };
+                compute_new_idom(pred_pool, pred_start, pred_count, edge_index + 1u64, rpo_num, idom, next_acc)
+            }
+        }
+    }
+
+    machine sweep_rpo(
+        blocks: @[BlockEdges],
+        pred_pool: @[u64],
+        rpo_order: @[u64],
+        rpo_count: u64,
+        rpo_num: @[u64],
+        idom: @mutable [u64],
+        rpo_pos: u64,
+        changed: bool
+    ) -> bool
+        requires
+        blocks.length == rpo_num.length &&
+        blocks.length == idom.length &&
+        blocks.length <= 1048576u64
+        requires rpo_count <= rpo_order.length && rpo_pos <= rpo_count
+        terminates by rpo_count - rpo_pos
+    {
+        transition rpo_pos < rpo_count {
+            false -> changed,
+            true -> {
+                let block_id: u64 = rpo_order[rpo_pos];
+                transition block_id < blocks.length {
+                    false -> sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, rpo_pos + 1u64, changed),
+                    true -> {
+                        let edges: BlockEdges = blocks[block_id];
+                        let pred_start: u64 = edges.pred_start;
+                        let pred_count: u64 = edges.pred_count;
+                        transition pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start {
+                            false -> sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, rpo_pos + 1u64, changed),
+                            true -> {
+                                let new_idom: u64 = compute_new_idom(pred_pool, pred_start, pred_count, 0u64, rpo_num, @idom[..], UNREACHABLE_BLOCK);
+                                let updated: bool = match new_idom != UNREACHABLE_BLOCK && idom[block_id] != new_idom {
+                                    true -> {
+                                        idom[block_id] = new_idom;
+                                        true
+                                    },
+                                    false -> changed
+                                };
+                                sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, rpo_pos + 1u64, updated)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixpoint_loop(
+        blocks: @[BlockEdges],
+        pred_pool: @[u64],
+        rpo_order: @[u64],
+        rpo_count: u64,
+        rpo_num: @[u64],
+        idom: @mutable [u64],
+        iters_done: u64,
+        budget: u64
+    ) -> u64
+        requires
+        blocks.length == rpo_num.length &&
+        blocks.length == idom.length &&
+        blocks.length <= 1048576u64
+        requires rpo_count <= rpo_order.length && iters_done <= 2097152u64
+        terminates by budget
+    {
+        transition budget > 0u64 && rpo_count > 1u64 && iters_done < 2097152u64 {
+            false -> iters_done,
+            true -> {
+                let changed: bool = sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, 1u64, false);
+                match changed {
+                    false -> iters_done + 1u64,
+                    true -> fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, iters_done + 1u64, budget - 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_unmarked_preds(
+        pred_pool: @[u64],
+        pred_start: u64,
+        pred_count: u64,
+        edge_index: u64,
+        idom: @[u64],
+        in_loop: @mutable [bool],
+        worklist: @mutable [u64],
+        work_len: u64
+    ) -> u64
+        requires idom.length == in_loop.length
+        requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
+        requires edge_index <= pred_count && work_len <= worklist.length
+        terminates by pred_count - edge_index
+    {
+        transition edge_index < pred_count {
+            false -> work_len,
+            true -> {
+                let pred_block: u64 = pred_pool[pred_start + edge_index];
+                transition pred_block < idom.length && idom[pred_block] != UNREACHABLE_BLOCK && !in_loop[pred_block] && work_len < worklist.length {
+                    true -> {
+                        in_loop[pred_block] = true;
+                        worklist[work_len] = pred_block;
+                        push_unmarked_preds(pred_pool, pred_start, pred_count, edge_index + 1u64, idom, in_loop, worklist, work_len + 1u64)
+                    },
+                    false -> push_unmarked_preds(pred_pool, pred_start, pred_count, edge_index + 1u64, idom, in_loop, worklist, work_len)
+                }
+            }
+        }
+    }
+
+    machine drain_loop_worklist(
+        blocks: @[BlockEdges],
+        pred_pool: @[u64],
+        idom: @[u64],
+        in_loop: @mutable [bool],
+        worklist: @mutable [u64],
+        work_len: u64,
+        budget: u64
+    )
+        requires
+        blocks.length == idom.length &&
+        blocks.length == in_loop.length
+        requires work_len <= worklist.length
+        terminates by budget
+    {
+        transition work_len > 0u64 && budget > 0u64 {
+            false -> {
+            },
+            true -> {
+                let next_len: u64 = work_len - 1u64;
+                let curr: u64 = worklist[next_len];
+                transition curr < blocks.length {
+                    false -> drain_loop_worklist(blocks, pred_pool, idom, in_loop, worklist, next_len, budget - 1u64),
+                    true -> {
+                        let edges: BlockEdges = blocks[curr];
+                        let pred_start: u64 = edges.pred_start;
+                        let pred_count: u64 = edges.pred_count;
+                        transition pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start {
+                            false -> drain_loop_worklist(blocks, pred_pool, idom, in_loop, worklist, next_len, budget - 1u64),
+                            true -> {
+                                let grown_len: u64 = push_unmarked_preds(pred_pool, pred_start, pred_count, 0u64, idom, in_loop, worklist, next_len);
+                                transition grown_len <= worklist.length {
+                                    true -> drain_loop_worklist(blocks, pred_pool, idom, in_loop, worklist, grown_len, budget - 1u64),
+                                    false -> {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_succs_for_backedges(
+        blocks: @[BlockEdges],
+        succ_pool: @[u64],
+        pred_pool: @[u64],
+        entry: u64,
+        rpo_num: @[u64],
+        idom: @[u64],
+        in_loop: @mutable [bool],
+        worklist: @mutable [u64],
+        source_block: u64,
+        succ_start: u64,
+        succ_count: u64,
+        edge_index: u64
+    )
+        requires
+        blocks.length == rpo_num.length &&
+        blocks.length == idom.length &&
+        blocks.length == in_loop.length &&
+        blocks.length <= 1048576u64
+        requires
+        blocks.length <= worklist.length
+        requires source_block <
+        blocks.length
+        requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
+        requires edge_index <= succ_count
+        terminates by succ_count - edge_index
+    {
+        transition edge_index < succ_count {
+            false -> {
+            },
+            true -> {
+                let header_block: u64 = succ_pool[succ_start + edge_index];
+                transition header_block < blocks.length && rpo_num[header_block] <= rpo_num[source_block] && block_dominates(
+                        idom,
+                        entry,
+                        header_block,
+                        source_block
+                    ) {
+                    true -> {
+                        in_loop[header_block] = true;
+                        let init_len: u64 = match !in_loop[source_block] && worklist.length > 0u64 {
+                            true -> {
+                                in_loop[source_block] = true;
+                                worklist[0u64] = source_block;
+                                1u64
+                            },
+                            false -> 0u64
+                        };
+                        drain_loop_worklist(blocks, pred_pool, idom, in_loop, worklist, init_len, blocks.length + 1u64);
+                        scan_succs_for_backedges(
+                            blocks,
+                            succ_pool,
+                            pred_pool,
+                            entry,
+                            rpo_num,
+                            idom,
+                            in_loop,
+                            worklist,
+                            source_block,
+                            succ_start,
+                            succ_count,
+                            edge_index + 1u64
+                        )
+                    },
+                    false ->
+                        scan_succs_for_backedges(
+                            blocks,
+                            succ_pool,
+                            pred_pool,
+                            entry,
+                            rpo_num,
+                            idom,
+                            in_loop,
+                            worklist,
+                            source_block,
+                            succ_start,
+                            succ_count,
+                            edge_index + 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine mark_loops_over_blocks(
+        blocks: @[BlockEdges],
+        succ_pool: @[u64],
+        pred_pool: @[u64],
+        entry: u64,
+        rpo_num: @[u64],
+        idom: @[u64],
+        in_loop: @mutable [bool],
+        worklist: @mutable [u64],
+        block_index: u64
+    )
+        requires
+        blocks.length == rpo_num.length &&
+        blocks.length == idom.length &&
+        blocks.length == in_loop.length &&
+        blocks.length <= 1048576u64
+        requires
+        blocks.length <= worklist.length
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition block_index < blocks.length {
+            false -> {
+            },
+            true -> {
+                transition idom[block_index] != UNREACHABLE_BLOCK {
+                    false -> mark_loops_over_blocks(blocks, succ_pool, pred_pool, entry, rpo_num, idom, in_loop, worklist, block_index + 1u64),
+                    true -> {
+                        let edges: BlockEdges = blocks[block_index];
+                        let succ_start: u64 = edges.succ_start;
+                        let succ_count: u64 = edges.succ_count;
+                        transition succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start {
+                            true -> {
+                                scan_succs_for_backedges(
+                                    blocks,
+                                    succ_pool,
+                                    pred_pool,
+                                    entry,
+                                    rpo_num,
+                                    idom,
+                                    in_loop,
+                                    worklist,
+                                    block_index,
+                                    succ_start,
+                                    succ_count,
+                                    0u64
+                                );
+                                mark_loops_over_blocks(blocks, succ_pool, pred_pool, entry, rpo_num, idom, in_loop, worklist, block_index + 1u64)
+                            },
+                            false -> mark_loops_over_blocks(blocks, succ_pool, pred_pool, entry, rpo_num, idom, in_loop, worklist, block_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `is_call_free_from_idom` with zero-alloc epoch-stamped reachability.
+public machine is_call_free_from_idom(
+    blocks: @[BlockEdges],
+    pred_pool: @[u64],
+    block_has_call: @[bool],
+    any_block_has_call: bool,
+    parent_block: u64,
+    child_block: u64,
+    reach_marks: @mutable [u32],
+    epoch: u32,
+    reach_stack: @mutable [u64]
+) -> bool
+    requires
+    blocks.length == block_has_call.length
+    requires
+    blocks.length == reach_marks.length
+    requires
+    blocks.length <= reach_stack.length
+{
+    match any_block_has_call {
+        false -> true,
+        true -> {
+            transition parent_block < blocks.length && child_block < blocks.length && blocks.length <= 1048576u64 {
+                false -> false,
+                true -> {
+                    let child_edges: BlockEdges = blocks[child_block];
+                    let c_start: u64 = child_edges.pred_start;
+                    let c_count: u64 = child_edges.pred_count;
+                    transition c_start <= pred_pool.length && c_count <= pred_pool.length - c_start {
+                        false -> false,
+                        true -> {
+                            transition c_count == 1u64 && c_start < pred_pool.length {
+                                true -> {
+                                    match pred_pool[c_start] == parent_block {
+                                        true -> true,
+                                        false -> {
+                                            reach_marks[parent_block] = epoch;
+                                            let seed_len: u64 = push_preds(pred_pool, c_start, c_count, 0u64, reach_marks, epoch, reach_stack, 0u64);
+                                            transition seed_len <= reach_stack.length {
+                                                true ->
+                                                    dfs_back(blocks, pred_pool, block_has_call, reach_marks, epoch, reach_stack, seed_len, blocks.length + 1u64),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    reach_marks[parent_block] = epoch;
+                                    let seed_len: u64 = push_preds(pred_pool, c_start, c_count, 0u64, reach_marks, epoch, reach_stack, 0u64);
+                                    transition seed_len <= reach_stack.length {
+                                        true -> dfs_back(blocks, pred_pool, block_has_call, reach_marks, epoch, reach_stack, seed_len, blocks.length + 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_preds(
+        pred_pool: @[u64],
+        start: u64,
+        count: u64,
+        edge_index: u64,
+        marks: @mutable [u32],
+        epoch: u32,
+        stack: @mutable [u64],
+        stack_len: u64
+    ) -> u64
+        requires start <= pred_pool.length && count <= pred_pool.length - start
+        requires edge_index <= count && stack_len <= stack.length
+        terminates by count - edge_index
+    {
+        transition edge_index < count {
+            false -> stack_len,
+            true -> {
+                let pred_block: u64 = pred_pool[start + edge_index];
+                transition pred_block < marks.length && marks[pred_block] != epoch && stack_len < stack.length {
+                    true -> {
+                        marks[pred_block] = epoch;
+                        stack[stack_len] = pred_block;
+                        push_preds(pred_pool, start, count, edge_index + 1u64, marks, epoch, stack, stack_len + 1u64)
+                    },
+                    false -> push_preds(pred_pool, start, count, edge_index + 1u64, marks, epoch, stack, stack_len)
+                }
+            }
+        }
+    }
+
+    machine dfs_back(
+        blocks: @[BlockEdges],
+        pred_pool: @[u64],
+        block_has_call: @[bool],
+        marks: @mutable [u32],
+        epoch: u32,
+        stack: @mutable [u64],
+        stack_len: u64,
+        budget: u64
+    ) -> bool
+        requires
+        blocks.length == block_has_call.length &&
+        blocks.length == marks.length
+        requires stack_len <= stack.length
+        terminates by budget
+    {
+        transition stack_len == 0u64 {
+            true -> true,
+            false -> {
+                transition budget > 0u64 {
+                    false -> false,
+                    true -> {
+                        let next_len: u64 = stack_len - 1u64;
+                        let blk_idx: u64 = stack[next_len];
+                        transition blk_idx < blocks.length {
+                            false -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, next_len, budget - 1u64),
+                            true ->
+                                match block_has_call[blk_idx] {
+                                    true -> false,
+                                    false -> {
+                                        let edges: BlockEdges = blocks[blk_idx];
+                                        let p_start: u64 = edges.pred_start;
+                                        let p_count: u64 = edges.pred_count;
+                                        transition p_start <= pred_pool.length && p_count <= pred_pool.length - p_start {
+                                            false -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, next_len, budget - 1u64),
+                                            true -> {
+                                                let grown: u64 = push_preds(pred_pool, p_start, p_count, 0u64, marks, epoch, stack, next_len);
+                                                transition grown <= stack.length {
+                                                    true -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, grown, budget - 1u64),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `invalidate_available_for_instruction` compacting in-place and returning new count.
+public machine invalidate_descriptor_words(
+    available: @mutable [DescriptorWordEntry],
+    avail_count: u64,
+    has_redefined_register: bool,
+    redefined_register: u32,
+    event_kind: u8,
+    written_place_or_slot: u32
+) -> u64 {
+    transition avail_count <= available.length {
+        false -> 0u64,
+        true -> compact(available, avail_count, has_redefined_register, redefined_register, event_kind, written_place_or_slot, 0u64, 0u64)
+    }
+
+    machine keep_entry(
+        entry: DescriptorWordEntry,
+        has_redef: bool,
+        redef_reg: u32,
+        event_kind: u8,
+        target_id: u32
+    ) -> bool {
+        let reg_ok: bool = !(has_redef && entry.value_register == redef_reg);
+        match reg_ok {
+            false -> false,
+            true ->
+                match event_kind == EVENT_NON_WRITING || event_kind == EVENT_BACKING_ELEMENT_WRITE {
+                    true -> true,
+                    false ->
+                        match event_kind == EVENT_INTERNAL_OMEGA_CALL {
+                            true -> !entry.has_local_slot && entry.is_function_immutable,
+                            false ->
+                                match event_kind == EVENT_WRITE_PLACE {
+                                    true -> entry.place_id != target_id,
+                                    false ->
+                                        match event_kind == EVENT_WRITE_LOCAL_SLOT {
+                                            true -> !(entry.has_local_slot && entry.local_slot == target_id),
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine compact(
+        entries: @mutable [DescriptorWordEntry],
+        count: u64,
+        has_redef: bool,
+        redef_reg: u32,
+        event_kind: u8,
+        target_id: u32,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires count <= entries.length
+        requires write_index <= read_index && read_index <= count
+        terminates by count - read_index
+    {
+        transition read_index < count {
+            false -> write_index,
+            true -> {
+                let entry: DescriptorWordEntry = entries[read_index];
+                match keep_entry(entry, has_redef, redef_reg, event_kind, target_id) {
+                    true -> {
+                        entries[write_index] = entry;
+                        compact(entries, count, has_redef, redef_reg, event_kind, target_id, read_index + 1u64, write_index + 1u64)
+                    },
+                    false -> compact(entries, count, has_redef, redef_reg, event_kind, target_id, read_index + 1u64, write_index)
+                }
+            }
+        }
+    }
+}
