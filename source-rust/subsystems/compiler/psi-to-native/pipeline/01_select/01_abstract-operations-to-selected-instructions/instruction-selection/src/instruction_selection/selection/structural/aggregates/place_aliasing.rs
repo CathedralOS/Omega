@@ -65,6 +65,9 @@ impl PlaceAliasingFacts {
         let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
         let mut stored_places: Vec<PlaceId> = Vec::new();
         let mut other_mutated: Vec<PlaceId> = Vec::new();
+        let mut has_local_establish = false;
+        let mut has_establish_record = false;
+        let mut has_leaf_copy = false;
 
         let mark = |list: &mut Vec<PlaceId>, place: PlaceId| {
             list.push(place);
@@ -222,6 +225,7 @@ impl PlaceAliasingFacts {
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
                     Kind::EstablishRecord { result, fields, .. } => {
+                        has_establish_record = true;
                         for field in fields {
                             if let RecordFieldValue::Structural(arg) = &field.value
                                 && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
@@ -249,6 +253,7 @@ impl PlaceAliasingFacts {
                         path,
                         ..
                     } => {
+                        has_leaf_copy = true;
                         let whole = matches!(
                             path,
                             operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
@@ -260,9 +265,13 @@ impl PlaceAliasingFacts {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
-                    Kind::EstablishScalarArray { result, .. }
-                    | Kind::EstablishZeroedStructural { result, .. }
+                    Kind::EstablishScalarArray { result, .. } => {
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::EstablishZeroedStructural { result, .. }
                     | Kind::EstablishStructuralLocal { result, .. } => {
+                        has_local_establish = true;
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
@@ -836,211 +845,225 @@ impl PlaceAliasingFacts {
             }
         }
 
-        mutated.sort_unstable();
+        if !mutated.is_sorted() {
+            mutated.sort_unstable();
+        }
         mutated.dedup();
-        other_mutated.sort_unstable();
+        if !other_mutated.is_sorted() {
+            other_mutated.sort_unstable();
+        }
         other_mutated.dedup();
-        stored_places.sort_unstable();
-        pointer_backed.sort_unstable_by_key(|(place, _)| *place);
+        if !stored_places.is_sorted() {
+            stored_places.sort_unstable();
+        }
+        if !pointer_backed.is_sorted_by_key(|(place, _)| *place) {
+            pointer_backed.sort_unstable_by_key(|(place, _)| *place);
+        }
         pointer_backed.dedup_by_key(|(place, _)| *place);
 
-        // 4. Count incoming CFG edges so deferred-local scans can follow
-        //    single-predecessor unconditional jumps (`EstablishZeroedStructural`
-        //    followed by a straight-line jump into the sole `StoreStructuralField`).
-        let block_count = source.blocks.len();
-        let block_pos = |id: semantic_vocabulary::BlockId| -> Option<usize> {
-            source.blocks.iter().position(|block| block.id == id)
-        };
-        let mut pred_counts = vec![0u32; block_count];
-        for block in &source.blocks {
-            let mut bump = |target: semantic_vocabulary::BlockId| {
-                if let Some(pos) = block_pos(target) {
-                    pred_counts[pos] = pred_counts[pos].saturating_add(1);
-                }
-            };
-            match &block.terminator {
-                LegalizedScalarTerminator::Jump { successor, .. } => bump(successor.target),
-                LegalizedScalarTerminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    bump(when_true.target);
-                    bump(when_false.target);
-                }
-                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                    for case in cases {
-                        bump(case.target);
-                    }
-                }
-                LegalizedScalarTerminator::EliminateEmpty { .. }
-                | LegalizedScalarTerminator::InvokeNoNormal { .. }
-                | LegalizedScalarTerminator::ExternalCompletion { .. }
-                | LegalizedScalarTerminator::Crash { .. }
-                | LegalizedScalarTerminator::PrivilegeExit { .. }
-                | LegalizedScalarTerminator::Return(_)
-                | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
-            }
-        }
-
-        // 5. Identify single-overwrite structural locals eligible for deferred aliasing
-        //    and locals whose initial zero-fill is unconditionally overwritten before
-        //    any mention by a full-extent `StoreStructuralField`.
-        let has_sole_store = |dest: PlaceId| -> bool {
-            let idx = stored_places.partition_point(|&place| place < dest);
-            stored_places.get(idx) == Some(&dest) && stored_places.get(idx + 1) != Some(&dest)
-        };
+        // 4 & 5. Count incoming CFG edges and identify single-overwrite
+        //    structural locals / dead pre-store zero-fills when both local
+        //    establishments and structural field stores exist.
         let mut deferred_locals = Vec::new();
         let mut overwritten_before_read = Vec::new();
-        let mut visited_stamp: Vec<u32> = Vec::new();
-        let mut walk_stamp: u32 = 0;
-        for (start_block, block) in source.blocks.iter().enumerate() {
-            for (i, row) in block.instructions.iter().enumerate() {
-                let (result, dest_shape) = match &row.kind {
-                    Kind::EstablishStructuralLocal { result, shape }
-                    | Kind::EstablishZeroedStructural { result, shape } => (result, *shape),
-                    _ => continue,
+        if has_local_establish && !stored_places.is_empty() {
+            let block_count = source.blocks.len();
+            let mut pred_counts = vec![0u32; block_count];
+            for block in &source.blocks {
+                let mut bump = |target: semantic_vocabulary::BlockId| {
+                    if let Some(pos) = source.block_index(target) {
+                        pred_counts[pos] = pred_counts[pos].saturating_add(1);
+                    }
                 };
-                let dest = result.place;
-                if dest_shape.byte_size == 0 {
-                    continue;
-                }
-                let deferred_eligible = result.claims.is_empty()
-                    && result.qualification_establishments.is_empty()
-                    && matches!(
-                        result.multiplicity,
-                        StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
-                    )
-                    && !is_view_descriptor(source, result.structural_type)
-                    && other_mutated.binary_search(&dest).is_err()
-                    && has_sole_store(dest);
-                // Walk straight-line single-predecessor blocks after `(start_block, i)`
-                // until the first full-extent `StoreStructuralField` of `dest` or an
-                // intervening mention of `dest`.
-                let mut found_deferred = None;
-                let mut found_full_overwrite = false;
-                let mut cur_block = start_block;
-                let mut start_idx = i + 1;
-                let mut crossed_jump = false;
-                'walk: loop {
-                    for later in &source.blocks[cur_block].instructions[start_idx..] {
-                        if let Kind::StoreStructuralField {
-                            streaming,
-                            destination,
-                            path,
-                            field,
-                            value,
-                            byte_offset,
-                            shape: store_shape,
-                            indices,
-                        } = &later.kind
-                            && destination.place() == dest
-                        {
-                            let is_full_overwrite = matches!(
-                                destination,
-                                operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. }
-                            ) && path.is_empty()
-                                && field.is_none()
-                                && indices.is_empty()
-                                && *byte_offset == 0
-                                && store_shape.byte_size == dest_shape.byte_size
-                                && *value != dest;
-                            if is_full_overwrite {
-                                found_full_overwrite = true;
-                                if !streaming
-                                    && deferred_eligible
-                                    && store_shape.alignment >= dest_shape.alignment
-                                    && mutated.binary_search(value).is_err()
-                                {
-                                    let src_shape_ok = source.structural.is_some()
-                                        && source
-                                            .geometry()
-                                            .declaration(destination.structural_type())
-                                            .is_ok()
-                                        && pointer_backed
-                                            .binary_search_by_key(value, |(place, _)| *place)
-                                            .ok()
-                                            .map(|idx| pointer_backed[idx].1)
-                                            .and_then(|src_ty| source.geometry().shape(src_ty).ok())
-                                            .is_some_and(|src_shape| {
-                                                src_shape.byte_size >= dest_shape.byte_size
-                                                    && src_shape.alignment >= dest_shape.alignment
-                                            });
-                                    if src_shape_ok {
-                                        found_deferred = Some((later.operation, *value));
-                                    }
-                                }
-                            }
-                            break 'walk;
-                        }
-                        if instruction_mentions_place(later, dest) {
-                            break 'walk;
+                match &block.terminator {
+                    LegalizedScalarTerminator::Jump { successor, .. } => bump(successor.target),
+                    LegalizedScalarTerminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        bump(when_true.target);
+                        bump(when_false.target);
+                    }
+                    LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                        for case in cases {
+                            bump(case.target);
                         }
                     }
-                    let LegalizedScalarTerminator::Jump { successor, .. } =
-                        &source.blocks[cur_block].terminator
-                    else {
-                        break 'walk;
-                    };
-                    if !successor.structural_bindings.is_empty()
-                        || !successor.cleanup_calls.is_empty()
-                    {
-                        break 'walk;
-                    }
-                    let Some(next_block) = block_pos(successor.target) else {
-                        break 'walk;
-                    };
-                    if pred_counts[next_block] != 1
-                        || source.blocks[next_block].id == source.entry_block
-                        || !source.blocks[next_block].structural_parameters.is_empty()
-                    {
-                        break 'walk;
-                    }
-                    if !crossed_jump {
-                        crossed_jump = true;
-                        if visited_stamp.is_empty() {
-                            visited_stamp.resize(block_count, 0);
-                        }
-                        walk_stamp = walk_stamp.wrapping_add(1);
-                        if walk_stamp == 0 {
-                            visited_stamp.fill(0);
-                            walk_stamp = 1;
-                        }
-                        visited_stamp[start_block] = walk_stamp;
-                    }
-                    if visited_stamp[next_block] == walk_stamp {
-                        break 'walk;
-                    }
-                    visited_stamp[next_block] = walk_stamp;
-                    cur_block = next_block;
-                    start_idx = 0;
-                }
-                if let Some((store_op, src)) = found_deferred {
-                    deferred_locals.push(DeferredLocalAlias {
-                        dest,
-                        establish_op: row.operation,
-                        store_op,
-                        source: src,
-                    });
-                } else if found_full_overwrite {
-                    overwritten_before_read.push((row.operation, dest));
+                    LegalizedScalarTerminator::EliminateEmpty { .. }
+                    | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                    | LegalizedScalarTerminator::ExternalCompletion { .. }
+                    | LegalizedScalarTerminator::Crash { .. }
+                    | LegalizedScalarTerminator::PrivilegeExit { .. }
+                    | LegalizedScalarTerminator::Return(_)
+                    | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
                 }
             }
+
+            let has_sole_store = |dest: PlaceId| -> bool {
+                let idx = stored_places.partition_point(|&place| place < dest);
+                stored_places.get(idx) == Some(&dest) && stored_places.get(idx + 1) != Some(&dest)
+            };
+            let mut visited_stamp: Vec<u32> = Vec::new();
+            let mut walk_stamp: u32 = 0;
+            for (start_block, block) in source.blocks.iter().enumerate() {
+                for (i, row) in block.instructions.iter().enumerate() {
+                    let (result, dest_shape) = match &row.kind {
+                        Kind::EstablishStructuralLocal { result, shape }
+                        | Kind::EstablishZeroedStructural { result, shape } => (result, *shape),
+                        _ => continue,
+                    };
+                    let dest = result.place;
+                    if dest_shape.byte_size == 0 || stored_places.binary_search(&dest).is_err() {
+                        continue;
+                    }
+                    let deferred_eligible = result.claims.is_empty()
+                        && result.qualification_establishments.is_empty()
+                        && matches!(
+                            result.multiplicity,
+                            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                        )
+                        && !is_view_descriptor(source, result.structural_type)
+                        && other_mutated.binary_search(&dest).is_err()
+                        && has_sole_store(dest);
+                    // Walk straight-line single-predecessor blocks after `(start_block, i)`
+                    // until the first full-extent `StoreStructuralField` of `dest` or an
+                    // intervening mention of `dest`.
+                    let mut found_deferred = None;
+                    let mut found_full_overwrite = false;
+                    let mut cur_block = start_block;
+                    let mut start_idx = i + 1;
+                    let mut crossed_jump = false;
+                    'walk: loop {
+                        for later in &source.blocks[cur_block].instructions[start_idx..] {
+                            if let Kind::StoreStructuralField {
+                                streaming,
+                                destination,
+                                path,
+                                field,
+                                value,
+                                byte_offset,
+                                shape: store_shape,
+                                indices,
+                            } = &later.kind
+                                && destination.place() == dest
+                            {
+                                let is_full_overwrite = matches!(
+                                    destination,
+                                    operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. }
+                                ) && path.is_empty()
+                                    && field.is_none()
+                                    && indices.is_empty()
+                                    && *byte_offset == 0
+                                    && store_shape.byte_size == dest_shape.byte_size
+                                    && *value != dest;
+                                if is_full_overwrite {
+                                    found_full_overwrite = true;
+                                    if !streaming
+                                        && deferred_eligible
+                                        && store_shape.alignment >= dest_shape.alignment
+                                        && mutated.binary_search(value).is_err()
+                                    {
+                                        let src_shape_ok = source.structural.is_some()
+                                            && source
+                                                .geometry()
+                                                .declaration(destination.structural_type())
+                                                .is_ok()
+                                            && pointer_backed
+                                                .binary_search_by_key(value, |(place, _)| *place)
+                                                .ok()
+                                                .map(|idx| pointer_backed[idx].1)
+                                                .and_then(|src_ty| {
+                                                    source.geometry().shape(src_ty).ok()
+                                                })
+                                                .is_some_and(|src_shape| {
+                                                    src_shape.byte_size >= dest_shape.byte_size
+                                                        && src_shape.alignment
+                                                            >= dest_shape.alignment
+                                                });
+                                        if src_shape_ok {
+                                            found_deferred = Some((later.operation, *value));
+                                        }
+                                    }
+                                }
+                                break 'walk;
+                            }
+                            if instruction_mentions_place(later, dest) {
+                                break 'walk;
+                            }
+                        }
+                        let LegalizedScalarTerminator::Jump { successor, .. } =
+                            &source.blocks[cur_block].terminator
+                        else {
+                            break 'walk;
+                        };
+                        if !successor.structural_bindings.is_empty()
+                            || !successor.cleanup_calls.is_empty()
+                        {
+                            break 'walk;
+                        }
+                        let Some(next_block) = source.block_index(successor.target) else {
+                            break 'walk;
+                        };
+                        if pred_counts[next_block] != 1
+                            || source.blocks[next_block].id == source.entry_block
+                            || !source.blocks[next_block].structural_parameters.is_empty()
+                        {
+                            break 'walk;
+                        }
+                        if !crossed_jump {
+                            crossed_jump = true;
+                            if visited_stamp.is_empty() {
+                                visited_stamp.resize(block_count, 0);
+                            }
+                            walk_stamp = walk_stamp.wrapping_add(1);
+                            if walk_stamp == 0 {
+                                visited_stamp.fill(0);
+                                walk_stamp = 1;
+                            }
+                            visited_stamp[start_block] = walk_stamp;
+                        }
+                        if visited_stamp[next_block] == walk_stamp {
+                            break 'walk;
+                        }
+                        visited_stamp[next_block] = walk_stamp;
+                        cur_block = next_block;
+                        start_idx = 0;
+                    }
+                    if let Some((store_op, src)) = found_deferred {
+                        deferred_locals.push(DeferredLocalAlias {
+                            dest,
+                            establish_op: row.operation,
+                            store_op,
+                            source: src,
+                        });
+                    } else if found_full_overwrite {
+                        overwritten_before_read.push((row.operation, dest));
+                    }
+                }
+            }
+            if !deferred_locals.is_sorted_by_key(|entry| entry.dest) {
+                deferred_locals.sort_unstable_by_key(|entry| entry.dest);
+            }
+            if !overwritten_before_read.is_sorted() {
+                overwritten_before_read.sort_unstable();
+            }
+            for entry in &deferred_locals {
+                needs_memory_home.push(entry.source);
+                needs_memory_home.push(entry.dest);
+            }
         }
-        deferred_locals.sort_unstable_by_key(|entry| entry.dest);
-        overwritten_before_read.sort_unstable();
-        for entry in &deferred_locals {
-            needs_memory_home.push(entry.source);
-            needs_memory_home.push(entry.dest);
+        if !needs_memory_home.is_sorted() {
+            needs_memory_home.sort_unstable();
         }
-        needs_memory_home.sort_unstable();
         needs_memory_home.dedup();
 
         // 6. Identify `EstablishRecord` operations that flow exclusively
         //    (optionally through deferred-local stores) into an indirect `Return`,
         //    allowing direct construction into the caller-supplied return buffer.
         let mut direct_indirect_return_records = Vec::new();
-        if let Some(result_placement) = source.call_plan.result.as_ref()
+        if has_establish_record
+            && let Some(result_placement) = source.call_plan.result.as_ref()
             && crate::instruction_selection::selection::aggregate_result_input::indirect_result(
                 result_placement,
             )
@@ -1164,99 +1187,105 @@ impl PlaceAliasingFacts {
         //    result never escapes its defining block and has no memory-mutating
         //    instruction or call strictly before its last use in that block.
         let mut same_block_unmutated_leaf_copies = Vec::new();
-        for (def_block_idx, block) in source.blocks.iter().enumerate() {
-            for (def_inst_idx, row) in block.instructions.iter().enumerate() {
-                let Kind::StructuralLeafCopy {
-                    result,
-                    source: copy_src,
-                    shape,
-                    path,
-                    ..
-                } = &row.kind
-                else {
-                    continue;
-                };
-                if shape.byte_size == 0
-                    || result.place == *copy_src
-                    || !matches!(
+        if has_leaf_copy {
+            for (def_block_idx, block) in source.blocks.iter().enumerate() {
+                for (def_inst_idx, row) in block.instructions.iter().enumerate() {
+                    let Kind::StructuralLeafCopy {
+                        result,
+                        source: copy_src,
+                        shape,
                         path,
-                        operation_operands::structural_stores::StructuralCopyPath::Ordinary(_)
-                    )
-                    || !result.claims.is_empty()
-                    || !result.qualification_establishments.is_empty()
-                    || !matches!(
-                        result.multiplicity,
-                        StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
-                    )
-                    || is_view_descriptor(source, result.structural_type)
-                    || mutated.binary_search(&result.place).is_ok()
-                {
-                    continue;
-                }
-                if terminator_mentions_place(&block.terminator, result.place) {
-                    continue;
-                }
-                if block.instructions[..def_inst_idx]
-                    .iter()
-                    .any(|prev| instruction_mentions_place(prev, result.place))
-                {
-                    continue;
-                }
-                let escapes_block = source.blocks.iter().enumerate().any(|(b_idx, other)| {
-                    b_idx != def_block_idx
-                        && (other
-                            .instructions
-                            .iter()
-                            .any(|inst| instruction_mentions_place(inst, result.place))
-                            || terminator_mentions_place(&other.terminator, result.place))
-                });
-                if escapes_block {
-                    continue;
-                }
-                let Some(last_use) = ((def_inst_idx + 1)..block.instructions.len()).rfind(|&idx| {
-                    instruction_mentions_place(&block.instructions[idx], result.place)
-                }) else {
-                    continue;
-                };
-                let intervening_mutation = block.instructions[(def_inst_idx + 1)..last_use]
-                    .iter()
-                    .any(instruction_may_mutate_existing_memory);
-                if intervening_mutation {
-                    continue;
-                }
-                let last_row = &block.instructions[last_use];
-                let last_use_safe = if !instruction_may_mutate_existing_memory(last_row) {
-                    true
-                } else if let Kind::Call(call) = &last_row.kind {
-                    // `Owned` call arguments are copied into outgoing call storage
-                    // or registers before the call executes, so aliasing `result`
-                    // to `copy_src` remains valid even if the callee mutates memory.
-                    let all_owned = call.arguments.iter().all(|arg| match arg {
-                        LegalizedScalarArgument::Structural { semantic, .. }
-                            if semantic.place == result.place =>
-                        {
-                            semantic.access == StructuralAccess::Owned
-                        }
-                        _ => true,
-                    });
-                    let no_binding = !call.access_bindings.iter().any(|binding| {
-                        matches!(
-                            call.arguments.get(binding.argument_index as usize),
-                            Some(LegalizedScalarArgument::Structural { semantic, .. })
-                                if semantic.place == result.place
+                        ..
+                    } = &row.kind
+                    else {
+                        continue;
+                    };
+                    if shape.byte_size == 0
+                        || result.place == *copy_src
+                        || !matches!(
+                            path,
+                            operation_operands::structural_stores::StructuralCopyPath::Ordinary(_)
                         )
+                        || !result.claims.is_empty()
+                        || !result.qualification_establishments.is_empty()
+                        || !matches!(
+                            result.multiplicity,
+                            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                        )
+                        || is_view_descriptor(source, result.structural_type)
+                        || mutated.binary_search(&result.place).is_ok()
+                    {
+                        continue;
+                    }
+                    if terminator_mentions_place(&block.terminator, result.place) {
+                        continue;
+                    }
+                    let Some(last_use) =
+                        ((def_inst_idx + 1)..block.instructions.len()).rfind(|&idx| {
+                            instruction_mentions_place(&block.instructions[idx], result.place)
+                        })
+                    else {
+                        continue;
+                    };
+                    let intervening_mutation = block.instructions[(def_inst_idx + 1)..last_use]
+                        .iter()
+                        .any(instruction_may_mutate_existing_memory);
+                    if intervening_mutation {
+                        continue;
+                    }
+                    let last_row = &block.instructions[last_use];
+                    let last_use_safe = if !instruction_may_mutate_existing_memory(last_row) {
+                        true
+                    } else if let Kind::Call(call) = &last_row.kind {
+                        // `Owned` call arguments are copied into outgoing call storage
+                        // or registers before the call executes, so aliasing `result`
+                        // to `copy_src` remains valid even if the callee mutates memory.
+                        let all_owned = call.arguments.iter().all(|arg| match arg {
+                            LegalizedScalarArgument::Structural { semantic, .. }
+                                if semantic.place == result.place =>
+                            {
+                                semantic.access == StructuralAccess::Owned
+                            }
+                            _ => true,
+                        });
+                        let no_binding = !call.access_bindings.iter().any(|binding| {
+                            matches!(
+                                call.arguments.get(binding.argument_index as usize),
+                                Some(LegalizedScalarArgument::Structural { semantic, .. })
+                                    if semantic.place == result.place
+                            )
+                        });
+                        all_owned && no_binding
+                    } else {
+                        false
+                    };
+                    if !last_use_safe {
+                        continue;
+                    }
+                    if block.instructions[..def_inst_idx]
+                        .iter()
+                        .any(|prev| instruction_mentions_place(prev, result.place))
+                    {
+                        continue;
+                    }
+                    let escapes_block = source.blocks.iter().enumerate().any(|(b_idx, other)| {
+                        b_idx != def_block_idx
+                            && (other
+                                .instructions
+                                .iter()
+                                .any(|inst| instruction_mentions_place(inst, result.place))
+                                || terminator_mentions_place(&other.terminator, result.place))
                     });
-                    all_owned && no_binding
-                } else {
-                    false
-                };
-                if last_use_safe {
-                    same_block_unmutated_leaf_copies.push((row.operation, result.place));
+                    if !escapes_block {
+                        same_block_unmutated_leaf_copies.push((row.operation, result.place));
+                    }
                 }
             }
+            if !same_block_unmutated_leaf_copies.is_sorted() {
+                same_block_unmutated_leaf_copies.sort_unstable();
+            }
+            same_block_unmutated_leaf_copies.dedup();
         }
-        same_block_unmutated_leaf_copies.sort_unstable();
-        same_block_unmutated_leaf_copies.dedup();
 
         Self {
             mutated,

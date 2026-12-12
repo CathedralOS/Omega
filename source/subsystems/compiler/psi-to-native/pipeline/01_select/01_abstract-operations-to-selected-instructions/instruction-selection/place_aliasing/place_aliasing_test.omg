@@ -1,0 +1,178 @@
+use place_aliasing.omg as pa;
+
+public trait PlaceAliasingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_deferred_local_walk_and_leaf_copy_aliasing()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    // Straight-line 2-block chain: block 0 (establish at inst 0, unrelated at inst 1)
+    // -> plain jump -> block 1 (pred_count=1, full store from place 99 at inst 2).
+    mutable blocks: [|pa|::StraightLineBlockSummary; 2];
+    blocks[0u64] = |pa|::StraightLineBlockSummary {
+        inst_start: 0u32,
+        inst_count: 2u32,
+        pred_count: 0u32,
+        is_entry_block: true,
+        has_structural_params: false,
+        has_plain_jump: true,
+        jump_target_block: 1u32
+    };
+    blocks[1u64] = |pa|::StraightLineBlockSummary {
+        inst_start: 2u32,
+        inst_count: 1u32,
+        pred_count: 1u32,
+        is_entry_block: false,
+        has_structural_params: false,
+        has_plain_jump: false,
+        jump_target_block: |pa|::NONE_BLOCK
+    };
+
+    mutable insts: [|pa|::AliasInstSummary; 3];
+    insts[0u64] = |pa|::AliasInstSummary {
+        operation_id: 10u32,
+        is_full_store_to_dest: false,
+        is_streaming_store: false,
+        store_source_place: 0u32,
+        store_alignment_ok: false,
+        store_source_alias_ok: false,
+        mentions_target_place: false,
+        may_mutate_memory: false,
+        is_safe_owned_call_for_target: false
+    };
+    insts[1u64] = |pa|::AliasInstSummary {
+        operation_id: 11u32,
+        is_full_store_to_dest: false,
+        is_streaming_store: false,
+        store_source_place: 0u32,
+        store_alignment_ok: false,
+        store_source_alias_ok: false,
+        mentions_target_place: false,
+        may_mutate_memory: false,
+        is_safe_owned_call_for_target: false
+    };
+    insts[2u64] = |pa|::AliasInstSummary {
+        operation_id: 12u32,
+        is_full_store_to_dest: true,
+        is_streaming_store: false,
+        store_source_place: 99u32,
+        store_alignment_ok: true,
+        store_source_alias_ok: true,
+        mentions_target_place: true,
+        may_mutate_memory: true,
+        is_safe_owned_call_for_target: false
+    };
+
+    mutable stamps: [u32; 2];
+    let deferred: |pa|::DeferredLocalWalkResult = |pa|::scan_straight_line_deferred_local(@blocks[..], @insts[..], 0u32, 1u32, true, @mutable stamps[..], 1u32);
+    let is_deferred: bool = match deferred.outcome {
+        |pa|::DeferredLocalWalkOutcome::DeferredAlias -> true,
+        _ -> false
+    };
+    require_true(is_deferred);
+    require_true(deferred.store_operation_id == 12u32 && deferred.source_place_id == 99u32);
+
+    // Streaming store downgrades to OverwrittenBeforeRead (still skips dead zero-fill!).
+    insts[2u64].is_streaming_store = true;
+    let overwritten: |pa|::DeferredLocalWalkResult = |pa|::scan_straight_line_deferred_local(
+        @blocks[..],
+        @insts[..],
+        0u32,
+        1u32,
+        true,
+        @mutable stamps[..],
+        2u32
+    );
+    let is_overwritten: bool = match overwritten.outcome {
+        |pa|::DeferredLocalWalkOutcome::OverwrittenBeforeRead -> true,
+        _ -> false
+    };
+    require_true(is_overwritten);
+
+    // Same-block leaf copy: def at 0, pure inst at 1, owned-arg call at 2 (last use) -> SAFE!
+    mutable leaf_insts: [|pa|::AliasInstSummary; 3];
+    leaf_insts[0u64] = insts[0u64];
+    leaf_insts[1u64] = insts[1u64];
+    leaf_insts[2u64] = |pa|::AliasInstSummary {
+        operation_id: 22u32,
+        is_full_store_to_dest: false,
+        is_streaming_store: false,
+        store_source_place: 0u32,
+        store_alignment_ok: false,
+        store_source_alias_ok: false,
+        mentions_target_place: true,
+        may_mutate_memory: true,
+        is_safe_owned_call_for_target: true
+    };
+    require_true(|pa|::check_same_block_leaf_copy_alias(@leaf_insts[..], 0u64, false, false));
+    // Intervening mutation at 1 blocks aliasing.
+    leaf_insts[1u64].may_mutate_memory = true;
+    require_true(!|pa|::check_same_block_leaf_copy_alias(@leaf_insts[..], 0u64, false, false));
+}
+
+public machine test_indirect_return_chain_and_gpr_placement()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    // Record op 100 (place 1) -> deferred store op 101 into local (establish 102, place 2) -> indirect return of (102, place 2).
+    mutable hops: [|pa|::DeferredHopEntry; 1];
+    hops[0u64] = |pa|::DeferredHopEntry {
+        establish_op: 102u32,
+        store_op: 101u32,
+        source_place: 1u32,
+        dest_place: 2u32
+    };
+
+    mutable events: [|pa|::ReturnHopEvent; 2];
+    events[0u64] = |pa|::ReturnHopEvent {
+        operation_id: 100u32,
+        block_index: 0u32,
+        mentions_place_id: 1u32,
+        is_deferred_store: false,
+        deferred_dest_place: 0u32
+    };
+    events[1u64] = |pa|::ReturnHopEvent {
+        operation_id: 101u32,
+        block_index: 0u32,
+        mentions_place_id: 1u32,
+        is_deferred_store: true,
+        deferred_dest_place: 2u32
+    };
+
+    require_true(|pa|::trace_exclusive_indirect_return_chain(@events[..], @hops[..], 0u32, 100u32, 1u32, 102u32, 2u32));
+    // If another block mentions place 1, exclusive chain must reject.
+    events[0u64].block_index = 1u32;
+    events[0u64].operation_id = 199u32;
+    require_true(!|pa|::trace_exclusive_indirect_return_chain(@events[..], @hops[..], 0u32, 100u32, 1u32, 102u32, 2u32));
+
+    // Packed 16-byte GPR return placement: 2 x 8-byte GPRs at offsets 0 and 8.
+    mutable locs16: [|pa|::PackedGprLocation; 2];
+    locs16[0u64] = |pa|::PackedGprLocation { is_gpr: true, byte_offset: 0u32, byte_size: 8u32 };
+    locs16[1u64] = |pa|::PackedGprLocation { is_gpr: true, byte_offset: 8u32, byte_size: 8u32 };
+    require_true(|pa|::check_packed_gpr_return_placement(16u32, 16u32, @locs16[..]));
+    locs16[1u64].is_gpr = false;
+    require_true(!|pa|::check_packed_gpr_return_placement(16u32, 16u32, @locs16[..]));
+}
