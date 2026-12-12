@@ -284,6 +284,40 @@ public machine test_topological_block_order_with_cycle_fallback(
     require_ok(bufs.out_order[1u64] == 1u64);
     require_ok(bufs.out_order[2u64] == 2u64);
     require_ok(bufs.out_order[3u64] == 3u64);
+
+    // 8-block fan-out + disconnected zero-in-degree block + multi-cycle fallback
+    // exercising min-heap sift-up/sift-down and monotonic fallback cursor:
+    //   0 -> {6, 4, 2}, 2 -> {5}, 4 -> {5}, 5 -> {7}, 6 -> {7}, 3 <-> 1 (cycle), 1 has no other pred, 3 has no other pred,
+    //   wait: put 1 <-> 3 in a cycle and 7 -> 7 self-loop? Better:
+    //   0 -> {6, 4, 2}, 2 -> {5}, 4 -> {5}, 6 -> {5}, 5 -> {7}, and cycle 1 -> 3, 3 -> 1, fallback [0, 3, 1, 2, 4, 5, 6, 7].
+    //   After placing 0: ready heap gets {6, 4, 2} -> pops 2, 4, 6 -> retires 5 -> pops 5 -> pops 7 ->
+    //   heap empty -> fallback picks 3 -> retires 1 -> heap pops 1!
+    //   Expected deterministic order: [0, 2, 4, 6, 5, 7, 3, 1].
+    let wide_edge_start: [u64; 8] = [0u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    let wide_edge_count: [u64; 8] = [3u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64];
+    let wide_edge_targets: [u64; 9] = [6u64, 4u64, 2u64, 3u64, 5u64, 1u64, 5u64, 7u64, 5u64];
+    let wide_fallback: [u64; 8] = [0u64, 3u64, 1u64, 2u64, 4u64, 5u64, 6u64, 7u64];
+    let wide_result: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
+        8u64,
+        0u64,
+        @wide_edge_start[..],
+        @wide_edge_count[..],
+        @wide_edge_targets[..],
+        @wide_fallback[..],
+        @mutable bufs.in_deg[..],
+        @mutable bufs.selected[..],
+        @mutable bufs.out_order[..]
+    );
+    require_ok(wide_result.ok);
+    require_ok(wide_result.count == 8u64);
+    require_ok(bufs.out_order[0u64] == 0u64);
+    require_ok(bufs.out_order[1u64] == 2u64);
+    require_ok(bufs.out_order[2u64] == 4u64);
+    require_ok(bufs.out_order[3u64] == 6u64);
+    require_ok(bufs.out_order[4u64] == 5u64);
+    require_ok(bufs.out_order[5u64] == 7u64);
+    require_ok(bufs.out_order[6u64] == 3u64);
+    require_ok(bufs.out_order[7u64] == 1u64);
 }
 
 public machine test_shared_parameter_root_lattice_and_merge(
