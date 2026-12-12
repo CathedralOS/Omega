@@ -434,6 +434,55 @@ fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
     kind.is_if_convert_pure()
 }
 
+fn find_trailing_flag_group_start<'a>(
+    header_insts: &[SelectedInstruction],
+    nzcv_units: &[register_model::RegisterUnitId],
+    arm_insts: impl Iterator<Item = &'a SelectedInstruction>,
+) -> Option<usize> {
+    if header_insts.is_empty() {
+        return None;
+    }
+    let mut idx = header_insts.len();
+    let mut tail_defs = SmallVregSet::new();
+    while idx > 0 {
+        idx -= 1;
+        let inst = &header_insts[idx];
+        if is_pure_flag_setter(inst) && nzcv_units.iter().all(|u| inst.implicit_defs.contains(u)) {
+            if tail_defs.is_empty() {
+                return Some(idx);
+            }
+            for arm_inst in arm_insts {
+                for op in &arm_inst.operands {
+                    if op.access != RegisterOperandAccess::Def
+                        && tail_defs.contains(&op.virtual_register)
+                    {
+                        return None;
+                    }
+                }
+            }
+            return Some(idx);
+        }
+        let can_step_past = (is_pure_flag_consumer(&inst.kind)
+            || matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::AddressOffset { .. }
+            ))
+            && inst.implicit_defs.is_empty()
+            && inst.clobbers.is_empty();
+        if !can_step_past {
+            return None;
+        }
+        for op in &inst.operands {
+            if op.access != RegisterOperandAccess::Use {
+                tail_defs.insert(op.virtual_register);
+            }
+        }
+    }
+    None
+}
+
 fn is_pure_flag_setter(inst: &SelectedInstruction) -> bool {
     inst.kind.is_pure_flag_setter()
         && inst
@@ -1584,14 +1633,19 @@ pub(super) fn if_convert_diamonds(
                 continue;
             }
 
-            let can_clobber_flags = zero_cmp_vreg.is_some()
-                || function.blocks[header_idx]
-                    .instructions
-                    .last()
-                    .is_some_and(|inst| {
-                        is_pure_flag_setter(inst)
-                            && nzcv_units.iter().all(|u| inst.implicit_defs.contains(u))
-                    });
+            let trailing_flag_group_start = if zero_cmp_vreg.is_some() {
+                None
+            } else {
+                find_trailing_flag_group_start(
+                    &function.blocks[header_idx].instructions,
+                    &nzcv_units,
+                    full_then
+                        .iter()
+                        .chain(full_else.iter())
+                        .flat_map(|&idx| function.blocks[idx].instructions.iter()),
+                )
+            };
+            let can_clobber_flags = zero_cmp_vreg.is_some() || trailing_flag_group_start.is_some();
             let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
 
             let arm_chain_safe = |arm_blocks: &[usize]| -> bool {
@@ -1788,16 +1842,12 @@ pub(super) fn if_convert_diamonds(
                 }
                 header.instructions.extend(select_insts);
             } else {
-                let trailing_cmp = header
-                    .instructions
-                    .last()
-                    .is_some_and(is_pure_flag_setter)
-                    .then(|| header.instructions.pop().unwrap());
+                let trailing_flag_group = trailing_flag_group_start
+                    .map(|start| header.instructions.split_off(start))
+                    .unwrap_or_default();
                 header.instructions.extend(moved_then);
                 header.instructions.extend(moved_else);
-                if let Some(cmp_inst) = trailing_cmp {
-                    header.instructions.push(cmp_inst);
-                }
+                header.instructions.extend(trailing_flag_group);
                 header.instructions.extend(select_insts);
             }
 
@@ -1893,14 +1943,19 @@ pub(super) fn if_convert_diamonds(
             continue;
         };
 
-        let can_clobber_flags = zero_cmp_vreg.is_some()
-            || function.blocks[header_idx]
-                .instructions
-                .last()
-                .is_some_and(|inst| {
-                    is_pure_flag_setter(inst)
-                        && nzcv_units.iter().all(|u| inst.implicit_defs.contains(u))
-                });
+        let trailing_flag_group_start = if zero_cmp_vreg.is_some() {
+            None
+        } else {
+            find_trailing_flag_group_start(
+                &function.blocks[header_idx].instructions,
+                &nzcv_units,
+                then_blocks
+                    .iter()
+                    .chain(else_blocks.iter())
+                    .flat_map(|&idx| function.blocks[idx].instructions.iter()),
+            )
+        };
+        let can_clobber_flags = zero_cmp_vreg.is_some() || trailing_flag_group_start.is_some();
         let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
 
         // Check if both arms end with an identical-slot local frame store
@@ -2799,16 +2854,12 @@ pub(super) fn if_convert_diamonds(
             }
             header.instructions.extend(select_insts);
         } else {
-            let trailing_cmp = header
-                .instructions
-                .last()
-                .is_some_and(is_pure_flag_setter)
-                .then(|| header.instructions.pop().unwrap());
+            let trailing_flag_group = trailing_flag_group_start
+                .map(|start| header.instructions.split_off(start))
+                .unwrap_or_default();
             header.instructions.extend(moved_then);
             header.instructions.extend(moved_else);
-            if let Some(cmp_inst) = trailing_cmp {
-                header.instructions.push(cmp_inst);
-            }
+            header.instructions.extend(trailing_flag_group);
             header.instructions.extend(select_insts);
         }
 
