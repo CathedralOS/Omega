@@ -1185,22 +1185,22 @@ pub(crate) fn dependency_calls_for(
     calls: &[crate::source_state::SourceCallCorrespondence],
 ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
     use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
-    let mut origins = semantic_vocabulary::dependency_reach::DependencyCallOrigins::new();
+    let mut entries = Vec::new();
     for call in calls {
         let Some((path, span)) = dependency_call_path(typed, call.source) else {
             continue;
         };
         if let Some((alias, package)) = typed.symbols.dependency_file_use(span.source_id, path) {
-            origins
-                .entry((call.machine, CallableInvocationSite::Invocation(call.site)))
-                .or_default()
-                .insert(DependencyCallOrigin {
+            entries.push((
+                (call.machine, CallableInvocationSite::Invocation(call.site)),
+                DependencyCallOrigin {
                     alias: alias.to_owned(),
                     package,
-                });
+                },
+            ));
         }
     }
-    origins
+    semantic_vocabulary::dependency_reach::DependencyCallOrigins::from_entries(entries)
 }
 
 fn dependency_call_path(
