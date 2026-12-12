@@ -769,6 +769,39 @@ machine join_balanced_loop(
     }
 }
 
+machine find_direct_identity_edge(
+    a: @mutable EqArena,
+    carrier: u32,
+    start_term: u32,
+    end_term: u32,
+    id_types: @[u32],
+    id_evs: @[u32],
+    edge_index: u64
+) -> u32
+    requires edge_index <= id_types.length
+    reaches none
+    terminates by id_types.length - edge_index
+{
+    match edge_index >= id_types.length || edge_index >= id_evs.length {
+        true -> INVALID_U32,
+        _ -> {
+            let term: EqTerm = get_term(a, id_types[edge_index]);
+            match term.kind == 8u8 && term.a == carrier && term.b != term.c {
+                true ->
+                    match term.b == start_term && term.c == end_term {
+                        true -> id_evs[edge_index],
+                        _ ->
+                            match term.b == end_term && term.c == start_term {
+                                true -> mk_sym(a, term.b, term.c, id_evs[edge_index]),
+                                _ -> find_direct_identity_edge(a, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
+                            }
+                    },
+                _ -> find_direct_identity_edge(a, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
+            }
+        }
+    }
+}
+
 public machine identity_chain_evidence(
     a: @mutable EqArena,
     goal: u32,
@@ -784,34 +817,41 @@ public machine identity_chain_evidence(
             match gt.b == gt.c {
                 true -> mk_refl(a, gt.a, gt.b),
                 _ -> {
-                    mutable g: IdentityGraph;
-                    g.vert_count = 0u32;
-                    g.edge_count = 0u32;
-                    let map_limit: u32 = match a.count <= 128u32 {
-                        true -> a.count,
-                        _ -> 128u32
-                    };
-                    g.term_map_len = map_limit;
-                    graph_init_term_map(@mutable g, map_limit, 0u32);
-                    graph_build_loop(a, @mutable g, gt.a, id_types, id_evs, 0u64);
-                    let start_v: u32 = graph_find_vert(@g, gt.b);
-                    let end_v: u32 = graph_find_vert(@g, gt.c);
-                    match start_v == INVALID_U32 || end_v == INVALID_U32 {
-                        true -> INVALID_U32,
+                    // Direct 1-edge fast path (forward or symmetric) avoids graph build & BFS.
+                    let direct: u32 = find_direct_identity_edge(a, gt.a, gt.b, gt.c, id_types, id_evs, 0u64);
+                    match direct != INVALID_U32 {
+                        true -> direct,
                         _ -> {
-                            mutable pred_next: [u32; 32];
-                            mutable pred_eq: [Equation; 32];
-                            mutable queue: [u32; 32];
-                            mutable q_len: [u32; 1];
-                            init_u32_32_loop(@mutable pred_next, INVALID_U32, 0u32);
-                            queue[0u64] = end_v;
-                            q_len[0u64] = 1u32;
-                            bfs_paths_loop(@g, end_v, start_v, 0u32, @mutable pred_next, @mutable pred_eq, @mutable queue, @mutable q_len);
-                            mutable path: [Equation; 32];
-                            let plen: u32 = extract_path_loop(a, @g, start_v, end_v, @pred_next, @pred_eq, @mutable path, 0u32);
-                            match plen == INVALID_U32 {
+                            mutable g: IdentityGraph;
+                            g.vert_count = 0u32;
+                            g.edge_count = 0u32;
+                            let map_limit: u32 = match a.count <= 128u32 {
+                                true -> a.count,
+                                _ -> 128u32
+                            };
+                            g.term_map_len = map_limit;
+                            graph_init_term_map(@mutable g, map_limit, 0u32);
+                            graph_build_loop(a, @mutable g, gt.a, id_types, id_evs, 0u64);
+                            let start_v: u32 = graph_find_vert(@g, gt.b);
+                            let end_v: u32 = graph_find_vert(@g, gt.c);
+                            match start_v == INVALID_U32 || end_v == INVALID_U32 {
                                 true -> INVALID_U32,
-                                _ -> join_balanced_loop(a, @mutable path, plen)
+                                _ -> {
+                                    mutable pred_next: [u32; 32];
+                                    mutable pred_eq: [Equation; 32];
+                                    mutable queue: [u32; 32];
+                                    mutable q_len: [u32; 1];
+                                    init_u32_32_loop(@mutable pred_next, INVALID_U32, 0u32);
+                                    queue[0u64] = end_v;
+                                    q_len[0u64] = 1u32;
+                                    bfs_paths_loop(@g, end_v, start_v, 0u32, @mutable pred_next, @mutable pred_eq, @mutable queue, @mutable q_len);
+                                    mutable path: [Equation; 32];
+                                    let plen: u32 = extract_path_loop(a, @g, start_v, end_v, @pred_next, @pred_eq, @mutable path, 0u32);
+                                    match plen == INVALID_U32 {
+                                        true -> INVALID_U32,
+                                        _ -> join_balanced_loop(a, @mutable path, plen)
+                                    }
+                                }
                             }
                         }
                     }

@@ -19,7 +19,8 @@ pub(super) struct Replacement {
 
 struct IdentityGraph {
     terms: Vec<TermHandle>,
-    neighbors: Vec<Vec<(usize, Equation)>>,
+    neighbor_offsets: Vec<usize>,
+    neighbors: Vec<(usize, Equation)>,
 }
 
 impl IdentityGraph {
@@ -34,17 +35,55 @@ impl IdentityGraph {
             terms.sort_unstable_by_key(|t| t.arena_index());
         }
         terms.dedup();
-        let mut graph = Self {
-            neighbors: vec![Vec::new(); terms.len()],
-            terms,
+        let term_count = terms.len();
+        let mut resolved_edges = Vec::with_capacity(edges.len());
+        let mut degrees = vec![0usize; term_count];
+        let lookup_term = |term: TermHandle| -> usize {
+            let key = term.arena_index();
+            let first = terms[0].arena_index();
+            if key == first {
+                return 0;
+            }
+            let last_slot = term_count - 1;
+            if key == terms[last_slot].arena_index() {
+                return last_slot;
+            }
+            1 + terms[1..last_slot]
+                .binary_search_by_key(&key, |t| t.arena_index())
+                .expect("edge endpoint was collected into terms")
         };
         for &edge in edges {
-            let from = graph.index(edge.from).unwrap();
-            let to = graph.index(edge.to).unwrap();
-            graph.neighbors[from].push((to, edge));
-            graph.neighbors[to].push((from, edge));
+            let from = lookup_term(edge.from);
+            let to = lookup_term(edge.to);
+            degrees[from] += 1;
+            degrees[to] += 1;
+            resolved_edges.push((from, to, edge));
         }
-        graph
+        let mut neighbor_offsets = Vec::with_capacity(term_count + 1);
+        let mut cursor = 0usize;
+        for &degree in &degrees {
+            neighbor_offsets.push(cursor);
+            cursor += degree;
+        }
+        neighbor_offsets.push(cursor);
+        let mut neighbors = Vec::with_capacity(cursor);
+        if let Some(&(_, _, first_edge)) = resolved_edges.first() {
+            neighbors.resize(cursor, (0usize, first_edge));
+            let mut write_cursors = neighbor_offsets[..term_count].to_vec();
+            for (from, to, edge) in resolved_edges {
+                let dst_from = write_cursors[from];
+                neighbors[dst_from] = (to, edge);
+                write_cursors[from] = dst_from + 1;
+                let dst_to = write_cursors[to];
+                neighbors[dst_to] = (from, edge);
+                write_cursors[to] = dst_to + 1;
+            }
+        }
+        Self {
+            terms,
+            neighbor_offsets,
+            neighbors,
+        }
     }
 
     fn index(&self, term: TermHandle) -> Option<usize> {
@@ -81,7 +120,9 @@ impl IdentityGraph {
                 break;
             }
             cursor += 1;
-            for &(next, edge) in &self.neighbors[at] {
+            let row_start = self.neighbor_offsets[at];
+            let row_end = self.neighbor_offsets[at + 1];
+            for &(next, edge) in &self.neighbors[row_start..row_end] {
                 if next != end && paths[next].is_none() {
                     paths[next] = Some((at, edge));
                     visited.push(next);
@@ -140,11 +181,21 @@ impl Denotation {
             return Some(self.refl(carrier, start));
         }
         let mut edges = Vec::with_capacity(identities.len());
+        let mut has_start = false;
+        let mut has_end = false;
         for &(ty, evidence) in identities {
             if let Some((c, from, to)) = self.identity_parts(ty)
                 && c == carrier
                 && from != to
             {
+                if from == start && to == end {
+                    return Some(evidence);
+                }
+                if from == end && to == start {
+                    return Some(self.symmetry(carrier, from, to, evidence));
+                }
+                has_start |= from == start || to == start;
+                has_end |= from == end || to == end;
                 edges.push(Equation {
                     carrier,
                     from,
@@ -152,6 +203,9 @@ impl Denotation {
                     evidence,
                 });
             }
+        }
+        if !has_start || !has_end {
+            return None;
         }
         let graph = IdentityGraph::new(&edges);
         let start = graph.index(start)?;

@@ -94,6 +94,23 @@ public machine test_identity_graph_and_balanced_chain()
         }
     };
 
+    // Direct 1-edge fast path (forward hit returns ev12 directly; reversed hit returns TK_SYM).
+    let direct_fwd: u32 = |pe|::identity_chain_evidence(@mutable a, eq12, @types[..], @evs[..]);
+    require_true(direct_fwd == ev12);
+    let direct_rev: u32 = |pe|::identity_chain_evidence(@mutable a, goal_sym, @types[..], @evs[..]);
+    require_true(direct_rev != |pe|::INVALID_U32);
+    match direct_rev < 128u32 {
+        true -> {
+            require_true(a.terms[direct_rev as u64].kind == |pe|::TK_SYM);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let x_unlinked: u32 = |pe|::mk_atom(@mutable a, 99u32);
+    let goal_missing: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x_unlinked);
+    require_true(|pe|::identity_chain_evidence(@mutable a, goal_missing, @types[..], @evs[..]) == |pe|::INVALID_U32);
+
     let chain_res: u32 = |pe|::identity_chain_evidence(@mutable a, goal04, @types[..], @evs[..]);
     require_true(chain_res != |pe|::INVALID_U32);
     // Balanced 4-edge join: top node is TRANS(TRANS(sym(ev01), ev12), TRANS(sym(ev23), ev34)) -> mid is x2!
