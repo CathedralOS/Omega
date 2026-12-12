@@ -14,9 +14,7 @@ const ENTRY_FLOAT_NE_ZERO: u8 = 128;
 public machine guarded_causes(
     prog: @|pops|::ProgramArena,
     did: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> (checked_causes(prog.decls[did], prog.effects.crash_guards[did]) & prog.effects.decl_crashes[did]),
         _ -> 0
@@ -26,9 +24,7 @@ public machine guarded_causes(
 machine checked_causes(
     d: |ptab|::Decl,
     guards: |ptab|::CrashGuardSpans
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && d.body_len > 0 && d.gparam_count == 0 && d.mono_origin_decl == 0 {
         true ->
             (
@@ -59,7 +55,6 @@ public machine invocation_crashes(
     cs: @|cst|::CheckState
 ) -> u8
     requires contract < |arena|::MAX_DECLS
-    terminates?
 {
     let declared: u8 = prog.effects.decl_crashes[contract];
     let guarded: u8 = match argc == prog.decls[contract].param_count {
@@ -84,7 +79,6 @@ machine invocation_guarded_causes(
     contract: u64
 ) -> u8
     requires contract < |arena|::MAX_DECLS
-    terminates?
 {
     let boundary: bool = (prog.decls[contract].flags & |arena|::FLAG_BOUNDARY_OP) != 0;
     transition {
@@ -100,7 +94,6 @@ machine boundary_indexed_causes(
     contract: u64
 ) -> u8
     requires callee < |arena|::MAX_DECLS, contract < |arena|::MAX_DECLS
-    terminates?
 {
     let required: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
     let provider: |ptab|::CrashGuardSpans = prog.effects.crash_guards[callee];
@@ -127,9 +120,7 @@ machine call_argument(
     first_argument: u64,
     argument_count: u64,
     formal: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     let position: u64 = formal as u64;
     transition position > 0 && position <= argument_count && first_argument > 0 && first_argument < |psi|::MAX_CALL_ARGS && first_argument + (position - 1) < |psi|::MAX_CALL_ARGS
             && first_argument + (position - 1) <= ir.call_arg_count {
@@ -146,9 +137,7 @@ machine call_proves_false(
     instruction: u64,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let argument: u64 = call_argument(ir, first_arg, argc, guard.parameter);
     transition {
         guard.operation == |ptab|::CRASH_GUARD_NEVER && guard.parameter == 0 -> true,
@@ -171,9 +160,7 @@ machine stable_collection(
     collection: u64,
     carrier: u16,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     collection > 0 && collection <= ir.place_count && collection < |psi|::MAX_PLACES && ir.places[collection].kind == |psi|::PLACE_PARAM && ir.places[collection].type_id == |psi|::TY_BORROW
         && ir.places[collection].mutable_flag == 0 && ir.borrowed_array_params[collection] && ir.places[collection].elem_type == carrier && cs.place_ver[collection] == 0
         && cs.place_state[collection] == |cst|::PSTATE_INIT
@@ -184,9 +171,7 @@ machine value_known(
     value: u64,
     carrier: u16,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     value > 0 && value <= ir.val_count && value < |psi|::MAX_VALS && cs.val_known[value] == 1 && ir.vals[value].type_id == carrier
 }
 
@@ -196,9 +181,7 @@ machine entry_value_matches(
     value: u64,
     carrier: u16,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let slot: u64 = match place > 0 && place < |psi|::MAX_PLACES {
         true -> |cint|::place_slot(ir, place),
         _ -> 0
@@ -219,7 +202,7 @@ machine indexed_observation_proves(
     expected: bool,
     cs: @|cst|::CheckState
 ) -> bool
-    terminates?
+    terminates by before
 {
     transition before > 1 && before <= |psi|::MAX_INSTS && before - 1 <= ir.inst_count {
         true -> {
@@ -255,9 +238,7 @@ machine value_proves_false(
     v: u64,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     check_value(prog, ir, v, |psi|::MAX_INSTS, guard, cs)
     machine check_value(
         prog: @|pops|::ProgramArena,
@@ -267,34 +248,23 @@ machine value_proves_false(
         guard: |ptab|::CrashGuardSpan,
         cs: @|cst|::CheckState
     ) -> bool
-        terminates?
+        terminates by before
     {
         transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && |psi|::strip_domains(prog, ir.vals[v].type_id) == guard.carrier {
-            true -> prove_or_follow(prog, ir, v, before, guard, cs),
-            _ -> false
-        }
-    }
-    machine prove_or_follow(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        v: u64,
-        before: u64,
-        guard: |ptab|::CrashGuardSpan,
-        cs: @|cst|::CheckState
-    ) -> bool
-        requires v < |psi|::MAX_VALS
-        terminates?
-    {
-        let float: bool = |psi|::is_float_type(guard.carrier);
-        let proved: bool = match float {
-            true -> float_proves(guard, v, false, false, cs),
-            _ -> range_proves(guard, |cint|::sm_make(cs.val_lo_neg[v], cs.val_lo[v]), |cint|::sm_make(cs.val_hi_neg[v], cs.val_hi[v]), false)
-        };
-        let def: u64 = |psi|::defining_inst(ir, v, before);
-        transition {
-            proved -> true,
-            def > 0 && def < |psi|::MAX_INSTS && (ir.insts[def].op == |psi|::OP_ADMIT_DOMAIN || ir.insts[def].op == |psi|::OP_STRIP_DOMAIN || (float && ir.insts[def].op == |psi|::OP_FNEG && (guard.literal == |ptab|::CRASH_GUARD_FLOAT_ZERO || guard.literal == |ptab|::CRASH_GUARD_FLOAT_SELF))) ->
-                check_value(prog, ir, ir.insts[def].arg0, def, guard, cs),
+            true -> {
+                let float: bool = |psi|::is_float_type(guard.carrier);
+                let proved: bool = match float {
+                    true -> float_proves(guard, v, false, false, cs),
+                    _ -> range_proves(guard, |cint|::sm_make(cs.val_lo_neg[v], cs.val_lo[v]), |cint|::sm_make(cs.val_hi_neg[v], cs.val_hi[v]), false)
+                };
+                let def: u64 = |psi|::defining_inst(ir, v, before);
+                transition {
+                    proved -> true,
+                    def > 0 && def < |psi|::MAX_INSTS && (ir.insts[def].op == |psi|::OP_ADMIT_DOMAIN || ir.insts[def].op == |psi|::OP_STRIP_DOMAIN || (float && ir.insts[def].op == |psi|::OP_FNEG && (guard.literal == |ptab|::CRASH_GUARD_FLOAT_ZERO || guard.literal == |ptab|::CRASH_GUARD_FLOAT_SELF))) ->
+                        check_value(prog, ir, ir.insts[def].arg0, def, guard, cs),
+                    _ -> false
+                }
+            },
             _ -> false
         }
     }
@@ -306,9 +276,7 @@ public machine covered_causes(
     guarded: u8,
     instruction: u64,
     cs: @|cst|::CheckState
-) -> u8
-    terminates?
-{
+) -> u8 {
     let did: u64 = ir.decl_id;
     transition guarded != 0 && did > 0 && did < |arena|::MAX_DECLS {
         true -> cover(prog, ir, did, guarded, instruction, cs),
@@ -325,7 +293,6 @@ machine cover(
     cs: @|cst|::CheckState
 ) -> u8
     requires did < |arena|::MAX_DECLS
-    terminates?
 {
     let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[did];
     let d: |ptab|::Decl = prog.decls[did];
@@ -348,9 +315,7 @@ machine site_covered(
     cause: u8,
     instruction: u64,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let collection: u64 = guard.parameter as u64;
     transition {
         guard.selector_parameter == 0 -> entry_proves_true(prog, ir, declaration, guard, cs),
@@ -367,9 +332,7 @@ machine call_forwards_indexed_guard(
     cause: u8,
     instruction: u64,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition instruction > 0 && instruction <= ir.inst_count && instruction < |psi|::MAX_INSTS && ir.insts[instruction].op == |psi|::OP_CALL {
         true -> {
             let call: |psi|::Inst = ir.insts[instruction];
@@ -409,9 +372,7 @@ machine entry_proves_true(
     d: |ptab|::Decl,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     let pid: u64 = guard.parameter as u64;
     transition pid > 0 && pid <= d.param_count && pid <= ir.place_count && pid < |psi|::MAX_PLACES && d.first_param < |arena|::MAX_PARAMS && d.first_param + (pid - 1) < |arena|::MAX_PARAMS {
         true -> entry_place_proves_true(ir, pid, prog.params[d.first_param + (pid - 1)], guard, cs),
@@ -427,7 +388,6 @@ machine entry_place_proves_true(
     cs: @|cst|::CheckState
 ) -> bool
     requires pid < |psi|::MAX_PLACES
-    terminates?
 {
     let place: |psi|::Place = ir.places[pid];
     let s: u64 = |cint|::place_slot(ir, pid);
@@ -448,9 +408,7 @@ machine float_entry_proves(
     v: u64,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && ir.vals[v].type_id == guard.carrier && direct_read_place(ir, v) == pid {
         true -> float_proves(guard, v, true, true, cs),
         _ -> false
@@ -465,7 +423,6 @@ machine float_proves(
     cs: @|cst|::CheckState
 ) -> bool
     requires v < |psi|::MAX_VALS
-    terminates?
 {
     let flags: u8 = cs.val_flt_flags[v];
     let is_f64: bool = guard.carrier == |psi|::TY_F64;
@@ -494,9 +451,7 @@ public machine record_float_branch(
     b: u64,
     truth: bool,
     cs: @mutable |cst|::CheckState
-)
-    terminates?
-{
+) {
     let equal: bool = (op == |psi|::FCMP_EQ && truth) || (op == |psi|::FCMP_NEQ && !truth);
     let unequal: bool = (op == |psi|::FCMP_NEQ && truth) || (op == |psi|::FCMP_EQ && !truth);
     match {
@@ -527,9 +482,7 @@ public machine record_float_branch(
 // no exact representation bits for the other operand.
 machine equality_flags(
     other_zero: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition other_zero {
         true -> (ENTRY_FLOAT_ORDERED | |cst|::FLT_KNOWN_ZERO | |cst|::FLT_KNOWN_FINITE),
         _ -> ENTRY_FLOAT_ORDERED
@@ -540,9 +493,7 @@ machine known_float_zero(
     ir: @|psi|::TerminalMachine,
     v: u64,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && |psi|::is_float_type(ir.vals[v].type_id) {
         true -> zero_bounds(ir.vals[v].type_id, v, cs),
         _ -> false
@@ -553,7 +504,6 @@ machine known_float_zero(
         cs: @|cst|::CheckState
     ) -> bool
         requires v < |psi|::MAX_VALS
-        terminates?
     {
         let is_f64: bool = ty == |psi|::TY_F64;
         (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0 && ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_ZERO) != 0 || (|cint|::val_has_flt_lo(cs, v)
@@ -564,9 +514,7 @@ machine known_float_zero(
 machine direct_read_place(
     ir: @|psi|::TerminalMachine,
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let i: u64 = match v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS {
         true -> ir.vals[v].def_inst,
         _ -> 0
@@ -582,9 +530,7 @@ machine mark_float_entry(
     v: u64,
     flag: u8,
     cs: @mutable |cst|::CheckState
-)
-    terminates?
-{
+) {
     let pid: u64 = direct_read_place(ir, v);
     transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && ir.places[pid].kind == |psi|::PLACE_PARAM
             && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[v].type_id && |psi|::is_float_type(ir.vals[v].type_id)
@@ -603,7 +549,6 @@ machine mark_float_entry_slot(
     cs: @mutable |cst|::CheckState
 )
     requires pid < |psi|::MAX_PLACES, v < |psi|::MAX_VALS
-    terminates?
 {
     let s: u64 = |cint|::place_slot(ir, pid);
     match s > 0 && s < |psi|::MAX_PLACES && cs.place_live[s] == 1 {
@@ -635,9 +580,7 @@ machine range_proves(
     lo: |cint|::SmInt,
     hi: |cint|::SmInt,
     expected: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: |cint|::SmInt = |cint|::sm_make(0, guard.literal);
     let equal: bool = |cint|::sm_eq(lo, n) && |cint|::sm_eq(hi, n);
     let unequal: bool = |cint|::sm_lt(hi, n) || |cint|::sm_lt(n, lo);
@@ -649,9 +592,7 @@ machine comparison_proves(
     equal: bool,
     unequal: bool,
     expected: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match operation {
         |ptab|::CRASH_GUARD_EQ ->
             match expected {
