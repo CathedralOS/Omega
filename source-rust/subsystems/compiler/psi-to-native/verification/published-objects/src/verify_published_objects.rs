@@ -482,8 +482,29 @@ fn verify_function_abis(
     targeted: &target_operations::TargetOperationPlan,
 ) -> Result<(), diagnostics::Diagnostic> {
     let targeted_sorted = targeted.functions.is_sorted_by_key(|row| row.machine);
-    for function in artifact.functions() {
-        let lowered = if targeted_sorted {
+    let targeted_strictly_increasing = targeted_sorted
+        && targeted
+            .functions
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine);
+    for (index, function) in artifact.functions().iter().enumerate() {
+        let lowered = if targeted_strictly_increasing {
+            let candidate = targeted
+                .functions
+                .get(index)
+                .filter(|row| row.machine == function.machine)
+                .or_else(|| {
+                    targeted
+                        .functions
+                        .binary_search_by_key(&function.machine, |row| row.machine)
+                        .ok()
+                        .map(|found| &targeted.functions[found])
+                });
+            candidate.ok_or_else(|| {
+                diagnostics::Diagnostic::error("shared function has no unique current source")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+            })?
+        } else if targeted_sorted {
             let start = targeted
                 .functions
                 .partition_point(|row| row.machine < function.machine);

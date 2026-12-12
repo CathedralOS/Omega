@@ -501,8 +501,13 @@ mod incoming_calls {
             graph: &[DescriptorMachine],
         ) -> Self {
             let mut rows = Vec::new();
-            let source_sites = SourceSites::new(source);
+            let mut source_sites: Option<SourceSites<'_>> = None;
+            let source_sorted = source.functions.is_sorted_by_key(|body| body.machine);
             for caller in &targeted.functions {
+                let mut cached_caller: Option<Option<&DescriptorMachine>> = None;
+                let mut caller_descriptor = || -> Option<&DescriptorMachine> {
+                    *cached_caller.get_or_insert_with(|| descriptor_machine(graph, caller.machine))
+                };
                 for operation in caller.graph.operations() {
                     match operation {
                         TargetUnitOperation::Call {
@@ -514,8 +519,7 @@ mod incoming_calls {
                                 continue;
                             };
                             let inputs = invocation(
-                                graph,
-                                caller.machine,
+                                caller_descriptor(),
                                 DescriptorInvocationOwner::Operation(*psi_operation),
                                 callee,
                             );
@@ -534,6 +538,9 @@ mod incoming_calls {
                             requirement_obligations,
                             ..
                         } => {
+                            let sites =
+                                source_sites.get_or_insert_with(|| SourceSites::new(source));
+                            let caller_graph = caller_descriptor();
                             let inputs = (|| {
                                 let CallSiteOwner::CleanupAction {
                                     edge,
@@ -542,7 +549,7 @@ mod incoming_calls {
                                 else {
                                     return Err("cleanup target has no edge/action owner");
                                 };
-                                let site = source_sites.get(
+                                let site = sites.get(
                                     caller.machine,
                                     InvocationSite::Cleanup {
                                         edge,
@@ -561,8 +568,7 @@ mod incoming_calls {
                                     );
                                 }
                                 let inputs = invocation(
-                                    graph,
-                                    caller.machine,
+                                    caller_graph,
                                     DescriptorInvocationOwner::Cleanup {
                                         edge,
                                         action_ordinal,
@@ -610,14 +616,17 @@ mod incoming_calls {
                             arguments,
                             ..
                         } => {
-                            let inputs = source_sites.get(caller.machine, InvocationSite::InvokeNoNormal(*psi_edge)).and_then(|site| {
+                            let sites =
+                                source_sites.get_or_insert_with(|| SourceSites::new(source));
+                            let caller_graph = caller_descriptor();
+                            let inputs = sites.get(caller.machine, InvocationSite::InvokeNoNormal(*psi_edge)).and_then(|site| {
                                 if !matches!(site.target, SourceCallTarget::Machine(source_callee) if source_callee == *callee) {
                                     return Err("no-normal source and target callee disagree");
                                 }
                                 if site.arguments.len() != arguments.len() || site.arguments.iter().zip(arguments).any(|(source, target)| source.place != target.place || source.path != target.path || source.access != target.access) {
                                     return Err("no-normal source and target argument transport disagree");
                                 }
-                                entry(source, graph, caller.machine, *callee, site)
+                                entry(source, source_sorted, caller_graph, *callee, site)
                             });
                             rows.push(IncomingCall {
                                 caller: caller.machine,
@@ -639,14 +648,17 @@ mod incoming_calls {
                             structural_arguments,
                             ..
                         } => {
-                            let inputs = source_sites.get(caller.machine, InvocationSite::ExternalCompletion(*psi_edge)).and_then(|site| {
+                            let sites =
+                                source_sites.get_or_insert_with(|| SourceSites::new(source));
+                            let caller_graph = caller_descriptor();
+                            let inputs = sites.get(caller.machine, InvocationSite::ExternalCompletion(*psi_edge)).and_then(|site| {
                                 if !matches!(site.target, SourceCallTarget::Boundary { boundary: source_boundary, kind: source_kind } if source_boundary == *boundary && source_kind == *kind)
                                     || site.arguments != structural_arguments
                                     || !selected_origin(origin, *boundary, *callee)
                                 {
                                     return Err("external completion differs from its selected source binding");
                                 }
-                                entry(source, graph, caller.machine, *callee, site)
+                                entry(source, source_sorted, caller_graph, *callee, site)
                             });
                             rows.push(IncomingCall {
                                 caller: caller.machine,
@@ -665,8 +677,13 @@ mod incoming_calls {
             Self { rows }
         }
         pub(super) fn range(&self, callee: MachineId) -> std::ops::Range<usize> {
-            self.rows.partition_point(|row| row.callee < callee)
-                ..self.rows.partition_point(|row| row.callee <= callee)
+            let start = self.rows.partition_point(|row| row.callee < callee);
+            if self.rows.get(start).is_none_or(|row| row.callee != callee) {
+                return start..start;
+            }
+            let end =
+                start + 1 + self.rows[start + 1..].partition_point(|row| row.callee == callee);
+            start..end
         }
         pub(super) fn substitute(
             &self,
@@ -731,13 +748,11 @@ mod incoming_calls {
     }
 
     fn invocation(
-        graph: &[DescriptorMachine],
-        caller: MachineId,
+        caller: Option<&DescriptorMachine>,
         owner: DescriptorInvocationOwner,
         callee: MachineId,
     ) -> Result<Inputs, &'static str> {
-        let caller = descriptor_machine(graph, caller)
-            .ok_or("selected caller has no reference-origin graph")?;
+        let caller = caller.ok_or("selected caller has no reference-origin graph")?;
         let mut calls = caller
             .known_invocations()
             .filter(|(_, call)| call.owner == owner);
@@ -783,22 +798,28 @@ mod incoming_calls {
     }
     fn entry(
         source: &AbstractOperationPlan,
-        graph: &[DescriptorMachine],
-        caller: MachineId,
+        source_sorted: bool,
+        caller: Option<&DescriptorMachine>,
         callee: MachineId,
         site: &SourceSite<'_>,
     ) -> Result<Inputs, &'static str> {
-        let declaration = source
-            .functions
-            .iter()
-            .find(|body| body.machine == callee)
-            .ok_or("terminal callee has no abstract declaration")?;
+        let declaration = if source_sorted {
+            let start = source
+                .functions
+                .partition_point(|body| body.machine < callee);
+            source
+                .functions
+                .get(start)
+                .filter(|body| body.machine == callee)
+        } else {
+            source.functions.iter().find(|body| body.machine == callee)
+        }
+        .ok_or("terminal callee has no abstract declaration")?;
         if site.arguments.len() != declaration.structural_parameters.len() {
             return Err("terminal source and callee argument arity disagree");
         }
         let position = site.position?;
-        let caller =
-            descriptor_machine(graph, caller).ok_or("terminal caller has no descriptor graph")?;
+        let caller = caller.ok_or("terminal caller has no descriptor graph")?;
         if !caller.flow.contains_key(&position) {
             return Err("terminal call lost its current descriptor snapshot");
         }
@@ -854,11 +875,17 @@ pub(crate) struct BackingGeometry<'a> {
 
 // Source operations keep their block-local identity through native realization.
 // Duplicate identities cannot supply an arbitrary activation or formation position.
-fn source_operation_position(
+fn source_operation_entry(
     source: &abstract_operations::AbstractFunction,
     operation: semantic_vocabulary::OperationId,
-) -> Result<terminal_semantics::descriptor_lifetimes::DescriptorPosition, &'static str> {
-    let mut position = None;
+) -> Result<
+    (
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &abstract_operations::AbstractOperation,
+    ),
+    &'static str,
+> {
+    let mut found = None;
     for block in &source.blocks {
         for (ordinal, row) in block.operations.iter().enumerate() {
             if row.psi_operation() != Some(operation) {
@@ -866,12 +893,42 @@ fn source_operation_position(
             }
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| "source operation position exceeds descriptor range")?;
-            if position.replace((block.block, ordinal)).is_some() {
+            if found.replace(((block.block, ordinal), row)).is_some() {
                 return Err("source operation has no unique pre-operation position");
             }
         }
     }
-    position.ok_or("source operation has no pre-operation position")
+    found.ok_or("source operation has no pre-operation position")
+}
+
+#[cfg(test)]
+fn source_operation_position(
+    source: &abstract_operations::AbstractFunction,
+    operation: semantic_vocabulary::OperationId,
+) -> Result<terminal_semantics::descriptor_lifetimes::DescriptorPosition, &'static str> {
+    source_operation_entry(source, operation).map(|(position, _)| position)
+}
+
+fn find_unique_abstract_function(
+    functions: &[abstract_operations::AbstractFunction],
+    sorted: bool,
+    machine: MachineId,
+) -> Option<&abstract_operations::AbstractFunction> {
+    if sorted {
+        let start = functions.partition_point(|row| row.machine < machine);
+        functions
+            .get(start)
+            .filter(|row| row.machine == machine)
+            .filter(|_| {
+                functions
+                    .get(start + 1)
+                    .is_none_or(|next| next.machine != machine)
+            })
+    } else {
+        let mut candidates = functions.iter().filter(|row| row.machine == machine);
+        let declaration = candidates.next()?;
+        candidates.next().is_none().then_some(declaration)
+    }
 }
 
 pub(crate) fn record_selected_formation_calls(
@@ -883,7 +940,9 @@ pub(crate) fn record_selected_formation_calls(
         DescriptorInvocationOwner, DescriptorMachineSignature, DescriptorSlotKind,
         machine_invocation_for_signature,
     };
-    for function in &targeted.functions {
+    let graph_sorted = graph.is_sorted_by_key(|row| row.id);
+    let abstracted_sorted = abstracted.functions.is_sorted_by_key(|row| row.machine);
+    for (fn_index, function) in targeted.functions.iter().enumerate() {
         let mut cached_caller_index: Option<usize> = None;
         let mut cached_source: Option<&abstract_operations::AbstractFunction> = None;
         for operation in function.graph.operations() {
@@ -899,7 +958,20 @@ pub(crate) fn record_selected_formation_calls(
             let caller_index = match cached_caller_index {
                 Some(index) => index,
                 None => {
-                    let index = graph.iter().position(|row| row.id == function.machine)?;
+                    let index = if graph
+                        .get(fn_index)
+                        .is_some_and(|row| row.id == function.machine)
+                    {
+                        fn_index
+                    } else if graph_sorted {
+                        let start = graph.partition_point(|row| row.id < function.machine);
+                        graph
+                            .get(start)
+                            .is_some_and(|row| row.id == function.machine)
+                            .then_some(start)?
+                    } else {
+                        graph.iter().position(|row| row.id == function.machine)?
+                    };
                     cached_caller_index = Some(index);
                     index
                 }
@@ -917,35 +989,40 @@ pub(crate) fn record_selected_formation_calls(
                 None => {
                     let source = abstracted
                         .functions
-                        .iter()
-                        .find(|row| row.machine == function.machine)?;
+                        .get(fn_index)
+                        .filter(|row| row.machine == function.machine)
+                        .or_else(|| {
+                            if abstracted_sorted {
+                                let start = abstracted
+                                    .functions
+                                    .partition_point(|row| row.machine < function.machine);
+                                abstracted
+                                    .functions
+                                    .get(start)
+                                    .filter(|row| row.machine == function.machine)
+                            } else {
+                                abstracted
+                                    .functions
+                                    .iter()
+                                    .find(|row| row.machine == function.machine)
+                            }
+                        })?;
                     cached_source = Some(source);
                     source
                 }
             };
-            let position = source_operation_position(source, *psi_operation).ok()?;
-            let mut originals = source.operations().filter_map(|operation| match operation {
-                abstract_operations::AbstractOperation::BoundaryCall {
-                    psi_operation: identity,
-                    arguments,
-                    structural_arguments,
-                    ..
-                } if identity == psi_operation => Some((arguments, structural_arguments)),
-                _ => None,
-            });
-            let Some((scalars, actuals)) = originals.next() else {
+            let (position, source_op) = source_operation_entry(source, *psi_operation).ok()?;
+            let abstract_operations::AbstractOperation::BoundaryCall {
+                arguments: scalars,
+                structural_arguments: actuals,
+                ..
+            } = source_op
+            else {
                 continue;
             };
-            if originals.next().is_some() {
-                return None;
-            }
-            let mut candidates = abstracted
-                .functions
-                .iter()
-                .filter(|row| row.machine == *callee);
-            let declaration = candidates.next()?;
-            if candidates.next().is_some()
-                || scalars.len() != declaration.parameters.len()
+            let declaration =
+                find_unique_abstract_function(&abstracted.functions, abstracted_sorted, *callee)?;
+            if scalars.len() != declaration.parameters.len()
                 || scalars.len() != targeted_scalars.len()
             {
                 return None;
@@ -965,6 +1042,7 @@ pub(crate) fn record_selected_formation_calls(
                     .iter()
                     .map(|actual| caller.place_types.get(&actual.place).copied()),
             )?;
+            call.scalar_arguments.reserve(declaration.parameters.len());
             for ((formal, actual), targeted) in declaration
                 .parameters
                 .iter()
@@ -981,8 +1059,13 @@ pub(crate) fn record_selected_formation_calls(
                     semantic_vocabulary::ScalarTerm::value(*actual, formal.scalar_type),
                 ));
             }
-            call.scalar_arguments
-                .sort_unstable_by_key(|(formal, _)| *formal);
+            if !call
+                .scalar_arguments
+                .is_sorted_by_key(|(formal, _)| *formal)
+            {
+                call.scalar_arguments
+                    .sort_unstable_by_key(|(formal, _)| *formal);
+            }
             if call
                 .scalar_arguments
                 .windows(2)
