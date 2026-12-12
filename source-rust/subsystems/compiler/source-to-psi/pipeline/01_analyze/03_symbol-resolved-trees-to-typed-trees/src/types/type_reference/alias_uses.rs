@@ -16,6 +16,13 @@ pub(crate) fn check_declaration(
                 .with_source_span(reference),
         );
     }
+    if source.symbols.get(declaration).kind != symbols::SymbolKind::TypeAlias {
+        return Err(Diagnostic::error(
+            "type alias application does not rejoin its selected source declaration",
+        )
+        .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
+        .with_source_span(reference));
+    }
     let selected_source = source.symbols.symbol_source_span(declaration).or_else(|| {
         if source.symbols.source_map().is_some() {
             return None;
@@ -26,9 +33,7 @@ pub(crate) fn check_declaration(
             .find(|alias| alias.symbol == declaration)
             .map(|alias| alias.name.source_span())
     });
-    if source.symbols.get(declaration).kind != symbols::SymbolKind::TypeAlias
-        || selected_source != Some(declaration_source)
-    {
+    if selected_source != Some(declaration_source) {
         return Err(Diagnostic::error(
             "type alias application does not rejoin its selected source declaration",
         )

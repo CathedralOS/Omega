@@ -124,6 +124,12 @@ fn trait_parameters(
     source: &resolved::SymbolResolvedTrees,
     declaration: SymbolHandle,
 ) -> &[resolved::data::TypeParameter] {
+    if !declaration.is_valid()
+        || !source.symbols.symbols().nodes().is_valid(declaration)
+        || source.symbols.get(declaration).kind != SymbolKind::Trait
+    {
+        return &[];
+    }
     source
         .trait_definition(declaration)
         .map(|definition| source.trait_type_parameters(definition))
@@ -202,15 +208,24 @@ pub(crate) fn retain_new_type_owners(
     if !owner.is_valid() {
         return Ok(());
     }
-    let references = target
-        .type_reference_table
-        .type_reference_rows_from(first)
-        .map(|(reference, _)| reference)
-        .collect::<Vec<_>>();
-    for reference in references {
+    if first >= target.type_reference_table.type_reference_count() {
+        return Ok(());
+    }
+    let mut inline = [typed::types::TypeReferenceHandle::invalid(); 8];
+    let mut inline_len = 0usize;
+    let mut overflow = Vec::new();
+    for (reference, _) in target.type_reference_table.type_reference_rows_from(first) {
+        if inline_len < inline.len() {
+            inline[inline_len] = reference;
+            inline_len += 1;
+        } else {
+            overflow.push(reference);
+        }
+    }
+    for reference in inline[..inline_len].iter().chain(overflow.iter()) {
         target
             .type_reference_table
-            .retain_operand_lifetime_owner(reference, owner)
+            .retain_operand_lifetime_owner(*reference, owner)
             .map_err(|reason| {
                 Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             })?;
@@ -509,18 +524,22 @@ pub(super) fn retain_operation_record(
         } else {
             Vec::new()
         };
-    for (declaring_trait, operation) in &operations {
+    for (operation_index, (declaring_trait, operation)) in operations.iter().enumerate() {
         let matching_clauses: Vec<&typed::trait_definition::TraitRefinementClause> =
-            refinement_clauses
-                .iter()
-                .filter(|clause| {
-                    clause.requirement.is_none()
-                        || clause
-                            .requirement
-                            .as_ref()
-                            .is_some_and(|name| name.as_str() == operation.name.as_str())
-                })
-                .collect();
+            if refinement_clauses.is_empty() {
+                Vec::new()
+            } else {
+                refinement_clauses
+                    .iter()
+                    .filter(|clause| {
+                        clause.requirement.is_none()
+                            || clause
+                                .requirement
+                                .as_ref()
+                                .is_some_and(|name| name.as_str() == operation.name.as_str())
+                    })
+                    .collect()
+            };
         let contract = if !matching_clauses.is_empty()
             && let Some((_, base_signature)) = typed.trait_machine_signature(operation.symbol)
         {
@@ -554,9 +573,10 @@ pub(super) fn retain_operation_record(
             .insert(typed::types::TypeReferenceNode::Callable { contract });
         let short_name_collides = operations
             .iter()
-            .filter(|(_, other)| other.name.as_str() == operation.name.as_str())
-            .count()
-            > 1;
+            .enumerate()
+            .any(|(other_index, (_, other))| {
+                other_index != operation_index && other.name.as_str() == operation.name.as_str()
+            });
         let field_name = if short_name_collides {
             typed::name::Identifier::generated(format!(
                 "{}::{}",
@@ -579,16 +599,10 @@ pub(super) fn retain_operation_record(
     for (declaring_trait, mut field) in lowered_trait_fields {
         let short_name_collides = operations
             .iter()
-            .filter(|(_, other)| other.name.as_str() == field.name.as_str())
-            .count()
-            + declared_fields
-                .iter()
-                .filter(|(_, other_sym)| {
-                    *other_sym != field.symbol
-                        && source.symbols.name(*other_sym) == field.name.as_str()
-                })
-                .count()
-            > 0;
+            .any(|(_, other)| other.name.as_str() == field.name.as_str())
+            || declared_fields.iter().any(|(_, other_sym)| {
+                *other_sym != field.symbol && source.symbols.name(*other_sym) == field.name.as_str()
+            });
         if short_name_collides {
             field.name = typed::name::Identifier::generated(format!(
                 "{}::{}",
@@ -834,7 +848,11 @@ pub(super) fn lower_named_type_reference(
     if retention == OperationRecordRetention::Retain {
         retain_operation_record(source_trees, typed_trees, symbol);
     }
-    if source_trees.const_declaration(symbol).is_some() {
+    if symbol.is_valid()
+        && source_trees.symbols.symbols().nodes().is_valid(symbol)
+        && source_trees.symbols.get(symbol).kind == SymbolKind::Const
+        && source_trees.const_declaration(symbol).is_some()
+    {
         typed_trees
             .type_reference_table
             .attach_constant_origins(
@@ -893,13 +911,14 @@ pub(crate) fn retain_path_selection_occurrence(
     if !symbol.is_valid() {
         return Ok(None);
     }
-    let authored = path
-        .iter()
-        .filter(|member| member.is_source_backed())
-        .collect::<Vec<_>>();
-    let (Some(first), Some(last)) = (authored.first(), authored.last()) else {
+    let Some(first) = path.iter().find(|member| member.is_source_backed()) else {
         return Ok(None);
     };
+    let last = path
+        .iter()
+        .rev()
+        .find(|member| member.is_source_backed())
+        .unwrap_or(first);
     if first.source_span().source_id != last.source_span().source_id {
         return Err(Diagnostic::error(format!(
             "authored {context} path spans more than one source file"

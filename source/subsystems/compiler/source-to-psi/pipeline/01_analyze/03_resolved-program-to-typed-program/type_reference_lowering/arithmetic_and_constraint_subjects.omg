@@ -229,3 +229,125 @@ public machine resolve_arithmetic_result_carrier(
         }
     }
 }
+
+public const TYPE_REFERENCE_SYMBOL_KIND_DATA: u32 = 0u32;
+public const TYPE_REFERENCE_SYMBOL_KIND_TRAIT: u32 = 1u32;
+public const TYPE_REFERENCE_SYMBOL_KIND_CONST: u32 = 2u32;
+public const TYPE_REFERENCE_SYMBOL_KIND_TYPE_PARAMETER: u32 = 3u32;
+public const TYPE_REFERENCE_SYMBOL_KIND_MACHINE: u32 = 4u32;
+public const TYPE_REFERENCE_SYMBOL_KIND_OTHER: u32 = 5u32;
+
+public const EXTENT_LOOKUP_SKIP: u32 = 0u32;
+public const EXTENT_LOOKUP_TYPE_PARAMETER: u32 = 1u32;
+public const EXTENT_LOOKUP_CONST_DECLARATION: u32 = 2u32;
+
+public data SourceBackedPathBounds [copy] {
+    has_source_backed_member: bool;
+    first_member_index: u32;
+    last_member_index: u32;
+}
+
+// Probe trait type parameters only when a generic application carries arguments
+// and its declaration symbol is a valid trait.
+public machine should_probe_trait_parameters_for_application(
+    declaration_is_valid: bool,
+    declaration_kind: u32,
+    argument_count: u64
+) -> bool {
+    declaration_is_valid && argument_count > 0u64 && declaration_kind == TYPE_REFERENCE_SYMBOL_KIND_TRAIT
+}
+
+// Probe constant declaration origins for a named type reference only when its
+// resolved symbol is a valid const declaration.
+public machine should_probe_named_type_const_origin(
+    symbol_is_valid: bool,
+    symbol_kind: u32
+) -> bool {
+    symbol_is_valid && symbol_kind == TYPE_REFERENCE_SYMBOL_KIND_CONST
+}
+
+// Dispatch fixed-array extent symbol lookup by symbol kind so non-const/non-type-parameter
+// symbols skip both parameter and constant declaration tables.
+public machine classify_fixed_array_extent_symbol_lookup(
+    symbol_is_valid: bool,
+    symbol_kind: u32
+) -> u32 {
+    match symbol_is_valid {
+        false -> EXTENT_LOOKUP_SKIP,
+        true ->
+            match symbol_kind {
+                3u32 -> EXTENT_LOOKUP_TYPE_PARAMETER,
+                2u32 -> EXTENT_LOOKUP_CONST_DECLARATION,
+                _ -> EXTENT_LOOKUP_SKIP
+            }
+    }
+}
+
+// Locate the first and last source-backed path members directly without
+// allocating an intermediate filtered vector.
+public machine find_source_backed_path_bounds(
+    source_backed_flags: @[bool]
+) -> SourceBackedPathBounds {
+    let first_position: u64 = find_first_source_backed(source_backed_flags, 0u64);
+    transition first_position >= source_backed_flags.length {
+        true -> SourceBackedPathBounds {
+                has_source_backed_member: false,
+                first_member_index: TYPE_REFERENCE_ABSENT,
+                last_member_index: TYPE_REFERENCE_ABSENT
+            },
+        false -> {
+            let last_position: u64 = find_last_source_backed(source_backed_flags, source_backed_flags.length, first_position);
+            SourceBackedPathBounds {
+                has_source_backed_member: true,
+                first_member_index: clamp_index(first_position),
+                last_member_index: clamp_index(last_position)
+            }
+        }
+    }
+
+    machine clamp_index(
+        value: u64
+    ) -> u32 {
+        match value <= 4294967295u64 {
+            true -> value as u32,
+            false -> 4294967295u32
+        }
+    }
+
+    machine find_first_source_backed(
+        flags: @[bool],
+        member_index: u64
+    ) -> u64
+        requires member_index <= flags.length
+        terminates by flags.length - member_index
+    {
+        transition member_index >= flags.length {
+            true -> flags.length,
+            false ->
+                match flags[member_index] {
+                    true -> member_index,
+                    false -> find_first_source_backed(flags, member_index + 1u64)
+                }
+        }
+    }
+
+    machine find_last_source_backed(
+        flags: @[bool],
+        remaining_count: u64,
+        fallback_index: u64
+    ) -> u64
+        requires remaining_count <= flags.length
+        terminates by remaining_count
+    {
+        transition remaining_count == 0u64 {
+            true -> fallback_index,
+            false -> {
+                let candidate_index: u64 = remaining_count - 1u64;
+                match flags[candidate_index] {
+                    true -> candidate_index,
+                    false -> find_last_source_backed(flags, candidate_index, fallback_index)
+                }
+            }
+        }
+    }
+}
