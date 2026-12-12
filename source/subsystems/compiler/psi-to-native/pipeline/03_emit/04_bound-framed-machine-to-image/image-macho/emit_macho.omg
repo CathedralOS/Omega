@@ -190,7 +190,7 @@ public machine build_macho_symtab(
                                 nsyms: 0u64
                             },
                         false -> {
-                            let rem: u64 = built.strtab_len % 8u64;
+                            let rem: u64 = built.strtab_len & 7u64;
                             let pad: u64 = match rem == 0u64 {
                                 true -> 0u64,
                                 false -> 8u64 - rem

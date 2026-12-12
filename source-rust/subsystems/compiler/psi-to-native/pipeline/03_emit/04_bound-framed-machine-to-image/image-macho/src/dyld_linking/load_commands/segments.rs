@@ -10,15 +10,27 @@ macro_rules! u64 {
     };
 }
 
+const PAGEZERO_SEGMENT: [u8; MACHO_SEGMENT_COMMAND_SIZE] = {
+    let mut seg = [0u8; MACHO_SEGMENT_COMMAND_SIZE];
+    seg[0] = 0x19;
+    seg[4] = MACHO_SEGMENT_COMMAND_SIZE as u8;
+    let name = b"__PAGEZERO";
+    let mut i = 0;
+    while i < name.len() {
+        seg[8 + i] = name[i];
+        i += 1;
+    }
+    let vm_size = MACHO_EXECUTABLE_BASE.to_le_bytes();
+    let mut j = 0;
+    while j < 8 {
+        seg[32 + j] = vm_size[j];
+        j += 1;
+    }
+    seg
+};
+
 pub(crate) fn write_macho_pagezero_segment(bytes: &mut Vec<u8>) {
-    write_u32(bytes, 0x19);
-    write_u32(bytes, MACHO_SEGMENT_COMMAND_SIZE as u32);
-    write_fixed_string_16(bytes, "__PAGEZERO");
-    write_u64(bytes, 0);
-    write_u64(bytes, MACHO_EXECUTABLE_BASE);
-    write_u64(bytes, 0);
-    write_u64(bytes, 0);
-    write_reserved_u32s(bytes, 4);
+    bytes.extend_from_slice(&PAGEZERO_SEGMENT);
 }
 
 pub(crate) fn write_macho_executable_text_segment(

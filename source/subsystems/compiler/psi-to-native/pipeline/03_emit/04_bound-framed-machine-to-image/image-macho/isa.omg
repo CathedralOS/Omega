@@ -76,6 +76,7 @@ public machine macho_isa_page_size(
 public machine macho_isa_code_signature_page_power(
     isa: u8
 ) -> u8
+    ensures result == 14u8 || result == 12u8
     reaches none
 {
     match isa {
@@ -87,6 +88,7 @@ public machine macho_isa_code_signature_page_power(
 public machine macho_isa_entry_alignment(
     isa: u8
 ) -> u64
+    ensures result == 4u64 || result == 1u64
     reaches none
 {
     match isa {

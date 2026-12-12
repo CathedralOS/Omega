@@ -73,10 +73,9 @@ impl<'bytes> Segment<'bytes> {
             file_offset: wide(command, 40)?,
             file_size: wide(command, 48)?,
         };
-        let page = page_size;
-        if !segment.address.is_multiple_of(page)
-            || !segment.memory_size.is_multiple_of(page)
-            || !segment.file_offset.is_multiple_of(page)
+        debug_assert!(page_size.is_power_of_two());
+        let page_mask = page_size - 1;
+        if ((segment.address | segment.memory_size | segment.file_offset) & page_mask) != 0
             || segment.file_size > segment.memory_size
             || end(segment.file_offset, segment.file_size)? > bytes.len() as u64
         {
@@ -307,9 +306,11 @@ pub(crate) fn validate_macho_container_mapping(
     compare_file(bytes, text_file, final_text)?;
     if identity.is_none() {
         let entry = entry_file_offset.ok_or_else(invalid)?;
+        let entry_align = isa.entry_alignment();
+        debug_assert!(entry_align.is_power_of_two());
         if entry < text_file
             || entry >= end(text_file, final_text.len() as u64)?
-            || !entry.is_multiple_of(isa.entry_alignment())
+            || (entry & (entry_align - 1)) != 0
         {
             return Err(invalid());
         }
