@@ -1934,19 +1934,6 @@ fn optimize_pure_region(
         return None;
     }
 
-    // Account for compute work first. Placement below adds the cost of copies.
-    let mut new_cycles: u32 = 0;
-    let mut new_inst_count: usize = 0;
-    for &c in &schedule {
-        let cost = dp.class_cost(&eg, c)?;
-        let node = eg.node(cost.best_node);
-        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
-            continue;
-        }
-        new_cycles = new_cycles.saturating_add(model.node_latency(node));
-        new_inst_count += 1;
-    }
-
     // Track original last use of external virtual registers so we never define a
     // live-out root early in the schedule while an external register that
     // originally died at or before that root's definition is still live.
@@ -2072,10 +2059,18 @@ fn optimize_pure_region(
             &scratch.live_out_vregs,
             &scratch.root_classes,
             model.arch,
-            |source| {
+            |node| {
+                if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
+                    return None;
+                }
+                byte_cost::node_bytes(&eg, emit_rows, node)
+            },
+            |class, source| {
                 let index = source.0 as usize;
                 let last_use = (*scratch.orig_last_ext_use.get(index)?)?;
-                let literal = known_consts.get(index).copied().flatten().filter(|&value| {
+                // The class also carries singleton ranges and folded facts
+                // proved during saturation, beyond literal producers.
+                let literal = eg.const_val(class).filter(|&value| {
                     let node = ENode::Const(value);
                     // A larger encoding costs at least as much as saving
                     // the input. Use the encoder for shifted and inverted
@@ -2095,6 +2090,22 @@ fn optimize_pure_region(
     } else {
         None
     };
+    // Placement can replace a computed value with a proved literal
+    // and discard its private producers. Charge just the surviving work.
+    let mut new_cycles: u32 = 0;
+    let mut new_inst_count: usize = 0;
+    for &class in direct.as_ref().map_or(&schedule, |plan| &plan.order) {
+        let node = eg.node(dp.class_cost(&eg, class)?.best_node);
+        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+            continue;
+        }
+        let emitted = direct
+            .as_ref()
+            .and_then(|plan| plan.literals[class.0 as usize])
+            .map_or(node, ENode::Const);
+        new_cycles = new_cycles.saturating_add(model.node_latency(emitted));
+        new_inst_count += 1;
+    }
     let mut direct_copies = 0;
     if let Some(placement) = &direct {
         external_copies.clear();
