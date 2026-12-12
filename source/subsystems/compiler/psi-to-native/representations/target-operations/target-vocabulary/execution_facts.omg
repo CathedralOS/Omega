@@ -255,6 +255,22 @@ public machine find_entry_summary(
     }
 }
 
+// Compute exact O(1) encoded byte length for flat `main_bytes` + `entry_bytes_pool`
+// (mirrors `execution_facts.rs::encoded_len`: 32+32+2+32+4+32+40+8+8+8 = 196 header bytes).
+public const EXECUTION_FACTS_FIXED_HEADER_BYTES: u64 = 196u64;
+public const EXECUTION_FACTS_ENTRY_HEADER_BYTES: u64 = 16u64;
+
+public machine encoded_execution_facts_len(
+    main_bytes_len: u64,
+    entry_count: u64,
+    entry_bytes_total_len: u64
+) -> u64 {
+    match main_bytes_len <= 1073741824u64 && entry_count <= 16777216u64 && entry_bytes_total_len <= 1073741824u64 {
+        true -> EXECUTION_FACTS_FIXED_HEADER_BYTES + main_bytes_len + entry_count * EXECUTION_FACTS_ENTRY_HEADER_BYTES + entry_bytes_total_len,
+        _ -> 0u64
+    }
+}
+
 // Validate execution facts invariants and compute exact v2 BLAKE3 identity.
 public machine seal_execution_facts(
     enc: @mutable |de|::DomainDigestEncoder,
@@ -342,7 +358,11 @@ public machine seal_execution_facts(
         |de|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
         |de|::dde_u16(enc, roots.psi.vocabulary_marker);
         |de|::dde_raw(enc, @roots.optimization_unit[..]);
-        |de|::dde_u64(enc, roots.work_schedule_marker);
+        let work_schedule_u32: u32 = match roots.work_schedule_marker <= 4294967295u64 {
+            true -> roots.work_schedule_marker as u32,
+            _ -> 4294967295u32
+        };
+        |de|::dde_u32(enc, work_schedule_u32);
         |de|::dde_raw(enc, @roots.selection[..]);
         |de|::dde_u64(enc, roots.budget_per_pass[0u64]);
         |de|::dde_u64(enc, roots.budget_per_pass[1u64]);

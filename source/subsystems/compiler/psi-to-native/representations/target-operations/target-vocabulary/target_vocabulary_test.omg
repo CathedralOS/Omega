@@ -131,6 +131,8 @@ public machine test_provenance_and_execution_facts()
     require_true(ok_res.error == |ef|::EXEC_FACTS_OK);
     require_true(|ef|::find_entry_summary(@entries[..], 5u64) == 0u64);
     require_true(|ef|::find_entry_summary(@entries[..], 9u64) == 1u64);
+    require_true(|ef|::encoded_execution_facts_len(4u64, 1u64, 3u64) == 219u64);
+    require_true(|ef|::encoded_execution_facts_len(0u64, 0u64, 0u64) == 196u64);
 
     // Deterministic BLAKE3 identity: sealing twice produces identical digest.
     let ok_res2: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(

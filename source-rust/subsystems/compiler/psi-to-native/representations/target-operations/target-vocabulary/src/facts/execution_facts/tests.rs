@@ -64,3 +64,59 @@ fn missing_activated_entry_summary_is_not_an_empty_invocation_context() {
         )
     );
 }
+
+#[test]
+fn multi_entry_flat_byte_slab_encodes_exact_length_and_identity() {
+    let entry = MachineId::new(1).unwrap();
+    let callback_a = MachineId::new(2).unwrap();
+    let callback_b = MachineId::new(5).unwrap();
+    let helper = MachineId::new(6).unwrap();
+    let main = Arc::new(ReachableCallableInvocations {
+        roots: vec![entry, callback_a, callback_b],
+        reached_machines: vec![entry, callback_a, callback_b, helper],
+        invocations: Vec::new(),
+        inputs: Vec::new(),
+    });
+    let summary_a = Arc::new(ReachableCallableInvocations {
+        roots: vec![callback_a],
+        reached_machines: vec![callback_a],
+        invocations: Vec::new(),
+        inputs: Vec::new(),
+    });
+    let summary_b = Arc::new(ReachableCallableInvocations {
+        roots: vec![callback_b],
+        reached_machines: vec![callback_b, helper],
+        invocations: Vec::new(),
+        inputs: Vec::new(),
+    });
+    let facts = NativeExecutionFacts::seal(
+        roots(entry),
+        Arc::clone(&main),
+        vec![
+            (callback_a, Arc::clone(&summary_a)),
+            (callback_b, Arc::clone(&summary_b)),
+        ],
+    )
+    .unwrap();
+    assert_eq!(facts.rows.entry_byte_offsets.len(), 3);
+    assert_eq!(facts.rows.entry_byte_offsets[0], 0);
+    assert_eq!(
+        facts.rows.entry_byte_offsets[2],
+        facts.rows.entry_bytes.len()
+    );
+    assert_eq!(
+        facts.callable_invocations_from(callback_a),
+        Some(summary_a.as_ref())
+    );
+    assert_eq!(
+        facts.callable_invocations_from(callback_b),
+        Some(summary_b.as_ref())
+    );
+    let mut bytes = Vec::new();
+    facts.encode(&mut bytes);
+    assert_eq!(bytes.len(), encoded_len(&facts.rows));
+    assert_eq!(
+        facts.identity_bytes(),
+        ::wire::digest_encoder::content_identity(&bytes)
+    );
+}
