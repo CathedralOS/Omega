@@ -3,8 +3,7 @@ use source_operators.omg as sop;
 
 public trait Stage05CallingAndOperatorsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_calling_parent_completion_and_instance_matching()
     satisfies Stage05CallingAndOperatorsTests::run
     crashes? Trap
-    terminates?
 {
     let req: [|cl|::CompletedAppCoord; 1] = [|cl|::CompletedAppCoord { declaration_sym: 10u64, argument_owner: 10u64, identity_hash: 100u64 }];
     let exact: [|cl|::CompletedAppCoord; 1] = [|cl|::CompletedAppCoord { declaration_sym: 10u64, argument_owner: 10u64, identity_hash: 100u64 }];
@@ -53,7 +51,6 @@ public machine test_calling_parent_completion_and_instance_matching()
 public machine test_calling_instances_and_entry_nominations()
     satisfies Stage05CallingAndOperatorsTests::run
     crashes? Trap
-    terminates?
 {
     mutable instances: [|cl|::CallingInstanceRow; 4];
     let inst1: |cl|::CallingInstanceRow = |cl|::CallingInstanceRow {
@@ -113,7 +110,6 @@ public machine test_calling_instances_and_entry_nominations()
 public machine test_vacuous_or_collection_and_operand_agreement()
     satisfies Stage05CallingAndOperatorsTests::run
     crashes? Trap
-    terminates?
 {
     // Tree: 0 = leaf, 1 = Or(0, 0), 2 = Or(1, 0)
     let nodes: [|sop|::DisjExprNode; 3] = [
@@ -179,7 +175,6 @@ public machine test_vacuous_or_collection_and_operand_agreement()
 public machine test_complete_operator_decision_fast_paths()
     satisfies Stage05CallingAndOperatorsTests::run
     crashes? Trap
-    terminates?
 {
     let late_sel: [|sop|::AuthoredSelectionRow; 1] = [|sop|::AuthoredSelectionRow { kind: |sop|::SEL_KIND_OPERATOR, target: |sop|::TGT_LATE_BOUND, core_int_valid: false }];
     let builtin_sel: [|sop|::AuthoredSelectionRow; 1] = [|sop|::AuthoredSelectionRow { kind: |sop|::SEL_KIND_OPERATOR, target: |sop|::TGT_BUILTIN, core_int_valid: false }];

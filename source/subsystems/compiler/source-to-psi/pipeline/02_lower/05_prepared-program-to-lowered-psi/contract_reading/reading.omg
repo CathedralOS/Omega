@@ -98,19 +98,20 @@ public machine contract_operator_owner(
 machine is_clause_predicate_loop(
     exprs: @[ClauseExpr],
     stack: @mutable [u64],
-    sp: u64
+    sp: u64,
+    steps_left: u64
 ) -> bool
     requires stack.length <= 64u64
     requires sp <= stack.length
-    terminates?
+    terminates by steps_left
 {
-    match sp == 0u64 {
+    match sp == 0u64 || steps_left == 0u64 {
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
             let idx: u64 = stack[next_sp];
             match idx < exprs.length {
-                false -> is_clause_predicate_loop(exprs, stack, next_sp),
+                false -> is_clause_predicate_loop(exprs, stack, next_sp, steps_left - 1u64),
                 true -> {
                     let node: ClauseExpr = exprs[idx];
                     match node.kind {
@@ -128,7 +129,7 @@ machine is_clause_predicate_loop(
                                                 true -> {
                                                     stack[next_sp] = node.right;
                                                     stack[next_sp + 1u64] = node.left;
-                                                    is_clause_predicate_loop(exprs, stack, next_sp + 2u64)
+                                                    is_clause_predicate_loop(exprs, stack, next_sp + 2u64, steps_left - 1u64)
                                                 }
                                             }
                                     },
@@ -138,16 +139,16 @@ machine is_clause_predicate_loop(
                                         true -> {
                                             stack[next_sp] = node.right;
                                             stack[next_sp + 1u64] = node.left;
-                                            is_clause_predicate_loop(exprs, stack, next_sp + 2u64)
+                                            is_clause_predicate_loop(exprs, stack, next_sp + 2u64, steps_left - 1u64)
                                         }
                                     },
-                                _ -> is_clause_predicate_loop(exprs, stack, next_sp)
+                                _ -> is_clause_predicate_loop(exprs, stack, next_sp, steps_left - 1u64)
                             },
                         2u64 -> {
                             stack[next_sp] = node.left;
-                            is_clause_predicate_loop(exprs, stack, sp)
+                            is_clause_predicate_loop(exprs, stack, sp, steps_left - 1u64)
                         },
-                        _ -> is_clause_predicate_loop(exprs, stack, next_sp)
+                        _ -> is_clause_predicate_loop(exprs, stack, next_sp, steps_left - 1u64)
                     }
                 }
             }
@@ -162,13 +163,16 @@ public machine is_clause_predicate(
     stack: @mutable [u64]
 ) -> bool
     requires stack.length <= 64u64
-    terminates?
 {
     match root < exprs.length && stack.length > 0u64 {
         false -> false,
         true -> {
             stack[0u64] = root;
-            is_clause_predicate_loop(exprs, stack, 1u64)
+            let max_steps: u64 = match exprs.length <= 1048576u64 {
+                true -> exprs.length * 2u64 + 1u64,
+                false -> exprs.length
+            };
+            is_clause_predicate_loop(exprs, stack, 1u64, max_steps)
         }
     }
 }
@@ -177,19 +181,20 @@ machine has_guarded_false_loop(
     exprs: @[ClauseExpr],
     connective: u64,
     stack: @mutable [u64],
-    sp: u64
+    sp: u64,
+    steps_left: u64
 ) -> bool
     requires stack.length <= 64u64
     requires sp <= stack.length
-    terminates?
+    terminates by steps_left
 {
-    match sp == 0u64 {
+    match sp == 0u64 || steps_left == 0u64 {
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
             let idx: u64 = stack[next_sp];
             match idx < exprs.length {
-                false -> has_guarded_false_loop(exprs, connective, stack, next_sp),
+                false -> has_guarded_false_loop(exprs, connective, stack, next_sp, steps_left - 1u64),
                 true -> {
                     let node: ClauseExpr = exprs[idx];
                     match node.kind == EXPR_BINARY && node.op == connective {
@@ -199,13 +204,13 @@ machine has_guarded_false_loop(
                                 true -> {
                                     stack[next_sp] = node.right;
                                     stack[next_sp + 1u64] = node.left;
-                                    has_guarded_false_loop(exprs, connective, stack, next_sp + 2u64)
+                                    has_guarded_false_loop(exprs, connective, stack, next_sp + 2u64, steps_left - 1u64)
                                 }
                             },
                         false ->
                             match node.guarded_false {
                                 true -> true,
-                                false -> has_guarded_false_loop(exprs, connective, stack, next_sp)
+                                false -> has_guarded_false_loop(exprs, connective, stack, next_sp, steps_left - 1u64)
                             }
                     }
                 }
@@ -221,13 +226,16 @@ public machine has_guarded_false_disjunct(
     stack: @mutable [u64]
 ) -> bool
     requires stack.length <= 64u64
-    terminates?
 {
     match root < exprs.length && stack.length > 0u64 {
         false -> false,
         true -> {
             stack[0u64] = root;
-            has_guarded_false_loop(exprs, OP_OR, stack, 1u64)
+            let max_steps: u64 = match exprs.length <= 1048576u64 {
+                true -> exprs.length * 2u64 + 1u64,
+                false -> exprs.length
+            };
+            has_guarded_false_loop(exprs, OP_OR, stack, 1u64, max_steps)
         }
     }
 }
@@ -238,52 +246,57 @@ machine connective_parts_loop(
     stack: @mutable [u64],
     sp: u64,
     out: @mutable [u64],
-    out_len: u64
+    out_len: u64,
+    steps_left: u64
 ) -> FlattenResult
     requires stack.length <= 64u64
     requires sp <= stack.length
     requires out_len <= out.length
     ensures result.out_len <= out.length
-    terminates?
+    terminates by steps_left
 {
     match sp == 0u64 {
         true -> FlattenResult { ok: true, out_len: out_len },
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let idx: u64 = stack[next_sp];
-            match idx < exprs.length {
-                true -> {
-                    let node: ClauseExpr = exprs[idx];
-                    match node.kind == EXPR_BINARY && node.op == connective {
-                        true ->
-                            match next_sp + 2u64 <= stack.length {
-                                false -> FlattenResult { ok: false, out_len: out_len },
-                                true -> {
-                                    stack[next_sp] = node.right;
-                                    stack[next_sp + 1u64] = node.left;
-                                    connective_parts_loop(exprs, connective, stack, next_sp + 2u64, out, out_len)
-                                }
-                            },
+        false ->
+            match steps_left == 0u64 {
+                true -> FlattenResult { ok: false, out_len: out_len },
+                false -> {
+                    let next_sp: u64 = sp - 1u64;
+                    let idx: u64 = stack[next_sp];
+                    match idx < exprs.length {
+                        true -> {
+                            let node: ClauseExpr = exprs[idx];
+                            match node.kind == EXPR_BINARY && node.op == connective {
+                                true ->
+                                    match next_sp + 2u64 <= stack.length {
+                                        false -> FlattenResult { ok: false, out_len: out_len },
+                                        true -> {
+                                            stack[next_sp] = node.right;
+                                            stack[next_sp + 1u64] = node.left;
+                                            connective_parts_loop(exprs, connective, stack, next_sp + 2u64, out, out_len, steps_left - 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match out_len < out.length {
+                                        false -> FlattenResult { ok: false, out_len: out_len },
+                                        true -> {
+                                            out[out_len] = idx;
+                                            connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64, steps_left - 1u64)
+                                        }
+                                    }
+                            }
+                        },
                         false ->
                             match out_len < out.length {
                                 false -> FlattenResult { ok: false, out_len: out_len },
                                 true -> {
                                     out[out_len] = idx;
-                                    connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64)
+                                    connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64, steps_left - 1u64)
                                 }
                             }
                     }
-                },
-                false ->
-                    match out_len < out.length {
-                        false -> FlattenResult { ok: false, out_len: out_len },
-                        true -> {
-                            out[out_len] = idx;
-                            connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64)
-                        }
-                    }
+                }
             }
-        }
     }
 }
 
@@ -297,13 +310,16 @@ public machine connective_parts(
 ) -> FlattenResult
     requires stack.length <= 64u64
     ensures result.out_len <= out.length
-    terminates?
 {
     match stack.length > 0u64 {
         false -> FlattenResult { ok: false, out_len: 0u64 },
         true -> {
             stack[0u64] = root;
-            connective_parts_loop(exprs, connective, stack, 1u64, out, 0u64)
+            let max_steps: u64 = match exprs.length <= 1048576u64 {
+                true -> exprs.length * 2u64 + 1u64,
+                false -> exprs.length
+            };
+            connective_parts_loop(exprs, connective, stack, 1u64, out, 0u64, max_steps)
         }
     }
 }
@@ -382,7 +398,7 @@ machine lookup_arg_loop(
     idx: u64
 ) -> ArgLookupResult
     requires idx <= bindings.length
-    terminates?
+    terminates by bindings.length - idx
 {
     match idx < bindings.length {
         false -> ArgLookupResult { found: false, frame: 0u64, arg_expr: 0u64 },
@@ -400,9 +416,7 @@ machine lookup_arg_loop(
 public machine proposition_argument(
     bindings: @[AppliedArgBinding],
     param: u64
-) -> ArgLookupResult
-    terminates?
-{
+) -> ArgLookupResult {
     lookup_arg_loop(bindings, param, 0u64)
 }
 

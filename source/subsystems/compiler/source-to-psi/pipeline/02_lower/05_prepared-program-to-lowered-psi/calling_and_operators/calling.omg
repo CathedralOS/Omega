@@ -72,7 +72,7 @@ machine completed_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= completed.length
-    terminates?
+    terminates by completed.length - idx
 {
     match idx < completed.length {
         false -> false,
@@ -92,7 +92,7 @@ machine require_parents_loop(
     idx: u64
 ) -> u64
     requires idx <= required.length
-    terminates?
+    terminates by required.length - idx
 {
     match idx < required.length {
         false -> CALL_OK,
@@ -107,9 +107,7 @@ machine require_parents_loop(
 public machine require_complete_boundary_parent_contracts(
     required: @[CompletedAppCoord],
     completed: @[CompletedAppCoord]
-) -> u64
-    terminates?
-{
+) -> u64 {
     require_parents_loop(required, completed, 0u64)
 }
 
@@ -122,7 +120,7 @@ machine match_instance_loop(
 ) -> InstanceMatchResult
     requires idx <= instance_identities.length
     requires hits <= idx
-    terminates?
+    terminates by instance_identities.length - idx
 {
     match idx < instance_identities.length {
         false ->
@@ -147,9 +145,7 @@ machine match_instance_loop(
 public machine match_unique_calling_instance(
     instance_identities: @[u64],
     owner_identity: u64
-) -> InstanceMatchResult
-    terminates?
-{
+) -> InstanceMatchResult {
     match_instance_loop(instance_identities, owner_identity, 0u64, 0u64, 0u64)
 }
 
@@ -163,7 +159,7 @@ machine find_calling_instance_loop(
     requires count <= rows.length
     requires idx <= count
     ensures result <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -183,7 +179,6 @@ public machine record_calling_instance(
     incoming: CallingInstanceRow
 ) -> RecordInstanceResult
     requires count <= rows.length
-    terminates?
 {
     let pos: u64 = find_calling_instance_loop(@rows[..], count, incoming.declaration_hash, incoming.declaring_application_hash, 0u64);
     match pos < count {
@@ -213,7 +208,7 @@ machine targets_contains_loop(
 ) -> bool
     requires count <= targets.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -234,7 +229,7 @@ machine find_entry_target_loop(
     requires count <= entries.length
     requires idx <= count
     ensures result <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -260,7 +255,7 @@ machine admit_entries_loop(
     requires instance_count <= admitted_instances.length
     requires seen_count <= seen_targets.length
     requires entry_count <= entries.length
-    terminates?
+    terminates by nominations.length - idx
 {
     match idx < nominations.length {
         false -> EntryAdmitResult { status: CALL_OK, entry_count: entry_count },
@@ -340,7 +335,6 @@ public machine admit_entry_nominations(
 ) -> EntryAdmitResult
     requires instance_count <= admitted_instances.length
     requires entry_count <= entries.length
-    terminates?
 {
     admit_entries_loop(nominations, 0u64, admitted_instances, instance_count, seen_targets, 0u64, entries, entry_count)
 }

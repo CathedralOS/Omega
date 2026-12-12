@@ -3,8 +3,7 @@ use numeric_contracts.omg as nc;
 
 public trait Stage05DomainPredicatesAndNumericContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -24,7 +23,6 @@ machine require_ok(
 public machine test_bound_scalar_and_carrier_admission()
     satisfies Stage05DomainPredicatesAndNumericContractsTests::run
     crashes? Trap
-    terminates?
 {
     let header: |dpf|::DomainHeaderRow = |dpf|::DomainHeaderRow {
         symbol: 10u64,
@@ -89,7 +87,6 @@ public machine test_bound_scalar_and_carrier_admission()
 public machine test_flatten_and_conjuncts()
     satisfies Stage05DomainPredicatesAndNumericContractsTests::run
     crashes? Trap
-    terminates?
 {
     let nodes: [|dpf|::ExprNodeRow; 5] = [
         |dpf|::ExprNodeRow {
@@ -137,7 +134,6 @@ public machine test_flatten_and_conjuncts()
 public machine test_register_domain_predicate_inputs()
     satisfies Stage05DomainPredicatesAndNumericContractsTests::run
     crashes? Trap
-    terminates?
 {
     let binders_ok: [|dpf|::DomainBinderRow; 2] = [
         |dpf|::DomainBinderRow {
@@ -174,7 +170,6 @@ public machine test_register_domain_predicate_inputs()
 public machine test_numeric_contract_sources_validation()
     satisfies Stage05DomainPredicatesAndNumericContractsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_only_ensures: [|nc|::NumericContractRow; 1] = [|nc|::NumericContractRow { kind: |nc|::CONTRACT_ENSURES, has_binding: false, facts_span_valid: true, fact_count: 1u64, cause_id: 0u64, clauses_hash: 0u64 }];
     let fast_input: |nc|::NumericSourceInput = |nc|::NumericSourceInput {

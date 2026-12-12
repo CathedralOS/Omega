@@ -3,8 +3,7 @@ use reading.omg;
 
 public trait Stage05ContractReadingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_negated_and_compare_conditions()
     satisfies Stage05ContractReadingTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|contracts|::PropNode; 32] = [
         |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
@@ -94,7 +92,6 @@ public machine test_negated_and_compare_conditions()
 public machine test_formal_place_result_owner_and_formation()
     satisfies Stage05ContractReadingTests::run
     crashes? Trap
-    terminates?
 {
     let slots: [|contracts|::ClauseSlot; 5] = [
         |contracts|::ClauseSlot {
@@ -157,7 +154,6 @@ public machine test_formal_place_result_owner_and_formation()
 public machine test_connective_flattening_and_guarded_false_fastpath()
     satisfies Stage05ContractReadingTests::run
     crashes? Trap
-    terminates?
 {
     // Tree: (e0 || e1) || e2 where e2 is guarded_false; plus an EQ with named-case RHS.
     let exprs: [|reading|::ClauseExpr; 7] = [
@@ -257,7 +253,6 @@ public machine test_connective_flattening_and_guarded_false_fastpath()
 public machine test_disjunctive_conjunctive_and_foundation_sorts()
     satisfies Stage05ContractReadingTests::run
     crashes? Trap
-    terminates?
 {
     // Disjunctive plan skips pushing negated(last) on a 2-operand Or (1 push, not 2).
     let dplan: |reading|::DisjunctivePlanResult = |reading|::plan_disjunctive_clause(2u64, 3u64);

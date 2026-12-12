@@ -59,24 +59,25 @@ machine collect_or_loop(
     work: @mutable [u64],
     sp: u64,
     out_ors: @mutable [u64],
-    out_len: u64
+    out_len: u64,
+    steps_left: u64
 ) -> u64
     requires sp <= work.length
     requires out_len <= out_ors.length
     ensures result <= out_ors.length
-    terminates?
+    terminates by steps_left
 {
-    match sp == 0u64 {
+    match sp == 0u64 || steps_left == 0u64 {
         true -> out_len,
         false -> {
             let top: u64 = sp - 1u64;
             let nid: u64 = work[top];
             match nid < nodes.length {
-                false -> collect_or_loop(nodes, work, top, out_ors, out_len),
+                false -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
                 true -> {
                     let n: DisjExprNode = nodes[nid];
                     match !n.is_or {
-                        true -> collect_or_loop(nodes, work, top, out_ors, out_len),
+                        true -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
                         false -> {
                             let next_out: u64 = match out_len < out_ors.length {
                                 true -> {
@@ -99,7 +100,7 @@ machine collect_or_loop(
                                 },
                                 false -> sp1
                             };
-                            collect_or_loop(nodes, work, sp2, out_ors, next_out)
+                            collect_or_loop(nodes, work, sp2, out_ors, next_out, steps_left - 1u64)
                         }
                     }
                 }
@@ -115,7 +116,6 @@ public machine collect_vacuous_or_nodes(
     out_ors: @mutable [u64]
 ) -> u64
     ensures result <= out_ors.length
-    terminates?
 {
     match root < nodes.length {
         false -> 0u64,
@@ -128,7 +128,11 @@ public machine collect_vacuous_or_nodes(
                         true -> 0u64,
                         false -> {
                             work[0u64] = root;
-                            collect_or_loop(nodes, work, 1u64, out_ors, 0u64)
+                            let max_steps: u64 = match nodes.length <= 1048576u64 {
+                                true -> nodes.length * 2u64 + 1u64,
+                                false -> nodes.length
+                            };
+                            collect_or_loop(nodes, work, 1u64, out_ors, 0u64, max_steps)
                         }
                     }
             }
@@ -200,7 +204,7 @@ machine scan_selections_loop(
     pending: bool
 ) -> SelectionScanResult
     requires idx <= selections.length
-    terminates?
+    terminates by selections.length - idx
 {
     match idx < selections.length {
         false -> SelectionScanResult { status: OP_OK, saw_operator: saw_operator, pending: pending },
@@ -235,9 +239,7 @@ public machine complete_operator_decision(
     core_int_policy_builtin: bool,
     has_builtin_spelled_meaning: bool,
     selections: @[AuthoredSelectionRow]
-) -> CompleteOpDecision
-    terminates?
-{
+) -> CompleteOpDecision {
     match !expr_valid {
         true -> CompleteOpDecision {
                 status: OP_FOREIGN,

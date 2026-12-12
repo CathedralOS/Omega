@@ -163,7 +163,7 @@ machine u64_slice_contains_loop(
 ) -> bool
     requires limit <= items.length
     requires idx <= limit
-    terminates?
+    terminates by limit - idx
 {
     match idx < limit {
         false -> false,
@@ -183,7 +183,7 @@ machine check_lifetime_args_loop(
 ) -> bool
     requires count <= owner_lifetimes.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> true,
@@ -203,9 +203,7 @@ public machine check_projection_header(
     input: ProjectionHeaderInput,
     machine_lifetimes: @[u64],
     owner_lifetimes: @[u64]
-) -> ProjectionHeaderResult
-    terminates?
-{
+) -> ProjectionHeaderResult {
     let err_foreign: ProjectionHeaderResult = ProjectionHeaderResult {
         status: CP_ERR_FOREIGN_IDENTITY,
         algebra_kind: ALGEBRA_NONE,
@@ -293,9 +291,7 @@ machine check_projection_header_carrier(
     input: ProjectionHeaderInput,
     machine_lifetimes: @[u64],
     owner_lifetimes: @[u64]
-) -> ProjectionHeaderResult
-    terminates?
-{
+) -> ProjectionHeaderResult {
     let err_foreign: ProjectionHeaderResult = ProjectionHeaderResult {
         status: CP_ERR_FOREIGN_IDENTITY,
         algebra_kind: ALGEBRA_NONE,
@@ -385,9 +381,7 @@ public machine check_contract_projection(
     machine_lifetimes: @[u64],
     owner_lifetimes: @[u64],
     expected_algebra_identity: u64
-) -> ProjectionHeaderResult
-    terminates?
-{
+) -> ProjectionHeaderResult {
     match !input.machine_is_entered {
         true ->
             ProjectionHeaderResult {
@@ -455,7 +449,7 @@ machine find_body_field_loop(
 ) -> BodyFieldLookup
     requires idx <= fields.length
     requires found_count <= idx
-    terminates?
+    terminates by fields.length - idx
 {
     match idx < fields.length {
         false ->
@@ -482,9 +476,7 @@ public machine check_closed_projection_body(
     header: ProjectionHeaderResult,
     body: ProjectionBodyInput,
     fields: @[BodyFieldEntry]
-) -> ProjectionBodyResult
-    terminates?
-{
+) -> ProjectionBodyResult {
     let err_foreign: ProjectionBodyResult = ProjectionBodyResult {
         status: CP_ERR_FOREIGN_IDENTITY,
         algebra_kind: header.algebra_kind,
