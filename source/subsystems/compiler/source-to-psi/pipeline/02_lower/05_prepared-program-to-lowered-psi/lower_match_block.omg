@@ -321,16 +321,96 @@ data NestedMatchResume [copy] {
 }
 
 data NestedMatchFrame {
+    // A nonzero place identifies the sum whose tag is the subject value.
+    sum_place: u64;
     jumps: [u64; 64];
     pending: NestedMatchResume;
 }
 
 const NESTED_ARM_GUARD: u8 = 1;
-const NESTED_ARM_INT: u8 = 2;
+const NESTED_ARM_PATTERN: u8 = 2;
 const NESTED_ARM_BOOL: u8 = 3;
 const NESTED_ARM_FINAL: u8 = 4;
 
 // A tag test through a shared reference leaves every payload field with its owner.
+data SumPattern [copy] {
+    variant: |lcor|::VariantInfo;
+    name_start: u64;
+    name_len: u64;
+    next_tok: u64;
+}
+
+machine is_sum_pattern(
+    ts: @|lex|::TokenStream,
+    cur: u64
+) -> bool
+    terminates?
+{
+    let k: u16 = |lcor|::tok_kind(ts, cur);
+    let is_q_sum_pat: bool = cur < 4086 && k == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_PIPE
+        && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_COLON2
+        && |lcor|::tok_kind(ts, cur + 6) == |lex|::TOK_IDENT;
+    let is_sum_pat: bool = is_q_sum_pat || (cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(
+        ts,
+        cur + 2
+    ) == |lex|::TOK_IDENT);
+    is_sum_pat
+}
+
+machine resolve_sum_pattern(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    sum_did: u64,
+    base: u64,
+    ir: @|psi|::TerminalMachine
+) -> SumPattern
+    requires cur < 4090
+    terminates?
+{
+    let is_q: bool = cur < 4086 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE;
+    let cur_did: u64 = ir.decl_id;
+    let cur_fid: u64 = match cur_did > 0 && cur_did < |arena|::MAX_DECLS {
+        true -> prog.decls[cur_did].file_id,
+        _ -> prog.mods.active_fid
+    };
+    let named_did: u64 = match is_q {
+        true ->
+            |lcor|::lookup_qualified_decl(
+                src,
+                prog,
+                cur_fid,
+                |lcor|::tok_abs_start(ts, cur + 1, base),
+                |lcor|::tok_len(ts, cur + 1),
+                |lcor|::tok_abs_start(ts, cur + 4, base),
+                |lcor|::tok_len(ts, cur + 4),
+                |arena|::DECL_DATA
+            ),
+        _ -> |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur))
+    };
+    let v_tok: u64 = match is_q {
+        true -> cur + 6,
+        _ -> cur + 2
+    };
+    let after_v: u64 = match is_q {
+        true -> cur + 7,
+        _ -> cur + 3
+    };
+    let v_s: u64 = |lcor|::tok_abs_start(ts, v_tok, base);
+    let v_l: u64 = |lcor|::tok_len(ts, v_tok);
+    let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, v_s, v_l);
+    match matches_data_owner(prog, named_did, sum_did) && vi.found {
+        true -> SumPattern {
+                variant: vi,
+                name_start: v_s,
+                name_len: v_l,
+                next_tok: after_v
+            },
+        _ -> SumPattern { .. }
+    }
+}
+
 machine can_match_tag_only(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -488,6 +568,7 @@ public machine lower_nested_match(
         terminates?
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
+        frames[level].sum_place = 0;
         let is_guard_hdr: bool = cur < 4088 && (|lcor|::tok_kind(ts, cur) == |lex|::TOK_MATCH || |lcor|::tok_kind(ts, cur) == |lex|::TOK_TRANSITION)
             && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
         let is_sum_place: bool = cur < 4088 && (|lcor|::tok_kind(ts, cur) == |lex|::TOK_MATCH || |lcor|::tok_kind(ts, cur) == |lex|::TOK_TRANSITION)
@@ -500,11 +581,11 @@ public machine lower_nested_match(
             is_guard_hdr && arm_cnt < 63 && depth < 14 ->
                 step_guard_arm(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             is_sum_place && arm_cnt < 63 && depth < 14 ->
-                do_sum_tag_arm(src, prog, mono, prov, ts, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
+                begin_sum_match(src, prog, mono, prov, ts, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             arm_cnt < 63 && depth < 14 -> step_scalar_chain(src, prog, mono, prov, ts, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
-        machine do_sum_tag_arm(
+        machine begin_sum_match(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             mono: @mutable |mcor|::MonoTable,
@@ -528,74 +609,14 @@ public machine lower_nested_match(
                 true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1)),
                 _ -> 0
             };
-            let pat_i: u64 = match cur < 4088 {
-                true -> cur + 3,
-                _ -> 0
-            };
-            let is_q: bool = pat_i > 0 && pat_i < 4086 && |lcor|::tok_kind(ts, pat_i) == |lex|::TOK_PIPE;
-            let cur_did: u64 = ir.decl_id;
-            let cur_fid: u64 = match cur_did > 0 && cur_did < |arena|::MAX_DECLS {
-                true -> prog.decls[cur_did].file_id,
-                _ -> prog.mods.active_fid
-            };
-            let sum_did: u64 = |lcor|::sum_place_decl(prog, ir, pid);
-            let named_did: u64 = match is_q {
-                true ->
-                    |lcor|::lookup_qualified_decl(
-                        src,
-                        prog,
-                        cur_fid,
-                        |lcor|::tok_abs_start(ts, pat_i + 1, base),
-                        |lcor|::tok_len(ts, pat_i + 1),
-                        |lcor|::tok_abs_start(ts, pat_i + 4, base),
-                        |lcor|::tok_len(ts, pat_i + 4),
-                        |arena|::DECL_DATA
-                    ),
-                _ ->
-                    match pat_i > 0 && pat_i < 4090 {
-                        true -> |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, pat_i, base), |lcor|::tok_len(ts, pat_i)),
-                        _ -> 0
-                    }
-            };
-            let v_tok: u64 = match is_q {
-                true -> pat_i + 6,
-                _ -> pat_i + 2
-            };
-            let arr_i: u64 = match is_q {
-                true -> pat_i + 7,
-                _ -> pat_i + 3
-            };
-            let vi: |lcor|::VariantInfo = match v_tok < 4094 && matches_data_owner(prog, named_did, sum_did) {
-                true -> |lcor|::find_sum_variant(src, prog, sum_did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok)),
-                _ -> |lcor|::VariantInfo {
-                        found: false,
-                        slot: 0,
-                        tag: 0,
-                        first_field: 0,
-                        field_count: 0
-                    }
-            };
-            let is_deref: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_borrow_type(ir.places[pid].type_id) {
+            let dereference: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_borrow_type(ir.places[pid].type_id) {
                 true -> 1,
                 _ -> 0
             };
-            let tag_v: u64 = match vi.found && pid > 0 && pid < |psi|::MAX_PLACES && can_match_tag_only(prog, ir, pid, vi) && arr_i < 4092 && |lcor|::tok_kind(
-                    ts,
-                    arr_i
-                ) == |lex|::TOK_ARROW {
-                true -> |lcor|::emit_val_inst(|psi|::OP_GET_TAG, |psi|::TY_U8, pid, 0, is_deref, pos, ir),
-                _ -> 0
-            };
-            let c_v: u64 = match tag_v > 0 {
-                true -> |lcor|::emit_val_inst(|psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, vi.tag as u64, pos, ir),
-                _ -> 0
-            };
-            let eq_v: u64 = match c_v > 0 {
-                true -> |lcor|::emit_val_inst(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, tag_v, c_v, 0, pos, ir),
-                _ -> 0
-            };
-            transition eq_v > 0 {
-                true -> enter_bool_arm(src, prog, mono, prov, ts, eq_v, true, arr_i + 1, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
+            let tag: u64 = |lcor|::emit_val_inst(|psi|::OP_GET_TAG, |psi|::TY_U8, pid, 0, dereference, pos, ir);
+            frames[level].sum_place = pid;
+            transition tag > 0 && cur < 4088 {
+                true -> step_pattern_arm(src, prog, mono, prov, ts, tag, |psi|::TY_U8, cur + 3, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 176, pos)
             }
         }
@@ -649,7 +670,7 @@ public machine lower_nested_match(
                         ir
                     ),
                 is_int_hdr && cond.next_tok < 4090 && arm_cnt < 63 && depth < 14 ->
-                    step_int_arm(
+                    step_pattern_arm(
                         src,
                         prog,
                         mono,
@@ -784,96 +805,7 @@ public machine lower_nested_match(
         lower_arm_result(src, prog, mono, prov, ts, e1, pending, frames, level, base, ir)
     }
 
-    machine resume_guard_arm(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        e1: |lcor|::ExprResult,
-        pending: NestedMatchResume,
-        frames: @mutable [NestedMatchFrame; 16],
-        level: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires level < 16, pending.jump_count < 63, pending.close_depth < 14
-        terminates?
-    {
-        let res_p: u64 = pending.result_place;
-        let res_ty: u16 = pending.result_type;
-        let arm_cnt: u64 = pending.jump_count;
-        let depth: u64 = pending.close_depth;
-        let pos: u64 = pending.position;
-        let br_id: u64 = pending.branch;
-        let eff_ty: u16 = match e1.val_id > 0 {
-            true ->
-                match res_ty == |psi|::TY_NONE {
-                    true -> e1.type_id,
-                    _ -> res_ty
-                },
-            _ -> |psi|::TY_NONE
-        };
-        let is_unit: bool = eff_ty == |psi|::TY_UNIT;
-        let e1_elem: u16 = match e1.val_id > 0 && e1.val_id < |psi|::MAX_VALS {
-            true -> ir.val_elem_types[e1.val_id],
-            _ -> |psi|::TY_NONE
-        };
-        let rp: u64 = match is_unit {
-            true -> res_p,
-            _ ->
-                match eff_ty != |psi|::TY_NONE {
-                    true ->
-                        match res_p == 0 {
-                            true -> alloc_match_result(src, prog, ir, eff_ty, e1_elem, e1.val_id, pos),
-                            _ -> res_p
-                        },
-                    _ -> 0
-                }
-        };
-        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || arm_element_matches(prog, ir, rp, eff_ty, e1.val_id));
-        match e1.val_id > 0 && !is_unit && res_p != 0 && !arm_ok {
-            true -> {
-                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
-            },
-            _ -> {
-            }
-        };
-        let st_ok: bool = match is_unit {
-            true -> e1.val_id > 0,
-            _ ->
-                arm_ok && rp > 0 && |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_STORE,
-                        type_id: eff_ty,
-                        dst: rp,
-                        arg0: e1.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: pos
-                    },
-                    pos
-                ) > 0
-        };
-        let j1: u64 = match st_ok {
-            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
-            _ -> 0
-        };
-        let closed1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
-        let b2: u64 = match closed1 && e1.next_tok < 4094 && |lcor|::tok_kind(ts, e1.next_tok) == |lex|::TOK_COMMA {
-            true -> |psi|::open_block(ir, pos),
-            _ -> 0
-        };
-        let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
-        frames[level].jumps[arm_cnt] = j1;
-        transition p2 && e1.next_tok < 4094 {
-            true -> step_guard_arm(src, prog, mono, prov, ts, e1.next_tok + 1, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 176, pos)
-        }
-    }
-
-    machine step_int_arm(
+    machine step_pattern_arm(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
@@ -896,16 +828,19 @@ public machine lower_nested_match(
         terminates?
     {
         let is_wild: bool = cur < 4092 && |llfp|::is_wildcard_tok(src, ts, cur, base) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
-        let is_lit: bool = cur < 4092 && !is_wild && |cpat|::is_int_or_const_pat_head(src, prog, ts, cur, base);
+        let is_pattern: bool = cur < 4092 && !is_wild && match frames[level].sum_place != 0 {
+            true -> is_sum_pattern(ts, cur),
+            _ -> |cpat|::is_int_or_const_pat_head(src, prog, ts, cur, base)
+        };
         transition {
             is_wild -> finish_leaf(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, frames, level, arm_cnt, depth + 1, pos, base, ir),
-            is_lit && arm_cnt < 63 ->
-                do_int_lit_arm(src, prog, mono, prov, ts, subj_v, subj_ty, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
+            is_pattern && cur < 4092 && arm_cnt < 63 ->
+                lower_pattern_arm(src, prog, mono, prov, ts, subj_v, subj_ty, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
 
-    machine do_int_lit_arm(
+    machine lower_pattern_arm(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
@@ -927,7 +862,24 @@ public machine lower_nested_match(
         requires level < 16, cur < 4092, arm_cnt < 63, depth < 14
         terminates?
     {
-        let pat: |lcor|::ExprResult = |lcor|::lower_pat_int(src, prog, ts, cur, subj_ty, base, ir);
+        let place: u64 = frames[level].sum_place;
+        let pat: |lcor|::ExprResult = match {
+            place == 0 -> |lcor|::lower_pat_int(src, prog, ts, cur, subj_ty, base, ir),
+            cur < 4090 -> {
+                let owner: u64 = |lcor|::sum_place_decl(prog, ir, place);
+                let pattern: SumPattern = resolve_sum_pattern(src, prog, ts, cur, owner, base, ir);
+                let tag: u64 = match pattern.variant.found && can_match_tag_only(prog, ir, place, pattern.variant) {
+                    true -> |lcor|::emit_val_inst(|psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, pattern.variant.tag as u64, pos, ir),
+                    _ -> 0
+                };
+                |lcor|::ExprResult {
+                    val_id: tag,
+                    type_id: |psi|::TY_U8,
+                    next_tok: pattern.next_tok
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 176, pos)
+        };
         let pat_ok: bool = pat.val_id > 0 && pat.next_tok < 4092 && |lcor|::tok_kind(ts, pat.next_tok) == |lex|::TOK_ARROW;
         let body_i: u64 = match pat.next_tok < 4092 {
             true -> pat.next_tok + 1,
@@ -948,7 +900,7 @@ public machine lower_nested_match(
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         };
         let pending: NestedMatchResume = NestedMatchResume {
-            kind: NESTED_ARM_INT,
+            kind: NESTED_ARM_PATTERN,
             branch: br_id,
             subject: subj_v,
             subject_type: subj_ty,
@@ -962,7 +914,7 @@ public machine lower_nested_match(
         lower_arm_result(src, prog, mono, prov, ts, e1, pending, frames, level, base, ir)
     }
 
-    machine resume_int_arm(
+    machine resume_tested_arm(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
@@ -1041,15 +993,31 @@ public machine lower_nested_match(
             _ -> 0
         };
         let closed1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
-        let b2: u64 = match closed1 && e1.next_tok < 4094 && |lcor|::tok_kind(ts, e1.next_tok) == |lex|::TOK_COMMA {
+        let comma: bool = e1.next_tok < 4094 && |lcor|::tok_kind(ts, e1.next_tok) == |lex|::TOK_COMMA;
+        let next: u64 = match comma && e1.next_tok < 4094 {
+            true -> e1.next_tok + 1,
+            _ -> e1.next_tok
+        };
+        let end: bool = next < |lex|::TOK_LAST && |lcor|::tok_kind(ts, next) == |lex|::TOK_RBRACE;
+        let remaining: u64 = match closed1 && (comma || end) {
             true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
+        let patched: bool = remaining > 0 && |psi|::patch_branch_false(ir, br_id, remaining);
         frames[level].jumps[arm_cnt] = j1;
-        transition p2 && e1.next_tok < 4094 {
-            true -> step_int_arm(src, prog, mono, prov, ts, subj_v, subj_ty, e1.next_tok + 1, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 176, pos)
+        transition {
+            !patched -> |lcor|::err_expr_d(ir, 176, pos),
+            end -> {
+                // Every named arm is refutable. Only the checker may prove
+                // the remaining edge unreachable, including the last case.
+                let stop: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_UNREACHABLE, type_id: |psi|::TY_NEVER, src_tok: pos,.. }, pos);
+                transition stop > 0 && |psi|::close_block(ir, stop, pos) {
+                    true -> join_arms(src, prog, mono, prov, ts, next, rp, eff_ty, frames, level, arm_cnt + 1, depth + 1, pos, base, ir),
+                    _ -> |lcor|::err_expr_d(ir, 176, pos)
+                }
+            },
+            pending.kind == NESTED_ARM_GUARD -> step_guard_arm(src, prog, mono, prov, ts, next, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir),
+            _ -> step_pattern_arm(src, prog, mono, prov, ts, subj_v, subj_ty, next, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir)
         }
     }
 
@@ -2296,12 +2264,36 @@ public machine lower_nested_match(
             _ -> 0
         };
         let closed2: bool = j2 > 0 && |psi|::close_block(ir, j2, pos);
-        let jb: u64 = match closed2 {
-            true -> |psi|::open_block(ir, pos),
-            _ -> 0
-        };
         frames[level].jumps[arm_cnt] = j2;
-        let patched: bool = jb > 0 && patch_nested_jmps(@frames[level].jumps, arm_cnt + 1, jb, 0, ir);
+        transition closed2 {
+            true -> join_arms(src, prog, mono, prov, ts, e2.next_tok, res_p, res_ty, frames, level, arm_cnt + 1, close_n, pos, base, ir),
+            _ -> |lcor|::err_expr_d(ir, 176, pos)
+        }
+    }
+
+    machine join_arms(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        next: u64,
+        res_p: u64,
+        res_ty: u16,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        count: u64,
+        close_n: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16, count <= 64
+        terminates?
+    {
+        let is_unit: bool = res_ty == |psi|::TY_UNIT;
+        let jb: u64 = |psi|::open_block(ir, pos);
+        let patched: bool = jb > 0 && patch_nested_jmps(@frames[level].jumps, count, jb, 0, ir);
         let out_v: u64 = match patched {
             true ->
                 match is_unit {
@@ -2312,7 +2304,7 @@ public machine lower_nested_match(
         };
         transition out_v > 0 {
             true -> {
-                let result: |lcor|::ExprResult = consume_rbraces(ts, e2.next_tok, close_n, out_v, res_ty, pos, ir);
+                let result: |lcor|::ExprResult = consume_rbraces(ts, next, close_n, out_v, res_ty, pos, ir);
                 complete_chain(src, prog, mono, prov, ts, result, frames, level, base, ir)
             },
             _ -> |lcor|::err_expr_d(ir, 176, pos)
@@ -2362,10 +2354,8 @@ public machine lower_nested_match(
         terminates?
     {
         transition {
-            pending.kind == NESTED_ARM_GUARD && pending.jump_count < 63 && pending.close_depth < 14 ->
-                resume_guard_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
-            pending.kind == NESTED_ARM_INT && pending.jump_count < 63 && pending.close_depth < 14 ->
-                resume_int_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
+            (pending.kind == NESTED_ARM_GUARD || pending.kind == NESTED_ARM_PATTERN) && pending.jump_count < 63 && pending.close_depth < 14 ->
+                resume_tested_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
             pending.kind == NESTED_ARM_BOOL && pending.jump_count < 63 && pending.close_depth < 14 ->
                 resume_bool_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
             pending.kind == NESTED_ARM_FINAL && pending.jump_count < 64 -> resume_final_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
@@ -5715,15 +5705,7 @@ public machine lower_one_match_arm(
         let is_wild: bool = cur < 4093 && |llfp|::is_wildcard_tok(src, ts, cur, base) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
         let is_wild_if: bool = cur < 4091 && |llfp|::is_wildcard_tok(src, ts, cur, base) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
             && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1), "if");
-        let is_q_sum_pat: bool = sum_did > 0 && cur < 4086 && k == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(
-            ts,
-            cur + 2
-        ) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(
-            ts,
-            cur + 5
-        ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 6) == |lex|::TOK_IDENT;
-        let is_sum_pat: bool = is_q_sum_pat || (sum_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2
-            && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT);
+        let is_sum_pat: bool = sum_did > 0 && is_sum_pattern(ts, cur);
         let is_dom_pat: bool = sum_did == 0 && rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2
             && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_ARROW;
         let is_q_rec_pat: bool = rec_did > 0 && cur < 4086 && |ldin|::is_qual_ident_prefix(ts, cur) && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LBRACE;
@@ -6179,39 +6161,13 @@ public machine lower_one_match_arm(
         requires cur < 4090
         terminates?
     {
-        let is_q: bool = cur < 4086 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE;
-        let cur_did: u64 = ir.decl_id;
-        let cur_fid: u64 = match cur_did > 0 && cur_did < |arena|::MAX_DECLS {
-            true -> prog.decls[cur_did].file_id,
-            _ -> prog.mods.active_fid
-        };
-        let named_did: u64 = match is_q {
-            true ->
-                |lcor|::lookup_qualified_decl(
-                    src,
-                    prog,
-                    cur_fid,
-                    |lcor|::tok_abs_start(ts, cur + 1, base),
-                    |lcor|::tok_len(ts, cur + 1),
-                    |lcor|::tok_abs_start(ts, cur + 4, base),
-                    |lcor|::tok_len(ts, cur + 4),
-                    |arena|::DECL_DATA
-                ),
-            _ -> |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur))
-        };
-        let v_tok: u64 = match is_q {
-            true -> cur + 6,
-            _ -> cur + 2
-        };
-        let after_v: u64 = match is_q {
-            true -> cur + 7,
-            _ -> cur + 3
-        };
-        let v_s: u64 = |lcor|::tok_abs_start(ts, v_tok, base);
-        let v_l: u64 = |lcor|::tok_len(ts, v_tok);
-        let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, v_s, v_l);
+        let pattern: SumPattern = resolve_sum_pattern(src, prog, ts, cur, sum_did, base, ir);
+        let vi: |lcor|::VariantInfo = pattern.variant;
+        let after_v: u64 = pattern.next_tok;
+        let v_s: u64 = pattern.name_start;
+        let v_l: u64 = pattern.name_len;
         let v_uninh: bool = vi.found && vi.slot > 0 && vi.slot < |arena|::MAX_VARIANTS && prog.variants[vi.slot].uninhabited != 0;
-        let tv: u64 = match matches_data_owner(prog, named_did, sum_did) && vi.found {
+        let tv: u64 = match vi.found {
             true ->
                 |lcor|::emit_val_inst(
                     |psi|::OP_CONST_INT,

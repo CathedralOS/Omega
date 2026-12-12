@@ -1812,6 +1812,39 @@ machine lower_quoted_constant_array_index(
     require_true(lower_plain(@source[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
 }
 
+machine lower_nested_sum_arms(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    let complete: @[u8] = "data Outcome [copy] { case Done; case Failed; } data Status [copy] { case Ready; case Busy; case Failed; } machine classify(outcome:Outcome, status:Status) -> Outcome { match outcome { Outcome::Failed -> Outcome::Failed, Outcome::Done -> match status { Status::Ready -> Outcome::Done, Status::Busy -> Outcome::Failed, Status::Failed -> Outcome::Failed } } }";
+    require_true(|index|::scan_file(complete, tokens, program) && lower_plain(complete, program, mono, 3, tokens, body) && |chk|::check_machine(
+        program,
+        body,
+        @mutable state
+    ));
+    let partial: @[u8] = "data State [copy] { case A; case B; case C; } machine classify(active:bool, state:State) -> u64 { match active { false -> 0, true -> match state { State::A -> 1, State::B -> 2, } } }";
+    require_true(|index|::scan_file(partial, tokens, program) && lower_plain(partial, program, mono, 2, tokens, body) && !|chk|::check_machine(
+        program,
+        body,
+        @mutable state
+    ) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
+    let wildcard: @[u8] = "data State [copy] { case A; case B; case C; } machine classify(active:bool, state:State) -> u64 { match active { false -> 0, true -> match state { State::A -> 1, State::B -> 2, _ -> 3 } } }";
+    require_true(|index|::scan_file(wildcard, tokens, program) && lower_plain(wildcard, program, mono, 2, tokens, body) && |chk|::check_machine(
+        program,
+        body,
+        @mutable state
+    ));
+    let wrong_owner: @[u8] = "data Choice [copy] { case A; case B; } data State [copy] { case A; case B; } machine classify(active:bool, state:State) -> u64 { match active { false -> 0, true -> match state { State::A -> 1, Choice::B -> 2 } } }";
+    require_true(|index|::scan_file(wrong_owner, tokens, program) && !lower_plain(wrong_owner, program, mono, 3, tokens, body));
+}
+
 machine lower_nested_recursive_record_transition(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
