@@ -1,0 +1,983 @@
+// 1:1 port of Stage 04 `passes/default_arguments.rs`:
+// - `select_default_roots`: selects `TraitDefault` conformance realizations filtered by optional demanded set
+// - `expand_declaration_closure`: BFS closure over symbol child tables (including nested state/machine rows)
+// - `find_enclosing_default`: nearest owning conformance realization walk matching the declaring trait
+// - `collect_default_reads`: filters candidate name-path occurrences, caches `(owner, declaring)` walks,
+//   checks uniqueness by `(expr_id, expr_gen)` (refusing shared reads across two selected implementations),
+//   deduplicates identical `(expr_id, expr_gen, member)` entries, and groups by `(member.machine, binder)`
+// - `plan_member_bindings`: resolves only the referenced binder per chunk against the trait telescope
+//   and classifies each read's rewrite action (replace closed value, rebind forwarded symbol, or keep open)
+
+public const CONFORMANCE_SOURCE_EXPLICIT: u8 = 0u8;
+public const CONFORMANCE_SOURCE_TRAIT_DEFAULT: u8 = 1u8;
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_TRAIT: u8 = 1u8;
+public const SYM_KIND_TYPE_PARAMETER: u8 = 2u8;
+
+public const TYPE_PARAM_TYPE: u8 = 0u8;
+public const TYPE_PARAM_CONST: u8 = 1u8;
+public const TYPE_PARAM_VALUE: u8 = 2u8;
+
+public const DEFAULT_ARG_OK: u8 = 0u8;
+public const DEFAULT_ARG_ERR_SHARED_EXPRESSION: u8 = 1u8;
+public const DEFAULT_ARG_ERR_CAPACITY: u8 = 2u8;
+public const DEFAULT_ARG_ERR_LOST_SCOPE: u8 = 3u8;
+public const DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE: u8 = 4u8;
+public const DEFAULT_ARG_ERR_REJECTED: u8 = 5u8;
+
+public const OPERAND_CLOSED_VALUE: u8 = 0u8;
+public const OPERAND_FORWARDED_DECL: u8 = 1u8;
+public const OPERAND_FORWARDED_CALLABLE: u8 = 2u8;
+public const OPERAND_UNSERVED: u8 = 3u8;
+public const OPERAND_REJECTED: u8 = 4u8;
+public const OPERAND_NOOP: u8 = 5u8;
+
+public const BIND_ACTION_REPLACE_CLOSED: u8 = 1u8;
+public const BIND_ACTION_REBIND_SYMBOL: u8 = 2u8;
+
+public data ConformanceRowEntry [copy] {
+    source_kind: u8;
+    declaring_trait: u32;
+    requirement: u32;
+    realization_machine: u32;
+}
+
+public data DefaultMember [copy] {
+    machine_sym: u32;
+    declaring_sym: u32;
+    requirement_sym: u32;
+}
+
+public data DefaultRead [copy] {
+    member: DefaultMember;
+    binder_sym: u32;
+    expr_id: u32;
+    expr_gen: u32;
+}
+
+public data SymbolInfo [copy] {
+    kind: u8;
+    parent: u32;
+    is_trait: bool;
+    type_param_kind: u8;
+    has_owned_row: bool;
+    owned_row_index: u32;
+}
+
+public data ExprOccurrence [copy] {
+    expr_id: u32;
+    expr_gen: u32;
+    owner_sym: u32;
+    is_name_path: bool;
+    member_count: u32;
+    has_static_app: bool;
+    binder_sym: u32;
+}
+
+public data ReadCollectResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data TraitBinderEntry [copy] {
+    binder_sym: u32;
+    param_kind: u8;
+    arg_index: u32;
+}
+
+public data OperandResolution [copy] {
+    kind: u8;
+    closed_value_id: u32;
+    forwarded_sym: u32;
+}
+
+public data RewriteAction [copy] {
+    action_kind: u8;
+    expr_id: u32;
+    expr_gen: u32;
+    from_sym: u32;
+    target_id: u32;
+}
+
+public data BindPlanResult [copy] {
+    status: u8;
+    action_count: u64;
+}
+
+public machine default_member_eq(
+    a: DefaultMember,
+    b: DefaultMember
+) -> bool {
+    a.machine_sym == b.machine_sym && a.declaring_sym == b.declaring_sym && a.requirement_sym == b.requirement_sym
+}
+
+// Binary search over a sorted slice of `u32` symbol handles.
+public machine contains_sorted_sym(
+    syms: @[u32],
+    target: u32
+) -> bool
+    requires syms.length <= 1048576u64
+{
+    search(syms, target, 0u64, syms.length)
+    machine search(
+        syms: @[u32],
+        target: u32,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires syms.length <= 1048576u64
+        requires lo <= hi
+        requires hi <= syms.length
+        terminates by hi - lo
+    {
+        transition lo == hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let val: u32 = syms[mid];
+                transition {
+                    val == target -> true,
+                    val < target && hi - (mid + 1u64) < hi - lo -> search(syms, target, mid + 1u64, hi),
+                    val > target && mid - lo < hi - lo -> search(syms, target, lo, mid),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selected_defaults`: collects realization machines whose row source is
+// `TraitDefault` and (when `use_demanded` is true) are contained in sorted `demanded`.
+public machine select_default_roots(
+    rows: @[ConformanceRowEntry],
+    use_demanded: bool,
+    demanded: @[u32],
+    out_roots: @mutable [u32]
+) -> u64
+    requires rows.length <= 1048576u64
+    requires demanded.length <= 1048576u64
+    requires out_roots.length <= 1048576u64
+    ensures result <= out_roots.length
+{
+    walk(rows, use_demanded, demanded, out_roots, 0u64, 0u64)
+    machine walk(
+        rows: @[ConformanceRowEntry],
+        use_demanded: bool,
+        demanded: @[u32],
+        out_roots: @mutable [u32],
+        i: u64,
+        count: u64
+    ) -> u64
+        requires rows.length <= 1048576u64
+        requires demanded.length <= 1048576u64
+        requires out_roots.length <= 1048576u64
+        requires i <= rows.length
+        requires count <= out_roots.length
+        ensures result <= out_roots.length
+        terminates by rows.length - i
+    {
+        transition i == rows.length {
+            true -> count,
+            false -> {
+                let row: ConformanceRowEntry = rows[i];
+                let keep: bool = row.source_kind == CONFORMANCE_SOURCE_TRAIT_DEFAULT && (!use_demanded || contains_sorted_sym(demanded, row.realization_machine));
+                transition keep && count < out_roots.length {
+                    true -> {
+                        out_roots[count] = row.realization_machine;
+                        walk(rows, use_demanded, demanded, out_roots, i + 1u64, count + 1u64)
+                    },
+                    false -> walk(rows, use_demanded, demanded, out_roots, i + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the BFS child-handle expansion in `reads`: appends descendants of
+// `declarations[0..root_count]` into `declarations` using flat CSR child ranges.
+public machine expand_declaration_closure(
+    declarations: @mutable [u32],
+    root_count: u64,
+    child_starts: @[u32],
+    child_lens: @[u32],
+    children: @[u32]
+) -> u64
+    requires declarations.length <= 1048576u64
+    requires root_count <= declarations.length
+    requires child_starts.length <= 1048576u64
+    requires child_lens.length == child_starts.length
+    requires children.length <= 1048576u64
+    ensures result <= declarations.length
+{
+    bfs(declarations, 0u64, root_count, child_starts, child_lens, children)
+    machine append_children(
+        declarations: @mutable [u32],
+        count: u64,
+        children: @[u32],
+        start: u64,
+        end_idx: u64,
+        cursor: u64
+    ) -> u64
+        requires declarations.length <= 1048576u64
+        requires count <= declarations.length
+        requires children.length <= 1048576u64
+        requires start <= cursor
+        requires cursor <= end_idx
+        requires end_idx <= children.length
+        ensures result >= count
+        ensures result <= declarations.length
+        terminates by end_idx - cursor
+    {
+        transition cursor < end_idx && count < declarations.length {
+            true -> {
+                declarations[count] = children[cursor];
+                append_children(declarations, count + 1u64, children, start, end_idx, cursor + 1u64)
+            },
+            false -> count
+        }
+    }
+    machine bfs(
+        declarations: @mutable [u32],
+        pos: u64,
+        count: u64,
+        child_starts: @[u32],
+        child_lens: @[u32],
+        children: @[u32]
+    ) -> u64
+        requires declarations.length <= 1048576u64
+        requires pos <= count
+        requires count <= declarations.length
+        requires child_starts.length <= 1048576u64
+        requires child_lens.length == child_starts.length
+        requires children.length <= 1048576u64
+        ensures result <= declarations.length
+        terminates by declarations.length - pos
+    {
+        transition pos < count && pos < declarations.length {
+            true -> {
+                let owner: u64 = declarations[pos] as u64;
+                let next_count: u64 = match owner < child_starts.length {
+                    true -> {
+                        let st: u64 = child_starts[owner] as u64;
+                        let ln: u64 = child_lens[owner] as u64;
+                        match st <= children.length && ln <= children.length - st {
+                            true -> {
+                                let end_idx: u64 = st + ln;
+                                match end_idx <= children.length {
+                                    true -> append_children(declarations, count, children, st, end_idx, st),
+                                    false -> count
+                                }
+                            },
+                            false -> count
+                        }
+                    },
+                    false -> count
+                };
+                bfs(declarations, pos + 1u64, next_count, child_starts, child_lens, children)
+            },
+            false -> count
+        }
+    }
+}
+
+public data EnclosingLookup [copy] {
+    found: bool;
+    member: DefaultMember;
+}
+
+// Mirrors `enclosing_default`: walks parent links until reaching an owned
+// conformance realization, returning `found = true` iff that realization is a
+// `TraitDefault` belonging to `declaring`.
+public machine find_enclosing_default(
+    symbols: @[SymbolInfo],
+    rows: @[ConformanceRowEntry],
+    owner: u32,
+    declaring: u32
+) -> EnclosingLookup
+    requires symbols.length <= 1048576u64
+    requires rows.length <= 1048576u64
+{
+    walk(symbols, rows, owner, declaring, symbols.length)
+    machine walk(
+        symbols: @[SymbolInfo],
+        rows: @[ConformanceRowEntry],
+        cur: u32,
+        declaring: u32,
+        fuel: u64
+    ) -> EnclosingLookup
+        requires symbols.length <= 1048576u64
+        requires rows.length <= 1048576u64
+        terminates by fuel
+    {
+        let idx: u64 = cur as u64;
+        transition fuel > 0u64 && cur > 0u32 && idx < symbols.length {
+            true -> {
+                let info: SymbolInfo = symbols[idx];
+                transition info.has_owned_row {
+                    true -> {
+                        let ridx: u64 = info.owned_row_index as u64;
+                        transition ridx < rows.length {
+                            true -> {
+                                let row: ConformanceRowEntry = rows[ridx];
+                                match row.source_kind == CONFORMANCE_SOURCE_TRAIT_DEFAULT && row.declaring_trait == declaring {
+                                    true ->
+                                        EnclosingLookup {
+                                            found: true,
+                                            member: DefaultMember {
+                                                machine_sym: cur,
+                                                declaring_sym: declaring,
+                                                requirement_sym: row.requirement
+                                            }
+                                        },
+                                    false ->
+                                        EnclosingLookup {
+                                            found: false,
+                                            member: DefaultMember {
+                                                machine_sym: 0u32,
+                                                declaring_sym: 0u32,
+                                                requirement_sym: 0u32
+                                            }
+                                        }
+                                }
+                            },
+                            false -> EnclosingLookup {
+                                    found: false,
+                                    member: DefaultMember {
+                                        machine_sym: 0u32,
+                                        declaring_sym: 0u32,
+                                        requirement_sym: 0u32
+                                    }
+                                }
+                        }
+                    },
+                    false -> walk(symbols, rows, info.parent, declaring, fuel - 1u64)
+                }
+            },
+            false -> EnclosingLookup {
+                    found: false,
+                    member: DefaultMember {
+                        machine_sym: 0u32,
+                        declaring_sym: 0u32,
+                        requirement_sym: 0u32
+                    }
+                }
+        }
+    }
+}
+
+machine read_expr_lt(
+    a: DefaultRead,
+    b: DefaultRead
+) -> bool {
+    a.expr_id < b.expr_id || (a.expr_id == b.expr_id && a.expr_gen < b.expr_gen)
+}
+
+machine read_expr_eq(
+    a: DefaultRead,
+    b: DefaultRead
+) -> bool {
+    a.expr_id == b.expr_id && a.expr_gen == b.expr_gen
+}
+
+machine read_group_lt(
+    a: DefaultRead,
+    b: DefaultRead
+) -> bool {
+    a.member.machine_sym < b.member.machine_sym || (a.member.machine_sym == b.member.machine_sym && a.binder_sym < b.binder_sym)
+}
+
+machine sort_reads_by_expr(
+    buf: @mutable [DefaultRead],
+    count: u64
+)
+    requires buf.length <= 1048576u64
+    requires count <= buf.length
+{
+    transition count > 1u64 {
+        true -> outer(buf, count, 1u64),
+        false -> {
+        }
+    }
+    machine outer(
+        buf: @mutable [DefaultRead],
+        count: u64,
+        i: u64
+    )
+        requires buf.length <= 1048576u64
+        requires count <= buf.length
+        requires i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let key: DefaultRead = buf[i];
+                sift(buf, key, i);
+                outer(buf, count, i + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+    machine sift(
+        buf: @mutable [DefaultRead],
+        key: DefaultRead,
+        j: u64
+    )
+        requires buf.length <= 1048576u64
+        requires j < buf.length
+        terminates by j
+    {
+        transition j > 0u64 && read_expr_lt(key, buf[j - 1u64]) {
+            true -> {
+                buf[j] = buf[j - 1u64];
+                sift(buf, key, j - 1u64)
+            },
+            false -> {
+                buf[j] = key;
+            }
+        }
+    }
+}
+
+machine sort_reads_by_member_binder(
+    buf: @mutable [DefaultRead],
+    count: u64
+)
+    requires buf.length <= 1048576u64
+    requires count <= buf.length
+{
+    transition count > 1u64 {
+        true -> outer(buf, count, 1u64),
+        false -> {
+        }
+    }
+    machine outer(
+        buf: @mutable [DefaultRead],
+        count: u64,
+        i: u64
+    )
+        requires buf.length <= 1048576u64
+        requires count <= buf.length
+        requires i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let key: DefaultRead = buf[i];
+                sift(buf, key, i);
+                outer(buf, count, i + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+    machine sift(
+        buf: @mutable [DefaultRead],
+        key: DefaultRead,
+        j: u64
+    )
+        requires buf.length <= 1048576u64
+        requires j < buf.length
+        terminates by j
+    {
+        transition j > 0u64 && read_group_lt(key, buf[j - 1u64]) {
+            true -> {
+                buf[j] = buf[j - 1u64];
+                sift(buf, key, j - 1u64)
+            },
+            false -> {
+                buf[j] = key;
+            }
+        }
+    }
+}
+
+machine check_strictly_ascending_exprs(
+    buf: @[DefaultRead],
+    count: u64,
+    i: u64
+) -> bool
+    requires buf.length <= 1048576u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i + 1u64 < count {
+        true ->
+            match read_expr_lt(buf[i], buf[i + 1u64]) {
+                true -> check_strictly_ascending_exprs(buf, count, i + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine has_conflicting_shared_expr(
+    buf: @[DefaultRead],
+    count: u64,
+    i: u64
+) -> bool
+    requires buf.length <= 1048576u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i + 1u64 < count {
+        true ->
+            match read_expr_eq(buf[i], buf[i + 1u64]) && !default_member_eq(buf[i].member, buf[i + 1u64].member) {
+                true -> true,
+                false -> has_conflicting_shared_expr(buf, count, i + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine dedup_sorted_exprs(
+    buf: @mutable [DefaultRead],
+    count: u64
+) -> u64
+    requires buf.length <= 1048576u64
+    requires count <= buf.length
+    ensures result <= count
+{
+    transition count <= 1u64 {
+        true -> count,
+        false -> walk(buf, count, 1u64, 1u64)
+    }
+    machine walk(
+        buf: @mutable [DefaultRead],
+        count: u64,
+        read_i: u64,
+        write_i: u64
+    ) -> u64
+        requires buf.length <= 1048576u64
+        requires count <= buf.length
+        requires write_i >= 1u64
+        requires write_i <= read_i
+        requires read_i <= count
+        ensures result <= count
+        terminates by count - read_i
+    {
+        transition read_i == count {
+            true -> write_i,
+            false -> {
+                let cur: DefaultRead = buf[read_i];
+                let prev: DefaultRead = buf[write_i - 1u64];
+                transition read_expr_eq(prev, cur) {
+                    true -> walk(buf, count, read_i + 1u64, write_i),
+                    false -> {
+                        transition write_i < buf.length {
+                            true -> {
+                                buf[write_i] = cur;
+                                walk(buf, count, read_i + 1u64, write_i + 1u64)
+                            },
+                            false -> write_i
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_sorted_member_binder(
+    buf: @[DefaultRead],
+    count: u64,
+    i: u64
+) -> bool
+    requires buf.length <= 1048576u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i + 1u64 < count {
+        true ->
+            match read_group_lt(buf[i + 1u64], buf[i]) {
+                true -> false,
+                false -> check_sorted_member_binder(buf, count, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine root_in_slice(
+    roots: @[u32],
+    target: u32
+) -> bool
+    requires roots.length <= 1048576u64
+{
+    transition roots.length == 1u64 {
+        true -> (roots[0u64] == target),
+        false -> contains_sorted_sym(roots, target)
+    }
+}
+
+// Mirrors `reads` + `prepare` grouping:
+// Filters candidate occurrences to single-segment Const/Value trait type-parameter reads
+// owned by a selected default root, verifies no expression belongs to two distinct
+// selected realizations, deduplicates repeated occurrences, and (when `sort_for_bind`
+// is true) orders by `(member.machine_sym, binder_sym)` for `chunk_by`.
+public machine collect_default_reads(
+    occurrences: @[ExprOccurrence],
+    symbols: @[SymbolInfo],
+    rows: @[ConformanceRowEntry],
+    sorted_roots: @[u32],
+    sort_for_bind: bool,
+    out_reads: @mutable [DefaultRead]
+) -> ReadCollectResult
+    requires occurrences.length <= 1048576u64
+    requires symbols.length <= 1048576u64
+    requires rows.length <= 1048576u64
+    requires sorted_roots.length <= 1048576u64
+    requires out_reads.length <= 1048576u64
+    ensures result.count <= out_reads.length
+{
+    let raw: ReadCollectResult = scan(
+        occurrences,
+        symbols,
+        rows,
+        sorted_roots,
+        out_reads,
+        0u64,
+        0u64,
+        false,
+        0u32,
+        0u32,
+        EnclosingLookup {
+            found: false,
+            member: DefaultMember {
+                machine_sym: 0u32,
+                declaring_sym: 0u32,
+                requirement_sym: 0u32
+            }
+        }
+    );
+    transition raw.status != DEFAULT_ARG_OK {
+        true -> raw,
+        false -> finalize(out_reads, raw.count, sort_for_bind)
+    }
+    machine scan(
+        occurrences: @[ExprOccurrence],
+        symbols: @[SymbolInfo],
+        rows: @[ConformanceRowEntry],
+        sorted_roots: @[u32],
+        out_reads: @mutable [DefaultRead],
+        i: u64,
+        count: u64,
+        cache_valid: bool,
+        cache_owner: u32,
+        cache_decl: u32,
+        cache_res: EnclosingLookup
+    ) -> ReadCollectResult
+        requires occurrences.length <= 1048576u64
+        requires symbols.length <= 1048576u64
+        requires rows.length <= 1048576u64
+        requires sorted_roots.length <= 1048576u64
+        requires out_reads.length <= 1048576u64
+        requires i <= occurrences.length
+        requires count <= out_reads.length
+        ensures result.count <= out_reads.length
+        terminates by occurrences.length - i
+    {
+        transition i == occurrences.length {
+            true -> ReadCollectResult { status: DEFAULT_ARG_OK, count: count },
+            false -> {
+                let occ: ExprOccurrence = occurrences[i];
+                let binder_idx: u64 = occ.binder_sym as u64;
+                let eligible_path: bool = occ.is_name_path && occ.member_count == 1u32 && !occ.has_static_app && occ.binder_sym > 0u32 && binder_idx < symbols.length;
+                transition !eligible_path {
+                    true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
+                    false -> {
+                        let bsym: SymbolInfo = symbols[binder_idx];
+                        let parent_idx: u64 = bsym.parent as u64;
+                        let is_trait_val_param: bool = bsym.kind == SYM_KIND_TYPE_PARAMETER && parent_idx < symbols.length && symbols[parent_idx].is_trait
+                            && (bsym.type_param_kind == TYPE_PARAM_CONST || bsym.type_param_kind == TYPE_PARAM_VALUE);
+                        transition !is_trait_val_param {
+                            true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
+                            false -> {
+                                let hit: bool = cache_valid && cache_owner == occ.owner_sym && cache_decl == bsym.parent;
+                                let enc: EnclosingLookup = match hit {
+                                    true -> cache_res,
+                                    false -> find_enclosing_default(symbols, rows, occ.owner_sym, bsym.parent)
+                                };
+                                transition enc.found && root_in_slice(sorted_roots, enc.member.machine_sym) {
+                                    true -> {
+                                        transition count < out_reads.length {
+                                            true -> {
+                                                out_reads[count] = DefaultRead {
+                                                    member: enc.member,
+                                                    binder_sym: occ.binder_sym,
+                                                    expr_id: occ.expr_id,
+                                                    expr_gen: occ.expr_gen
+                                                };
+                                                scan(
+                                                    occurrences,
+                                                    symbols,
+                                                    rows,
+                                                    sorted_roots,
+                                                    out_reads,
+                                                    i + 1u64,
+                                                    count + 1u64,
+                                                    true,
+                                                    occ.owner_sym,
+                                                    bsym.parent,
+                                                    enc
+                                                )
+                                            },
+                                            false -> ReadCollectResult { status: DEFAULT_ARG_ERR_CAPACITY, count: count }
+                                        }
+                                    },
+                                    false -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, true, occ.owner_sym, bsym.parent, enc)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine finalize(
+        out_reads: @mutable [DefaultRead],
+        count: u64,
+        sort_for_bind: bool
+    ) -> ReadCollectResult
+        requires out_reads.length <= 1048576u64
+        requires count <= out_reads.length
+        ensures result.count <= out_reads.length
+    {
+        let deduped: ReadCollectResult = match count <= 1u64 || check_strictly_ascending_exprs(@out_reads[..], count, 0u64) {
+            true -> ReadCollectResult { status: DEFAULT_ARG_OK, count: count },
+            false -> {
+                sort_reads_by_expr(out_reads, count);
+                match has_conflicting_shared_expr(@out_reads[..], count, 0u64) {
+                    true -> ReadCollectResult { status: DEFAULT_ARG_ERR_SHARED_EXPRESSION, count: 0u64 },
+                    false -> ReadCollectResult {
+                            status: DEFAULT_ARG_OK,
+                            count: dedup_sorted_exprs(out_reads, count)
+                        }
+                }
+            }
+        };
+        transition deduped.status != DEFAULT_ARG_OK || !sort_for_bind || deduped.count <= 1u64 {
+            true -> deduped,
+            false -> {
+                match check_sorted_member_binder(@out_reads[..], deduped.count, 0u64) {
+                    true -> {
+                    },
+                    false -> {
+                        sort_reads_by_member_binder(out_reads, deduped.count);
+                    }
+                };
+                deduped
+            }
+        }
+    }
+}
+
+// Mirrors `bind_member` binder-chunk planning:
+// Given `reads[0..read_count]` belonging to one `DefaultMember` and sorted by
+// `binder_sym`, resolves each unique binder chunk once against `trait_binders`
+// and `arg_resolutions` (avoiding full-telescope cloning), and emits one
+// `RewriteAction` per affected read.
+public machine plan_member_bindings(
+    has_scope: bool,
+    reads: @[DefaultRead],
+    read_count: u64,
+    trait_binders: @[TraitBinderEntry],
+    arg_resolutions: @[OperandResolution],
+    out_actions: @mutable [RewriteAction]
+) -> BindPlanResult
+    requires reads.length <= 1048576u64
+    requires read_count <= reads.length
+    requires trait_binders.length <= 1048576u64
+    requires arg_resolutions.length <= 1048576u64
+    requires out_actions.length <= 1048576u64
+    ensures result.action_count <= out_actions.length
+{
+    transition !has_scope {
+        true -> BindPlanResult { status: DEFAULT_ARG_ERR_LOST_SCOPE, action_count: 0u64 },
+        false -> walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, 0u64, 0u64)
+    }
+    machine find_binder_arg(
+        trait_binders: @[TraitBinderEntry],
+        target_binder: u32,
+        idx: u64
+    ) -> u64
+        requires trait_binders.length <= 1048576u64
+        requires idx <= trait_binders.length
+        terminates by trait_binders.length - idx
+    {
+        transition idx == trait_binders.length {
+            true -> trait_binders.length,
+            false ->
+                match trait_binders[idx].binder_sym == target_binder {
+                    true -> idx,
+                    false -> find_binder_arg(trait_binders, target_binder, idx + 1u64)
+                }
+        }
+    }
+    machine find_chunk_end(
+        reads: @[DefaultRead],
+        read_count: u64,
+        binder: u32,
+        cursor: u64
+    ) -> u64
+        requires reads.length <= 1048576u64
+        requires read_count <= reads.length
+        requires cursor <= read_count
+        ensures result >= cursor
+        ensures result <= read_count
+        terminates by read_count - cursor
+    {
+        transition cursor < read_count && reads[cursor].binder_sym == binder {
+            true -> find_chunk_end(reads, read_count, binder, cursor + 1u64),
+            false -> cursor
+        }
+    }
+    machine emit_chunk(
+        reads: @[DefaultRead],
+        chunk_end: u64,
+        cursor: u64,
+        action_kind: u8,
+        from_sym: u32,
+        target_id: u32,
+        out_actions: @mutable [RewriteAction],
+        action_count: u64
+    ) -> BindPlanResult
+        requires reads.length <= 1048576u64
+        requires chunk_end <= reads.length
+        requires cursor <= chunk_end
+        requires out_actions.length <= 1048576u64
+        requires action_count <= out_actions.length
+        ensures result.action_count <= out_actions.length
+        terminates by chunk_end - cursor
+    {
+        transition cursor == chunk_end {
+            true -> BindPlanResult { status: DEFAULT_ARG_OK, action_count: action_count },
+            false -> {
+                transition action_count < out_actions.length {
+                    true -> {
+                        let r: DefaultRead = reads[cursor];
+                        out_actions[action_count] = RewriteAction {
+                            action_kind: action_kind,
+                            expr_id: r.expr_id,
+                            expr_gen: r.expr_gen,
+                            from_sym: from_sym,
+                            target_id: target_id
+                        };
+                        emit_chunk(reads, chunk_end, cursor + 1u64, action_kind, from_sym, target_id, out_actions, action_count + 1u64)
+                    },
+                    false -> BindPlanResult { status: DEFAULT_ARG_ERR_CAPACITY, action_count: action_count }
+                }
+            }
+        }
+    }
+    machine walk_chunks(
+        reads: @[DefaultRead],
+        read_count: u64,
+        trait_binders: @[TraitBinderEntry],
+        arg_resolutions: @[OperandResolution],
+        out_actions: @mutable [RewriteAction],
+        cursor: u64,
+        action_count: u64
+    ) -> BindPlanResult
+        requires reads.length <= 1048576u64
+        requires read_count <= reads.length
+        requires trait_binders.length <= 1048576u64
+        requires arg_resolutions.length <= 1048576u64
+        requires out_actions.length <= 1048576u64
+        requires cursor <= read_count
+        requires action_count <= out_actions.length
+        ensures result.action_count <= out_actions.length
+        terminates by read_count - cursor
+    {
+        transition cursor == read_count {
+            true -> BindPlanResult { status: DEFAULT_ARG_OK, action_count: action_count },
+            false -> {
+                let target_binder: u32 = reads[cursor].binder_sym;
+                let chunk_end: u64 = find_chunk_end(reads, read_count, target_binder, cursor + 1u64);
+                transition read_count - chunk_end < read_count - cursor {
+                    false -> BindPlanResult { status: DEFAULT_ARG_OK, action_count: action_count },
+                    true -> {
+                        let bpos: u64 = find_binder_arg(trait_binders, target_binder, 0u64);
+                        transition bpos < trait_binders.length {
+                            false -> BindPlanResult {
+                                    status: DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE,
+                                    action_count: action_count
+                                },
+                            true -> {
+                                let aidx: u64 = trait_binders[bpos].arg_index as u64;
+                                transition aidx < arg_resolutions.length {
+                                    false -> BindPlanResult {
+                                            status: DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE,
+                                            action_count: action_count
+                                        },
+                                    true -> {
+                                        let op: OperandResolution = arg_resolutions[aidx];
+                                        transition {
+                                            op.kind == OPERAND_UNSERVED || op.kind == OPERAND_NOOP ->
+                                                walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, action_count),
+                                            op.kind == OPERAND_REJECTED -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count },
+                                            op.kind == OPERAND_CLOSED_VALUE -> {
+                                                let step: BindPlanResult = emit_chunk(
+                                                    reads,
+                                                    chunk_end,
+                                                    cursor,
+                                                    BIND_ACTION_REPLACE_CLOSED,
+                                                    target_binder,
+                                                    op.closed_value_id,
+                                                    out_actions,
+                                                    action_count
+                                                );
+                                                transition step.status == DEFAULT_ARG_OK {
+                                                    true ->
+                                                        walk_chunks(
+                                                            reads,
+                                                            read_count,
+                                                            trait_binders,
+                                                            arg_resolutions,
+                                                            out_actions,
+                                                            chunk_end,
+                                                            step.action_count
+                                                        ),
+                                                    false -> step
+                                                }
+                                            },
+                                            op.kind == OPERAND_FORWARDED_DECL || op.kind == OPERAND_FORWARDED_CALLABLE -> {
+                                                let step: BindPlanResult = emit_chunk(
+                                                    reads,
+                                                    chunk_end,
+                                                    cursor,
+                                                    BIND_ACTION_REBIND_SYMBOL,
+                                                    target_binder,
+                                                    op.forwarded_sym,
+                                                    out_actions,
+                                                    action_count
+                                                );
+                                                transition step.status == DEFAULT_ARG_OK {
+                                                    true ->
+                                                        walk_chunks(
+                                                            reads,
+                                                            read_count,
+                                                            trait_binders,
+                                                            arg_resolutions,
+                                                            out_actions,
+                                                            chunk_end,
+                                                            step.action_count
+                                                        ),
+                                                    false -> step
+                                                }
+                                            },
+                                            _ -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

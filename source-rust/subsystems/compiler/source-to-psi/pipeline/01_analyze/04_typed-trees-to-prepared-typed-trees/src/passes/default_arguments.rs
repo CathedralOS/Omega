@@ -66,8 +66,30 @@ fn selected_defaults(
         .collect()
 }
 
+enum RootSet {
+    Single(SymbolHandle),
+    Many(DeclarationSelection),
+}
+
+impl RootSet {
+    fn from_roots(roots: &[SymbolHandle]) -> Self {
+        if let [single] = roots {
+            Self::Single(*single)
+        } else {
+            Self::Many(DeclarationSelection::from_symbols(roots.iter().copied()))
+        }
+    }
+
+    fn contains(&self, symbol: SymbolHandle) -> bool {
+        match self {
+            Self::Single(single) => *single == symbol,
+            Self::Many(selection) => selection.contains(symbol),
+        }
+    }
+}
+
 fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Vec<Read>, String> {
-    let roots = DeclarationSelection::from_symbols(declarations.iter().copied());
+    let roots = RootSet::from_roots(&declarations);
     // Nested declarations have independent typed-tree rows, including when
     // their immediate parent is a state rather than another declaration.
     let mut position = 0;
@@ -80,6 +102,7 @@ fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Ve
         DeclarationSelection::from_symbols(declarations),
     );
     let mut reads = Vec::new();
+    let mut last_enclosing: Option<(SymbolHandle, SymbolHandle, Option<DefaultMember>)> = None;
     for (expression, owner) in owners.expression_occurrences() {
         let ExpressionNode::Name(path) = program.expression_table.expression(expression) else {
             continue;
@@ -102,7 +125,20 @@ fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Ve
         {
             continue;
         }
-        if let Some(member) = enclosing_default(program, owner, symbol.parent)
+        let declaring = symbol.parent;
+        let enclosed = match last_enclosing {
+            Some((cached_owner, cached_declaring, cached_member))
+                if cached_owner == owner && cached_declaring == declaring =>
+            {
+                cached_member
+            }
+            _ => {
+                let member = enclosing_default(program, owner, declaring);
+                last_enclosing = Some((owner, declaring, member));
+                member
+            }
+        };
+        if let Some(member) = enclosed
             && roots.contains(member.machine)
         {
             reads.push(Read {
@@ -156,50 +192,89 @@ fn enclosing_default(
     None
 }
 
+fn resolve_member_binder(
+    program: &TypedTrees,
+    scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+    target_binder: SymbolHandle,
+) -> Result<(usize, crate::source_state::data::TypeParameter), String> {
+    let (binder_index, mut binder) = program
+        .trait_type_parameters(scope.declaration)
+        .iter()
+        .enumerate()
+        .find(|(_, binder)| binder.symbol == target_binder)
+        .map(|(index, binder)| (index, binder.clone()))
+        .ok_or("a default reads a value outside the declaring trait's telescope")?;
+    if let TypeParameterKind::Const { type_reference }
+    | TypeParameterKind::Value { type_reference } = &mut binder.kind
+    {
+        *type_reference = scope.argument_reference(program, *type_reference);
+    }
+    Ok((binder_index, binder))
+}
+
+fn bind_uses(
+    program: &mut TypedTrees,
+    uses: &[Read],
+    binder: &crate::source_state::data::TypeParameter,
+    argument: crate::source_state::types::TypeReferenceHandle,
+    supplier: SymbolHandle,
+) -> Result<(), String> {
+    let argument = program.static_operand_from_type_reference(argument)?;
+    let operand = match Operand::read(program, binder, &argument, supplier) {
+        Ok(operand) => operand,
+        // Keep an open argument for the source evaluation that will supply it.
+        Err(Stop::Unserved(_)) => return Ok(()),
+        Err(stop) => return Err(reason(stop)),
+    };
+    if let Some(value) = &operand.closed_value {
+        for read in uses {
+            let replacement = value.expression(program).map_err(reason)?;
+            *program.expression_table.expression_mut(read.expression) = replacement;
+        }
+    } else if let Identity::Declaration(forwarded)
+    | Identity::BoundCallable {
+        machine: forwarded, ..
+    } = operand.identity
+    {
+        let pairs = [(binder.symbol, forwarded)];
+        let rebinding = SymbolRebinding::new(&pairs, &[]);
+        for read in uses {
+            program
+                .expression_table
+                .remap_symbols_in(read.expression, rebinding);
+        }
+    }
+    Ok(())
+}
+
 fn bind_member(program: &mut TypedTrees, reads: &[Read]) -> Result<(), String> {
     let member = reads[0].member;
     let scope = program
         .owned_conformance_requirement_scope(member.machine, member.declaring, member.requirement)
         .ok_or("a copied default lost its applied requirement")?;
-    let mut binders = program.trait_type_parameters(scope.declaration).to_vec();
-    for binder in &mut binders {
-        if let TypeParameterKind::Const { type_reference }
-        | TypeParameterKind::Value { type_reference } = &mut binder.kind
-        {
-            *type_reference = scope.argument_reference(program, *type_reference);
-        }
-    }
     let supplier = scope.argument_owner;
     let environment = scope.environment();
-    let arguments = program.materialize_trait_application_arguments(&environment)?;
-    for uses in reads.chunk_by(|left, right| left.binder == right.binder) {
-        let (binder, argument) = binders
-            .iter()
-            .zip(&arguments)
-            .find(|(binder, _)| binder.symbol == uses[0].binder)
+    if reads[0].binder == reads[reads.len() - 1].binder {
+        let (binder_index, binder) = resolve_member_binder(program, &scope, reads[0].binder)?;
+        let arguments = program.materialize_trait_application_arguments(&environment)?;
+        let argument = *arguments
+            .get(binder_index)
             .ok_or("a default reads a value outside the declaring trait's telescope")?;
-        let argument = program.static_operand_from_type_reference(*argument)?;
-        let operand = match Operand::read(program, binder, &argument, supplier) {
-            Ok(operand) => operand,
-            // Keep an open argument for the source evaluation that will supply it.
-            Err(Stop::Unserved(_)) => continue,
-            Err(stop) => return Err(reason(stop)),
-        };
-        for read in uses {
-            if let Some(value) = &operand.closed_value {
-                let replacement = value.expression(program).map_err(reason)?;
-                *program.expression_table.expression_mut(read.expression) = replacement;
-            } else if let Identity::Declaration(forwarded)
-            | Identity::BoundCallable {
-                machine: forwarded, ..
-            } = operand.identity
-            {
-                program.expression_table.remap_symbols_in(
-                    read.expression,
-                    SymbolRebinding::new(&[(binder.symbol, forwarded)], &[]),
-                );
-            }
-        }
+        return bind_uses(program, reads, &binder, argument, supplier);
+    }
+    let mut matched_binders = Vec::new();
+    for uses in reads.chunk_by(|left, right| left.binder == right.binder) {
+        matched_binders.push(resolve_member_binder(program, &scope, uses[0].binder)?);
+    }
+    let arguments = program.materialize_trait_application_arguments(&environment)?;
+    for (uses, (binder_index, binder)) in reads
+        .chunk_by(|left, right| left.binder == right.binder)
+        .zip(&matched_binders)
+    {
+        let argument = *arguments
+            .get(*binder_index)
+            .ok_or("a default reads a value outside the declaring trait's telescope")?;
+        bind_uses(program, uses, binder, argument, supplier)?;
     }
     Ok(())
 }
