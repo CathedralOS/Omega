@@ -150,9 +150,12 @@ fn partition_slices(
         paths.iter().all(|path| {
             let tail = &path[root_path.len()..];
             allow_root && tail.is_empty() || is_partial_affine_path(types, root_type, tail)
-        }) && paths
-            .windows(2)
-            .all(|pair| pair[0] < pair[1] && !pair[1].starts_with(&pair[0]))
+        }) && paths.windows(2).all(|pair| {
+            // A strict difference before either path ends proves both
+            // ordering and disjointness. The root prefix is already shared.
+            let end = pair[0].len().min(pair[1].len());
+            pair[0][root_path.len()..end] < pair[1][root_path.len()..end]
+        })
     };
     if moved.is_empty() && regions.is_none()
         || !valid(moved, regions.is_some())

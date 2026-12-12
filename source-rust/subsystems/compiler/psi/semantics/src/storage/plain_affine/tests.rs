@@ -2750,6 +2750,14 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
     // Their cleanup paths must stay distinct and preserve payload-first order.
     let selected = Path::Case(StructuralCaseId::new(1).unwrap());
     let combined_scope = [payload[0].clone(), common[0].clone()];
+    let reversed_scope = [common[0].clone(), payload[0].clone()];
+    let overlapping_scope = [payload[0].clone(), moved[0].clone()];
+    let repeated_scope = [payload[0].clone(), payload[0].clone()];
+    for invalid in [reversed_scope, overlapping_scope, repeated_scope] {
+        assert!(
+            crate::partial_affine_residuals_in_regions(&types, root, &moved, &invalid, 3).is_none()
+        );
+    }
     let combined_moves = [
         moved[0].clone(),
         vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
