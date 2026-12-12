@@ -19,21 +19,84 @@ machine assert_true(
     }
 }
 
+public machine test_sparse_type_slots()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+{
+    let empty: |sti|::TypeSlot = |sti|::type_slot_empty();
+    let first: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot { type_id: 5u64, slot: |sti|::type_slot_record(empty, 3u64) };
+    let first_match: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot {
+        type_id: 1000000u64,
+        slot: |sti|::type_slot_record(empty, 0u64)
+    };
+    let second_match: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot {
+        type_id: 1000000u64,
+        slot: |sti|::type_slot_record(empty, 2u64)
+    };
+    let third_match: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot {
+        type_id: 1000000u64,
+        slot: |sti|::type_slot_record(empty, 4u64)
+    };
+    let last: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot {
+        type_id: 18446744073709551615u64,
+        slot: |sti|::type_slot_record(empty, 1u64)
+    };
+    mutable rows: [|sti|::SparseTypeSlot; 5] = [first, first_match, second_match, third_match, last];
+    assert_true(
+        match |sti|::compact_sorted_type_slots(@mutable rows[..]) {
+            |sti|::SparseTypeTable::Ready { count } -> count == 3u64,
+            _ -> false
+        }
+    );
+    let duplicate: |sti|::TypeSlot = |sti|::sparse_type_slot(@rows[..3u64], 1000000u64);
+    assert_true(|sti|::type_slot_handle(duplicate) == 1u64 && !|sti|::type_slot_is_unique(duplicate));
+    assert_true(|sti|::type_slot_handle(|sti|::sparse_type_slot(@rows[..3u64], first.type_id)) == 4u64);
+    assert_true(|sti|::type_slot_handle(|sti|::sparse_type_slot(@rows[..3u64], last.type_id)) == 2u64);
+    assert_true(!|sti|::type_slot_has_first(|sti|::sparse_type_slot(@rows[..3u64], 7u64)));
+    assert_true(!|sti|::type_slot_has_first(|sti|::sparse_type_slot(@rows[..0u64], first.type_id)));
+
+    rows[0u64] = last;
+    rows[1u64] = first_match;
+    assert_true(rejected(|sti|::compact_sorted_type_slots(@mutable rows[..2u64])));
+    rows[0u64] = first_match;
+    rows[1u64] = second_match;
+    rows[2u64] = |sti|::SparseTypeSlot { type_id: 1000000u64, slot: last.slot };
+    assert_true(rejected(|sti|::compact_sorted_type_slots(@mutable rows[..3u64])));
+    rows[0u64] = |sti|::SparseTypeSlot { type_id: 0u64, slot: first_match.slot };
+    assert_true(rejected(|sti|::compact_sorted_type_slots(@mutable rows[..1u64])));
+    rows[0u64] = last;
+    assert_true(rejected(|sti|::compact_sorted_type_slots(@mutable rows[..1u64])));
+    rows[0u64] = |sti|::SparseTypeSlot { type_id: 5u64, slot: duplicate };
+    assert_true(rejected(|sti|::compact_sorted_type_slots(@mutable rows[..1u64])));
+    rows[0u64] = |sti|::SparseTypeSlot { type_id: 5u64, slot: empty };
+    assert_true(rejected(|sti|::compact_sorted_type_slots(@mutable rows[..1u64])));
+
+    machine rejected(
+        result: |sti|::SparseTypeTable
+    ) -> bool {
+        match result {
+            |sti|::SparseTypeTable::Invalid -> true,
+            _ -> false
+        }
+    }
+}
+
 public machine test_type_slot_and_borrow_flags()
     satisfies DescriptorLifetimesIndexTests::run
     crashes? Trap
 {
     let empty: |sti|::TypeSlot = |sti|::type_slot_empty();
-    let u: |sti|::TypeSlot = |sti|::type_slot_record(empty, 3u64);
-    let d: |sti|::TypeSlot = |sti|::type_slot_record(u, 7u64);
+    let unique: |sti|::TypeSlot = |sti|::type_slot_record(empty, 3u64);
+    let duplicate: |sti|::TypeSlot = |sti|::type_slot_record(unique, 7u64);
+    let last: |sti|::TypeSlot = |sti|::type_slot_record(empty, 9223372036854775806u64);
+    let repeated: |sti|::TypeSlot = |sti|::type_slot_record(last, 0u64);
 
-    assert_true(!|sti|::type_slot_has_first(empty));
-    assert_true(|sti|::type_slot_is_unique(u));
-    assert_true(u.first_index == 3u64);
-    // Duplicate keeps first_index for find() while unique() rejects it.
-    assert_true(|sti|::type_slot_has_first(d));
-    assert_true(!|sti|::type_slot_is_unique(d));
-    assert_true(d.first_index == 3u64);
+    assert_true(!|sti|::type_slot_has_first(empty) && !|sti|::type_slot_is_unique(empty));
+    assert_true(|sti|::type_slot_is_unique(unique) && |sti|::type_slot_handle(unique) == 4u64);
+    assert_true(|sti|::type_slot_has_first(duplicate) && !|sti|::type_slot_is_unique(duplicate));
+    assert_true(|sti|::type_slot_handle(duplicate) == 4u64);
+    assert_true(|sti|::type_slot_is_unique(last) && !|sti|::type_slot_is_unique(repeated));
+    assert_true(|sti|::type_slot_handle(repeated) == 9223372036854775807u64);
 
     assert_true(|sti|::use_dense_type_table(10u64, 104u64));
     assert_true(!|sti|::use_dense_type_table(10u64, 105u64));
@@ -41,13 +104,13 @@ public machine test_type_slot_and_borrow_flags()
     assert_true(!|sti|::use_shifted_dense_type_table(10u64, 5000u64, 5105u64));
     assert_true(!|sti|::use_shifted_dense_type_table(0u64, 0u64, 0u64));
 
-    let shifted_table: [|sti|::TypeSlot; 3] = [u, empty, d];
+    let shifted_table: [|sti|::TypeSlot; 3] = [unique, empty, duplicate];
     let hit_base: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5000u64);
-    let hit_dup: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5002u64);
+    let hit_duplicate: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5002u64);
     let miss_low: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 4999u64);
     let miss_high: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5003u64);
-    assert_true(|sti|::type_slot_is_unique(hit_base) && hit_base.first_index == 3u64);
-    assert_true(|sti|::type_slot_has_first(hit_dup) && !|sti|::type_slot_is_unique(hit_dup));
+    assert_true(|sti|::type_slot_is_unique(hit_base) && |sti|::type_slot_handle(hit_base) == 4u64);
+    assert_true(|sti|::type_slot_has_first(hit_duplicate) && !|sti|::type_slot_is_unique(hit_duplicate));
     assert_true(!|sti|::type_slot_has_first(miss_low));
     assert_true(!|sti|::type_slot_has_first(miss_high));
     assert_true(|sti|::slot_inventory_cell_index(4u64, 3u64) == 35u64);
