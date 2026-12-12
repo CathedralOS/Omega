@@ -29,14 +29,18 @@ pub(crate) fn schedule_region_into(
         return false;
     }
 
-    // Stack-only 64-bit successor bitmasks and flat edge latency matrix:
-    // eliminates 65+ `Vec` heap allocations per basic-block scheduling window.
+    // Stack-only 64-bit successor bitmasks and compact u8 edge latency matrix:
+    // eliminates 65+ `Vec` heap allocations and halves stack zero-init per window.
     let mut succ_mask = [0_u64; MAX_SCHED_REGION];
-    let mut edge_lat = [[0_u16; MAX_SCHED_REGION]; MAX_SCHED_REGION];
+    let mut edge_lat = [[0_u8; MAX_SCHED_REGION]; MAX_SCHED_REGION];
     let mut in_degree = [0_u8; MAX_SCHED_REGION];
 
     for i in 0..n {
         let a = insns[i];
+        let a_has_mem = !matches!(a.mem, MemAccess::None);
+        if a.writes == 0 && a.reads == 0 && !a_has_mem {
+            continue;
+        }
         let mut modified_between = 0_u128;
         for j in (i + 1)..n {
             let b = insns[j];
@@ -56,31 +60,33 @@ pub(crate) fn schedule_region_into(
             }
 
             // Conservative memory dependencies.
-            match (a.mem, b.mem) {
-                (MemAccess::Store(la), MemAccess::Load(lb))
-                    if mem_may_alias_across(la, lb, modified_between) =>
-                {
-                    dep_latency = Some(dep_latency.map_or(4, |cur| cur.max(4)));
+            if a_has_mem {
+                match (a.mem, b.mem) {
+                    (MemAccess::Store(la), MemAccess::Load(lb))
+                        if mem_may_alias_across(la, lb, modified_between) =>
+                    {
+                        dep_latency = Some(dep_latency.map_or(4, |cur| cur.max(4)));
+                    }
+                    (MemAccess::Load(la), MemAccess::Store(lb))
+                        if mem_may_alias_across(la, lb, modified_between) =>
+                    {
+                        dep_latency = Some(dep_latency.unwrap_or(0));
+                    }
+                    (MemAccess::Store(la), MemAccess::Store(lb))
+                        if mem_may_alias_across(la, lb, modified_between) =>
+                    {
+                        dep_latency = Some(dep_latency.map_or(1, |cur| cur.max(1)));
+                    }
+                    _ => {}
                 }
-                (MemAccess::Load(la), MemAccess::Store(lb))
-                    if mem_may_alias_across(la, lb, modified_between) =>
-                {
-                    dep_latency = Some(dep_latency.unwrap_or(0));
-                }
-                (MemAccess::Store(la), MemAccess::Store(lb))
-                    if mem_may_alias_across(la, lb, modified_between) =>
-                {
-                    dep_latency = Some(dep_latency.map_or(1, |cur| cur.max(1)));
-                }
-                _ => {}
+                modified_between |= b.writes;
             }
 
             if let Some(lat) = dep_latency {
                 succ_mask[i] |= 1_u64 << j;
-                edge_lat[i][j] = lat;
+                edge_lat[i][j] = u8::try_from(lat).unwrap_or(u8::MAX);
                 in_degree[j] += 1;
             }
-            modified_between |= b.writes;
         }
     }
 
@@ -116,27 +122,32 @@ pub(crate) fn schedule_region_into(
         // tie-breaking by original program order so already-optimal code stays stable.
         // If all ready instructions must stall, pick the earliest-available one
         // first (minimizing stall cycles), then highest critical-path height.
-        let mut best_pos = 0usize;
-        let mut best_key = {
-            let node = ready[0] as usize;
-            (
-                earliest[node].saturating_sub(cycle),
-                std::cmp::Reverse(height[node]),
-                node,
-            )
-        };
-        for (pos, &node_u8) in ready[..ready_len].iter().enumerate().skip(1) {
-            let node = node_u8 as usize;
-            let key = (
-                earliest[node].saturating_sub(cycle),
-                std::cmp::Reverse(height[node]),
-                node,
-            );
-            if key < best_key {
-                best_key = key;
-                best_pos = pos;
+        let best_pos = if ready_len == 1 {
+            0
+        } else {
+            let mut best_pos = 0usize;
+            let mut best_key = {
+                let node = ready[0] as usize;
+                (
+                    earliest[node].saturating_sub(cycle),
+                    std::cmp::Reverse(height[node]),
+                    node,
+                )
+            };
+            for (pos, &node_u8) in ready[..ready_len].iter().enumerate().skip(1) {
+                let node = node_u8 as usize;
+                let key = (
+                    earliest[node].saturating_sub(cycle),
+                    std::cmp::Reverse(height[node]),
+                    node,
+                );
+                if key < best_key {
+                    best_key = key;
+                    best_pos = pos;
+                }
             }
-        }
+            best_pos
+        };
 
         let chosen = ready[best_pos] as usize;
         ready_len -= 1;

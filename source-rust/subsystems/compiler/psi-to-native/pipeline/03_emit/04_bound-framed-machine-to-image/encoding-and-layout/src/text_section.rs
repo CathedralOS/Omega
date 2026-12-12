@@ -88,43 +88,60 @@ fn assemble_object(
 ) -> Result<RelocationFreeObjectPlan, RelocationFreeObjectFromTextError> {
     use machine_code::NormalizedForeignCallResolutionState as State;
     let mut unresolved_fixed_activation_calls = Vec::new();
-    let mut import_keys = Vec::new();
-    for field in &text.unresolved_normalized_foreign_calls {
-        match field.state {
-            State::UnresolvedImportFieldV1 => {
-                import_keys.push((field.boundary, field.ordinal));
-            }
-            State::UnresolvedFixedActivationFieldV1 => {
-                unresolved_fixed_activation_calls.push(field.clone());
+    let mut normalized_imports = Vec::new();
+    let mut unresolved_normalized_foreign_calls = Vec::new();
+    if !text.unresolved_normalized_foreign_calls.is_empty() {
+        let mut import_keys = Vec::new();
+        for field in &text.unresolved_normalized_foreign_calls {
+            match field.state {
+                State::UnresolvedImportFieldV1 => {
+                    import_keys.push((field.boundary, field.ordinal));
+                }
+                State::UnresolvedFixedActivationFieldV1 => {
+                    unresolved_fixed_activation_calls.push(field.clone());
+                }
             }
         }
-    }
-    let import_field_count = import_keys.len();
-    import_keys.sort_unstable();
-    import_keys.dedup();
-    let mut normalized_imports = Vec::with_capacity(import_keys.len());
-    for &(boundary, ordinal) in &import_keys {
-        let symbol = ObjectLocalSymbolId::at(symbols.len(), normalized_imports.len())
-            .ok_or(RelocationFreeObjectFromTextError::LengthOverflow)?;
-        normalized_imports.push(RelocationFreeObjectNormalizedImport {
-            symbol,
-            boundary,
-            ordinal,
-            name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal),
-        });
-    }
-    let mut unresolved_normalized_foreign_calls = Vec::with_capacity(import_field_count);
-    for resolution in &text.unresolved_normalized_foreign_calls {
-        if resolution.state != State::UnresolvedImportFieldV1 {
-            continue;
+        let import_field_count = import_keys.len();
+        if import_field_count > 0 {
+            if import_keys.len() > 1 {
+                if !import_keys.is_sorted() {
+                    import_keys.sort_unstable();
+                }
+                import_keys.dedup();
+            }
+            normalized_imports.reserve_exact(import_keys.len());
+            for &(boundary, ordinal) in &import_keys {
+                let symbol = ObjectLocalSymbolId::at(symbols.len(), normalized_imports.len())
+                    .ok_or(RelocationFreeObjectFromTextError::LengthOverflow)?;
+                normalized_imports.push(RelocationFreeObjectNormalizedImport {
+                    symbol,
+                    boundary,
+                    ordinal,
+                    name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal),
+                });
+            }
+            unresolved_normalized_foreign_calls.reserve_exact(import_field_count);
+            let single_import = import_keys.len() == 1;
+            for resolution in &text.unresolved_normalized_foreign_calls {
+                if resolution.state != State::UnresolvedImportFieldV1 {
+                    continue;
+                }
+                let index = if single_import {
+                    0
+                } else {
+                    import_keys
+                        .binary_search(&(resolution.boundary, resolution.ordinal))
+                        .expect("import key was collected from import fields")
+                };
+                unresolved_normalized_foreign_calls.push(
+                    RelocationFreeObjectUnresolvedForeignCall {
+                        symbol: normalized_imports[index].symbol,
+                        resolution: resolution.clone(),
+                    },
+                );
+            }
         }
-        let index = import_keys
-            .binary_search(&(resolution.boundary, resolution.ordinal))
-            .expect("import key was collected from import fields");
-        unresolved_normalized_foreign_calls.push(RelocationFreeObjectUnresolvedForeignCall {
-            symbol: normalized_imports[index].symbol,
-            resolution: resolution.clone(),
-        });
     }
     let relocation_requirements = match text.relocation_requirements {
         TextSectionRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1 => {
