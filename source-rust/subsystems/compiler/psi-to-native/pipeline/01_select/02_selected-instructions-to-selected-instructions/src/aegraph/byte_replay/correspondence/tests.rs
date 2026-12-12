@@ -602,3 +602,110 @@ fn replay_tracks_unique_extension_and_shift_producers() {
         assert!(std::panic::catch_unwind(|| read(producer, shift, edges)).is_err());
     }
 }
+
+#[test]
+fn both_select_sequences_read_the_unchanged_flag_input() {
+    let premises = super::Premises {
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let rows = "0~SelectI64{condition:U64LessOrEqual}~1.0.Use,2.0.Use,3.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;1~CopyI64~3.0.Use,4.0.Def,~1~3~[]~[]~[]~;";
+    let graph = "rewrite 10 10 0,0,0/,0,0 0 Select{transform:None,cond:U64LessOrEqual,true_val:_,false_val:_}~2@7,1,2|input~0@0|input~0@0";
+    let verify = |retained: &str| {
+        super::verify(
+            &format!("0![RegisterUnitId(96)]!!{rows}!1,2,!{retained}"),
+            2,
+            graph,
+            &premises,
+            false,
+        )
+    };
+    assert!(verify(rows).is_ok());
+    for changed in [
+        rows.replace("U64LessOrEqual", "I64LessOrEqual"),
+        rows.replace("RegisterUnitId(96)", "RegisterUnitId(97)"),
+        rows.replace("~[]~[]~[]~;", "~[]~[]~[RegisterUnitId(96)]~;"),
+        rows.replace("1.0.Use,2.0.Use", "2.0.Use,1.0.Use"),
+    ] {
+        assert!(verify(&changed).is_err());
+    }
+}
+
+#[test]
+fn sign_fill_begins_immediately_above_the_extracted_field() {
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(0);
+    for shift in 1..64 {
+        let signed = algebra
+            .apply(&format!("ShrSImm(_,{shift})"), std::slice::from_ref(&input))
+            .unwrap();
+        let width = 64 - shift;
+        let field = algebra
+            .apply(
+                &format!("AndMask(_,{width})"),
+                std::slice::from_ref(&signed),
+            )
+            .unwrap();
+        let extract = algebra
+            .apply(
+                &format!("ExtractBits(_,{shift},{width})"),
+                std::slice::from_ref(&input),
+            )
+            .unwrap();
+        assert_eq!(field, extract);
+        if width < 63 {
+            let wider = algebra
+                .apply(&format!("AndMask(_,{})", width + 1), &[signed])
+                .unwrap();
+            assert_ne!(wider, extract);
+        }
+    }
+}
+
+#[test]
+fn carries_do_not_propagate_downward() {
+    for left in 0..=255u64 {
+        for right in 0..=255u64 {
+            let support = super::Algebra::sum_support(left, right);
+            assert_eq!((left + right) & !support, 0);
+        }
+    }
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(0);
+    let shifted = algebra.apply("ShlImm(_,2)", &[input]).unwrap();
+    let base = algebra.apply("AddImm(_,5)", &[shifted]).unwrap();
+    for bit in [1, 2, 4, 8] {
+        let args = [base.clone(), super::Value::literal(bit)];
+        let sum = algebra.apply("Add(_,_)", &args).unwrap();
+        let union = algebra.apply("Or(_,_)", &args).unwrap();
+        assert_eq!(sum == union, bit == 2);
+    }
+}
+
+#[test]
+fn cost_payload_survives_a_failed_witness_without_passing_it() {
+    let mut coverage = Coverage::default();
+    coverage.read("DAGPASS2 1 X86_64 7 p0,t1, 0~0~u64~Scratch~None~None~;!MaterializeI64{value:Unsigned(0)}~~0,~;~~~;!u0,");
+    let bad = "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~MaterializeI64{value:Unsigned(0)}~0.0.Def,~1~5~[]~[]~[]~;!!= keep 5 5 0/ 0 Const(1)~1@5";
+    let (arch, payload, verdict) = coverage.audit(bad).unwrap();
+    assert_eq!(arch, "X86_64");
+    assert_eq!(payload, "keep 5 5 0/ 0 Const(1)~1@5");
+    assert!(verdict.unwrap_err().contains("graph output differs"));
+    assert_eq!(coverage.correspondence, [0, 0]);
+    assert_eq!(coverage.proof_tokens, [0, 0, 0]);
+}
+
+#[test]
+fn equal_arms_allow_a_copy_but_not_an_unrelated_source() {
+    let premises = super::Premises {
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    let original = "0![RegisterUnitId(97)]!!0~SelectI64{condition:NotEqual}~1.0.Use,1.0.Use,3.0.Def,~1~4~[RegisterUnitId(97)]~[]~[]~;!1,!0~CopyI64~1.0.Use,3.0.Def,~0~4~[]~[]~[]~;";
+    let verify =
+        |row: &str| super::verify(row, 1, "rewrite 4 4 0/,0 0 input~0@0", &premises, false);
+    assert!(verify(original).is_ok());
+    assert!(verify(&original.replace("1.0.Use,1.", "1.0.Use,2.")).is_err());
+    assert!(verify(&original.replace("CopyI64~1.", "CopyI64~2.")).is_err());
+    assert!(verify(&original.replace("97", "96")).is_err());
+}

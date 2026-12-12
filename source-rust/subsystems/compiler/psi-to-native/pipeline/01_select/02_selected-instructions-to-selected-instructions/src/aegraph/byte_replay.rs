@@ -742,15 +742,21 @@ fn compare_production_traces() {
     let mut proof_tokens = [0usize; 3];
     let mut conditional = 0usize;
     let mut packed = 0usize;
+    let mut rejected = 0usize;
     for path in std::env::split_paths(&traces) {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
+        let mut failures = 0;
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
         for line in input.lines() {
             let line = line.unwrap();
-            let Some((arch, region)) = coverage.read(&line) else {
+            let Some((arch, region, verdict)) = coverage.audit(&line) else {
                 continue;
             };
+            if let Err(reason) = verdict {
+                eprintln!("DAG rejected {} {reason}", path.display());
+                failures += 1;
+            }
             match arch {
                 "X86_64" => x86.add(region),
                 "Aarch64" => arm.add(region),
@@ -766,7 +772,8 @@ fn compare_production_traces() {
         proof_tokens[2] += coverage.proof_tokens[2];
         correspondence[0] += checked;
         correspondence[1] += unsupported;
-        correspondence[2] += count - checked - unsupported;
+        rejected += failures;
+        correspondence[2] += count - checked - unsupported - failures;
         coverage.finish(std::env::var_os("OMEGA_DAG_COVERAGE").is_some());
         assert!(count > 0, "no observations in {}", path.display());
     }
@@ -777,15 +784,9 @@ fn compare_production_traces() {
         input - retained
     );
     eprintln!(
-        "DAG correspondence checked={checked} scalar={} packed={packed} unsupported={unsupported} missing={missing} of_unsupported_need_entry_range={conditional}",
+        "DAG correspondence checked={checked} scalar={} packed={packed} unsupported={unsupported} rejected={rejected} missing={missing} of_unsupported_need_entry_range={conditional}",
         checked - packed
     );
-    if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
-        assert!(
-            checked != 0 && unsupported == 0 && missing == 0,
-            "incomplete instruction correspondence"
-        );
-    }
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();
     // A host test capture can cover just one ISA. Report every observed
     // region, including uncaptured ones. Enforcement always needs both.
@@ -798,6 +799,13 @@ fn compare_production_traces() {
     }
     if enforce || !arm.visits.is_empty() || arm.uncaptured != 0 {
         arm.replay("arm64", 4, enforce);
+    }
+    assert_eq!(rejected, 0, "invalid instruction correspondence");
+    if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
+        assert!(
+            checked != 0 && unsupported == 0 && missing == 0,
+            "incomplete instruction correspondence"
+        );
     }
 }
 
