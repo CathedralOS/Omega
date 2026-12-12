@@ -40,25 +40,30 @@ public machine span_eq(
 machine lower_bound_author_loop(
     authors: @[AuthorSpanEntry],
     low: u64,
-    high: u64,
+    span: u64,
     target_src: u64,
     target_start: u64,
-    target_end: u64,
-    fuel: u64
+    target_end: u64
 ) -> u64
-    requires low <= high
-    requires high <= authors.length
-    terminates by fuel
+    requires low <= authors.length
+    requires span <= authors.length - low
+    terminates by span
 {
-    match fuel == 0u64 || low >= high {
+    match span == 0u64 {
         true -> low,
         false -> {
-            let diff: u64 = high - low;
-            let mid: u64 = low + diff / 2u64;
-            let row: AuthorSpanEntry = authors[mid];
-            match span_less(row.source_id, row.span_start, row.span_end, target_src, target_start, target_end) {
-                true -> lower_bound_author_loop(authors, mid + 1u64, high, target_src, target_start, target_end, fuel - 1u64),
-                false -> lower_bound_author_loop(authors, low, mid, target_src, target_start, target_end, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < authors.length - low {
+                true -> {
+                    let mid: u64 = low + half;
+                    let row: AuthorSpanEntry = authors[mid];
+                    match span_less(row.source_id, row.span_start, row.span_end, target_src, target_start, target_end) {
+                        true -> lower_bound_author_loop(authors, mid + 1u64, span_m1 - half, target_src, target_start, target_end),
+                        false -> lower_bound_author_loop(authors, low, half, target_src, target_start, target_end)
+                    }
+                },
+                false -> low
             }
         }
     }
@@ -78,7 +83,7 @@ public machine resolve_sorted_request_author(
     match len == 0u64 {
         true -> AuthorLookupOutcome { status: 0u64, symbol: 0u64 },
         false -> {
-            let first: u64 = lower_bound_author_loop(authors, 0u64, len, target_src, target_start, target_end, len);
+            let first: u64 = lower_bound_author_loop(authors, 0u64, len, target_src, target_start, target_end);
             match first < len {
                 false -> AuthorLookupOutcome { status: 0u64, symbol: 0u64 },
                 true -> {

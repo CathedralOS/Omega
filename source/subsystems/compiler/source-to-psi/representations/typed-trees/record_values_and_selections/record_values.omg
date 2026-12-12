@@ -182,49 +182,43 @@ machine walk_const_chain_step(
     nodes: @[ConstChainNode],
     seen: @mutable [u32],
     seen_len: u64,
-    symbol: u32,
-    fuel: u64
+    symbol: u32
 ) -> ChainWalkResult
     requires seen_len <= seen.length
-    terminates by fuel
+    terminates by seen.length - seen_len
 {
-    match fuel == 0u64 {
+    let pos: u64 = find_const_node(nodes, symbol, 0u64);
+    match pos == nodes.length {
         true -> ChainWalkResult {
-                status: ChainWalkStatus::Cycle,
+                status: ChainWalkStatus::Resolved,
                 terminal_symbol: symbol,
                 hops: seen_len
             },
-        false -> {
-            let pos: u64 = find_const_node(nodes, symbol, 0u64);
-            match pos == nodes.length {
+        false ->
+            match seen_contains(seen, seen_len, 0u64, symbol) {
                 true -> ChainWalkResult {
-                        status: ChainWalkStatus::Resolved,
+                        status: ChainWalkStatus::Cycle,
                         terminal_symbol: symbol,
                         hops: seen_len
                     },
-                false ->
-                    match seen_contains(seen, seen_len, 0u64, symbol) {
+                false -> {
+                    let node: ConstChainNode = nodes[pos];
+                    match !node.schema_matches {
                         true -> ChainWalkResult {
-                                status: ChainWalkStatus::Cycle,
+                                status: ChainWalkStatus::BadSchema,
                                 terminal_symbol: symbol,
                                 hops: seen_len
                             },
-                        false -> {
-                            let node: ConstChainNode = nodes[pos];
-                            match !node.schema_matches {
+                        false ->
+                            match seen_len >= seen.length {
                                 true -> ChainWalkResult {
-                                        status: ChainWalkStatus::BadSchema,
+                                        status: ChainWalkStatus::Cycle,
                                         terminal_symbol: symbol,
                                         hops: seen_len
                                     },
                                 false -> {
-                                    let next_seen: u64 = match seen_len < seen.length {
-                                        true -> {
-                                            seen[seen_len] = symbol;
-                                            seen_len + 1u64
-                                        },
-                                        false -> seen_len
-                                    };
+                                    seen[seen_len] = symbol;
+                                    let next_seen: u64 = seen_len + 1u64;
                                     match node.evaluated_conformance != 0u32 {
                                         true ->
                                             ChainWalkResult {
@@ -247,16 +241,15 @@ machine walk_const_chain_step(
                                                                 terminal_symbol: symbol,
                                                                 hops: next_seen
                                                             },
-                                                        false -> walk_const_chain_step(nodes, seen, next_seen, node.init_target, fuel - 1u64)
+                                                        false -> walk_const_chain_step(nodes, seen, next_seen, node.init_target)
                                                     }
                                             }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -265,9 +258,5 @@ public machine walk_const_alias_chain(
     seen: @mutable [u32],
     start_symbol: u32
 ) -> ChainWalkResult {
-    let fuel: u64 = match nodes.length < 18446744073709551615u64 {
-        true -> nodes.length + 1u64,
-        false -> nodes.length
-    };
-    walk_const_chain_step(nodes, seen, 0u64, start_symbol, fuel)
+    walk_const_chain_step(nodes, seen, 0u64, start_symbol)
 }

@@ -112,15 +112,14 @@ machine project_step(
     substitutions: @[SubstitutionEntry],
     scope_starts: @[u64],
     visible: u64,
-    visible_scopes: u64,
-    fuel: u64
+    visible_scopes: u64
 ) -> ProjectedTypeRef
     requires visible <= substitutions.length
     requires visible_scopes <= scope_starts.length
     reaches none
-    terminates by fuel
+    terminates by visible
 {
-    match fuel == 0u64 || visible == 0u64 || reference == INVALID_ID || reference >= type_refs.length {
+    match visible == 0u64 || reference == INVALID_ID || reference >= type_refs.length {
         true -> ProjectedTypeRef {
                 reference: reference,
                 visible_substitutions: visible,
@@ -157,7 +156,14 @@ machine project_step(
                                     },
                                 false -> 0u64
                             };
-                            project_step(type_refs, replacement, substitutions, scope_starts, next_visible, next_scopes, fuel - 1u64)
+                            match next_visible < visible {
+                                true -> project_step(type_refs, replacement, substitutions, scope_starts, next_visible, next_scopes),
+                                false -> ProjectedTypeRef {
+                                        reference: replacement,
+                                        visible_substitutions: next_visible,
+                                        visible_scopes: next_scopes
+                                    }
+                            }
                         }
                     }
                 }
@@ -180,7 +186,7 @@ public machine project_type_reference(
                 visible_substitutions: substitutions.length,
                 visible_scopes: scope_starts.length
             },
-        false -> project_step(type_refs, reference, substitutions, scope_starts, substitutions.length, scope_starts.length, 64u64)
+        false -> project_step(type_refs, reference, substitutions, scope_starts, substitutions.length, scope_starts.length)
     }
 }
 
@@ -312,14 +318,13 @@ machine refinement_walk_step(
     current_bound: u64,
     refines_parent: @[u64],
     visited: @mutable [u64],
-    visited_len: u64,
-    fuel: u64
+    visited_len: u64
 ) -> bool
     requires visited_len <= visited.length
     reaches none
-    terminates by fuel
+    terminates by visited.length - visited_len
 {
-    match fuel == 0u64 || current_bound >= refines_parent.length {
+    match current_bound >= refines_parent.length {
         true -> false,
         false ->
             match contains_u64(visited, visited_len, current_bound, 0u64) {
@@ -335,7 +340,7 @@ machine refinement_walk_step(
                                     let next_bound: u64 = refines_parent[current_bound];
                                     match next_bound == INVALID_ID {
                                         true -> false,
-                                        false -> refinement_walk_step(target_trait, next_bound, refines_parent, visited, visited_len + 1u64, fuel - 1u64)
+                                        false -> refinement_walk_step(target_trait, next_bound, refines_parent, visited, visited_len + 1u64)
                                     }
                                 }
                             }
@@ -352,5 +357,5 @@ public machine conforms_through_refinement(
 ) -> bool
     reaches none
 {
-    refinement_walk_step(target_trait, bound, refines_parent, visited, 0u64, 64u64)
+    refinement_walk_step(target_trait, bound, refines_parent, visited, 0u64)
 }

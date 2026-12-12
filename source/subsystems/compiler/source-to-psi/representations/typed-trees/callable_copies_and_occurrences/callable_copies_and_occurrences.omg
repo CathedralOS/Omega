@@ -195,8 +195,7 @@ public machine collect_owner_ancestors(
 ) -> AncestorWalkResult
     reaches none
 {
-    let max_steps: u64 = out_scope.length;
-    walk(parents, owner, out_scope, 0u64, max_steps)
+    walk(parents, owner, out_scope, 0u64)
 
     machine contains_u32(
         buf: @mutable [u32],
@@ -222,14 +221,13 @@ public machine collect_owner_ancestors(
         parent_table: @[u32],
         current: u32,
         out: @mutable [u32],
-        count: u64,
-        fuel: u64
+        count: u64
     ) -> AncestorWalkResult
         requires count <= out.length
         reaches none
-        terminates by fuel
+        terminates by out.length - count
     {
-        match fuel == 0u64 || current == 0u32 {
+        match current == 0u32 {
             true -> AncestorWalkResult { count: count, hit_cycle: false },
             false -> {
                 match contains_u32(out, count, current, 0u64) {
@@ -244,7 +242,7 @@ public machine collect_owner_ancestors(
                                     true -> parent_table[cur_idx],
                                     false -> 0u32
                                 };
-                                walk(parent_table, next_parent, out, count + 1u64, fuel - 1u64)
+                                walk(parent_table, next_parent, out, count + 1u64)
                             }
                         }
                 }
