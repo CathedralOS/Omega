@@ -1,0 +1,8 @@
+use ieee_float_arithmetic_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "ieee_float_arithmetic" };
+    _ = builder.tests.group::<|tests|::IeeeFloatArithmeticTests::run>();
+}

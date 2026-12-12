@@ -482,6 +482,31 @@ impl ScalarFloatPlan {
             return Self::default();
         };
 
+        // Zero-allocation fast path for functions with no scalar IEEE-754 float values.
+        let has_any_scalar_float = source
+            .parameters
+            .iter()
+            .any(|param| is_scalar_ieee_float(param.scalar_type))
+            || source.blocks.iter().any(|block| {
+                block
+                    .parameters
+                    .iter()
+                    .any(|param| is_scalar_ieee_float(param.scalar_type))
+                    || block.instructions.iter().any(|instruction| {
+                        instruction
+                            .result
+                            .is_some_and(|result| is_scalar_ieee_float(result.scalar_type))
+                    })
+            });
+        if !has_any_scalar_float {
+            return Self {
+                keys: Some(reg_keys),
+                vec_only_values: Vec::new(),
+                entry_vec_only_values: Vec::new(),
+                float64_values: Vec::new(),
+            };
+        }
+
         let returns_register_float = source
             .call_plan
             .result
@@ -602,16 +627,17 @@ impl ScalarFloatPlan {
                 float64_values,
             };
         }
-        candidates.sort_unstable_by_key(|candidate| candidate.value);
-        entry_candidates.sort_unstable_by_key(|candidate| candidate.value);
+        if !candidates.is_sorted_by_key(|candidate| candidate.value) {
+            candidates.sort_unstable_by_key(|candidate| candidate.value);
+        }
+        if !entry_candidates.is_sorted_by_key(|candidate| candidate.value) {
+            entry_candidates.sort_unstable_by_key(|candidate| candidate.value);
+        }
 
         // 3. Propagate whether any path from function entry to each block's entry
         //    crosses a vector-clobbering barrier.
         let mut after_barrier_at_entry = vec![false; block_count];
         if !entry_candidates.is_empty() {
-            let block_pos = |id: BlockId| -> Option<usize> {
-                source.blocks.iter().position(|block| block.id == id)
-            };
             let mut changed = true;
             while changed {
                 changed = false;
@@ -620,7 +646,7 @@ impl ScalarFloatPlan {
                         continue;
                     }
                     let mut mark_target = |target_id: BlockId| {
-                        if let Some(pos) = block_pos(target_id)
+                        if let Some(pos) = source.block_index(target_id)
                             && !after_barrier_at_entry[pos]
                         {
                             after_barrier_at_entry[pos] = true;
@@ -759,7 +785,9 @@ impl ScalarFloatPlan {
             .take(MAX_ENTRY_VEC_PARAMS)
             .map(|candidate| candidate.value)
             .collect();
-        entry_vec_only_values.sort_unstable();
+        if !entry_vec_only_values.is_sorted() {
+            entry_vec_only_values.sort_unstable();
+        }
 
         // 6. Enforce simultaneous live pure-FP cap per block (accounting for
         //    function-wide entry vector parameters) so register pressure stays
@@ -769,37 +797,41 @@ impl ScalarFloatPlan {
             _ => MAX_PURE_VEC_LIVE_AARCH64,
         };
         let intra_block_cap = max_pure_vec_live.saturating_sub(entry_vec_only_values.len());
-        let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-        for (slot, candidate) in candidates.iter().enumerate() {
-            if !candidate.escapes_to_gpr {
-                by_block[candidate.block_index].push(slot);
-            }
-        }
         let mut vec_only_values = Vec::new();
-        for (block_index, slots) in by_block.into_iter().enumerate() {
-            if slots.is_empty() {
-                continue;
-            }
-            let block_len = source.blocks[block_index].instructions.len();
-            let mut pressure = vec![0usize; block_len];
-            let mut ordered = slots;
-            ordered.sort_unstable_by_key(|&slot| candidates[slot].def_index);
-            for slot in ordered {
-                let candidate = &candidates[slot];
-                let start = candidate.def_index;
-                let end = candidate.last_use_index;
-                let fits = pressure[start..=end]
-                    .iter()
-                    .all(|&count| count < intra_block_cap);
-                if fits {
-                    for count in &mut pressure[start..=end] {
-                        *count += 1;
-                    }
-                    vec_only_values.push(candidate.value);
+        if intra_block_cap > 0 && candidates.iter().any(|c| !c.escapes_to_gpr) {
+            let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+            for (slot, candidate) in candidates.iter().enumerate() {
+                if !candidate.escapes_to_gpr {
+                    by_block[candidate.block_index].push(slot);
                 }
             }
+            for (block_index, slots) in by_block.into_iter().enumerate() {
+                if slots.is_empty() {
+                    continue;
+                }
+                let block_len = source.blocks[block_index].instructions.len();
+                let mut pressure = vec![0usize; block_len];
+                let mut ordered = slots;
+                ordered.sort_unstable_by_key(|&slot| candidates[slot].def_index);
+                for slot in ordered {
+                    let candidate = &candidates[slot];
+                    let start = candidate.def_index;
+                    let end = candidate.last_use_index;
+                    let fits = pressure[start..=end]
+                        .iter()
+                        .all(|&count| count < intra_block_cap);
+                    if fits {
+                        for count in &mut pressure[start..=end] {
+                            *count += 1;
+                        }
+                        vec_only_values.push(candidate.value);
+                    }
+                }
+            }
+            if !vec_only_values.is_sorted() {
+                vec_only_values.sort_unstable();
+            }
         }
-        vec_only_values.sort_unstable();
         let float64_values = if allow_float64_residency {
             analyze_float64_values(
                 source,
@@ -959,7 +991,9 @@ fn analyze_float64_values(
     if candidates.is_empty() {
         return Vec::new();
     }
-    candidates.sort_unstable_by_key(|candidate| candidate.value);
+    if !candidates.is_sorted_by_key(|candidate| candidate.value) {
+        candidates.sort_unstable_by_key(|candidate| candidate.value);
+    }
 
     for value in pinned_values {
         if let Ok(slot) = candidates.binary_search_by_key(value, |c| c.value) {
@@ -1111,17 +1145,19 @@ fn analyze_float64_values(
     // Propagate FP-native usage backward across block-parameter bindings so
     // call results or computed floats feeding FP-resident loop parameters stay
     // in `FLOAT64` across the backedge.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &(arg_slot, param_slot) in &binding_edges {
-            if !candidates[arg_slot].unsupported
-                && !candidates[param_slot].unsupported
-                && candidates[param_slot].has_fp_use
-                && !candidates[arg_slot].has_fp_use
-            {
-                candidates[arg_slot].has_fp_use = true;
-                changed = true;
+    if !binding_edges.is_empty() {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &(arg_slot, param_slot) in &binding_edges {
+                if !candidates[arg_slot].unsupported
+                    && !candidates[param_slot].unsupported
+                    && candidates[param_slot].has_fp_use
+                    && !candidates[arg_slot].has_fp_use
+                {
+                    candidates[arg_slot].has_fp_use = true;
+                    changed = true;
+                }
             }
         }
     }
@@ -1202,7 +1238,9 @@ fn analyze_float64_values(
         }
     }
 
-    selected.sort_unstable();
+    if !selected.is_sorted() {
+        selected.sort_unstable();
+    }
     selected
 }
 
