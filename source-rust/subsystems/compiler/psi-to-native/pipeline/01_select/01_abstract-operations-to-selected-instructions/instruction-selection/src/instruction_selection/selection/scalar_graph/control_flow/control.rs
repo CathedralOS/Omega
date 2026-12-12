@@ -14,7 +14,7 @@ use selected_instructions::{SelectedSuccessor, SelectedTerminator};
 use selected_instructions::{SelectedValueBinding, SelectedValueTransport};
 
 pub(crate) fn build(
-    guards: &BooleanGuards,
+    branch: &BranchPlan<'_>,
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
@@ -452,77 +452,10 @@ pub(crate) fn build(
             when_false,
             ..
         } => {
-            let absorbed_constants = branch_absorbed_constants(guards, source, block, |v| {
-                builder.required_values.contains(&v)
-            });
-            let mut base = *condition;
-            let mut suffix_start = block.instructions.len();
-            let mut inverted = false;
-            let mut not_rows = Vec::new();
-            while builder.resolve(base).is_none()
-                && let Some(previous) = suffix_start
-                    .checked_sub(1)
-                    .and_then(|index| block.instructions.get(index))
-            {
-                if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
-                    previous,
-                    &builder.required_values,
-                ) || absorbed_constants
-                    .binary_search(&previous.operation)
-                    .is_ok()
-                {
-                    suffix_start -= 1;
-                    continue;
-                }
-                if let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind {
-                    if previous.result.as_ref().is_none_or(|result| {
-                        result.value != base
-                            || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
-                    }) {
-                        return Err(invalid());
-                    }
-                    base = operand;
-                    inverted = !inverted;
-                    not_rows.push(previous);
-                    suffix_start -= 1;
-                    continue;
-                }
-                if let Some(BooleanGuard {
-                    operand: other,
-                    invert: flip,
-                    ..
-                }) = guards.get(previous)
-                    && previous.result.as_ref().is_some_and(|result| {
-                        result.value == base
-                            && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
-                    })
-                {
-                    base = other;
-                    inverted ^= flip;
-                    not_rows.push(previous);
-                    suffix_start -= 1;
-                    continue;
-                }
-                break;
-            }
-            not_rows.reverse();
-            let comparison = block.instructions[..suffix_start]
-                .iter()
-                .rev()
-                .find(|row| {
-                    !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
-                        row,
-                        &builder.required_values,
-                    ) && absorbed_constants.binary_search(&row.operation).is_err()
-                })
-                .filter(|row| {
-                    if builder.resolve(base).is_some() {
-                        return false;
-                    }
-                    row.result
-                        .as_ref()
-                        .is_some_and(|result| result.value == base)
-                });
+            let base = branch.base.ok_or_else(invalid)?;
+            let mut inverted = branch.inverted;
+            let not_rows = &branch.guards;
+            let comparison = branch.comparison;
             #[derive(Clone, Copy, PartialEq, Eq)]
             enum BranchPredicate {
                 Equal,
@@ -549,7 +482,7 @@ pub(crate) fn build(
                     )?;
                     let provenance = super::super::boolean_value::merge_static_branch_provenance(
                         compare_provenance,
-                        &not_rows,
+                        not_rows,
                         *condition,
                     );
                     let instruction = terminal(
@@ -1230,13 +1163,15 @@ pub(crate) fn branch_suffix_start(
     block: &LegalizedScalarBlock,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> usize {
-    branch_suffix_start_with_float(
+    plan_branch(
         &BooleanGuards::analyze(source),
         source,
         block,
         None,
         is_required,
+        &mut Vec::new(),
     )
+    .start
 }
 
 fn value_only_consumed_by(
@@ -1263,129 +1198,31 @@ fn value_only_consumed_by(
     })
 }
 
-/// Collect single-use boolean `Constant(0|1)` operations whose only consumer is
-/// a `Compare(Equal, bool, const)` absorbed into a block's conditional branch
-/// suffix. Returns a sorted deduplicated list of `OperationId`s.
-pub(crate) fn function_absorbed_branch_constants(
-    guards: &BooleanGuards,
-    source: &legalized_operations::LegalizedScalarFunction,
-    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
-) -> Vec<semantic_vocabulary::OperationId> {
-    let mut ops = Vec::new();
-    for block in &source.blocks {
-        ops.extend(branch_absorbed_constants(
-            guards,
-            source,
-            block,
-            &is_required,
-        ));
-    }
-    ops.sort_unstable();
-    ops.dedup();
-    ops
+/// The choice of which operations a branch absorbs depends on the complete
+/// live-use set. Keep that decision with the polarity and original rows so
+/// neither instruction selection nor provenance emission repeats the proof.
+#[derive(Default)]
+pub(crate) struct BranchPlan<'a> {
+    pub(crate) start: usize,
+    pub(crate) materialized_compare: Option<usize>,
+    base: Option<semantic_vocabulary::ValueId>,
+    inverted: bool,
+    comparison: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+    guards: Vec<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
-fn branch_absorbed_constants(
+pub(crate) fn plan_branch<'a>(
     guards: &BooleanGuards,
     source: &legalized_operations::LegalizedScalarFunction,
-    block: &LegalizedScalarBlock,
-    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
-) -> Vec<semantic_vocabulary::OperationId> {
-    let mut ops = Vec::new();
-    let LegalizedScalarTerminator::Conditional {
-        condition,
-        when_true,
-        when_false,
-        ..
-    } = &block.terminator
-    else {
-        return ops;
-    };
-    if [when_true, when_false].into_iter().any(|edge| {
-        edge.bindings.iter().any(|binding| {
-            is_required(binding.parameter)
-                && binding.argument == *condition
-                && binding.scalar_type != semantic_vocabulary::ScalarType::Boolean
-        }) || edge.structural_bindings.iter().any(|binding| {
-            binding
-                .indices
-                .iter()
-                .any(|index| index.operand.value == *condition)
-        })
-    }) {
-        return ops;
-    }
-    let mut required = *condition;
-    let mut start = block.instructions.len();
-    let mut next_live_position = block.instructions.len();
-    for (position, row) in block.instructions.iter().enumerate().rev() {
-        let Some(result) = row.result else { break };
-        if result.value != required {
-            if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
-                row,
-                &is_required,
-            ) || ops.contains(&row.operation)
-            {
-                continue;
-            }
-            break;
-        }
-        let (preceding, const_candidate) = if let Some(BooleanGuard {
-            operand: other,
-            constant: const_val,
-            constant_operation: const_op,
-            ..
-        }) = guards.get(row)
-        {
-            (Some(other), Some((const_val, const_op)))
-        } else if let LegalizedScalarInstructionKind::BooleanNot { operand } = row.kind
-            && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
-        {
-            (Some(operand), None)
-        } else {
-            break;
-        };
-        if source.blocks.iter().any(|owner| {
-            owner
-                .instructions
-                .iter()
-                .enumerate()
-                .any(|(index, consumer)| {
-                    (owner.id != block.id || index != next_live_position)
-                        && !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
-                            consumer,
-                            &is_required,
-                        )
-                        && consumer.references_value(required)
-                })
-                || ((owner.id != block.id || start != block.instructions.len())
-                    && terminator_requires_value(&owner.terminator, required, &is_required))
-        }) {
-            break;
-        }
-        if let Some((const_val, const_op)) = const_candidate
-            && value_only_consumed_by(source, block.id, position, const_val, &is_required)
-        {
-            ops.push(const_op);
-        }
-        start = position;
-        next_live_position = position;
-        let Some(operand) = preceding else { break };
-        required = operand;
-    }
-    ops.sort_unstable();
-    ops.dedup();
-    ops
-}
-
-pub(crate) fn branch_suffix_start_with_float(
-    guards: &BooleanGuards,
-    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    block: &LegalizedScalarBlock,
+    block: &'a LegalizedScalarBlock,
     float_branch_target: Option<target::NativeTarget>,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
-) -> usize {
-    let mut start = block.instructions.len();
+    absorbed_constants: &mut Vec<semantic_vocabulary::OperationId>,
+) -> BranchPlan<'a> {
+    let mut plan = BranchPlan {
+        start: block.instructions.len(),
+        ..Default::default()
+    };
     let LegalizedScalarTerminator::Conditional {
         condition,
         when_true,
@@ -1393,7 +1230,7 @@ pub(crate) fn branch_suffix_start_with_float(
         ..
     } = &block.terminator
     else {
-        return start;
+        return plan;
     };
     // Scalar Boolean bindings of `*condition` on `when_true` / `when_false`
     // (short-circuit `&&` / `||` joins) materialize constant `1` / `0` on the
@@ -1411,41 +1248,44 @@ pub(crate) fn branch_suffix_start_with_float(
                 .any(|index| index.operand.value == *condition)
         })
     }) {
-        return start;
+        plan.base = Some(*condition);
+        plan.materialized_compare =
+            materialized_branch_compare_index(block, plan.start, *condition, &[], &is_required);
+        return plan;
     }
     let mut required = *condition;
     let mut next_live_position = block.instructions.len();
-    let mut absorbed_consts: Vec<semantic_vocabulary::OperationId> = Vec::new();
+    let first_literal = absorbed_constants.len();
     for (position, row) in block.instructions.iter().enumerate().rev() {
         let Some(result) = row.result else { break };
         if result.value != required {
             if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
                 row,
                 &is_required,
-            ) || absorbed_consts.contains(&row.operation)
+            ) || absorbed_constants[first_literal..].contains(&row.operation)
             {
                 continue;
             }
             break;
         }
-        let (preceding, const_candidate) = if let Some(BooleanGuard {
-            operand: other,
-            constant: const_val,
-            constant_operation: const_op,
-            ..
+        let (preceding, literal, invert) = if let Some(BooleanGuard {
+            operand,
+            constant,
+            constant_operation,
+            invert,
         }) = guards.get(row)
         {
-            (Some(other), Some((const_val, const_op)))
+            (Some(operand), Some((constant, constant_operation)), invert)
         } else {
-            let p = match &row.kind {
+            match &row.kind {
                 LegalizedScalarInstructionKind::Compare {
                     operand_type,
                     right_operand_type,
                     ..
                 } if operand_type == right_operand_type
-                    && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(i) if i.bits() > 64) =>
+                    && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.bits() > 64) =>
                 {
-                    None
+                    (None, None, false)
                 }
                 LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
                     if float_branch_target.is_some_and(|target| {
@@ -1453,14 +1293,15 @@ pub(crate) fn branch_suffix_start_with_float(
                             .is_some()
                     }) =>
                 {
-                    None
+                    (None, None, false)
                 }
-                LegalizedScalarInstructionKind::BooleanNot { operand } => (result.scalar_type
-                    == semantic_vocabulary::ClosedScalarType::Boolean)
-                    .then_some(*operand),
+                LegalizedScalarInstructionKind::BooleanNot { operand }
+                    if result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean =>
+                {
+                    (Some(*operand), None, true)
+                }
                 _ => break,
-            };
-            (p, None)
+            }
         };
         if source.blocks.iter().any(|owner| {
             owner
@@ -1475,78 +1316,49 @@ pub(crate) fn branch_suffix_start_with_float(
                         )
                         && consumer.references_value(required)
                 })
-                || ((owner.id != block.id || start != block.instructions.len())
+                || ((owner.id != block.id || plan.start != block.instructions.len())
                     && terminator_requires_value(&owner.terminator, required, &is_required))
         }) {
             break;
         }
-        if let Some((const_val, const_op)) = const_candidate
-            && value_only_consumed_by(source, block.id, position, const_val, &is_required)
+        if let Some((value, operation)) = literal
+            && value_only_consumed_by(source, block.id, position, value, &is_required)
         {
-            absorbed_consts.push(const_op);
+            absorbed_constants.push(operation);
         }
-        start = position;
+        plan.start = position;
+        let Some(operand) = preceding else {
+            plan.comparison = Some(row);
+            break;
+        };
+        plan.inverted ^= invert;
+        plan.guards.push(row);
         next_live_position = position;
-        let Some(operand) = preceding else { break };
         required = operand;
     }
-    start
+    plan.guards.reverse();
+    plan.base = Some(required);
+    if plan.comparison.is_none() {
+        plan.materialized_compare = materialized_branch_compare_index(
+            block,
+            plan.start,
+            required,
+            &absorbed_constants[first_literal..],
+            &is_required,
+        );
+    }
+    plan
 }
 
-/// If the block ends with a conditional branch whose base condition was not
-/// absorbed into `branch_suffix` (for example because a successor block also
-/// uses the materialized boolean), return the index of the last live
-/// `Compare` instruction before `branch_suffix` that computes that base
-/// condition. Lowering `x <= k` as `x < k + 1` at that site lets the branch
-/// reuse the comparison's live flags directly after `MaterializeBoolean*`.
-pub(crate) fn materialized_branch_compare_index(
-    guards: &BooleanGuards,
-    source: &legalized_operations::LegalizedScalarFunction,
+/// The last live operation before the selected suffix may already leave
+/// reusable comparison flags, even when the result has another live use.
+fn materialized_branch_compare_index(
     block: &LegalizedScalarBlock,
-    branch_suffix: usize,
-    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+    suffix_start: usize,
+    base: semantic_vocabulary::ValueId,
+    absorbed_constants: &[semantic_vocabulary::OperationId],
+    is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> Option<usize> {
-    let LegalizedScalarTerminator::Conditional { condition, .. } = &block.terminator else {
-        return None;
-    };
-    let absorbed_constants = branch_absorbed_constants(guards, source, block, &is_required);
-    let mut base = *condition;
-    let mut suffix_start = block.instructions.len();
-    while suffix_start > branch_suffix {
-        let previous = &block.instructions[suffix_start - 1];
-        if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
-            previous,
-            &is_required,
-        ) || absorbed_constants
-            .binary_search(&previous.operation)
-            .is_ok()
-        {
-            suffix_start -= 1;
-            continue;
-        }
-        if let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind {
-            if previous.result.as_ref().is_none_or(|result| {
-                result.value != base
-                    || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
-            }) {
-                return None;
-            }
-            base = operand;
-            suffix_start -= 1;
-            continue;
-        }
-        if let Some(BooleanGuard { operand: other, .. }) = guards.get(previous)
-            && previous.result.as_ref().is_some_and(|result| {
-                result.value == base
-                    && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
-            })
-        {
-            base = other;
-            suffix_start -= 1;
-            continue;
-        }
-        return None;
-    }
     let (index, row) = block.instructions[..suffix_start]
         .iter()
         .enumerate()
@@ -1554,8 +1366,8 @@ pub(crate) fn materialized_branch_compare_index(
         .find(|(_, row)| {
             !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
                 row,
-                &is_required,
-            ) && absorbed_constants.binary_search(&row.operation).is_err()
+                is_required,
+            ) && !absorbed_constants.contains(&row.operation)
         })?;
     match row.kind {
         LegalizedScalarInstructionKind::Compare {
@@ -2076,7 +1888,7 @@ mod tests {
                 expected_regs.push(ptr_reg);
 
                 let selected = super::build(
-                    &BooleanGuards::analyze(&source),
+                    &super::BranchPlan::default(),
                     0,
                     &source,
                     &block,
@@ -2148,7 +1960,7 @@ mod tests {
                 builder.transport.pointers.push((regs_place, ptr_reg));
                 assert!(
                     super::build(
-                        &BooleanGuards::analyze(&arm_source),
+                        &super::BranchPlan::default(),
                         0,
                         &arm_source,
                         &block,
@@ -2175,7 +1987,7 @@ mod tests {
             }
             assert!(
                 super::build(
-                    &BooleanGuards::analyze(&source),
+                    &super::BranchPlan::default(),
                     0,
                     &source,
                     &missing_block,
@@ -2482,7 +2294,6 @@ mod tests {
 
     #[test]
     fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
-        use super::branch_suffix_start_with_float;
         use selected_instructions::IeeeFloatArithmeticOperation as FloatOp;
         use semantic_vocabulary::{
             BoundaryMachineId, IeeeFloatComparisonOperation as Rel, IeeeFloatFormat,
@@ -2571,13 +2382,15 @@ mod tests {
                 blocks: vec![block],
             };
             let source = NativeFunction::new(&function, &geometry);
-            branch_suffix_start_with_float(
+            super::plan_branch(
                 &BooleanGuards::analyze(&source),
                 &source,
                 &function.blocks[0],
                 target,
                 |_| true,
+                &mut Vec::new(),
             )
+            .start
         };
         let arm = Some(NativeTarget::macos_arm64());
         assert_eq!(run(Rel::Less, arm), 0);
@@ -2599,7 +2412,7 @@ mod tests {
 
     #[test]
     fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
-        use super::{build, materialized_branch_compare_index};
+        use super::build;
         use crate::instruction_selection::selection::construction::scalar_graph::arithmetic::{
             boolean_value, integer_arithmetic,
         };
@@ -2713,38 +2526,31 @@ mod tests {
             structural: None,
             blocks: vec![b, empty_return(b2, 3), empty_return(b3, 4)],
         };
-        let fn_le = make_dummy_fn(block_le.clone());
-        let fn_lt = make_dummy_fn(block_lt.clone());
-        assert_eq!(
-            materialized_branch_compare_index(
-                &BooleanGuards::analyze(&fn_le),
-                &fn_le,
-                &block_le,
-                2,
-                |_| true
-            ),
-            Some(1)
-        );
-        assert_eq!(
-            materialized_branch_compare_index(
-                &BooleanGuards::analyze(&fn_le),
-                &fn_le,
-                &block_le,
-                1,
-                |_| true
-            ),
-            None
-        );
-        assert_eq!(
-            materialized_branch_compare_index(
-                &BooleanGuards::analyze(&fn_lt),
-                &fn_lt,
-                &block_lt,
-                2,
-                |_| true
-            ),
-            None
-        );
+        let shared = |mut function: LegalizedScalarFunction| {
+            let LegalizedScalarTerminator::Return(returned) = &mut function.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            returned.value = LegalizedScalarReturnValue::Value {
+                value: v_cond,
+                scalar_type: ClosedScalarType::Boolean,
+            };
+            function
+        };
+        let materialized = |function: LegalizedScalarFunction| {
+            super::plan_branch(
+                &BooleanGuards::analyze(&function),
+                &function,
+                &function.blocks[0],
+                None,
+                |_| true,
+                &mut Vec::new(),
+            )
+            .materialized_compare
+        };
+        assert_eq!(materialized(make_dummy_fn(block_le.clone())), None);
+        assert_eq!(materialized(shared(make_dummy_fn(block_le))), Some(1));
+        assert_eq!(materialized(shared(make_dummy_fn(block_lt))), None);
 
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let call_plan = evaluate_call_plan(
@@ -2774,6 +2580,7 @@ mod tests {
                     empty_return(b3, 4),
                 ],
             };
+            let function = shared(function);
             let geometry = NativeGeometry::new(&[], target).unwrap();
             let source = NativeFunction::new(&function, &geometry);
             let env = register_environment::baseline_target_register_environment(target).unwrap();
@@ -2792,17 +2599,30 @@ mod tests {
                     subtract_i64_immediate: true,
                     compare_i64_immediate: true,
                 };
+                let branch = super::plan_branch(
+                    &BooleanGuards::analyze(&source),
+                    &source,
+                    &function.blocks[0],
+                    None,
+                    |value| builder.required_values.contains(&value),
+                    &mut Vec::new(),
+                );
                 let immediate_constants = integer_arithmetic::ImmediateConstants::analyze(
                     &source,
                     caps,
-                    &[2, 0, 0],
+                    &[branch.start, 0, 0],
                     &[],
                     &builder.required_values,
                     None,
                 );
                 let compare_row = &function.blocks[0].instructions[1];
-                let cond_reg =
-                    boolean_value::emit(compare_row, &immediate_constants, builder, true).unwrap();
+                let cond_reg = boolean_value::emit(
+                    compare_row,
+                    &immediate_constants,
+                    builder,
+                    branch.materialized_compare == Some(1),
+                )
+                .unwrap();
                 builder.definitions.push((
                     v_cond,
                     cond_reg,
@@ -2810,7 +2630,7 @@ mod tests {
                     ClosedScalarType::Boolean,
                 ));
                 let terminator = build(
-                    &BooleanGuards::analyze(&source),
+                    &branch,
                     0,
                     &source,
                     &function.blocks[0],
@@ -2855,7 +2675,7 @@ mod tests {
 
     #[test]
     fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
-        use super::{build, function_absorbed_branch_constants};
+        use super::build;
         use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
         use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
         use selected_instructions::{SelectedInstructionKind, SelectedTerminator};
@@ -2888,8 +2708,10 @@ mod tests {
         };
 
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-            for (const_val, expect_branch_zero) in [(true, false), (false, true)] {
-                let block = LegalizedScalarBlock {
+            for (const_val, negate) in [(true, false), (false, false), (true, true), (false, true)]
+            {
+                let expect_branch_zero = !const_val ^ negate;
+                let mut block = LegalizedScalarBlock {
                     id: b1,
                     parameters: Vec::new(),
                     structural_parameters: Default::default(),
@@ -2949,6 +2771,27 @@ mod tests {
                         ownership: Vec::new(),
                     },
                 };
+                if negate {
+                    let negated = ValueId::new(4).unwrap();
+                    block.instructions.push(LegalizedScalarInstruction {
+                        operation: OperationId::new(3).unwrap(),
+                        kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_eq },
+                        result: Some(LegalizedValueDefinition {
+                            value: negated,
+                            definition_site: ValueDefinitionSite::Node { block: b1, node: 2 },
+                            scalar_type: bool_ty,
+                        }),
+                        work: vec![],
+                        effect,
+                        ownership: vec![],
+                    });
+                    let LegalizedScalarTerminator::Conditional { condition, .. } =
+                        &mut block.terminator
+                    else {
+                        unreachable!()
+                    };
+                    *condition = negated;
+                }
                 let call_plan = evaluate_call_plan(
                     CallingPolicy::native_for_target(target),
                     &CallSignature {
@@ -2986,14 +2829,16 @@ mod tests {
                         constant_operation: OperationId::new(1).unwrap()
                     })
                 );
-                assert_eq!(
-                    function_absorbed_branch_constants(
-                        &BooleanGuards::analyze(&function),
-                        &function,
-                        |_| true
-                    ),
-                    vec![OperationId::new(1).unwrap()]
+                let mut absorbed = Vec::new();
+                let branch = super::plan_branch(
+                    &BooleanGuards::analyze(&function),
+                    &function,
+                    &function.blocks[0],
+                    None,
+                    |_| true,
+                    &mut absorbed,
                 );
+                assert_eq!(absorbed, vec![OperationId::new(1).unwrap()]);
                 // Negative check: when `v_const` is also returned from a successor,
                 // it cannot be absorbed as a dead branch-only constant.
                 let mut shared_const_fn = function.clone();
@@ -3008,13 +2853,17 @@ mod tests {
                         effect,
                         ownership: vec![],
                     });
+                let mut shared_literals = Vec::new();
+                super::plan_branch(
+                    &BooleanGuards::analyze(&shared_const_fn),
+                    &shared_const_fn,
+                    &shared_const_fn.blocks[0],
+                    None,
+                    |_| true,
+                    &mut shared_literals,
+                );
                 assert!(
-                    function_absorbed_branch_constants(
-                        &BooleanGuards::analyze(&shared_const_fn),
-                        &shared_const_fn,
-                        |_| true
-                    )
-                    .is_empty(),
+                    shared_literals.is_empty(),
                     "shared constant must not be absorbed"
                 );
 
@@ -3028,7 +2877,7 @@ mod tests {
                             &[],
                         );
                     let terminator = build(
-                        &BooleanGuards::analyze(&source),
+                        &branch,
                         0,
                         &source,
                         &function.blocks[0],
@@ -3055,6 +2904,16 @@ mod tests {
                         1,
                         "{target:?} ({const_val}): expected single CompareI64Zero"
                     );
+                    let instruction = match &terminator {
+                        SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                        | SelectedTerminator::ConditionalBranch { instruction, .. } => instruction,
+                        _ => panic!("unexpected Boolean branch {terminator:?}"),
+                    };
+                    let mut operations = vec![OperationId::new(2).unwrap()];
+                    if negate {
+                        operations.push(OperationId::new(3).unwrap());
+                    }
+                    assert_eq!(instruction.provenance.operations, operations);
                     assert_eq!(
                         matches!(terminator, SelectedTerminator::ConditionalBranchZero { .. }),
                         expect_branch_zero,

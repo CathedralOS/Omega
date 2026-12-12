@@ -369,19 +369,24 @@ pub(crate) fn select_function(
         .keys
         .and_then(|keys| keys.compare_flags_key)
         .map(|_| environment.target());
-    let branch_suffix_starts: Vec<usize> = source
+    let mut absorbed_branch_constants = Vec::new();
+    let branch_plans: Vec<_> = source
         .blocks
         .iter()
         .map(|block| {
-            control::branch_suffix_start_with_float(
+            control::plan_branch(
                 &scoped_ranges.boolean_guards,
                 source,
                 block,
                 float_branch_target,
-                |v| builder.required_values.contains(&v),
+                |value| builder.required_values.contains(&value),
+                &mut absorbed_branch_constants,
             )
         })
         .collect();
+    absorbed_branch_constants.sort_unstable();
+    absorbed_branch_constants.dedup();
+    let branch_suffix_starts: Vec<_> = branch_plans.iter().map(|plan| plan.start).collect();
     let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {
         architecture: environment.target().architecture,
         add_i64_immediate: catalog
@@ -394,10 +399,6 @@ pub(crate) fn select_function(
             .constraint(constraints.keys.compare_i64_immediate)
             .is_some(),
     };
-    let absorbed_branch_constants =
-        control::function_absorbed_branch_constants(&scoped_ranges.boolean_guards, source, |v| {
-            builder.required_values.contains(&v)
-        });
     let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
         source,
         immediate_capabilities,
@@ -708,7 +709,8 @@ pub(crate) fn select_function(
         structural::block_entry(source, block, &mut builder)?;
         builder.live_float_registers.begin_block();
         builder.branch_compare_inverted = false;
-        let branch_suffix = branch_suffix_starts[source_index];
+        let branch = &branch_plans[source_index];
+        let branch_suffix = branch.start;
         for (operation_index, operation) in block.instructions.iter().enumerate() {
             let open = builder.open_block.ok_or_else(invalid)?;
             *current_operation = Some(operation.operation);
@@ -862,13 +864,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
             ) && operation_index < branch_suffix
             {
-                let prefer_less_than_flags = control::materialized_branch_compare_index(
-                    immediate_constants.boolean_guards(),
-                    source,
-                    block,
-                    branch_suffix,
-                    |v| builder.required_values.contains(&v),
-                ) == Some(operation_index);
+                let prefer_less_than_flags = branch.materialized_compare == Some(operation_index);
                 boolean_value::emit(
                     operation,
                     &immediate_constants,
@@ -1168,7 +1164,7 @@ pub(crate) fn select_function(
             exited
         } else {
             control::build(
-                immediate_constants.boolean_guards(),
+                branch,
                 function,
                 source,
                 block,
