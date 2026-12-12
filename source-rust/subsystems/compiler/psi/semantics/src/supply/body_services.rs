@@ -4,7 +4,7 @@
 
 use crate::callable_values::{CallableInvocationTarget, CallableValueProgram, CallableValueView};
 use semantic_vocabulary::{MachineId, ServiceId};
-use terminal_psi::{ExternalReach, TerminalModule};
+use terminal_psi::{ExternalReach, ServiceDeclaration, TerminalModule};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -74,6 +74,138 @@ impl ServiceProgram for CallableValueView<'_> {
     }
 }
 
+/// Each service owns a range in one pool of resolved parent slots.
+struct ServiceParents<'module> {
+    services: &'module [ServiceDeclaration],
+    offsets: Vec<usize>,
+    slots: Vec<usize>,
+}
+
+impl<'module> ServiceParents<'module> {
+    fn new(services: &'module [ServiceDeclaration]) -> Result<Self> {
+        let edge_count = services.iter().map(|service| service.parents.len()).sum();
+        let mut graph = Self {
+            services,
+            offsets: Vec::new(),
+            slots: Vec::with_capacity(edge_count),
+        };
+        if edge_count == 0 {
+            return Ok(graph);
+        }
+        graph.offsets.reserve_exact(services.len() + 1);
+        graph.offsets.push(0);
+        for service in services {
+            if service.parents.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err("body service inheritance repeats or reorders a parent");
+            }
+            for &parent in &service.parents {
+                let slot = graph.position(parent)?;
+                graph.slots.push(slot);
+            }
+            graph.offsets.push(graph.slots.len());
+        }
+        graph.check_cycles()?;
+        Ok(graph)
+    }
+
+    fn position(&self, service: ServiceId) -> Result<usize> {
+        if let Some(slot) = service
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.services.get(slot).is_some_and(|row| row.id == service)
+        {
+            return Ok(slot);
+        }
+        self.services
+            .binary_search_by_key(&service, |row| row.id)
+            .map_err(|_| "body service row names an absent service")
+    }
+
+    fn parents(&self, slot: usize) -> &[usize] {
+        if self.slots.is_empty() {
+            return &[];
+        }
+        &self.slots[self.offsets[slot]..self.offsets[slot + 1]]
+    }
+
+    // Retain a cursor per active service. Pending siblings stay in the pool.
+    fn check_cycles(&self) -> Result<()> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Visit {
+            Unseen,
+            Active,
+            Done,
+        }
+
+        let mut visits = vec![Visit::Unseen; self.services.len()];
+        let mut stack = Vec::new();
+        for root in 0..self.services.len() {
+            if visits[root] != Visit::Unseen {
+                continue;
+            }
+            visits[root] = Visit::Active;
+            stack.push((root, self.parents(root).iter()));
+            while let Some((slot, parents)) = stack.last_mut() {
+                let Some(&parent) = parents.next() else {
+                    visits[*slot] = Visit::Done;
+                    stack.pop();
+                    continue;
+                };
+                match visits[parent] {
+                    Visit::Active => return Err("body service inheritance has a cycle"),
+                    Visit::Done => {}
+                    Visit::Unseen => {
+                        visits[parent] = Visit::Active;
+                        stack.push((parent, self.parents(parent).iter()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct ServiceClosure {
+    generation: u32,
+    marks: Vec<u32>,
+    pending: Vec<usize>,
+    reached: Vec<ServiceId>,
+}
+
+impl ServiceClosure {
+    fn expand<'a>(&'a mut self, graph: &'a ServiceParents<'_>, start: usize) -> &'a [ServiceId] {
+        if graph.parents(start).is_empty() {
+            return std::slice::from_ref(&graph.services[start].id);
+        }
+        self.marks.resize(graph.services.len(), 0);
+        if self.generation == u32::MAX {
+            self.marks.fill(0);
+            self.generation = 1;
+        } else {
+            self.generation += 1;
+        }
+        self.reached.clear();
+        self.marks[start] = self.generation;
+        self.pending.push(start);
+        while let Some(slot) = self.pending.pop() {
+            self.reached.push(graph.services[slot].id);
+            for &parent in graph.parents(slot) {
+                // Mark on discovery so a shared parent occupies one slot.
+                if self.marks[parent] != self.generation {
+                    self.marks[parent] = self.generation;
+                    self.pending.push(parent);
+                }
+            }
+        }
+        if !self.reached.is_sorted() {
+            self.reached.sort_unstable();
+        }
+        &self.reached
+    }
+}
+
 /// The program is requested only after the module's service rows pass their
 /// checks, so a refusal names the same first defect on either path.
 fn body_service_reaches_with<Program: ServiceProgram>(
@@ -131,74 +263,13 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             .binary_search(&machine)
             .map_err(|_| "body service edge names an absent machine")
     };
-    let service_position = |service: ServiceId| {
-        if let Some(slot) = service
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            && module
-                .interfaces
-                .services
-                .get(slot)
-                .is_some_and(|row| row.id == service)
-        {
-            return Ok(slot);
-        }
-        module
-            .interfaces
-            .services
-            .binary_search_by_key(&service, |row| row.id)
-            .map_err(|_| "body service row names an absent service")
-    };
-    let mut parent_positions = Vec::with_capacity(module.interfaces.services.len());
-    let mut has_parents = false;
-    for service in &module.interfaces.services {
-        if service.parents.windows(2).any(|rows| rows[0] >= rows[1]) {
-            return Err("body service inheritance repeats or reorders a parent".into());
-        }
-        has_parents |= !service.parents.is_empty();
-        let mut parents = Vec::with_capacity(service.parents.len());
-        for parent in &service.parents {
-            parents.push(service_position(*parent)?);
-        }
-        parent_positions.push(parents);
-    }
-    if has_parents {
-        let mut colors = vec![0u8; module.interfaces.services.len()];
-        let mut cycle_pending = Vec::new();
-        for root in 0..module.interfaces.services.len() {
-            if colors[root] != 0 {
-                continue;
-            }
-            cycle_pending.clear();
-            cycle_pending.push((root, false));
-            while let Some((position, leaving)) = cycle_pending.pop() {
-                if leaving {
-                    colors[position] = 2;
-                    continue;
-                }
-                match colors[position] {
-                    1 => return Err("body service inheritance has a cycle".into()),
-                    2 => continue,
-                    _ => {}
-                }
-                colors[position] = 1;
-                cycle_pending.push((position, true));
-                cycle_pending.extend(
-                    parent_positions[position]
-                        .iter()
-                        .rev()
-                        .map(|parent| (*parent, false)),
-                );
-            }
-        }
-    }
+    let service_parents = ServiceParents::new(&module.interfaces.services)?;
     let validate_row = |row: &[ServiceId]| -> Result<()> {
         if row.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("body service contract row is not canonical");
         }
         for service in row {
-            let position = service_position(*service)?;
+            let position = service_parents.position(*service)?;
             if module.interfaces.services[position]
                 .parents
                 .iter()
@@ -219,10 +290,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     let program = program.values();
     let mut rows = vec![Vec::new(); machines.len()];
     let mut predecessors = vec![Vec::new(); machines.len()];
-    let mut service_pending = Vec::new();
-    let mut service_marks = Vec::new();
-    let mut current_mark = 0u32;
-    let mut discovered_services = Vec::new();
+    let mut closure = ServiceClosure::default();
     for (position, machine) in module.machines.iter().enumerate() {
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
@@ -303,37 +371,8 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             if let Some(ExternalReach::InstructionService(Some(service))) =
                 operation.kind.external_reach()
             {
-                let start = service_position(service)?;
-                if parent_positions[start].is_empty() {
-                    union(&mut rows[position], &[service]);
-                    continue;
-                }
-                if service_marks.is_empty() {
-                    service_marks.resize(module.interfaces.services.len(), 0);
-                }
-                if current_mark == u32::MAX {
-                    service_marks.fill(0);
-                    current_mark = 1;
-                } else {
-                    current_mark += 1;
-                }
-                service_pending.clear();
-                discovered_services.clear();
-                service_pending.push(start);
-                while let Some(service) = service_pending.pop() {
-                    if service_marks[service] == current_mark {
-                        continue;
-                    }
-                    service_marks[service] = current_mark;
-                    discovered_services.push(module.interfaces.services[service].id);
-                    service_pending.extend_from_slice(&parent_positions[service]);
-                }
-                if !discovered_services.is_empty() {
-                    if discovered_services.len() > 1 && !discovered_services.is_sorted() {
-                        discovered_services.sort_unstable();
-                    }
-                    union(&mut rows[position], &discovered_services);
-                }
+                let start = service_parents.position(service)?;
+                union(&mut rows[position], closure.expand(&service_parents, start));
             }
         }
     }
@@ -472,6 +511,48 @@ fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn service(id: u64, parents: &[u64]) -> ServiceDeclaration {
+        ServiceDeclaration {
+            id: ServiceId::new(id).unwrap(),
+            identity: terminal_psi::TerminalIdentityIndex(id as u32),
+            parents: parents
+                .iter()
+                .map(|&parent| ServiceId::new(parent).unwrap())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn shared_parents_preserve_sparse_service_ids_across_generations() {
+        let services = [
+            service(10, &[]),
+            service(20, &[]),
+            service(30, &[]),
+            service(40, &[]),
+            service(50, &[]),
+            service(60, &[10, 20, 30, 40, 50]),
+            service(70, &[10, 20, 30, 60]),
+        ];
+        let graph = ServiceParents::new(&services).unwrap();
+        let mut closure = ServiceClosure::default();
+        let ids = services.each_ref().map(|service| service.id);
+        assert_eq!(closure.expand(&graph, 0), &ids[..1]);
+        assert!(closure.marks.is_empty());
+        assert_eq!(closure.expand(&graph, 6), &ids);
+        closure.generation = u32::MAX;
+        assert_eq!(closure.expand(&graph, 5), &ids[..6]);
+        assert_eq!(closure.expand(&graph, 6), &ids);
+    }
+
+    #[test]
+    fn cycle_through_a_parent_with_a_pending_sibling_is_rejected() {
+        let services = [service(1, &[2, 3]), service(2, &[1]), service(3, &[])];
+        assert_eq!(
+            ServiceParents::new(&services).err(),
+            Some("body service inheritance has a cycle")
+        );
+    }
 
     #[test]
     fn revisiting_callers_reaches_all_services_on_three_machine_graphs() {

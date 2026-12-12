@@ -27,8 +27,8 @@ public data ServiceNode [copy] {
 }
 
 public data DfsFrame [copy] {
-    pos: u64;
-    leaving: bool;
+    service: u64;
+    next_parent: u64;
 }
 
 public data PredNode [copy] {
@@ -83,28 +83,26 @@ public data ProviderCandidateRow [copy] {
 machine check_parents_sorted(
     parent_pool: @[u64],
     start: u64,
-    len: u64,
+    parent_count: u64,
     offset: u64,
-    has_prev: bool,
-    prev: u64,
     service_count: u64
 ) -> u8
-    requires offset <= len
-    terminates by len - offset
+    requires offset <= parent_count
+    terminates by parent_count - offset
 {
-    match offset == len {
+    match offset == parent_count {
         true -> DAG_OK,
         false ->
             match start <= parent_pool.length && offset < parent_pool.length - start {
                 false -> DAG_ERR_CAPACITY,
                 true -> {
-                    let cur: u64 = parent_pool[start + offset];
-                    match cur < service_count {
+                    let parent: u64 = parent_pool[start + offset];
+                    match parent < service_count {
                         false -> DAG_ERR_CAPACITY,
                         true ->
-                            match has_prev && prev >= cur {
+                            match offset > 0u64 && parent_pool[start + offset - 1u64] >= parent {
                                 true -> DAG_ERR_UNORDERED_PARENTS,
-                                false -> check_parents_sorted(parent_pool, start, len, offset + 1u64, true, cur, service_count)
+                                false -> check_parents_sorted(parent_pool, start, parent_count, offset + 1u64, service_count)
                             }
                     }
                 }
@@ -112,128 +110,139 @@ machine check_parents_sorted(
     }
 }
 
+// Each step either consumes one edge or finishes one service. Count the
+// declared spans during validation, including any that share storage.
+data CheckedParents [copy] {
+    status: u8;
+    steps: u64;
+}
+
 machine check_all_service_parents(
     services: @[ServiceNode],
     parent_pool: @[u64],
-    idx: u64
-) -> u8
-    requires idx <= services.length
-    terminates by services.length - idx
+    slot: u64,
+    steps: u64
+) -> CheckedParents
+    requires slot <= services.length
+    terminates by services.length - slot
 {
-    match idx == services.length {
-        true -> DAG_OK,
-        false -> {
-            let node: ServiceNode = services[idx];
-            let err: u8 = check_parents_sorted(parent_pool, node.parent_start, node.parent_len, 0u64, false, 0u64, services.length);
-            match err != DAG_OK {
-                true -> err,
-                false -> check_all_service_parents(services, parent_pool, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine push_parents_rev(
-    parent_pool: @[u64],
-    start: u64,
-    cur: u64,
-    stack: @mutable [DfsFrame],
-    sp: u64
-) -> u64
-    requires start <= cur && cur <= parent_pool.length
-    terminates by cur - start
-{
-    match cur == start {
-        true -> sp,
-        false ->
-            match sp < stack.length {
+    transition slot < services.length {
+        true -> {
+            let node: ServiceNode = services[slot];
+            let status: u8 = check_parents_sorted(parent_pool, node.parent_start, node.parent_len, 0u64, services.length);
+            transition status == DAG_OK {
                 true -> {
-                    stack[sp] = DfsFrame { pos: parent_pool[cur - 1u64], leaving: false };
-                    push_parents_rev(parent_pool, start, cur - 1u64, stack, sp + 1u64)
+                    transition node.parent_len <= 18446744073709551615u64 - steps {
+                        true -> check_all_service_parents(services, parent_pool, slot + 1u64, steps + node.parent_len),
+                        _ -> CheckedParents { status: DAG_ERR_CAPACITY, steps: 0u64 }
+                    }
                 },
-                false -> sp
+                _ -> CheckedParents { status: status, steps: 0u64 }
+            }
+        },
+        _ -> CheckedParents { status: DAG_OK, steps: steps }
+    }
+}
+
+data PathStep [copy] {
+    status: u8;
+    depth: u64;
+}
+
+machine enter_service(
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    depth: u64,
+    slot: u64
+) -> PathStep
+    requires depth <= stack.length
+    ensures result.depth <= stack.length
+{
+    match slot < colors.length {
+        false -> PathStep { status: DAG_ERR_CAPACITY, depth: depth },
+        true ->
+            match colors[slot] {
+                1u8 -> PathStep { status: DAG_ERR_CYCLE, depth: depth },
+                2u8 -> PathStep { status: DAG_OK, depth: depth },
+                _ ->
+                    match depth < stack.length {
+                        true -> {
+                            colors[slot] = 1u8;
+                            stack[depth] = DfsFrame { service: slot, next_parent: 0u64 };
+                            PathStep { status: DAG_OK, depth: depth + 1u64 }
+                        },
+                        false -> PathStep { status: DAG_ERR_CAPACITY, depth: depth }
+                    }
             }
     }
 }
 
-machine dfs_cycle_loop(
+// Keep siblings in the parent pool and advance the active frame's cursor.
+// Only services on the active path need frames.
+machine check_service_path(
     services: @[ServiceNode],
     parent_pool: @[u64],
     colors: @mutable [u8],
     stack: @mutable [DfsFrame],
-    sp: u64,
-    unvisited: u64
+    depth: u64,
+    remaining: u64
 ) -> u8
-    requires sp <= stack.length && stack.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + sp
+    requires services.length <= colors.length && depth <= stack.length
+    terminates by remaining
 {
-    match sp == 0u64 {
-        true -> DAG_OK,
-        false -> {
-            let top_idx: u64 = sp - 1u64;
-            let frame: DfsFrame = stack[top_idx];
-            match frame.pos < services.length && frame.pos < colors.length {
-                false -> DAG_ERR_CAPACITY,
-                true ->
-                    match frame.leaving {
-                        true -> {
-                            colors[frame.pos] = 2u8;
-                            dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, unvisited)
-                        },
+    transition depth > 0u64 && remaining > 0u64 {
+        true -> {
+            let top: u64 = depth - 1u64;
+            let frame: DfsFrame = stack[top];
+            let slot: u64 = frame.service;
+            transition slot < services.length {
+                true -> {
+                    let node: ServiceNode = services[slot];
+                    let offset: u64 = frame.next_parent;
+                    let start: u64 = node.parent_start;
+                    let step: PathStep = match offset < node.parent_len {
+                        true ->
+                            match start <= parent_pool.length && offset < parent_pool.length - start {
+                                true -> {
+                                    stack[top].next_parent = offset + 1u64;
+                                    enter_service(colors, stack, depth, parent_pool[start + offset])
+                                },
+                                false -> PathStep { status: DAG_ERR_CAPACITY, depth: depth }
+                            },
                         false -> {
-                            let c: u8 = colors[frame.pos];
-                            match c == 1u8 {
-                                true -> DAG_ERR_CYCLE,
-                                false ->
-                                    match c == 2u8 {
-                                        true -> dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, unvisited),
-                                        false ->
-                                            match unvisited > 0u64 {
-                                                false -> DAG_ERR_CAPACITY,
-                                                true -> {
-                                                    colors[frame.pos] = 1u8;
-                                                    stack[top_idx] = DfsFrame { pos: frame.pos, leaving: true };
-                                                    let node: ServiceNode = services[frame.pos];
-                                                    let p_start: u64 = node.parent_start;
-                                                    let p_len: u64 = node.parent_len;
-                                                    let next_sp: u64 = match p_start <= parent_pool.length && p_len <= parent_pool.length - p_start {
-                                                        true -> push_parents_rev(parent_pool, p_start, p_start + p_len, stack, sp),
-                                                        false -> sp
-                                                    };
-                                                    let next_u: u64 = unvisited - 1u64;
-                                                    match next_sp <= stack.length && 1000001u64 * next_u + next_sp < 1000001u64 * unvisited + sp {
-                                                        true -> dfs_cycle_loop(services, parent_pool, colors, stack, next_sp, next_u),
-                                                        false -> DAG_ERR_CAPACITY
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
+                            colors[slot] = 2u8;
+                            PathStep { status: DAG_OK, depth: top }
                         }
+                    };
+                    transition step.status == DAG_OK {
+                        true -> check_service_path(services, parent_pool, colors, stack, step.depth, remaining - 1u64),
+                        _ -> step.status
                     }
+                },
+                _ -> DAG_ERR_CAPACITY
             }
-        }
+        },
+        _ ->
+            match depth == 0u64 {
+                true -> DAG_OK,
+                false -> DAG_ERR_CAPACITY
+            }
     }
 }
 
-machine zero_u8_slice(
-    buf: @mutable [u8],
-    count: u64,
-    idx: u64
+machine clear_service_colors(
+    colors: @mutable [u8],
+    count: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires count <= colors.length
+    terminates by count
 {
-    match idx == count {
-        true -> 0u64,
-        false ->
-            match idx < buf.length {
-                true -> {
-                    buf[idx] = 0u8;
-                    zero_u8_slice(buf, count, idx + 1u64)
-                },
-                false -> 0u64
-            }
+    transition count > 0u64 {
+        true -> {
+            colors[count - 1u64] = 0u8;
+            clear_service_colors(colors, count - 1u64)
+        },
+        _ -> 0u64
     }
 }
 
@@ -242,50 +251,46 @@ machine check_dag_roots(
     parent_pool: @[u64],
     colors: @mutable [u8],
     stack: @mutable [DfsFrame],
-    root: u64
+    root: u64,
+    steps: u64
 ) -> u8
-    requires root <= services.length
+    requires services.length <= colors.length && root <= services.length
     terminates by services.length - root
 {
-    match root == services.length {
-        true -> DAG_OK,
-        false ->
-            match root < colors.length && stack.length > 0u64 {
-                false -> DAG_ERR_CAPACITY,
-                true ->
-                    match colors[root] != 0u8 {
-                        true -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64),
-                        false ->
-                            match services.length <= 1000000u64 && stack.length <= 1000000u64 {
-                                false -> DAG_ERR_CAPACITY,
-                                true -> {
-                                    stack[0u64] = DfsFrame { pos: root, leaving: false };
-                                    let err: u8 = dfs_cycle_loop(services, parent_pool, colors, stack, 1u64, services.length);
-                                    match err != DAG_OK {
-                                        true -> err,
-                                        false -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64)
-                                    }
-                                }
-                            }
-                    }
+    transition root < services.length {
+        true -> {
+            let step: PathStep = enter_service(colors, stack, 0u64, root);
+            let status: u8 = match step.status == DAG_OK && step.depth > 0u64 {
+                true -> check_service_path(services, parent_pool, colors, stack, step.depth, steps),
+                false -> step.status
+            };
+            transition status == DAG_OK {
+                true -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64, steps),
+                _ -> status
             }
+        },
+        _ -> DAG_OK
     }
 }
 
-// Mirrors service inheritance DAG check in body_services.rs lines 118-156.
+// Mirrors ServiceParents::new and ServiceParents::check_cycles.
 public machine validate_service_dag(
     services: @[ServiceNode],
     parent_pool: @[u64],
     colors: @mutable [u8],
     stack: @mutable [DfsFrame]
 ) -> u8 {
-    let sort_err: u8 = check_all_service_parents(services, parent_pool, 0u64);
-    match sort_err != DAG_OK {
-        true -> sort_err,
-        false -> {
-            _ = zero_u8_slice(colors, services.length, 0u64);
-            check_dag_roots(services, parent_pool, colors, stack, 0u64)
-        }
+    let checked: CheckedParents = check_all_service_parents(services, parent_pool, 0u64, services.length);
+    match checked.status == DAG_OK {
+        true ->
+            match services.length <= colors.length {
+                true -> {
+                    _ = clear_service_colors(colors, services.length);
+                    check_dag_roots(services, parent_pool, colors, stack, 0u64, checked.steps)
+                },
+                false -> DAG_ERR_CAPACITY
+            },
+        false -> checked.status
     }
 }
 
@@ -689,79 +694,75 @@ public machine validate_service_row(
     validate_row_loop(services, parent_pool, row, 0u64)
 }
 
-// Generation-stamped parent-closure expansion into a 64-bit service mask
-// (mirrors optimized InstructionService BFS in body_services.rs).
-machine push_parent_indices(
-    parent_pool: @[u64],
+// Mark each service when it enters the stack. Shared ancestors then need
+// only one slot even if several pending paths discover the same parent.
+machine push_new_parents(
+    parents: @[u64],
     start: u64,
-    len: u64,
-    offset: u64,
-    pending: @mutable [u64],
-    sp: u64
-) -> u64
-    requires offset <= len
-    terminates by len - offset
-{
-    match offset == len {
-        true -> sp,
-        false ->
-            match start <= parent_pool.length && offset < parent_pool.length - start && sp < pending.length {
-                true -> {
-                    pending[sp] = parent_pool[start + offset];
-                    push_parent_indices(parent_pool, start, len, offset + 1u64, pending, sp + 1u64)
-                },
-                false -> sp
-            }
-    }
-}
-
-machine expand_closure_loop(
-    services: @[ServiceNode],
-    parent_pool: @[u64],
+    count: u64,
+    service_count: u64,
     marks: @mutable [u64],
     stamp: u64,
     pending: @mutable [u64],
-    sp: u64,
-    mask: u64,
-    unvisited: u64
+    depth: u64
 ) -> u64
-    requires sp <= pending.length && pending.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + sp
+    requires service_count <= marks.length && service_count <= pending.length
+    requires depth <= pending.length
+    ensures result <= pending.length
+    terminates by count
 {
-    match sp == 0u64 {
-        true -> mask,
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let pos: u64 = pending[next_sp];
-            match pos < services.length && pos < marks.length {
-                false -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, unvisited),
-                true ->
-                    match marks[pos] == stamp {
-                        true -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, unvisited),
-                        false ->
-                            match unvisited > 0u64 {
-                                false -> mask,
-                                true -> {
-                                    marks[pos] = stamp;
-                                    let next_mask: u64 = match pos < 64u64 {
-                                        true -> mask | (1u64 << pos),
-                                        false -> mask
-                                    };
-                                    let node: ServiceNode = services[pos];
-                                    let pushed_sp: u64 = push_parent_indices(parent_pool, node.parent_start, node.parent_len, 0u64, pending, next_sp);
-                                    let next_u: u64 = unvisited - 1u64;
-                                    match pushed_sp <= pending.length && 1000001u64 * next_u + pushed_sp < 1000001u64 * unvisited + sp {
-                                        true -> expand_closure_loop(services, parent_pool, marks, stamp, pending, pushed_sp, next_mask, next_u),
-                                        false -> next_mask
-                                    }
-                                }
-                            }
-                    }
-            }
-        }
+    transition count > 0u64 && start < parents.length {
+        true -> {
+            let parent: u64 = parents[start];
+            let next_depth: u64 = match parent < service_count && parent < marks.length && marks[parent] != stamp && depth < pending.length {
+                true -> {
+                    marks[parent] = stamp;
+                    pending[depth] = parent;
+                    depth + 1u64
+                },
+                false -> depth
+            };
+            push_new_parents(parents, start + 1u64, count - 1u64, service_count, marks, stamp, pending, next_depth)
+        },
+        _ -> depth
     }
 }
 
+machine expand_service_parents(
+    services: @[ServiceNode],
+    parents: @[u64],
+    marks: @mutable [u64],
+    stamp: u64,
+    pending: @mutable [u64],
+    depth: u64,
+    mask: u64,
+    remaining: u64
+) -> u64
+    requires services.length <= marks.length && services.length <= pending.length
+    requires depth <= pending.length
+    terminates by remaining
+{
+    transition depth > 0u64 && remaining > 0u64 {
+        true -> {
+            let slot: u64 = pending[depth - 1u64];
+            transition slot < services.length {
+                true -> {
+                    let next_mask: u64 = match slot < 64u64 {
+                        true -> mask | (1u64 << slot),
+                        false -> mask
+                    };
+                    let node: ServiceNode = services[slot];
+                    let next_depth: u64 = push_new_parents(parents, node.parent_start, node.parent_len, services.length, marks, stamp, pending, depth - 1u64);
+                    expand_service_parents(services, parents, marks, stamp, pending, next_depth, next_mask, remaining - 1u64)
+                },
+                _ -> mask
+            }
+        },
+        _ -> mask
+    }
+}
+
+// Callers provide a fresh, nonzero stamp for each traversal.
 public machine expand_service_closure_mask(
     services: @[ServiceNode],
     parent_pool: @[u64],
@@ -769,25 +770,28 @@ public machine expand_service_closure_mask(
     marks: @mutable [u64],
     stamp: u64,
     pending: @mutable [u64]
-) -> u64 {
-    match start_pos < services.length {
-        false -> 0u64,
-        true ->
-            match services[start_pos].parent_len == 0u64 {
-                true ->
+) -> u64
+    requires start_pos >= services.length
+        || services[start_pos].parent_len == 0u64
+        || (services.length <= marks.length && services.length <= pending.length && stamp != 0u64)
+{
+    transition start_pos < services.length {
+        true -> {
+            transition services[start_pos].parent_len == 0u64 {
+                true -> {
                     match start_pos < 64u64 {
                         true -> 1u64 << start_pos,
                         false -> 0u64
-                    },
-                false ->
-                    match pending.length > 0u64 && services.length <= 1000000u64 && pending.length <= 1000000u64 {
-                        false -> 0u64,
-                        true -> {
-                            pending[0u64] = start_pos;
-                            expand_closure_loop(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
-                        }
                     }
+                },
+                _ -> {
+                    marks[start_pos] = stamp;
+                    pending[0u64] = start_pos;
+                    expand_service_parents(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
+                }
             }
+        },
+        _ -> 0u64
     }
 }
 
