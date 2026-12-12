@@ -30,10 +30,11 @@ pub(crate) fn derive_wire_schema(lowerer: &mut Lowerer, definition: &DataDefinit
     let fields = lowerer
         .symbol_resolved_trees
         .data_members(definition.members);
-    if fields.iter().any(|member| match member {
-        DataMember::Field(field) => field.identity.is_none(),
-        DataMember::Variant(_) => true,
-    }) || (fields.is_empty() && definition.retired_identities.is_empty())
+    if (fields.is_empty() && definition.retired_identities.is_empty())
+        || fields.iter().any(|member| match member {
+            DataMember::Field(field) => field.identity.is_none(),
+            DataMember::Variant(_) => true,
+        })
     {
         return;
     }

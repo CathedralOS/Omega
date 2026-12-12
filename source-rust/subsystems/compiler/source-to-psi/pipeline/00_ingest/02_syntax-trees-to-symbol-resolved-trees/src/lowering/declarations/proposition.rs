@@ -40,8 +40,12 @@ fn lower_proposition_binders(
     syntax_trees: &SyntaxTrees,
     binders: HandleSpan<TypeParameter>,
 ) -> Result<HandleSpan<PropositionBinder>, Diagnostic> {
-    let mut lowered = Vec::new();
-    for binder in syntax_trees.items.type_parameters(binders) {
+    let source_binders = syntax_trees.items.type_parameters(binders);
+    if source_binders.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let mut lowered = Vec::with_capacity(source_binders.len());
+    for binder in source_binders {
         let kind = match binder.kind {
             TypeParameterKind::Type => PropositionBinderKind::Type,
             TypeParameterKind::SomeType => {

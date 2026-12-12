@@ -1,0 +1,207 @@
+// Stage 02 auxiliary declaration lowering and inline assembly block exit
+// resolution decisions.
+//
+// Mirrors `lowering/declarations/{mathematical.rs, proposition.rs, measure.rs, wire.rs}`
+// and `lowering/bodies/statement/assembly.rs`.
+
+public const PROP_BINDER_TYPE: u8 = 0u8;
+public const PROP_BINDER_SOME_TYPE: u8 = 1u8;
+public const PROP_BINDER_CONST: u8 = 2u8;
+public const PROP_BINDER_PROOF: u8 = 3u8;
+public const PROP_BINDER_VALUE: u8 = 4u8;
+public const PROP_BINDER_MACHINE: u8 = 5u8;
+public const PROP_BINDER_IMPL: u8 = 6u8;
+public const PROP_BINDER_PROPOSITION: u8 = 7u8;
+
+public const PROP_OUTCOME_INVALID: u8 = 0u8;
+public const PROP_OUTCOME_TYPE: u8 = 1u8;
+public const PROP_OUTCOME_CONST: u8 = 2u8;
+public const PROP_OUTCOME_MACHINE: u8 = 3u8;
+
+public const WIRE_MEMBER_FIELD: u8 = 0u8;
+public const WIRE_MEMBER_VARIANT: u8 = 1u8;
+
+public const MATH_BODY_DEFINITION: u8 = 0u8;
+public const MATH_BODY_DEPENDENT_ARROW: u8 = 1u8;
+public const MATH_BODY_ASSUMPTION: u8 = 2u8;
+
+public const EXPOSURE_NONE: u8 = 0u8;
+public const EXPOSURE_PUBLIC: u8 = 1u8;
+public const EXPOSURE_PRIVATE: u8 = 2u8;
+
+public data WireEligibilityInput [copy] {
+    type_param_count: u32;
+    lifetime_param_count: u32;
+    has_default_properties: bool;
+    requires_fact_count: u32;
+    supply_mode_is_checked_shape: bool;
+    retired_identity_count: u32;
+}
+
+public data WireCandidateMember [copy] {
+    kind: u8;
+    has_identity: bool;
+}
+
+public data WireSchemaPlan [copy] {
+    eligible: bool;
+    field_count: u32;
+    total_wire_members: u32;
+}
+
+public data MathBodyPlan [copy] {
+    exposure: u8;
+    lowers_arrow_binders: bool;
+    lowers_body_expression: bool;
+}
+
+public data AsmBlockEntry [copy] {
+    label_id: u32;
+}
+
+public data AsmJumpResolution [copy] {
+    found: bool;
+    target_block: u32;
+}
+
+// Validate a proposition declaration binder kind: only Type, Const, and
+// Machine binders are legal on a compiler-known proposition header.
+public machine validate_proposition_binder_kind(
+    kind: u8
+) -> u8 {
+    match kind == PROP_BINDER_TYPE {
+        true -> PROP_OUTCOME_TYPE,
+        false ->
+            match kind == PROP_BINDER_CONST {
+                true -> PROP_OUTCOME_CONST,
+                false ->
+                    match kind == PROP_BINDER_MACHINE {
+                        true -> PROP_OUTCOME_MACHINE,
+                        false -> PROP_OUTCOME_INVALID
+                    }
+            }
+    }
+}
+
+// A non-lexicographic (computed) measure requires both a subject parameter
+// and a return type.
+public machine validate_measure_definition(
+    is_lexicographic: bool,
+    has_parameter: bool,
+    has_return_type: bool
+) -> bool {
+    is_lexicographic || (has_parameter && has_return_type)
+}
+
+// Single-pass scan checking all data members for wire-schema eligibility:
+// no variant members and every field carries an explicit `#n` identity.
+machine scan_wire_members_loop(
+    members: @[WireCandidateMember],
+    index: u64,
+    field_count: u32,
+    remaining: u64
+) -> WireSchemaPlan
+    terminates by remaining
+{
+    match remaining == 0u64 || index >= members.length {
+        true -> WireSchemaPlan {
+                eligible: true,
+                field_count: field_count,
+                total_wire_members: field_count
+            },
+        false -> {
+            let member: WireCandidateMember = members[index];
+            match member.kind == WIRE_MEMBER_FIELD && member.has_identity {
+                false -> WireSchemaPlan { eligible: false, field_count: 0u32, total_wire_members: 0u32 },
+                true -> scan_wire_members_loop(members, index + 1u64, field_count +% 1u32, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine plan_wire_schema_derivation(
+    input: WireEligibilityInput,
+    members: @[WireCandidateMember]
+) -> WireSchemaPlan {
+    match input.type_param_count != 0u32 || input.lifetime_param_count != 0u32 || !input.has_default_properties || input.requires_fact_count != 0u32
+            || !input.supply_mode_is_checked_shape {
+        true -> WireSchemaPlan { eligible: false, field_count: 0u32, total_wire_members: 0u32 },
+        false ->
+            match members.length == 0u64 && input.retired_identity_count == 0u32 {
+                true -> WireSchemaPlan { eligible: false, field_count: 0u32, total_wire_members: 0u32 },
+                false -> {
+                    let scan: WireSchemaPlan = scan_wire_members_loop(members, 0u64, 0u32, members.length);
+                    match scan.eligible {
+                        false -> scan,
+                        true ->
+                            WireSchemaPlan {
+                                eligible: true,
+                                field_count: scan.field_count,
+                                total_wire_members: scan.field_count +% input.retired_identity_count
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Classify authored expression exposure and binder lowering for a mathematical
+// definition body (Definition, DependentArrow, or Assumption).
+public machine classify_mathematical_body(
+    is_public: bool,
+    body_kind: u8
+) -> MathBodyPlan {
+    let exposure: u8 = match is_public {
+        true -> EXPOSURE_PUBLIC,
+        false -> EXPOSURE_PRIVATE
+    };
+    match body_kind == MATH_BODY_DEFINITION {
+        true -> MathBodyPlan {
+                exposure: exposure,
+                lowers_arrow_binders: false,
+                lowers_body_expression: true
+            },
+        false ->
+            match body_kind == MATH_BODY_DEPENDENT_ARROW {
+                true -> MathBodyPlan {
+                        exposure: exposure,
+                        lowers_arrow_binders: true,
+                        lowers_body_expression: true
+                    },
+                false -> MathBodyPlan {
+                        exposure: EXPOSURE_NONE,
+                        lowers_arrow_binders: false,
+                        lowers_body_expression: false
+                    }
+            }
+    }
+}
+
+// Resolve a local assembly jump or ZeroFlag target label to its block ordinal.
+machine resolve_assembly_jump_loop(
+    blocks: @[AsmBlockEntry],
+    label_id: u32,
+    index: u32,
+    remaining: u64
+) -> AsmJumpResolution
+    terminates by remaining
+{
+    let idx: u64 = index as u64;
+    match remaining == 0u64 || idx >= blocks.length {
+        true -> AsmJumpResolution { found: false, target_block: 0u32 },
+        false -> {
+            let entry: AsmBlockEntry = blocks[idx];
+            match entry.label_id == label_id {
+                true -> AsmJumpResolution { found: true, target_block: index },
+                false -> resolve_assembly_jump_loop(blocks, label_id, index +% 1u32, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine resolve_assembly_jump_target(
+    blocks: @[AsmBlockEntry],
+    label_id: u32
+) -> AsmJumpResolution {
+    resolve_assembly_jump_loop(blocks, label_id, 0u32, blocks.length)
+}

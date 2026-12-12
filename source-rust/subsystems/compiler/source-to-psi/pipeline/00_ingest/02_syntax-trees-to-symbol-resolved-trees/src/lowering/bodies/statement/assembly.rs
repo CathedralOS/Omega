@@ -7,6 +7,31 @@ use arena::{Handle, HandleSpan};
 use diagnostics::Diagnostic;
 use syntax_trees::{SyntaxTrees, statement as syntax};
 
+fn lower_assembly_expressions(
+    lowerer: &mut Lowerer,
+    syntax_trees: &SyntaxTrees,
+    source: HandleSpan<syntax_trees::expression::ExpressionHandle>,
+) -> Result<HandleSpan<crate::source_resolved::expression::ExpressionHandle>, Diagnostic> {
+    let expressions = syntax_trees.statements.assembly_expressions(source);
+    if expressions.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let mut lowered = Vec::with_capacity(expressions.len());
+    for expression in expressions {
+        lowered.push(lower_statement_expression(
+            lowerer,
+            syntax_trees,
+            *expression,
+        )?);
+    }
+    Ok(lowerer
+        .symbol_resolved_trees
+        .tables
+        .declarations
+        .assembly_expressions
+        .insert_many(lowered))
+}
+
 pub(super) fn lower(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
@@ -17,11 +42,11 @@ pub(super) fn lower(
     let source_blocks = syntax_trees.statements.assembly_blocks(graph.blocks);
     let mut blocks = Vec::with_capacity(source_blocks.len());
     for block in source_blocks {
-        let mut instructions = Vec::new();
-        for handle in syntax_trees
+        let source_instructions = syntax_trees
             .statements
-            .assembly_instructions(block.instructions)
-        {
+            .assembly_instructions(block.instructions);
+        let mut instructions = Vec::with_capacity(source_instructions.len());
+        for handle in source_instructions {
             instructions.extend(lower_statement_node(
                 lowerer,
                 syntax_trees,
@@ -30,31 +55,21 @@ pub(super) fn lower(
                 false,
             )?);
         }
-        let requires = syntax_trees
-            .statements
-            .assembly_expressions(block.requires)
-            .iter()
-            .map(|expression| lower_statement_expression(lowerer, syntax_trees, *expression))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ensures = syntax_trees
-            .statements
-            .assembly_expressions(block.ensures)
-            .iter()
-            .map(|expression| lower_statement_expression(lowerer, syntax_trees, *expression))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ranking = syntax_trees
-            .statements
-            .assembly_expressions(block.ranking)
-            .iter()
-            .map(|expression| lower_statement_expression(lowerer, syntax_trees, *expression))
-            .collect::<Result<Vec<_>, _>>()?;
+        let requires = lower_assembly_expressions(lowerer, syntax_trees, block.requires)?;
+        let ensures = lower_assembly_expressions(lowerer, syntax_trees, block.ensures)?;
+        let ranking = lower_assembly_expressions(lowerer, syntax_trees, block.ranking)?;
         let declarations = &mut lowerer.symbol_resolved_trees.tables.declarations;
+        let instructions = if instructions.is_empty() {
+            HandleSpan::empty()
+        } else {
+            declarations.state_statements.insert_many(instructions)
+        };
         blocks.push(AssemblyBlock {
             label: crate::lowering::name::lower_name(syntax_trees, &block.label),
-            requires: declarations.assembly_expressions.insert_many(requires),
-            ensures: declarations.assembly_expressions.insert_many(ensures),
-            ranking: declarations.assembly_expressions.insert_many(ranking),
-            instructions: declarations.state_statements.insert_many(instructions),
+            requires,
+            ensures,
+            ranking,
+            instructions,
             statement_nodes: HandleSpan::empty(),
             exit: match block.exit {
                 syntax::AssemblyExit::Fallthrough => AssemblyExit::Fallthrough,
@@ -69,12 +84,7 @@ pub(super) fn lower(
             },
         });
     }
-    let primitives = syntax_trees
-        .statements
-        .assembly_expressions(graph.primitives)
-        .iter()
-        .map(|expression| lower_statement_expression(lowerer, syntax_trees, *expression))
-        .collect::<Result<Vec<_>, _>>()?;
+    let primitives = lower_assembly_expressions(lowerer, syntax_trees, graph.primitives)?;
     let mut scratch = [crate::source_resolved::expression::ExpressionHandle::invalid();
         language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT];
     for (target, source) in scratch.iter_mut().zip(graph.scratch) {
@@ -83,30 +93,34 @@ pub(super) fn lower(
         }
     }
     let declarations = &mut lowerer.symbol_resolved_trees.tables.declarations;
-    let primitives = declarations.assembly_expressions.insert_many(primitives);
-    let blocks = declarations.assembly_blocks.insert_many(blocks);
-    let handles: Vec<_> = blocks.handles().collect();
-    for (handle, source_block) in handles.iter().copied().zip(source_blocks) {
+    let blocks = if blocks.is_empty() {
+        HandleSpan::empty()
+    } else {
+        declarations.assembly_blocks.insert_many(blocks)
+    };
+    for (handle, source_block) in blocks.handles().zip(source_blocks) {
         if let syntax::AssemblyExit::Jump(label) | syntax::AssemblyExit::ZeroFlag(label, _) =
             &source_block.exit
         {
+            let target_label = label.as_str(syntax_trees);
             let Some(index) = source_blocks
                 .iter()
-                .position(|block| block.label.as_str(syntax_trees) == label.as_str(syntax_trees))
+                .position(|block| block.label.as_str(syntax_trees) == target_label)
             else {
                 return Err(Diagnostic::error(format!(
-                    "assembly jump has no local label `{}`",
-                    label.as_str(syntax_trees)
+                    "assembly jump has no local label `{target_label}`",
                 ))
                 .with_refusal_kind(
                     diagnostics::ResolutionRefusalKind::InvalidAssemblyControlFlow,
                 ));
             };
+            let target =
+                blocks.handle_at(u32::try_from(index).expect("assembly block count exceeds u32"));
             declarations.assembly_blocks.get_mut(handle).exit =
                 if let syntax::AssemblyExit::ZeroFlag(_, when_set) = source_block.exit {
-                    AssemblyExit::ZeroFlag(handles[index], when_set)
+                    AssemblyExit::ZeroFlag(target, when_set)
                 } else {
-                    AssemblyExit::Jump(handles[index])
+                    AssemblyExit::Jump(target)
                 };
         }
     }
