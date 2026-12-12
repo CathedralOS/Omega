@@ -1,0 +1,710 @@
+use field_openings_and_views.omg;
+use storage_metadata_and_paths.omg;
+
+public trait Stage05StorageViewsAndPathsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_field_openings_lookup_recording_and_refusals()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    let existing_records: [|field_openings_and_views|::FieldOpeningRecord; 2] = [
+        |field_openings_and_views|::FieldOpeningRecord {
+            key: |field_openings_and_views|::FieldOpeningKey {
+                machine_id: 1u64,
+                expression_index: 10u64,
+                expression_generation: 1u64
+            },
+            opening_id: 100u64,
+            witness_offset: 0u64,
+            witness_count: 2u64
+        },
+        |field_openings_and_views|::FieldOpeningRecord {
+            key: |field_openings_and_views|::FieldOpeningKey {
+                machine_id: 2u64,
+                expression_index: 5u64,
+                expression_generation: 3u64
+            },
+            opening_id: 200u64,
+            witness_offset: 2u64,
+            witness_count: 1u64
+        }
+    ];
+    let existing_witness_pool: [u64; 3] = [11u64, 12u64, 21u64];
+    let matching_witnesses: [|field_openings_and_views|::OpenedWitnessInput; 2] = [
+        |field_openings_and_views|::OpenedWitnessInput {
+            has_record_carrier: true,
+            record_type_id: 11u64,
+            has_named_binder: true,
+            binder_symbol: 301u64
+        },
+        |field_openings_and_views|::OpenedWitnessInput {
+            has_record_carrier: true,
+            record_type_id: 12u64,
+            has_named_binder: true,
+            binder_symbol: 302u64
+        }
+    ];
+
+    // Positive: fresh insertion locates sorted position 1 between machine 1 and machine 2.
+    let fresh_input: |field_openings_and_views|::FieldOpeningInput = |field_openings_and_views|::FieldOpeningInput {
+        has_expression_node: true,
+        has_package_projection: true,
+        requested_field: 7u64,
+        projection_field: 7u64,
+        opening_id: 150u64,
+        has_source_member: true,
+        source_member: 1u64,
+        expression_index: 20u64,
+        expression_generation: 1u64,
+        witness_offset: 0u64,
+        witness_count: 2u64,
+        result_type_id: 900u64
+    };
+    let fresh_outcome: |field_openings_and_views|::FieldOpeningOutcome = |field_openings_and_views|::check_opened_field_type(
+        fresh_input,
+        @matching_witnesses[..],
+        @existing_records[..],
+        @existing_witness_pool[..]
+    );
+    assert_true(fresh_outcome.status == |field_openings_and_views|::STATUS_OK);
+    assert_true(!fresh_outcome.already_recorded);
+    assert_true(fresh_outcome.insertion_index == 1u64);
+    assert_true(fresh_outcome.witness_count == 2u64);
+    assert_true(fresh_outcome.result_type_id == 900u64);
+
+    // Positive: re-recording identical opening and witnesses succeeds idempotently.
+    let same_input: |field_openings_and_views|::FieldOpeningInput = |field_openings_and_views|::FieldOpeningInput {
+        has_expression_node: true,
+        has_package_projection: true,
+        requested_field: 7u64,
+        projection_field: 7u64,
+        opening_id: 100u64,
+        has_source_member: true,
+        source_member: 1u64,
+        expression_index: 10u64,
+        expression_generation: 1u64,
+        witness_offset: 0u64,
+        witness_count: 2u64,
+        result_type_id: 901u64
+    };
+    let same_outcome: |field_openings_and_views|::FieldOpeningOutcome = |field_openings_and_views|::check_opened_field_type(
+        same_input,
+        @matching_witnesses[..],
+        @existing_records[..],
+        @existing_witness_pool[..]
+    );
+    assert_true(same_outcome.status == |field_openings_and_views|::STATUS_OK);
+    assert_true(same_outcome.already_recorded);
+    assert_true(same_outcome.insertion_index == 0u64);
+
+    // Negative: conflicting witness record for same projection refuses as Violation.
+    let conflicting_witnesses: [|field_openings_and_views|::OpenedWitnessInput; 2] = [
+        |field_openings_and_views|::OpenedWitnessInput {
+            has_record_carrier: true,
+            record_type_id: 11u64,
+            has_named_binder: true,
+            binder_symbol: 301u64
+        },
+        |field_openings_and_views|::OpenedWitnessInput {
+            has_record_carrier: true,
+            record_type_id: 99u64,
+            has_named_binder: true,
+            binder_symbol: 302u64
+        }
+    ];
+    let conflict_outcome: |field_openings_and_views|::FieldOpeningOutcome = |field_openings_and_views|::check_opened_field_type(
+        same_input,
+        @conflicting_witnesses[..],
+        @existing_records[..],
+        @existing_witness_pool[..]
+    );
+    assert_true(conflict_outcome.status == |field_openings_and_views|::STATUS_ERR_VIOLATION);
+    assert_true(conflict_outcome.detail == |field_openings_and_views|::DETAIL_CONFLICTING_OPENED_FIELD);
+
+    // Negative: changed selected field refuses as Violation.
+    let wrong_field_input: |field_openings_and_views|::FieldOpeningInput = |field_openings_and_views|::FieldOpeningInput {
+        has_expression_node: true,
+        has_package_projection: true,
+        requested_field: 7u64,
+        projection_field: 8u64,
+        opening_id: 100u64,
+        has_source_member: true,
+        source_member: 1u64,
+        expression_index: 10u64,
+        expression_generation: 1u64,
+        witness_offset: 0u64,
+        witness_count: 0u64,
+        result_type_id: 0u64
+    };
+    let wrong_field: |field_openings_and_views|::FieldOpeningOutcome = |field_openings_and_views|::check_opened_field_type(
+        wrong_field_input,
+        @matching_witnesses[..],
+        @existing_records[..],
+        @existing_witness_pool[..]
+    );
+    assert_true(wrong_field.status == |field_openings_and_views|::STATUS_ERR_VIOLATION);
+    assert_true(wrong_field.detail == |field_openings_and_views|::DETAIL_PROJECTION_CHANGED_FIELD);
+
+    // Negative: witness lost structural carrier refuses as ForeignIdentity; lost binder refuses as Violation.
+    let broken_witnesses: [|field_openings_and_views|::OpenedWitnessInput; 2] = [
+        |field_openings_and_views|::OpenedWitnessInput {
+            has_record_carrier: false,
+            record_type_id: 0u64,
+            has_named_binder: true,
+            binder_symbol: 301u64
+        },
+        |field_openings_and_views|::OpenedWitnessInput {
+            has_record_carrier: true,
+            record_type_id: 12u64,
+            has_named_binder: false,
+            binder_symbol: 0u64
+        }
+    ];
+    let lost_carrier: |field_openings_and_views|::FieldOpeningOutcome = |field_openings_and_views|::check_opened_field_type(
+        |field_openings_and_views|::FieldOpeningInput {
+            has_expression_node: true,
+            has_package_projection: true,
+            requested_field: 7u64,
+            projection_field: 7u64,
+            opening_id: 150u64,
+            has_source_member: true,
+            source_member: 1u64,
+            expression_index: 20u64,
+            expression_generation: 1u64,
+            witness_offset: 0u64,
+            witness_count: 1u64,
+            result_type_id: 0u64
+        },
+        @broken_witnesses[..],
+        @existing_records[..],
+        @existing_witness_pool[..]
+    );
+    assert_true(lost_carrier.status == |field_openings_and_views|::STATUS_ERR_FOREIGN_IDENTITY);
+    assert_true(lost_carrier.detail == |field_openings_and_views|::DETAIL_WITNESS_LOST_CARRIER);
+
+    let lost_binder: |field_openings_and_views|::FieldOpeningOutcome = |field_openings_and_views|::check_opened_field_type(
+        |field_openings_and_views|::FieldOpeningInput {
+            has_expression_node: true,
+            has_package_projection: true,
+            requested_field: 7u64,
+            projection_field: 7u64,
+            opening_id: 150u64,
+            has_source_member: true,
+            source_member: 1u64,
+            expression_index: 20u64,
+            expression_generation: 1u64,
+            witness_offset: 1u64,
+            witness_count: 1u64,
+            result_type_id: 0u64
+        },
+        @broken_witnesses[..],
+        @existing_records[..],
+        @existing_witness_pool[..]
+    );
+    assert_true(lost_binder.status == |field_openings_and_views|::STATUS_ERR_VIOLATION);
+    assert_true(lost_binder.detail == |field_openings_and_views|::DETAIL_WITNESS_LOST_BINDER);
+}
+
+public machine test_source_view_dispatch_and_refusals()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    // Negative: missing slice type reference reports ForeignIdentity.
+    let missing_reference: |field_openings_and_views|::SourceViewOutcome = |field_openings_and_views|::resolve_source_view(|field_openings_and_views|::SourceViewInput {
+        has_slice_reference: false,
+        is_slice_application: false,
+        slice_region_id: 0u64,
+        byte_view_status: |field_openings_and_views|::STATUS_NONE,
+        byte_view_id: 0u64,
+        sequence_view_status: |field_openings_and_views|::STATUS_NONE,
+        sequence_view_id: 0u64
+    });
+    assert_true(missing_reference.status == |field_openings_and_views|::STATUS_ERR_FOREIGN_IDENTITY);
+    assert_true(missing_reference.detail == |field_openings_and_views|::DETAIL_MISSING_SLICE_REFERENCE);
+
+    // Positive: byte view preferred over element sequence view when both apply.
+    let bytes_view: |field_openings_and_views|::SourceViewOutcome = |field_openings_and_views|::resolve_source_view(|field_openings_and_views|::SourceViewInput {
+        has_slice_reference: true,
+        is_slice_application: true,
+        slice_region_id: 42u64,
+        byte_view_status: |field_openings_and_views|::STATUS_OK,
+        byte_view_id: 101u64,
+        sequence_view_status: |field_openings_and_views|::STATUS_OK,
+        sequence_view_id: 202u64
+    });
+    assert_true(bytes_view.status == |field_openings_and_views|::STATUS_OK);
+    assert_true(bytes_view.view_kind == |field_openings_and_views|::VIEW_KIND_BYTES);
+    assert_true(bytes_view.view_id == 101u64);
+    assert_true(bytes_view.slice_region_id == 42u64);
+
+    // Positive: element sequence view chosen when byte view returns None.
+    let sequence_view: |field_openings_and_views|::SourceViewOutcome = |field_openings_and_views|::resolve_source_view(|field_openings_and_views|::SourceViewInput {
+        has_slice_reference: true,
+        is_slice_application: true,
+        slice_region_id: 43u64,
+        byte_view_status: |field_openings_and_views|::STATUS_NONE,
+        byte_view_id: 0u64,
+        sequence_view_status: |field_openings_and_views|::STATUS_OK,
+        sequence_view_id: 202u64
+    });
+    assert_true(sequence_view.status == |field_openings_and_views|::STATUS_OK);
+    assert_true(sequence_view.view_kind == |field_openings_and_views|::VIEW_KIND_ELEMENTS);
+    assert_true(sequence_view.view_id == 202u64);
+
+    // Negative: byte view error propagates rather than falling through to sequence view.
+    let byte_view_error: |field_openings_and_views|::SourceViewOutcome = |field_openings_and_views|::resolve_source_view(|field_openings_and_views|::SourceViewInput {
+        has_slice_reference: true,
+        is_slice_application: true,
+        slice_region_id: 44u64,
+        byte_view_status: |field_openings_and_views|::STATUS_ERR_UNSUPPORTED,
+        byte_view_id: 0u64,
+        sequence_view_status: |field_openings_and_views|::STATUS_OK,
+        sequence_view_id: 202u64
+    });
+    assert_true(byte_view_error.status == |field_openings_and_views|::STATUS_ERR_UNSUPPORTED);
+    assert_true(byte_view_error.detail == |field_openings_and_views|::DETAIL_BYTE_VIEW_REFUSED);
+}
+
+public machine test_calling_storage_metadata_and_refusals()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    let substitutions: [|storage_metadata_and_paths|::CallingSubstitutionEntry; 4] = [
+        |storage_metadata_and_paths|::CallingSubstitutionEntry {
+            parameter_symbol: 10u64,
+            actual_type_reference: 100u64,
+            symbol_valid: true,
+            type_reference_valid: true,
+            data_parameter_present: true,
+            data_parameter_is_type: true
+        },
+        |storage_metadata_and_paths|::CallingSubstitutionEntry {
+            parameter_symbol: 11u64,
+            actual_type_reference: 101u64,
+            symbol_valid: true,
+            type_reference_valid: true,
+            data_parameter_present: true,
+            data_parameter_is_type: false
+        },
+        |storage_metadata_and_paths|::CallingSubstitutionEntry {
+            parameter_symbol: 10u64,
+            actual_type_reference: 102u64,
+            symbol_valid: true,
+            type_reference_valid: true,
+            data_parameter_present: true,
+            data_parameter_is_type: true
+        },
+        |storage_metadata_and_paths|::CallingSubstitutionEntry {
+            parameter_symbol: 12u64,
+            actual_type_reference: 103u64,
+            symbol_valid: false,
+            type_reference_valid: true,
+            data_parameter_present: true,
+            data_parameter_is_type: true
+        }
+    ];
+
+    // Positive: distinct type + const bindings succeed and count only type bindings.
+    let valid_substitutions: |storage_metadata_and_paths|::SubstitutionCheckResult = |storage_metadata_and_paths|::validate_calling_storage_substitutions(
+        @substitutions[..],
+        0u64,
+        2u64
+    );
+    assert_true(valid_substitutions.status == |storage_metadata_and_paths|::META_OK);
+    assert_true(valid_substitutions.type_binding_count == 1u64);
+
+    // Negative: repeated binder refuses as Unsupported.
+    let duplicate_substitutions: |storage_metadata_and_paths|::SubstitutionCheckResult = |storage_metadata_and_paths|::validate_calling_storage_substitutions(
+        @substitutions[..],
+        0u64,
+        3u64
+    );
+    assert_true(duplicate_substitutions.status == |storage_metadata_and_paths|::META_ERR_UNSUPPORTED);
+    assert_true(duplicate_substitutions.detail == |storage_metadata_and_paths|::META_DETAIL_REPEATED_BINDER);
+
+    // Negative: stale binding refuses as ForeignIdentity.
+    let stale_substitutions: |storage_metadata_and_paths|::SubstitutionCheckResult = |storage_metadata_and_paths|::validate_calling_storage_substitutions(
+        @substitutions[..],
+        3u64,
+        1u64
+    );
+    assert_true(stale_substitutions.status == |storage_metadata_and_paths|::META_ERR_FOREIGN_IDENTITY);
+    assert_true(stale_substitutions.detail == |storage_metadata_and_paths|::META_DETAIL_STALE_BINDING);
+
+    // Positive: two agreeing in-context projections succeed; out-of-context entry ignored.
+    let agreeing_projections: [|storage_metadata_and_paths|::CallingProjectionInput; 3] = [
+        |storage_metadata_and_paths|::CallingProjectionInput {
+            in_selected_context: false,
+            formals_hash: 999u64,
+            default_eligible: false,
+            physical_owner_ok: false,
+            physical_owner_id: 0u64,
+            telescope_ok: false,
+            telescope_parameter_count: 0u64,
+            telescope_hash: 0u64,
+            storage_ok: false,
+            storage_parameter_count: 0u64,
+            substitution_offset: 0u64,
+            substitution_count: 0u64,
+            all_parameters_abi_ok: false,
+            parameters_hash: 0u64,
+            result_is_valid: false,
+            declaration_return_omitted: false,
+            result_in_table: false,
+            result_is_unit: false,
+            result_abi_ok: false,
+            result_abi_hash: 0u64
+        },
+        |storage_metadata_and_paths|::CallingProjectionInput {
+            in_selected_context: true,
+            formals_hash: 50u64,
+            default_eligible: true,
+            physical_owner_ok: true,
+            physical_owner_id: 7u64,
+            telescope_ok: true,
+            telescope_parameter_count: 2u64,
+            telescope_hash: 77u64,
+            storage_ok: true,
+            storage_parameter_count: 2u64,
+            substitution_offset: 0u64,
+            substitution_count: 2u64,
+            all_parameters_abi_ok: true,
+            parameters_hash: 88u64,
+            result_is_valid: true,
+            declaration_return_omitted: false,
+            result_in_table: true,
+            result_is_unit: false,
+            result_abi_ok: true,
+            result_abi_hash: 99u64
+        },
+        |storage_metadata_and_paths|::CallingProjectionInput {
+            in_selected_context: true,
+            formals_hash: 50u64,
+            default_eligible: true,
+            physical_owner_ok: true,
+            physical_owner_id: 7u64,
+            telescope_ok: true,
+            telescope_parameter_count: 2u64,
+            telescope_hash: 77u64,
+            storage_ok: true,
+            storage_parameter_count: 2u64,
+            substitution_offset: 0u64,
+            substitution_count: 2u64,
+            all_parameters_abi_ok: true,
+            parameters_hash: 88u64,
+            result_is_valid: true,
+            declaration_return_omitted: false,
+            result_in_table: true,
+            result_is_unit: false,
+            result_abi_ok: true,
+            result_abi_hash: 99u64
+        }
+    ];
+    let valid_signature: |storage_metadata_and_paths|::CallingSignatureStorageResult = |storage_metadata_and_paths|::prepare_calling_signature_storage(
+        |storage_metadata_and_paths|::TYPE_PURPOSE_STORAGE_DESCRIPTION,
+        @agreeing_projections[..],
+        @substitutions[..]
+    );
+    assert_true(valid_signature.status == |storage_metadata_and_paths|::META_OK);
+    assert_true(valid_signature.physical_owner_id == 7u64);
+    assert_true(valid_signature.has_result);
+    assert_true(valid_signature.result_abi_hash == 99u64);
+    assert_true(valid_signature.checked_projections == 2u64);
+
+    // Negative: calling storage before complete body closure (TypePurpose::Value) refuses.
+    let early_signature: |storage_metadata_and_paths|::CallingSignatureStorageResult = |storage_metadata_and_paths|::prepare_calling_signature_storage(
+        |storage_metadata_and_paths|::TYPE_PURPOSE_VALUE,
+        @agreeing_projections[..],
+        @substitutions[..]
+    );
+    assert_true(early_signature.status == |storage_metadata_and_paths|::META_ERR_FOREIGN_IDENTITY);
+    assert_true(early_signature.detail == |storage_metadata_and_paths|::META_DETAIL_BEFORE_CLOSURE);
+
+    // Negative: disagreeing result ABI hash across equal ABI keys refuses as ForeignIdentity.
+    let disagreeing_projections: [|storage_metadata_and_paths|::CallingProjectionInput; 2] = [
+        agreeing_projections[1u64],
+        |storage_metadata_and_paths|::CallingProjectionInput {
+            in_selected_context: true,
+            formals_hash: 50u64,
+            default_eligible: true,
+            physical_owner_ok: true,
+            physical_owner_id: 7u64,
+            telescope_ok: true,
+            telescope_parameter_count: 2u64,
+            telescope_hash: 77u64,
+            storage_ok: true,
+            storage_parameter_count: 2u64,
+            substitution_offset: 0u64,
+            substitution_count: 2u64,
+            all_parameters_abi_ok: true,
+            parameters_hash: 88u64,
+            result_is_valid: true,
+            declaration_return_omitted: false,
+            result_in_table: true,
+            result_is_unit: false,
+            result_abi_ok: true,
+            result_abi_hash: 100u64
+        }
+    ];
+    let disagreeing_signature: |storage_metadata_and_paths|::CallingSignatureStorageResult = |storage_metadata_and_paths|::prepare_calling_signature_storage(
+        |storage_metadata_and_paths|::TYPE_PURPOSE_STORAGE_DESCRIPTION,
+        @disagreeing_projections[..],
+        @substitutions[..]
+    );
+    assert_true(disagreeing_signature.status == |storage_metadata_and_paths|::META_ERR_FOREIGN_IDENTITY);
+    assert_true(disagreeing_signature.detail == |storage_metadata_and_paths|::META_DETAIL_STORAGE_DISAGREEMENT);
+}
+
+public machine test_storage_path_walk_captures_and_refusals()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    // Build: Payload(SavedSubject(1)) where capture 1 -> Index(Field(Slot(3)))
+    let nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 6] = [
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_SLOT,
+            base_index: 0u64,
+            slot_id: 3u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_FIELD,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_INDEX,
+            base_index: 1u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_SAVED_SUBJECT,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 1u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_PAYLOAD,
+            base_index: 3u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_OTHER,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        }
+    ];
+    let subjects: [|storage_metadata_and_paths|::CaptureBinding; 1] = [|storage_metadata_and_paths|::CaptureBinding { capture_id: 1u64, subject_expression_index: 2u64 }];
+
+    // Positive: resolved walk visits payload -> index -> field (3 projections) and lands on Slot(3).
+    let walked: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(@nodes[..], @subjects[..], 4u64, true);
+    assert_true(walked.status == |storage_metadata_and_paths|::PATH_OK);
+    assert_true(walked.root_expression_index == 0u64);
+    assert_true(walked.visited_projections == 3u64);
+    assert_true(walked.has_root_slot);
+    assert_true(walked.root_slot_id == 3u64);
+
+    // Positive: names_storage stops opaquely at SavedSubject and recognizes storage; non-storage returns false.
+    assert_true(|storage_metadata_and_paths|::names_storage(@nodes[..], 4u64));
+    assert_true(!|storage_metadata_and_paths|::names_storage(@nodes[..], 5u64));
+
+    // Positive/negative twin (mirrors `storage_path.rs:230-233`): unauthorized projection stops
+    // caller-authorized `walk_storage_path` with `PATH_ERR_PROJECTION_DENIED`, while `names_storage`
+    // remains independent of caller projection denial across all storage roots.
+    let denied_nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 2] = [
+        nodes[0u64],
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_FIELD,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        }
+    ];
+    let denied: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @denied_nodes[..],
+        @subjects[..],
+        1u64,
+        true
+    );
+    assert_true(denied.status == |storage_metadata_and_paths|::PATH_ERR_PROJECTION_DENIED);
+    assert_true(|storage_metadata_and_paths|::names_storage(@denied_nodes[..], 1u64));
+
+    let denied_saved_subject_nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 2] = [
+        nodes[3u64],
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_PAYLOAD,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        }
+    ];
+    let denied_saved_subject: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @denied_saved_subject_nodes[..],
+        @subjects[..],
+        1u64,
+        true
+    );
+    assert_true(denied_saved_subject.status == |storage_metadata_and_paths|::PATH_ERR_PROJECTION_DENIED);
+    assert_true(|storage_metadata_and_paths|::names_storage(@denied_saved_subject_nodes[..], 1u64));
+
+    let denied_temporary_nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 4] = [
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_OWNED_TEMPORARY,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_INDEX,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_BYTE_ELEMENT,
+            base_index: 1u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_REFERENT,
+            base_index: 2u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        }
+    ];
+    let denied_temporary: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @denied_temporary_nodes[..],
+        @subjects[..],
+        3u64,
+        true
+    );
+    assert_true(denied_temporary.status == |storage_metadata_and_paths|::PATH_ERR_PROJECTION_DENIED);
+    assert_true(|storage_metadata_and_paths|::names_storage(@denied_temporary_nodes[..], 3u64));
+
+    // Negative twin: denied projections over non-storage roots still do not name storage.
+    let denied_other_nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 2] = [
+        nodes[5u64],
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_FIELD,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        }
+    ];
+    let denied_other: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @denied_other_nodes[..],
+        @subjects[..],
+        1u64,
+        true
+    );
+    assert_true(denied_other.status == |storage_metadata_and_paths|::PATH_ERR_PROJECTION_DENIED);
+    assert_true(!|storage_metadata_and_paths|::names_storage(@denied_other_nodes[..], 1u64));
+
+    let denied_applied_nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 2] = [
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_APPLIED,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_PAYLOAD,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: false
+        }
+    ];
+    let denied_applied: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @denied_applied_nodes[..],
+        @subjects[..],
+        1u64,
+        true
+    );
+    assert_true(denied_applied.status == |storage_metadata_and_paths|::PATH_ERR_PROJECTION_DENIED);
+    assert_true(!|storage_metadata_and_paths|::names_storage(@denied_applied_nodes[..], 1u64));
+
+    // Negative: missing, ambiguous, and cyclic captures all refuse cleanly.
+    let missing_subjects: [|storage_metadata_and_paths|::CaptureBinding; 1] = [|storage_metadata_and_paths|::CaptureBinding { capture_id: 99u64, subject_expression_index: 0u64 }];
+    let missing_capture_result: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @nodes[..],
+        @missing_subjects[..],
+        3u64,
+        true
+    );
+    assert_true(missing_capture_result.status == |storage_metadata_and_paths|::PATH_ERR_MISSING_CAPTURE);
+
+    let duplicate_subjects: [|storage_metadata_and_paths|::CaptureBinding; 2] = [
+        |storage_metadata_and_paths|::CaptureBinding { capture_id: 1u64, subject_expression_index: 0u64 },
+        |storage_metadata_and_paths|::CaptureBinding { capture_id: 1u64, subject_expression_index: 1u64 }
+    ];
+    let duplicate_capture_result: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @nodes[..],
+        @duplicate_subjects[..],
+        3u64,
+        true
+    );
+    assert_true(duplicate_capture_result.status == |storage_metadata_and_paths|::PATH_ERR_AMBIGUOUS_CAPTURE);
+
+    let cyclic_nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 2] = [
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_SAVED_SUBJECT,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 1u64,
+            projection_allowed: true
+        },
+        |storage_metadata_and_paths|::StorageExpressionNode {
+            kind: |storage_metadata_and_paths|::EXPR_FIELD,
+            base_index: 0u64,
+            slot_id: 0u64,
+            capture_id: 0u64,
+            projection_allowed: true
+        }
+    ];
+    let cyclic_subjects: [|storage_metadata_and_paths|::CaptureBinding; 1] = [|storage_metadata_and_paths|::CaptureBinding { capture_id: 1u64, subject_expression_index: 1u64 }];
+    let cyclic_capture_result: |storage_metadata_and_paths|::StoragePathWalkResult = |storage_metadata_and_paths|::walk_storage_path(
+        @cyclic_nodes[..],
+        @cyclic_subjects[..],
+        0u64,
+        true
+    );
+    assert_true(cyclic_capture_result.status == |storage_metadata_and_paths|::PATH_ERR_CYCLIC_CAPTURE);
+}

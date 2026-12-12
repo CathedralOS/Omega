@@ -1,0 +1,722 @@
+// Stage 05 calling storage metadata validation and storage-path ancestry walk
+// (ported 1:1 from `read/storage/storage_metadata.rs` and `read/storage/storage_path.rs`).
+
+public const META_OK: u64 = 0u64;
+public const META_ERR_FOREIGN_IDENTITY: u64 = 1u64;
+public const META_ERR_UNSUPPORTED: u64 = 2u64;
+
+public const META_DETAIL_NONE: u64 = 0u64;
+public const META_DETAIL_BEFORE_CLOSURE: u64 = 1u64;
+public const META_DETAIL_REPEATED_BINDER: u64 = 2u64;
+public const META_DETAIL_STALE_BINDING: u64 = 3u64;
+public const META_DETAIL_NO_CONTEXT_DECL: u64 = 4u64;
+public const META_DETAIL_MISSING_OWNER: u64 = 5u64;
+public const META_DETAIL_DECL_DISAGREEMENT: u64 = 6u64;
+public const META_DETAIL_MISSING_TELESCOPE: u64 = 7u64;
+public const META_DETAIL_MISSING_STORAGE: u64 = 8u64;
+public const META_DETAIL_PARAM_COUNT_MISMATCH: u64 = 9u64;
+public const META_DETAIL_PARAM_ABI_UNAVAILABLE: u64 = 10u64;
+public const META_DETAIL_LOST_RESULT_TYPE: u64 = 11u64;
+public const META_DETAIL_RESULT_ABI_UNAVAILABLE: u64 = 12u64;
+public const META_DETAIL_STORAGE_DISAGREEMENT: u64 = 13u64;
+
+public const TYPE_PURPOSE_VALUE: u64 = 0u64;
+public const TYPE_PURPOSE_STORAGE_DESCRIPTION: u64 = 1u64;
+
+public data CallingSubstitutionEntry [copy] {
+    parameter_symbol: u64;
+    actual_type_reference: u64;
+    symbol_valid: bool;
+    type_reference_valid: bool;
+    data_parameter_present: bool;
+    data_parameter_is_type: bool;
+}
+
+public data SubstitutionCheckResult [copy] {
+    status: u64;
+    detail: u64;
+    type_binding_count: u64;
+}
+
+public data CallingProjectionInput [copy] {
+    in_selected_context: bool;
+    formals_hash: u64;
+    default_eligible: bool;
+    physical_owner_ok: bool;
+    physical_owner_id: u64;
+    telescope_ok: bool;
+    telescope_parameter_count: u64;
+    telescope_hash: u64;
+    storage_ok: bool;
+    storage_parameter_count: u64;
+    substitution_offset: u64;
+    substitution_count: u64;
+    all_parameters_abi_ok: bool;
+    parameters_hash: u64;
+    result_is_valid: bool;
+    declaration_return_omitted: bool;
+    result_in_table: bool;
+    result_is_unit: bool;
+    result_abi_ok: bool;
+    result_abi_hash: u64;
+}
+
+public data CallingSignatureStorageResult [copy] {
+    status: u64;
+    detail: u64;
+    physical_owner_id: u64;
+    parameters_hash: u64;
+    has_result: bool;
+    result_abi_hash: u64;
+    telescope_hash: u64;
+    checked_projections: u64;
+}
+
+machine has_prior_binder_loop(
+    entries: @[CallingSubstitutionEntry],
+    cursor: u64,
+    limit: u64,
+    target_symbol: u64
+) -> bool
+    requires cursor <= limit && limit <= entries.length
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        true ->
+            match entries[cursor].parameter_symbol == target_symbol {
+                true -> true,
+                false -> has_prior_binder_loop(entries, cursor + 1u64, limit, target_symbol)
+            },
+        false -> false
+    }
+}
+
+machine validate_substitutions_loop(
+    entries: @[CallingSubstitutionEntry],
+    base_offset: u64,
+    cursor: u64,
+    limit: u64,
+    type_count: u64
+) -> SubstitutionCheckResult
+    requires base_offset <= cursor && cursor <= limit && limit <= entries.length && type_count <= cursor
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        true -> {
+            let entry: CallingSubstitutionEntry = entries[cursor];
+            match has_prior_binder_loop(entries, base_offset, cursor, entry.parameter_symbol) {
+                true -> SubstitutionCheckResult {
+                        status: META_ERR_UNSUPPORTED,
+                        detail: META_DETAIL_REPEATED_BINDER,
+                        type_binding_count: 0u64
+                    },
+                false ->
+                    match !entry.symbol_valid || !entry.type_reference_valid || !entry.data_parameter_present {
+                        true -> SubstitutionCheckResult {
+                                status: META_ERR_FOREIGN_IDENTITY,
+                                detail: META_DETAIL_STALE_BINDING,
+                                type_binding_count: 0u64
+                            },
+                        false ->
+                            match entry.data_parameter_is_type {
+                                true -> validate_substitutions_loop(entries, base_offset, cursor + 1u64, limit, type_count + 1u64),
+                                false -> validate_substitutions_loop(entries, base_offset, cursor + 1u64, limit, type_count)
+                            }
+                    }
+            }
+        },
+        false -> SubstitutionCheckResult {
+                status: META_OK,
+                detail: META_DETAIL_NONE,
+                type_binding_count: type_count
+            }
+    }
+}
+
+// Mirrors `read/storage/storage_metadata.rs::bind_calling_storage_substitutions`.
+public machine validate_calling_storage_substitutions(
+    entries: @[CallingSubstitutionEntry],
+    offset: u64,
+    count: u64
+) -> SubstitutionCheckResult {
+    match offset > entries.length || count > entries.length - offset {
+        true -> SubstitutionCheckResult {
+                status: META_ERR_FOREIGN_IDENTITY,
+                detail: META_DETAIL_STALE_BINDING,
+                type_binding_count: 0u64
+            },
+        false -> validate_substitutions_loop(entries, offset, offset, offset + count, 0u64)
+    }
+}
+
+machine find_first_context_projection_loop(
+    projections: @[CallingProjectionInput],
+    cursor: u64
+) -> u64
+    requires cursor <= projections.length
+    terminates by projections.length - cursor
+{
+    transition cursor < projections.length {
+        true ->
+            match projections[cursor].in_selected_context {
+                true -> cursor,
+                false -> find_first_context_projection_loop(projections, cursor + 1u64)
+            },
+        false -> projections.length
+    }
+}
+
+machine check_projections_loop(
+    projections: @[CallingProjectionInput],
+    substitutions: @[CallingSubstitutionEntry],
+    selected: CallingProjectionInput,
+    cursor: u64,
+    has_agreed: bool,
+    agreed_parameters_hash: u64,
+    agreed_has_result: bool,
+    agreed_result_hash: u64,
+    agreed_telescope_hash: u64,
+    checked_count: u64
+) -> CallingSignatureStorageResult
+    requires cursor <= projections.length && checked_count <= cursor
+    terminates by projections.length - cursor
+{
+    transition cursor < projections.length {
+        true -> {
+            let current: CallingProjectionInput = projections[cursor];
+            match !current.in_selected_context {
+                true ->
+                    check_projections_loop(
+                        projections,
+                        substitutions,
+                        selected,
+                        cursor + 1u64,
+                        has_agreed,
+                        agreed_parameters_hash,
+                        agreed_has_result,
+                        agreed_result_hash,
+                        agreed_telescope_hash,
+                        checked_count
+                    ),
+                false -> {
+                    let declaration_mismatch: bool = has_agreed && (current.formals_hash != selected.formals_hash || current.default_eligible != selected.default_eligible
+                        || current.physical_owner_ok != selected.physical_owner_ok || current.physical_owner_id != selected.physical_owner_id);
+                    match declaration_mismatch {
+                        true ->
+                            CallingSignatureStorageResult {
+                                status: META_ERR_FOREIGN_IDENTITY,
+                                detail: META_DETAIL_DECL_DISAGREEMENT,
+                                physical_owner_id: 0u64,
+                                parameters_hash: 0u64,
+                                has_result: false,
+                                result_abi_hash: 0u64,
+                                telescope_hash: 0u64,
+                                checked_projections: checked_count
+                            },
+                        false ->
+                            match !current.telescope_ok {
+                                true ->
+                                    CallingSignatureStorageResult {
+                                        status: META_ERR_UNSUPPORTED,
+                                        detail: META_DETAIL_MISSING_TELESCOPE,
+                                        physical_owner_id: 0u64,
+                                        parameters_hash: 0u64,
+                                        has_result: false,
+                                        result_abi_hash: 0u64,
+                                        telescope_hash: 0u64,
+                                        checked_projections: checked_count
+                                    },
+                                false ->
+                                    match !current.storage_ok {
+                                        true ->
+                                            CallingSignatureStorageResult {
+                                                status: META_ERR_UNSUPPORTED,
+                                                detail: META_DETAIL_MISSING_STORAGE,
+                                                physical_owner_id: 0u64,
+                                                parameters_hash: 0u64,
+                                                has_result: false,
+                                                result_abi_hash: 0u64,
+                                                telescope_hash: 0u64,
+                                                checked_projections: checked_count
+                                            },
+                                        false ->
+                                            match current.storage_parameter_count != current.telescope_parameter_count {
+                                                true ->
+                                                    CallingSignatureStorageResult {
+                                                        status: META_ERR_FOREIGN_IDENTITY,
+                                                        detail: META_DETAIL_PARAM_COUNT_MISMATCH,
+                                                        physical_owner_id: 0u64,
+                                                        parameters_hash: 0u64,
+                                                        has_result: false,
+                                                        result_abi_hash: 0u64,
+                                                        telescope_hash: 0u64,
+                                                        checked_projections: checked_count
+                                                    },
+                                                false -> {
+                                                    let substitution_result: SubstitutionCheckResult = validate_calling_storage_substitutions(
+                                                        substitutions,
+                                                        current.substitution_offset,
+                                                        current.substitution_count
+                                                    );
+                                                    match substitution_result.status != META_OK {
+                                                        true ->
+                                                            CallingSignatureStorageResult {
+                                                                status: substitution_result.status,
+                                                                detail: substitution_result.detail,
+                                                                physical_owner_id: 0u64,
+                                                                parameters_hash: 0u64,
+                                                                has_result: false,
+                                                                result_abi_hash: 0u64,
+                                                                telescope_hash: 0u64,
+                                                                checked_projections: checked_count
+                                                            },
+                                                        false ->
+                                                            match !current.all_parameters_abi_ok {
+                                                                true ->
+                                                                    CallingSignatureStorageResult {
+                                                                        status: META_ERR_UNSUPPORTED,
+                                                                        detail: META_DETAIL_PARAM_ABI_UNAVAILABLE,
+                                                                        physical_owner_id: 0u64,
+                                                                        parameters_hash: 0u64,
+                                                                        has_result: false,
+                                                                        result_abi_hash: 0u64,
+                                                                        telescope_hash: 0u64,
+                                                                        checked_projections: checked_count
+                                                                    },
+                                                                false -> {
+                                                                    let omitted_unit: bool = !current.result_is_valid && current.declaration_return_omitted;
+                                                                    match !omitted_unit && !current.result_in_table {
+                                                                        true ->
+                                                                            CallingSignatureStorageResult {
+                                                                                status: META_ERR_FOREIGN_IDENTITY,
+                                                                                detail: META_DETAIL_LOST_RESULT_TYPE,
+                                                                                physical_owner_id: 0u64,
+                                                                                parameters_hash: 0u64,
+                                                                                has_result: false,
+                                                                                result_abi_hash: 0u64,
+                                                                                telescope_hash: 0u64,
+                                                                                checked_projections: checked_count
+                                                                            },
+                                                                        false -> {
+                                                                            let is_unit_result: bool = omitted_unit || current.result_is_unit;
+                                                                            match !is_unit_result && !current.result_abi_ok {
+                                                                                true ->
+                                                                                    CallingSignatureStorageResult {
+                                                                                        status: META_ERR_UNSUPPORTED,
+                                                                                        detail: META_DETAIL_RESULT_ABI_UNAVAILABLE,
+                                                                                        physical_owner_id: 0u64,
+                                                                                        parameters_hash: 0u64,
+                                                                                        has_result: false,
+                                                                                        result_abi_hash: 0u64,
+                                                                                        telescope_hash: 0u64,
+                                                                                        checked_projections: checked_count
+                                                                                    },
+                                                                                false -> {
+                                                                                    let current_has_result: bool = !is_unit_result;
+                                                                                    let current_result_hash: u64 = match current_has_result {
+                                                                                        true -> current.result_abi_hash,
+                                                                                        false -> 0u64
+                                                                                    };
+                                                                                    let storage_disagrees: bool = has_agreed && (agreed_parameters_hash != current.parameters_hash
+                                                                                        || agreed_has_result != current_has_result || agreed_result_hash != current_result_hash
+                                                                                        || agreed_telescope_hash != current.telescope_hash);
+                                                                                    match storage_disagrees {
+                                                                                        true ->
+                                                                                            CallingSignatureStorageResult {
+                                                                                                status: META_ERR_FOREIGN_IDENTITY,
+                                                                                                detail: META_DETAIL_STORAGE_DISAGREEMENT,
+                                                                                                physical_owner_id: 0u64,
+                                                                                                parameters_hash: 0u64,
+                                                                                                has_result: false,
+                                                                                                result_abi_hash: 0u64,
+                                                                                                telescope_hash: 0u64,
+                                                                                                checked_projections: checked_count
+                                                                                            },
+                                                                                        false ->
+                                                                                            check_projections_loop(
+                                                                                                projections,
+                                                                                                substitutions,
+                                                                                                selected,
+                                                                                                cursor + 1u64,
+                                                                                                true,
+                                                                                                current.parameters_hash,
+                                                                                                current_has_result,
+                                                                                                current_result_hash,
+                                                                                                current.telescope_hash,
+                                                                                                checked_count + 1u64
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        false ->
+            CallingSignatureStorageResult {
+                status: META_OK,
+                detail: META_DETAIL_NONE,
+                physical_owner_id: selected.physical_owner_id,
+                parameters_hash: agreed_parameters_hash,
+                has_result: agreed_has_result,
+                result_abi_hash: agreed_result_hash,
+                telescope_hash: agreed_telescope_hash,
+                checked_projections: checked_count
+            }
+    }
+}
+
+// Mirrors `read/storage/storage_metadata.rs::prepare_calling_storage` phase guard
+// and `prepare_calling_signature_storage`.
+public machine prepare_calling_signature_storage(
+    type_purpose: u64,
+    projections: @[CallingProjectionInput],
+    substitutions: @[CallingSubstitutionEntry]
+) -> CallingSignatureStorageResult {
+    match type_purpose != TYPE_PURPOSE_STORAGE_DESCRIPTION {
+        true ->
+            CallingSignatureStorageResult {
+                status: META_ERR_FOREIGN_IDENTITY,
+                detail: META_DETAIL_BEFORE_CLOSURE,
+                physical_owner_id: 0u64,
+                parameters_hash: 0u64,
+                has_result: false,
+                result_abi_hash: 0u64,
+                telescope_hash: 0u64,
+                checked_projections: 0u64
+            },
+        false -> {
+            let first_index: u64 = find_first_context_projection_loop(projections, 0u64);
+            match first_index >= projections.length {
+                true ->
+                    CallingSignatureStorageResult {
+                        status: META_ERR_FOREIGN_IDENTITY,
+                        detail: META_DETAIL_NO_CONTEXT_DECL,
+                        physical_owner_id: 0u64,
+                        parameters_hash: 0u64,
+                        has_result: false,
+                        result_abi_hash: 0u64,
+                        telescope_hash: 0u64,
+                        checked_projections: 0u64
+                    },
+                false -> {
+                    let selected: CallingProjectionInput = projections[first_index];
+                    match !selected.physical_owner_ok {
+                        true ->
+                            CallingSignatureStorageResult {
+                                status: META_ERR_UNSUPPORTED,
+                                detail: META_DETAIL_MISSING_OWNER,
+                                physical_owner_id: 0u64,
+                                parameters_hash: 0u64,
+                                has_result: false,
+                                result_abi_hash: 0u64,
+                                telescope_hash: 0u64,
+                                checked_projections: 0u64
+                            },
+                        false -> check_projections_loop(projections, substitutions, selected, first_index, false, 0u64, false, 0u64, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Storage Path Ancestry Walk (ported 1:1 from `read/storage/storage_path.rs`) ---
+
+public const EXPR_OTHER: u64 = 0u64;
+public const EXPR_TEST_MEMBERSHIP: u64 = 1u64;
+public const EXPR_THEOREM_APPLICATION: u64 = 2u64;
+public const EXPR_APPLIED: u64 = 3u64;
+public const EXPR_FIELD: u64 = 4u64;
+public const EXPR_PAYLOAD: u64 = 5u64;
+public const EXPR_INDEX: u64 = 6u64;
+public const EXPR_BYTE_ELEMENT: u64 = 7u64;
+public const EXPR_REFERENT: u64 = 8u64;
+public const EXPR_SAVED_SUBJECT: u64 = 9u64;
+public const EXPR_SLOT: u64 = 10u64;
+public const EXPR_OWNED_TEMPORARY: u64 = 11u64;
+
+public const PATH_OK: u64 = 0u64;
+public const PATH_ERR_MISSING_CAPTURE: u64 = 1u64;
+public const PATH_ERR_AMBIGUOUS_CAPTURE: u64 = 2u64;
+public const PATH_ERR_CYCLIC_CAPTURE: u64 = 3u64;
+public const PATH_ERR_PROJECTION_DENIED: u64 = 4u64;
+public const PATH_ERR_INVALID_NODE: u64 = 5u64;
+
+public data StorageExpressionNode [copy] {
+    kind: u64;
+    base_index: u64;
+    slot_id: u64;
+    capture_id: u64;
+    projection_allowed: bool;
+}
+
+public data CaptureBinding [copy] {
+    capture_id: u64;
+    subject_expression_index: u64;
+}
+
+public data CaptureResolveResult [copy] {
+    status: u64;
+    subject_expression_index: u64;
+    next_followed: u64;
+}
+
+public data StoragePathWalkResult [copy] {
+    status: u64;
+    root_expression_index: u64;
+    visited_projections: u64;
+    has_root_slot: bool;
+    root_slot_id: u64;
+}
+
+machine scan_capture_bindings_loop(
+    subjects: @[CaptureBinding],
+    target_capture: u64,
+    cursor: u64,
+    match_count: u64,
+    matched_expression_index: u64
+) -> CaptureResolveResult
+    requires cursor <= subjects.length
+    terminates by subjects.length - cursor
+{
+    transition cursor < subjects.length {
+        true -> {
+            let binding: CaptureBinding = subjects[cursor];
+            match binding.capture_id == target_capture {
+                true ->
+                    match match_count >= 1u64 {
+                        true -> CaptureResolveResult {
+                                status: PATH_ERR_AMBIGUOUS_CAPTURE,
+                                subject_expression_index: 0u64,
+                                next_followed: 0u64
+                            },
+                        false -> scan_capture_bindings_loop(subjects, target_capture, cursor + 1u64, 1u64, binding.subject_expression_index)
+                    },
+                false -> scan_capture_bindings_loop(subjects, target_capture, cursor + 1u64, match_count, matched_expression_index)
+            }
+        },
+        false ->
+            match match_count == 1u64 {
+                true -> CaptureResolveResult {
+                        status: PATH_OK,
+                        subject_expression_index: matched_expression_index,
+                        next_followed: 0u64
+                    },
+                false -> CaptureResolveResult {
+                        status: PATH_ERR_MISSING_CAPTURE,
+                        subject_expression_index: 0u64,
+                        next_followed: 0u64
+                    }
+            }
+    }
+}
+
+// Mirrors `storage_path.rs::Captures::resolve`.
+public machine resolve_capture(
+    subjects: @[CaptureBinding],
+    target_capture: u64,
+    followed: u64
+) -> CaptureResolveResult {
+    match followed >= subjects.length {
+        true -> CaptureResolveResult {
+                status: PATH_ERR_CYCLIC_CAPTURE,
+                subject_expression_index: 0u64,
+                next_followed: followed
+            },
+        false -> {
+            let scanned: CaptureResolveResult = scan_capture_bindings_loop(subjects, target_capture, 0u64, 0u64, 0u64);
+            match scanned.status == PATH_OK {
+                true -> CaptureResolveResult {
+                        status: PATH_OK,
+                        subject_expression_index: scanned.subject_expression_index,
+                        next_followed: followed + 1u64
+                    },
+                false -> CaptureResolveResult {
+                        status: scanned.status,
+                        subject_expression_index: 0u64,
+                        next_followed: followed + 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine is_projection_kind(
+    kind: u64
+) -> bool {
+    kind == EXPR_FIELD || kind == EXPR_PAYLOAD || kind == EXPR_INDEX || kind == EXPR_BYTE_ELEMENT || kind == EXPR_REFERENT
+}
+
+machine walk_storage_path_loop(
+    nodes: @[StorageExpressionNode],
+    subjects: @[CaptureBinding],
+    current_index: u64,
+    resolve_captures: bool,
+    enforce_projection_policy: bool,
+    followed: u64,
+    visited_projections: u64,
+    step_count: u64,
+    step_limit: u64
+) -> StoragePathWalkResult
+    requires visited_projections <= step_count && step_count <= step_limit
+    terminates by step_limit - step_count
+{
+    match current_index >= nodes.length {
+        true ->
+            StoragePathWalkResult {
+                status: PATH_ERR_INVALID_NODE,
+                root_expression_index: 0u64,
+                visited_projections: visited_projections,
+                has_root_slot: false,
+                root_slot_id: 0u64
+            },
+        false -> {
+            let node: StorageExpressionNode = nodes[current_index];
+            match step_count >= step_limit {
+                true ->
+                    StoragePathWalkResult {
+                        status: PATH_ERR_CYCLIC_CAPTURE,
+                        root_expression_index: current_index,
+                        visited_projections: visited_projections,
+                        has_root_slot: false,
+                        root_slot_id: 0u64
+                    },
+                false ->
+                    match node.kind == EXPR_TEST_MEMBERSHIP {
+                        true ->
+                            walk_storage_path_loop(
+                                nodes,
+                                subjects,
+                                node.base_index,
+                                resolve_captures,
+                                enforce_projection_policy,
+                                followed,
+                                visited_projections,
+                                step_count + 1u64,
+                                step_limit
+                            ),
+                        false ->
+                            match is_projection_kind(node.kind) {
+                                true ->
+                                    match enforce_projection_policy && !node.projection_allowed {
+                                        true ->
+                                            StoragePathWalkResult {
+                                                status: PATH_ERR_PROJECTION_DENIED,
+                                                root_expression_index: current_index,
+                                                visited_projections: visited_projections,
+                                                has_root_slot: false,
+                                                root_slot_id: 0u64
+                                            },
+                                        false ->
+                                            walk_storage_path_loop(
+                                                nodes,
+                                                subjects,
+                                                node.base_index,
+                                                resolve_captures,
+                                                enforce_projection_policy,
+                                                followed,
+                                                visited_projections + 1u64,
+                                                step_count + 1u64,
+                                                step_limit
+                                            )
+                                    },
+                                false ->
+                                    match node.kind == EXPR_SAVED_SUBJECT && resolve_captures {
+                                        true -> {
+                                            let resolved: CaptureResolveResult = resolve_capture(subjects, node.capture_id, followed);
+                                            match resolved.status != PATH_OK {
+                                                true ->
+                                                    StoragePathWalkResult {
+                                                        status: resolved.status,
+                                                        root_expression_index: current_index,
+                                                        visited_projections: visited_projections,
+                                                        has_root_slot: false,
+                                                        root_slot_id: 0u64
+                                                    },
+                                                false ->
+                                                    walk_storage_path_loop(
+                                                        nodes,
+                                                        subjects,
+                                                        resolved.subject_expression_index,
+                                                        resolve_captures,
+                                                        enforce_projection_policy,
+                                                        resolved.next_followed,
+                                                        visited_projections,
+                                                        step_count + 1u64,
+                                                        step_limit
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            StoragePathWalkResult {
+                                                status: PATH_OK,
+                                                root_expression_index: current_index,
+                                                visited_projections: visited_projections,
+                                                has_root_slot: node.kind == EXPR_SLOT,
+                                                root_slot_id: match node.kind == EXPR_SLOT {
+                                                    true -> node.slot_id,
+                                                    false -> 0u64
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine walk_storage_path_with_policy(
+    nodes: @[StorageExpressionNode],
+    subjects: @[CaptureBinding],
+    start_expression_index: u64,
+    resolve_captures: bool,
+    enforce_projection_policy: bool
+) -> StoragePathWalkResult {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    let combined_length: u64 = match subjects.length <= maximum_u64 - nodes.length {
+        true -> nodes.length + subjects.length,
+        false -> maximum_u64
+    };
+    let step_budget: u64 = match combined_length < maximum_u64 {
+        true -> combined_length + 1u64,
+        false -> maximum_u64
+    };
+    walk_storage_path_loop(nodes, subjects, start_expression_index, resolve_captures, enforce_projection_policy, 0u64, 0u64, 0u64, step_budget)
+}
+
+// Mirrors `storage_path.rs::walk`, `root`, and `root_slot`.
+public machine walk_storage_path(
+    nodes: @[StorageExpressionNode],
+    subjects: @[CaptureBinding],
+    start_expression_index: u64,
+    resolve_captures: bool
+) -> StoragePathWalkResult {
+    walk_storage_path_with_policy(nodes, subjects, start_expression_index, resolve_captures, true)
+}
+
+// Mirrors `storage_path.rs::names_storage`: opaque walk without capture resolution or projection denial.
+public machine names_storage(
+    nodes: @[StorageExpressionNode],
+    start_expression_index: u64
+) -> bool {
+    let empty_subjects: [CaptureBinding; 0] = [];
+    let walked: StoragePathWalkResult = walk_storage_path_with_policy(nodes, @empty_subjects[..], start_expression_index, false, false);
+    match walked.status == PATH_OK && walked.root_expression_index < nodes.length {
+        true -> {
+            let root_kind: u64 = nodes[walked.root_expression_index].kind;
+            root_kind == EXPR_SLOT || root_kind == EXPR_SAVED_SUBJECT || root_kind == EXPR_OWNED_TEMPORARY
+        },
+        false -> false
+    }
+}

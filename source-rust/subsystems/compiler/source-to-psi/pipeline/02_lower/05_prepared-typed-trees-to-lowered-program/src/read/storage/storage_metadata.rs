@@ -31,43 +31,52 @@ impl Program<'_> {
         context: MachineId,
         source: symbols::SymbolHandle,
         substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
-    ) -> Checked<Vec<(symbols::SymbolHandle, TypeReferenceHandle)>> {
+    ) -> Checked<()> {
         self.scope.clear();
         self.lifetime_owner = source;
-        let mut bound = Vec::with_capacity(substitutions.len());
-        let bindings = substitutions
-            .iter()
-            .map(|(parameter, actual)| {
-                if bound.contains(parameter) {
-                    return Err(crate::read::unavailable(
-                        context,
-                        "calling storage needs its complete repeated-binder application scopes",
-                    ));
-                }
-                bound.push(*parameter);
-                if !self.typed.symbols.symbols().nodes().is_valid(*parameter)
-                    || !self
-                        .typed
-                        .type_reference_table
-                        .contains_type_reference(*actual)
-                    || self
-                        .typed
-                        .data_type_parameter_by_symbol(*parameter)
-                        .is_none()
-                {
-                    return Err(crate::publication::identity(
-                        context,
-                        "calling storage has a stale source application binding",
-                    ));
-                }
-                Ok((*parameter, *actual))
-            })
-            .collect::<Checked<Vec<_>>>()?;
+        if substitutions.is_empty() {
+            return Ok(());
+        }
+        let mut type_parameter_count = 0usize;
+        for (entry_index, &(parameter, actual)) in substitutions.iter().enumerate() {
+            if substitutions[..entry_index]
+                .iter()
+                .any(|(prior_parameter, _)| *prior_parameter == parameter)
+            {
+                return Err(crate::read::unavailable(
+                    context,
+                    "calling storage needs its complete repeated-binder application scopes",
+                ));
+            }
+            let Some(data_parameter) = self.typed.data_type_parameter_by_symbol(parameter) else {
+                return Err(crate::publication::identity(
+                    context,
+                    "calling storage has a stale source application binding",
+                ));
+            };
+            if !self.typed.symbols.symbols().nodes().is_valid(parameter)
+                || !self
+                    .typed
+                    .type_reference_table
+                    .contains_type_reference(actual)
+            {
+                return Err(crate::publication::identity(
+                    context,
+                    "calling storage has a stale source application binding",
+                ));
+            }
+            if data_parameter.kind == crate::source_state::data::TypeParameterKind::Type {
+                type_parameter_count += 1;
+            }
+        }
+        if type_parameter_count == 0 {
+            return Ok(());
+        }
         // Non-type operands remain in the complete ABI key and
         // original binding list. Reading one as a type is never a
         // fabricated scalar value or an erased actual.
-        let mut supplied_types = Vec::new();
-        for &(parameter, actual) in &bindings {
+        let mut supplied_types = Vec::with_capacity(type_parameter_count);
+        for &(parameter, actual) in substitutions {
             if self
                 .typed
                 .data_type_parameter_by_symbol(parameter)
@@ -82,7 +91,7 @@ impl Program<'_> {
         // Actuals are interpreted in their supplier namespace,
         // before the simultaneous required frame is installed.
         self.scope = supplied_types;
-        Ok(bindings)
+        Ok(())
     }
 
     /// Describe selected ABI storage after the complete body closure. The
@@ -128,24 +137,23 @@ impl Program<'_> {
         signature: &crate::source_state::service_declarations::signatures::PreparedBoundaryAbiSignature,
     ) -> Checked<PreparedCallingStorage> {
         let typed = self.typed;
-        let selected = signature
-            .projections_in_context(typed, self.purpose)
-            .next()
-            .ok_or_else(|| {
-                crate::publication::identity(
-                    context,
-                    "calling ABI has no declaration in the selected checked context",
-                )
-            })?;
+        let mut projections = signature.projections_in_context(typed, self.purpose);
+        let selected = projections.next().ok_or_else(|| {
+            crate::publication::identity(
+                context,
+                "calling ABI has no declaration in the selected checked context",
+            )
+        })?;
         let physical_owner = selected
             .physical_owner
             .as_ref()
             .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
         let mut agreed = None;
-        for original in signature.projections_in_context(typed, self.purpose) {
-            if original.formals != selected.formals
-                || original.default_eligible != selected.default_eligible
-                || original.physical_owner != selected.physical_owner
+        for original in std::iter::once(selected).chain(projections) {
+            if agreed.is_some()
+                && (original.formals != selected.formals
+                    || original.default_eligible != selected.default_eligible
+                    || original.physical_owner != selected.physical_owner)
             {
                 return Err(crate::publication::identity(
                     context,
@@ -166,18 +174,24 @@ impl Program<'_> {
                     "calling storage differs from its exact native formal telescope",
                 ));
             }
-            let bindings = self.bind_calling_storage_substitutions(
+            self.bind_calling_storage_substitutions(
                 context,
                 original.source,
                 &projection.substitutions,
             )?;
             let typed = self.typed;
+            let has_substitutions = !projection.substitutions.is_empty();
             let mut parameters = Vec::with_capacity(projection.parameters.len());
             for &reference in &projection.parameters {
-                let reference =
+                let reference = if has_substitutions {
                     crate::source_state::type_system::source_projections::substituted_type_reference(
-                        typed, reference, &bindings,
-                    );
+                        typed,
+                        reference,
+                        &projection.substitutions,
+                    )
+                } else {
+                    reference
+                };
                 // Both publications describe the same declared formal.
                 // Keep its canonical direct carrier, including borrowed
                 // slice descriptors and their callback backing.
@@ -213,25 +227,33 @@ impl Program<'_> {
                 ) {
                 None
             } else {
-                let reference =
+                let reference = if has_substitutions {
                     crate::source_state::type_system::source_projections::substituted_type_reference(
                         typed,
                         projection.result,
-                        &bindings,
-                    );
+                        &projection.substitutions,
+                    )
+                } else {
+                    projection.result
+                };
                 Some(
                     self.calling_abi_storage(context, reference)
                         .map_err(|reason| crate::read::unavailable(context, reason))?,
                 )
             };
-            let storage = (parameters, result, telescope.clone());
-            if agreed.as_ref().is_some_and(|prior| prior != &storage) {
-                return Err(crate::publication::identity(
-                    context,
-                    "equal declaration ABI keys have different complete storage projections",
-                ));
+            if let Some((prior_parameters, prior_result, prior_telescope)) = agreed.as_ref() {
+                if prior_parameters != &parameters
+                    || prior_result != &result
+                    || prior_telescope != telescope
+                {
+                    return Err(crate::publication::identity(
+                        context,
+                        "equal declaration ABI keys have different complete storage projections",
+                    ));
+                }
+            } else {
+                agreed = Some((parameters, result, telescope.clone()));
             }
-            agreed = Some(storage);
         }
         let (parameters, result, telescope) = agreed.ok_or_else(|| {
             crate::publication::identity(

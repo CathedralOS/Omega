@@ -333,21 +333,26 @@ impl Program<'_> {
             if projection.parameters.len() != telescope.parameters.len() {
                 return Err("calling ABI source parameters differ from its telescope".into());
             }
-            let bindings = self
-                .bind_calling_storage_substitutions(
-                    entry,
-                    original.source,
-                    &projection.substitutions,
-                )
-                .map_err(|error| error.detail)?;
+            self.bind_calling_storage_substitutions(
+                entry,
+                original.source,
+                &projection.substitutions,
+            )
+            .map_err(|error| error.detail)?;
+            let has_substitutions = !projection.substitutions.is_empty();
             let parameters = projection
                 .parameters
                 .iter()
                 .map(|reference| {
-                    let reference =
+                    let reference = if has_substitutions {
                         crate::source_state::type_system::source_projections::substituted_type_reference(
-                            typed, *reference, &bindings,
-                        );
+                            typed,
+                            *reference,
+                            &projection.substitutions,
+                        )
+                    } else {
+                        *reference
+                    };
                     self.calling_abi_parameter(entry, reference)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -377,12 +382,15 @@ impl Program<'_> {
                 ) {
                 None
             } else {
-                let reference =
+                let reference = if has_substitutions {
                     crate::source_state::type_system::source_projections::substituted_type_reference(
                         typed,
                         projection.result,
-                        &bindings,
-                    );
+                        &projection.substitutions,
+                    )
+                } else {
+                    projection.result
+                };
                 Some(self.calling_abi_storage(entry, reference)?)
             };
             if let Some(previous) = &previous {
