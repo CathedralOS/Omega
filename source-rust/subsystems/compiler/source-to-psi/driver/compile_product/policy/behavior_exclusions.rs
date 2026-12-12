@@ -18,6 +18,38 @@ use typed_trees::product_operand::{
     ProductDeclarationLookup, ProductRequestAuthors, visit_build_selection_occurrences,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct EnumExclusionOccurrenceKey {
+    author_arena_index: u32,
+    author_generation: u32,
+    source_id: usize,
+    span_start: usize,
+    span_end: usize,
+    vocabulary_tag: u8,
+}
+
+fn vocabulary_tag(vocabulary: ExclusionVocabulary) -> u8 {
+    match vocabulary {
+        ExclusionVocabulary::CrashCause => 0,
+        ExclusionVocabulary::PhysicalAuthorityClass => 1,
+    }
+}
+
+fn enum_exclusion_occurrence_key(
+    author: SymbolHandle,
+    span: source_text::SourceSpan,
+    vocabulary: ExclusionVocabulary,
+) -> EnumExclusionOccurrenceKey {
+    EnumExclusionOccurrenceKey {
+        author_arena_index: author.arena_index(),
+        author_generation: author.generation(),
+        source_id: span.source_id.0,
+        span_start: span.span.start,
+        span_end: span.span.end,
+        vocabulary_tag: vocabulary_tag(vocabulary),
+    }
+}
+
 pub(in super::super) fn admit(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,
@@ -51,13 +83,15 @@ pub(in super::super) fn admit(
     });
     visit_build_selection_occurrences(typed, machines, |machine, _, _, request| {
         if let BuildSelectionRequest::Exclusion(request) = request {
-            occurrences.push((
+            occurrences.push(enum_exclusion_occurrence_key(
                 typed.symbols.authored_origin(machine),
                 typed.symbols.rejoin_product_occurrence(request.source_span),
                 request.vocabulary,
             ));
         }
     });
+    occurrences.sort_unstable();
+    occurrences.dedup();
     for event in enums {
         let span = typed
             .symbols
@@ -72,10 +106,11 @@ pub(in super::super) fn admit(
         let author = authors
             .resolve(event.selecting_machine)
             .map_err(|reason| refuse(DriverRefusalKind::BuildRequestAuthorInvalid, reason))?;
+        let occurrence_key = enum_exclusion_occurrence_key(author, span, event.request.vocabulary);
         if !typed
             .symbols
             .symbol_is_in_dependency_scope(author, DependencyScope::Build)
-            || !occurrences.contains(&(author, span, event.request.vocabulary))
+            || occurrences.binary_search(&occurrence_key).is_err()
         {
             return Err(refuse(
                 DriverRefusalKind::BuildRequestOccurrenceMissing,
@@ -272,4 +307,49 @@ fn evaluated_case(
             AuthoredBehaviorExclusionKind::PhysicalAuthorityClass { class, case_symbol }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source_text::{SourceId, SourceSpan, Span};
+
+    #[test]
+    fn enum_exclusion_occurrence_keys_sort_dedup_and_binary_search() {
+        let first_author = SymbolHandle::from_parts(1, 1);
+        let second_author = SymbolHandle::from_parts(2, 1);
+        let first_span = SourceSpan::new(SourceId(0), Span::new(10, 20));
+        let second_span = SourceSpan::new(SourceId(0), Span::new(25, 35));
+
+        let key_crash = enum_exclusion_occurrence_key(
+            first_author,
+            first_span,
+            ExclusionVocabulary::CrashCause,
+        );
+        let key_physical = enum_exclusion_occurrence_key(
+            first_author,
+            first_span,
+            ExclusionVocabulary::PhysicalAuthorityClass,
+        );
+        let key_other_author = enum_exclusion_occurrence_key(
+            second_author,
+            second_span,
+            ExclusionVocabulary::CrashCause,
+        );
+        let key_missing = enum_exclusion_occurrence_key(
+            second_author,
+            first_span,
+            ExclusionVocabulary::CrashCause,
+        );
+
+        let mut occurrences = vec![key_other_author, key_physical, key_crash, key_crash];
+        occurrences.sort_unstable();
+        occurrences.dedup();
+
+        assert_eq!(occurrences.len(), 3);
+        assert!(occurrences.binary_search(&key_crash).is_ok());
+        assert!(occurrences.binary_search(&key_physical).is_ok());
+        assert!(occurrences.binary_search(&key_other_author).is_ok());
+        assert!(occurrences.binary_search(&key_missing).is_err());
+    }
 }

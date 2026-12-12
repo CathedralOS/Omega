@@ -43,6 +43,37 @@ pub(in super::super) fn capture(
     })
 }
 
+fn source_file_matches_ignoring_id(
+    left: &source_admission::SourceFile,
+    right: &source_admission::SourceFile,
+) -> bool {
+    left.origin == right.origin
+        && left.resolution_stratum == right.resolution_stratum
+        && left.dependency_scope == right.dependency_scope
+        && left.package_identity == right.package_identity
+        && left.source.len() == right.source.len()
+        && left.path == right.path
+        && left.package_root == right.package_root
+        && left.source == right.source
+}
+
+fn continues_capture_in_scope(
+    candidate: &source_admission::SourceFile,
+    original: &source_admission::SourceFile,
+    expected_scope: source_provenance::DependencyScope,
+) -> bool {
+    candidate.dependency_scope == expected_scope
+        && candidate.origin == original.origin
+        && candidate.resolution_stratum == original.resolution_stratum
+        && original
+            .package_identity
+            .is_none_or(|owner| candidate.package_identity == Some(owner))
+        && candidate.source.len() == original.source.len()
+        && candidate.path == original.path
+        && candidate.package_root == original.package_root
+        && candidate.source == original.source
+}
+
 /// Project a captured operand graph onto a minimal canonical `SourceMap`
 /// containing only the files its spans reference, numbered `0..N` in first-use
 /// order. This keeps `RetainedProductApplication` independent of unrelated
@@ -58,22 +89,20 @@ fn canonicalize_application_sources(
             missing = true;
             return span;
         };
-        let mut normalized = file.clone();
-        normalized.source_id = source_text::SourceId(0);
-        let index = match retained_files.iter().position(|existing| {
-            let mut candidate = existing.clone();
-            candidate.source_id = source_text::SourceId(0);
-            candidate == normalized
-        }) {
-            Some(index) => index,
+        let retained_file_index = match retained_files
+            .iter()
+            .position(|existing| source_file_matches_ignoring_id(existing, file))
+        {
+            Some(retained_file_index) => retained_file_index,
             None => {
-                let index = retained_files.len();
-                normalized.source_id = source_text::SourceId(index);
-                retained_files.push(normalized);
-                index
+                let retained_file_index = retained_files.len();
+                let mut canonical_file = file.clone();
+                canonical_file.source_id = source_text::SourceId(retained_file_index);
+                retained_files.push(canonical_file);
+                retained_file_index
             }
         };
-        source_text::SourceSpan::new(source_text::SourceId(index), span.span)
+        source_text::SourceSpan::new(source_text::SourceId(retained_file_index), span.span)
     });
     if missing {
         return Err("internal compiler error: applied provider choice is missing a source location in its map".to_owned());
@@ -94,15 +123,16 @@ pub(in super::super) fn receiving_file<'a>(
     original: &source_admission::SourceFile,
     scope: source_provenance::DependencyScope,
 ) -> Option<&'a source_admission::SourceFile> {
-    let mut expected = original.clone();
-    if original.dependency_scope != scope
+    let expected_scope = if original.dependency_scope != scope
         && (original.package_identity.is_some() || original.origin.is_toolchain())
     {
-        expected.dependency_scope = scope;
-    }
+        scope
+    } else {
+        original.dependency_scope
+    };
     let mut matching = files
         .selected_files()
-        .filter(|file| file.continues_capture_of(&expected));
+        .filter(|file| continues_capture_in_scope(file, original, expected_scope));
     match (matching.next(), matching.next()) {
         (Some(file), None) => Some(file),
         _ => None,
@@ -293,6 +323,46 @@ mod tests {
                 sources: sources_edited,
                 identity: "Entry::run".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn receiving_file_transitions_named_and_toolchain_scopes_and_rejects_ambiguous_or_unnamed() {
+        let package_identity =
+            semantic_vocabulary::PackageKeyIdentity::from_digest([7u8; 32]).unwrap();
+        let mut original_named = sample_file(0, "entry.omg", "machine run() {}");
+        original_named.package_identity = Some(package_identity);
+        original_named.dependency_scope = DependencyScope::Build;
+
+        let mut receiving_named = original_named.clone();
+        receiving_named.source_id = SourceId(3);
+        receiving_named.dependency_scope = DependencyScope::Product;
+
+        let receiving_map = crate::source_inputs::SourceMap::from_files(vec![receiving_named]);
+        let found = receiving_file(&receiving_map, &original_named, DependencyScope::Product);
+        assert_eq!(found.map(|file| file.source_id), Some(SourceId(3)));
+
+        // Unnamed user file must not cross Build -> Product scope.
+        let original_unnamed = sample_file(0, "entry.omg", "machine run() {}");
+        let mut receiving_unnamed_product = original_unnamed.clone();
+        receiving_unnamed_product.source_id = SourceId(5);
+        receiving_unnamed_product.dependency_scope = DependencyScope::Product;
+        let unnamed_map =
+            crate::source_inputs::SourceMap::from_files(vec![receiving_unnamed_product]);
+        assert!(
+            receiving_file(&unnamed_map, &original_unnamed, DependencyScope::Product).is_none()
+        );
+
+        // Ambiguous duplicate matches in receiving map return None.
+        let mut dup_a = original_named.clone();
+        dup_a.source_id = SourceId(1);
+        dup_a.dependency_scope = DependencyScope::Product;
+        let mut dup_b = original_named.clone();
+        dup_b.source_id = SourceId(2);
+        dup_b.dependency_scope = DependencyScope::Product;
+        let ambiguous_map = crate::source_inputs::SourceMap::from_files(vec![dup_a, dup_b]);
+        assert!(
+            receiving_file(&ambiguous_map, &original_named, DependencyScope::Product).is_none()
         );
     }
 }

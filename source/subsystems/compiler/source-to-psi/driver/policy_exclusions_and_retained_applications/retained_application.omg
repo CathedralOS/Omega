@@ -1,0 +1,384 @@
+/*
+source-to-psi/driver/policy_exclusions_and_retained_applications/retained_application.omg:
+1:1 Omega port of canonical source projection and receiving-file matching for
+retained Product operand applications from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/retained_application.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 2u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_GENERATED: u8 = 1u8;
+
+public const RETAINED_OK: u8 = 0u8;
+public const RETAINED_MISSING_SOURCE: u8 = 1u8;
+public const RETAINED_AMBIGUOUS_SOURCE: u8 = 2u8;
+public const RETAINED_CAPACITY_EXCEEDED: u8 = 3u8;
+public const RETAINED_IDENTITY_MISMATCH: u8 = 4u8;
+
+public const MAX_CANONICAL_FILES: u64 = 16u64;
+public const MAX_RETAINED_SPANS: u64 = 32u64;
+
+public data SourceFileDescriptor [copy] {
+    source_id: u64;
+    path_id: u64;
+    package_root_id: u64;
+    has_package_identity: bool;
+    package_identity_id: u64;
+    dependency_scope: u8;
+    origin_kind: u8;
+    resolution_stratum: u8;
+    source_length: u64;
+    source_digest_id: u64;
+    is_selected: bool;
+}
+
+public data AnchorSpan [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data CanonicalizedApplicationSources [copy] {
+    status: u8;
+    retained_file_count: u64;
+    retained_files: [SourceFileDescriptor; 16];
+    remapped_span_count: u64;
+    remapped_spans: [AnchorSpan; 32];
+}
+
+public data ReceivingFileLookup [copy] {
+    status: u8;
+    receiving_source_id: u64;
+}
+
+public data ReopenedApplicationAnchors [copy] {
+    status: u8;
+    anchor_count: u64;
+    reopened_anchors: [AnchorSpan; 32];
+}
+
+public machine origin_is_toolchain(
+    origin_kind: u8
+) -> bool
+    reaches none
+{
+    origin_kind == ORIGIN_TOOLCHAIN_LIBRARY || origin_kind == ORIGIN_TOOLCHAIN_CONTRACT
+}
+
+public machine source_file_matches_ignoring_id(
+    left: SourceFileDescriptor,
+    right: SourceFileDescriptor
+) -> bool
+    reaches none
+{
+    left.origin_kind == right.origin_kind && left.resolution_stratum == right.resolution_stratum && left.dependency_scope == right.dependency_scope
+        && left.has_package_identity == right.has_package_identity && (!left.has_package_identity || left.package_identity_id == right.package_identity_id)
+        && left.source_length == right.source_length && left.path_id == right.path_id && left.package_root_id == right.package_root_id && left.source_digest_id == right.source_digest_id
+}
+
+public machine expected_receiving_scope(
+    original: SourceFileDescriptor,
+    target_scope: u8
+) -> u8
+    reaches none
+{
+    match original.dependency_scope != target_scope && (original.has_package_identity || origin_is_toolchain(original.origin_kind)) {
+        true -> target_scope,
+        false -> original.dependency_scope
+    }
+}
+
+public machine continues_capture_in_scope(
+    candidate: SourceFileDescriptor,
+    original: SourceFileDescriptor,
+    expected_scope: u8
+) -> bool
+    reaches none
+{
+    candidate.dependency_scope == expected_scope && candidate.origin_kind == original.origin_kind && candidate.resolution_stratum == original.resolution_stratum
+        && (!original.has_package_identity || (candidate.has_package_identity && candidate.package_identity_id == original.package_identity_id))
+        && candidate.source_length == original.source_length && candidate.path_id == original.path_id && candidate.package_root_id == original.package_root_id
+        && candidate.source_digest_id == original.source_digest_id
+}
+
+machine find_ambient_file_by_source_id(
+    ambient_files: @[SourceFileDescriptor],
+    target_source_id: u64
+) -> u64
+    reaches none
+    ensures result <= ambient_files.length
+{
+    scan(ambient_files, target_source_id, 0u64)
+
+    machine scan(
+        ambient_files: @[SourceFileDescriptor],
+        target_source_id: u64,
+        file_index: u64
+    ) -> u64
+        reaches none
+        requires file_index <= ambient_files.length
+        ensures result <= ambient_files.length
+        terminates by ambient_files.length - file_index
+    {
+        match file_index == ambient_files.length {
+            true -> ambient_files.length,
+            false ->
+                match ambient_files[file_index].source_id == target_source_id {
+                    true -> file_index,
+                    false -> scan(ambient_files, target_source_id, file_index + 1u64)
+                }
+        }
+    }
+}
+
+machine find_retained_file_ignoring_id(
+    output: @CanonicalizedApplicationSources,
+    target_file: SourceFileDescriptor
+) -> u64
+    reaches none
+    ensures result <= MAX_CANONICAL_FILES
+{
+    let bounded_count: u64 = match output.retained_file_count <= MAX_CANONICAL_FILES {
+        true -> output.retained_file_count,
+        false -> MAX_CANONICAL_FILES
+    };
+    scan(output, target_file, 0u64, bounded_count)
+
+    machine scan(
+        output: @CanonicalizedApplicationSources,
+        target_file: SourceFileDescriptor,
+        retained_file_index: u64,
+        bounded_count: u64
+    ) -> u64
+        reaches none
+        requires bounded_count <= MAX_CANONICAL_FILES
+        requires retained_file_index <= bounded_count
+        ensures result <= MAX_CANONICAL_FILES
+        terminates by bounded_count - retained_file_index
+    {
+        match retained_file_index == bounded_count {
+            true -> bounded_count,
+            false ->
+                match source_file_matches_ignoring_id(output.retained_files[retained_file_index], target_file) {
+                    true -> retained_file_index,
+                    false -> scan(output, target_file, retained_file_index + 1u64, bounded_count)
+                }
+        }
+    }
+}
+
+public machine canonicalize_application_sources(
+    ambient_files: @[SourceFileDescriptor],
+    input_spans: @[AnchorSpan],
+    output: @mutable CanonicalizedApplicationSources
+) -> u8
+    reaches none
+{
+    output.status = RETAINED_OK;
+    output.retained_file_count = 0u64;
+    output.remapped_span_count = 0u64;
+    match input_spans.length > MAX_RETAINED_SPANS {
+        true -> {
+            output.status = RETAINED_CAPACITY_EXCEEDED;
+            RETAINED_CAPACITY_EXCEEDED
+        },
+        false -> {
+            let final_status: u8 = walk_spans(ambient_files, input_spans, 0u64, output);
+            output.status = final_status;
+            final_status
+        }
+    }
+
+    machine walk_spans(
+        ambient_files: @[SourceFileDescriptor],
+        input_spans: @[AnchorSpan],
+        span_index: u64,
+        output: @mutable CanonicalizedApplicationSources
+    ) -> u8
+        reaches none
+        requires input_spans.length <= MAX_RETAINED_SPANS
+        requires span_index <= input_spans.length
+        terminates by input_spans.length - span_index
+    {
+        match span_index == input_spans.length {
+            true -> RETAINED_OK,
+            false -> {
+                let current_span: AnchorSpan = input_spans[span_index];
+                let ambient_index: u64 = find_ambient_file_by_source_id(ambient_files, current_span.source_id);
+                match ambient_index >= ambient_files.length {
+                    true -> RETAINED_MISSING_SOURCE,
+                    false -> {
+                        let ambient_file: SourceFileDescriptor = ambient_files[ambient_index];
+                        let existing_index: u64 = find_retained_file_ignoring_id(output, ambient_file);
+                        match existing_index < output.retained_file_count && existing_index < MAX_CANONICAL_FILES {
+                            true -> {
+                                output.remapped_spans[span_index] = AnchorSpan {
+                                    source_id: existing_index,
+                                    span_start: current_span.span_start,
+                                    span_end: current_span.span_end
+                                };
+                                output.remapped_span_count = span_index + 1u64;
+                                walk_spans(ambient_files, input_spans, span_index + 1u64, output)
+                            },
+                            false ->
+                                match output.retained_file_count >= MAX_CANONICAL_FILES {
+                                    true -> RETAINED_CAPACITY_EXCEEDED,
+                                    false -> {
+                                        let canonical_index: u64 = output.retained_file_count;
+                                        mutable canonical_file: SourceFileDescriptor = ambient_file;
+                                        canonical_file.source_id = canonical_index;
+                                        output.retained_files[canonical_index] = canonical_file;
+                                        output.retained_file_count = canonical_index + 1u64;
+                                        output.remapped_spans[span_index] = AnchorSpan {
+                                            source_id: canonical_index,
+                                            span_start: current_span.span_start,
+                                            span_end: current_span.span_end
+                                        };
+                                        output.remapped_span_count = span_index + 1u64;
+                                        walk_spans(ambient_files, input_spans, span_index + 1u64, output)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_receiving_file(
+    receiving_files: @[SourceFileDescriptor],
+    original: SourceFileDescriptor,
+    target_scope: u8
+) -> ReceivingFileLookup
+    reaches none
+{
+    let expected_scope: u8 = expected_receiving_scope(original, target_scope);
+    scan(receiving_files, original, expected_scope, 0u64, 0u64, 0u64)
+
+    machine scan(
+        receiving_files: @[SourceFileDescriptor],
+        original: SourceFileDescriptor,
+        expected_scope: u8,
+        file_index: u64,
+        match_count: u64,
+        matched_source_id: u64
+    ) -> ReceivingFileLookup
+        reaches none
+        requires file_index <= receiving_files.length
+        terminates by receiving_files.length - file_index
+    {
+        match file_index == receiving_files.length {
+            true ->
+                match match_count == 1u64 {
+                    true -> ReceivingFileLookup { status: RETAINED_OK, receiving_source_id: matched_source_id },
+                    false ->
+                        match match_count == 0u64 {
+                            true -> ReceivingFileLookup { status: RETAINED_MISSING_SOURCE, receiving_source_id: 0u64 },
+                            false -> ReceivingFileLookup { status: RETAINED_AMBIGUOUS_SOURCE, receiving_source_id: 0u64 }
+                        }
+                },
+            false -> {
+                let candidate: SourceFileDescriptor = receiving_files[file_index];
+                let matches_candidate: bool = candidate.is_selected && continues_capture_in_scope(candidate, original, expected_scope);
+                match matches_candidate {
+                    true ->
+                        match match_count >= 1u64 {
+                            true -> ReceivingFileLookup { status: RETAINED_AMBIGUOUS_SOURCE, receiving_source_id: 0u64 },
+                            false -> scan(receiving_files, original, expected_scope, file_index + 1u64, 1u64, candidate.source_id)
+                        },
+                    false -> scan(receiving_files, original, expected_scope, file_index + 1u64, match_count, matched_source_id)
+                }
+            }
+        }
+    }
+}
+
+public machine reopen_retained_anchors(
+    retained_files: @[SourceFileDescriptor],
+    retained_anchors: @[AnchorSpan],
+    receiving_files: @[SourceFileDescriptor],
+    target_scope: u8,
+    expected_identity_id: u64,
+    resolved_identity_id: u64,
+    output: @mutable ReopenedApplicationAnchors
+) -> u8
+    reaches none
+{
+    output.status = RETAINED_OK;
+    output.anchor_count = 0u64;
+    match retained_anchors.length > MAX_RETAINED_SPANS {
+        true -> {
+            output.status = RETAINED_CAPACITY_EXCEEDED;
+            RETAINED_CAPACITY_EXCEEDED
+        },
+        false -> {
+            let remap_status: u8 = walk_anchors(retained_files, retained_anchors, receiving_files, target_scope, 0u64, output);
+            match remap_status != RETAINED_OK {
+                true -> {
+                    output.status = remap_status;
+                    remap_status
+                },
+                false ->
+                    match expected_identity_id != resolved_identity_id {
+                        true -> {
+                            output.status = RETAINED_IDENTITY_MISMATCH;
+                            RETAINED_IDENTITY_MISMATCH
+                        },
+                        false -> {
+                            output.status = RETAINED_OK;
+                            RETAINED_OK
+                        }
+                    }
+            }
+        }
+    }
+
+    machine walk_anchors(
+        retained_files: @[SourceFileDescriptor],
+        retained_anchors: @[AnchorSpan],
+        receiving_files: @[SourceFileDescriptor],
+        target_scope: u8,
+        anchor_index: u64,
+        output: @mutable ReopenedApplicationAnchors
+    ) -> u8
+        reaches none
+        requires retained_anchors.length <= MAX_RETAINED_SPANS
+        requires anchor_index <= retained_anchors.length
+        terminates by retained_anchors.length - anchor_index
+    {
+        match anchor_index == retained_anchors.length {
+            true -> RETAINED_OK,
+            false -> {
+                let anchor: AnchorSpan = retained_anchors[anchor_index];
+                let retained_index: u64 = find_ambient_file_by_source_id(retained_files, anchor.source_id);
+                match retained_index >= retained_files.length {
+                    true -> RETAINED_MISSING_SOURCE,
+                    false -> {
+                        let lookup: ReceivingFileLookup = find_receiving_file(receiving_files, retained_files[retained_index], target_scope);
+                        match lookup.status != RETAINED_OK {
+                            true -> lookup.status,
+                            false -> {
+                                output.reopened_anchors[anchor_index] = AnchorSpan {
+                                    source_id: lookup.receiving_source_id,
+                                    span_start: anchor.span_start,
+                                    span_end: anchor.span_end
+                                };
+                                output.anchor_count = anchor_index + 1u64;
+                                walk_anchors(retained_files, retained_anchors, receiving_files, target_scope, anchor_index + 1u64, output)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
