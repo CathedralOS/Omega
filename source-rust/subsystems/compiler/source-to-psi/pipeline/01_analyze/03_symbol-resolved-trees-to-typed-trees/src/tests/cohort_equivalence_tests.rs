@@ -68,14 +68,22 @@ fn activate_deferred(
 }
 
 fn complete_one_machine(
-    mut typing: SeededTypingBase,
+    typing: SeededTypingBase,
     frontier: DeferredResolvedFrontier,
     selected: SymbolHandle,
+) -> (SeededTypingBase, DeferredResolvedFrontier) {
+    complete_machines(typing, frontier, &[selected])
+}
+
+fn complete_machines(
+    mut typing: SeededTypingBase,
+    frontier: DeferredResolvedFrontier,
+    selected: &[SymbolHandle],
 ) -> (SeededTypingBase, DeferredResolvedFrontier) {
     let frontier = frontier
         .with_prepared_allocations(typing.prepare_allocations().unwrap())
         .unwrap();
-    let completed = frontier.complete_machine_bodies(&[selected]).unwrap();
+    let completed = frontier.complete_machine_bodies(selected).unwrap();
     let (rebased, frontier) = completed
         .rebase_authored_selections_for_typed_completion(
             typing.typed().authored_declaration_selections(),
@@ -406,6 +414,30 @@ fn call_bindings_by_machine(program: &TypedTrees) -> Vec<(String, String, bool, 
     }
     rows.sort();
     rows
+}
+
+#[test]
+fn reversed_sparse_batches_complete_the_same_bodies_as_fresh_typing() {
+    let (typing, frontier, sources) = begin_deferred(DIRECT_CALL_PROGRAM);
+    let (typing, frontier) = activate_deferred(typing, frontier, sources, Vec::new());
+    let pending: Vec<_> = frontier.pending_machines().collect();
+    assert_eq!(pending.len(), 4);
+    let (typing, frontier) = complete_machines(typing, frontier, &[pending[3], pending[0]]);
+    assert_eq!(
+        frontier.pending_machines().collect::<Vec<_>>(),
+        pending[1..3]
+    );
+    let (typing, frontier) = complete_machines(typing, frontier, &[pending[2], pending[1]]);
+    assert_eq!(frontier.pending_machines().count(), 0);
+    let fresh = lower_symbol_resolved_trees(typing.resolved()).unwrap();
+    let incremental = typing.into_typed();
+    assert_owners_match_full(&incremental);
+    assert_semantic_equivalence_by_machine(&incremental, &fresh);
+    assert_eq!(
+        call_bindings_by_machine(&incremental),
+        call_bindings_by_machine(&fresh)
+    );
+    assert_eq!(incremental.deferred_refusals, fresh.deferred_refusals);
 }
 
 #[test]

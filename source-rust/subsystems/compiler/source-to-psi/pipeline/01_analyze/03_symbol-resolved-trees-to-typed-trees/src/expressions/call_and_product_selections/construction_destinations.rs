@@ -41,35 +41,6 @@ pub(crate) fn prepare_in_cohort(
     owners: &mut CohortOperandOwners,
     final_pass: bool,
 ) -> Result<CastDestinations, Diagnostic> {
-    let mut completed = cohort
-        .completed_machines
-        .iter()
-        .map(|symbol| crate::lowerer::symbol_key(*symbol))
-        .collect::<Vec<_>>();
-    completed.sort_unstable();
-    prepare_inner(
-        source,
-        program,
-        cohort,
-        cohort.typed_expressions,
-        cohort.typed_machines,
-        &completed,
-        owners,
-        final_pass,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn prepare_inner(
-    source: &crate::source_resolved::SymbolResolvedTrees,
-    program: &mut TypedTrees,
-    cohort: &crate::lowerer::TypingCohort<'_>,
-    expression_frontier: usize,
-    machine_frontier: usize,
-    completed: &[(u32, u32)],
-    owners: &mut CohortOperandOwners,
-    final_pass: bool,
-) -> Result<CastDestinations, Diagnostic> {
     let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
     let mut mathematical_destinations = Vec::new();
     let mut calls = Vec::new();
@@ -85,7 +56,7 @@ fn prepare_inner(
 
     for (handle, expression) in program
         .expression_table
-        .iter_expressions_from(expression_frontier + 1)
+        .iter_expressions_from(cohort.typed_expressions + 1)
     {
         match expression {
             ExpressionNode::StructLiteral(_) => constructors.push(handle),
@@ -196,11 +167,7 @@ fn prepare_inner(
     }
 
     for (ordinal, machine) in program.machines().iter().enumerate() {
-        if ordinal < machine_frontier
-            && completed
-                .binary_search(&crate::lowerer::symbol_key(machine.symbol))
-                .is_err()
-        {
+        if !cohort.owns_machine(ordinal, machine.symbol) {
             continue;
         }
         for owned in program.machine_owned_data(machine) {

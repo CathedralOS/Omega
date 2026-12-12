@@ -314,7 +314,7 @@ fn lower_seeded_extension(
         block_captures: Vec::new(),
         pending_case_pattern_fields: std::collections::VecDeque::new(),
     };
-    if let Err(error) = type_resolved_cohort(&mut lowerer, &cohort) {
+    if let Err(error) = type_resolved_cohort(&mut lowerer, &cohort, &[]) {
         return Err(SeededContinuationError::Lowering(error));
     }
     for forwarding in source
@@ -371,12 +371,12 @@ fn lower_body_completion(
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
-    if !resolved_completion_retains_declarations(&predecessor, &source, &selected) {
+    let Some(completions) = retained_body_completions(&predecessor, &source, &selected) else {
         return Err(Diagnostic::error(
             "internal compiler error: incremental body completion changed existing declarations or unselected bodies",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
-    }
+    };
     if !resolved_normalized_prefix_is_retained(&predecessor, &source) {
         return Err(Diagnostic::error(
             "internal compiler error: incremental body completion changed existing statements, transition targets, or types",
@@ -401,7 +401,7 @@ fn lower_body_completion(
         block_captures: Vec::new(),
         pending_case_pattern_fields: std::collections::VecDeque::new(),
     };
-    type_resolved_cohort(&mut lowerer, &cohort)?;
+    type_resolved_cohort(&mut lowerer, &cohort, &completions)?;
     for forwarding in source
         .evidence_forwardings
         .iter()
@@ -729,23 +729,24 @@ fn trait_conformance_has_same_header(
         && old_external_span == new_external_span
 }
 
-fn resolved_completion_retains_declarations(
+/// Validation already visits retained declarations in source order. Keep that
+/// order for body typing even when the request lists machines out of order.
+fn retained_body_completions(
     base: &SymbolResolvedTrees,
     candidate: &SymbolResolvedTrees,
     selected: &[SymbolHandle],
-) -> bool {
+) -> Option<Vec<SymbolHandle>> {
     if candidate.machines.len() < base.machines.len() || selected.len() > base.machines.len() {
-        return false;
+        return None;
     }
-    let Some(selected_set) = SelectedMachineSet::from_unique(selected) else {
-        return false;
-    };
+    let selected_set = SelectedMachineSet::from_unique(selected)?;
+    let mut completions = Vec::with_capacity(selected.len());
     let mut matched_selected = vec![false; selected.len()];
     let mut unique_matched = 0usize;
     for (old, new) in base.machines.iter().zip(candidate.machines.iter()) {
         let Some(ordinal) = selected_set.get(old.symbol) else {
             if old != new {
-                return false;
+                return None;
             }
             if base
                 .machine_state_handles(old.states)
@@ -756,10 +757,11 @@ fn resolved_completion_retains_declarations(
                 || base.machine_trait_conformances(old.satisfies)
                     != candidate.machine_trait_conformances(new.satisfies)
             {
-                return false;
+                return None;
             }
             continue;
         };
+        completions.push(new.symbol);
         if !std::mem::replace(&mut matched_selected[ordinal], true) {
             unique_matched += 1;
         }
@@ -767,17 +769,17 @@ fn resolved_completion_retains_declarations(
             || new.body_status != MachineBodyStatus::Complete
             || !machine_has_same_header(old, new)
         {
-            return false;
+            return None;
         }
         let old_states = base.machine_state_handles(old.states);
         let new_states = candidate.machine_state_handles(new.states);
         if !new_states.starts_with(old_states) {
-            return false;
+            return None;
         }
         for &state in old_states {
             let old_state = base.machine_state(state);
             if !candidate.machine_state(state).has_same_header_as(old_state) {
-                return false;
+                return None;
             }
         }
         let old_owned = base.machine_owned_data(old.owned_data);
@@ -788,7 +790,7 @@ fn resolved_completion_retains_declarations(
                 .zip(new_owned)
                 .all(|(old, new)| owned_data_has_same_header(old, new))
         {
-            return false;
+            return None;
         }
         let old_conformances = base.machine_trait_conformances(old.satisfies);
         let new_conformances = candidate.machine_trait_conformances(new.satisfies);
@@ -798,13 +800,13 @@ fn resolved_completion_retains_declarations(
                 .zip(new_conformances)
                 .all(|(old, new)| trait_conformance_has_same_header(old, new))
         {
-            return false;
+            return None;
         }
     }
     if unique_matched != selected.len() {
-        return false;
+        return None;
     }
-    candidate.const_declarations.len() >= base.const_declarations.len()
+    let retained = candidate.const_declarations.len() >= base.const_declarations.len()
         && candidate
             .const_declarations
             .iter()
@@ -822,7 +824,8 @@ fn resolved_completion_retains_declarations(
             .iter()
             .take(base.traits.len())
             .eq(base.traits.iter())
-        && retained_declaration_families_are_exact(base, candidate)
+        && retained_declaration_families_are_exact(base, candidate);
+    retained.then_some(completions)
 }
 
 fn join_resolved_semantics(
