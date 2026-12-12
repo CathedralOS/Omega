@@ -223,7 +223,7 @@ pub(crate) fn create(
         ),
     )?;
     match stride {
-        Some(element_stride) => builder.transport.element_views.push(ElementViewHomes {
+        Some(element_stride) => builder.transport.push_element_view(ElementViewHomes {
             place: result.place,
             backing_pointer: backing,
             byte_offset,
@@ -231,7 +231,7 @@ pub(crate) fn create(
             root_length,
             element_stride,
         }),
-        None => builder.transport.views.push(ByteViewHomes {
+        None => builder.transport.push_view(ByteViewHomes {
             place: result.place,
             source: source.place,
             root: match parent {

@@ -228,4 +228,28 @@ public machine test_barrier_and_float64_zero_round_fast_exits()
     let edges: [|ifa|::Float64BindingEdge; 1] = [|ifa|::Float64BindingEdge { arg_slot: 0u32, param_slot: 1u32 }];
     let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses(@edges[..], @mutable unseeded[..]);
     require_true(prop_rounds == 0u64 && !unseeded[0u64].has_fp_use);
+
+    // Sorted entry_entries insert & lookup (mirrors LiveFloatRegisters::insert_entry / lookup_with_site).
+    mutable entry_floats: [|ifa|::LiveFloatEntry; 4] = [
+        |ifa|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true },
+        |ifa|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true },
+        |ifa|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true },
+        |ifa|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true }
+    ];
+    let e1: u64 = |ifa|::insert_entry_float_sorted(
+        @mutable entry_floats[..],
+        0u64,
+        |ifa|::LiveFloatEntry { value_id: 12u32, register_id: 5u32, vec_only: true }
+    );
+    let e2: u64 = |ifa|::insert_entry_float_sorted(@mutable entry_floats[..], e1, |ifa|::LiveFloatEntry { value_id: 4u32, register_id: 2u32, vec_only: true });
+    let e3: u64 = |ifa|::insert_entry_float_sorted(@mutable entry_floats[..], e2, |ifa|::LiveFloatEntry { value_id: 8u32, register_id: 3u32, vec_only: true });
+    require_true(e3 == 3u64);
+    let f4: u64 = |ifa|::lookup_entry_float_sorted(@entry_floats[..], e3, 4u32);
+    let f8: u64 = |ifa|::lookup_entry_float_sorted(@entry_floats[..], e3, 8u32);
+    let f12: u64 = |ifa|::lookup_entry_float_sorted(@entry_floats[..], e3, 12u32);
+    let f99: u64 = |ifa|::lookup_entry_float_sorted(@entry_floats[..], e3, 99u32);
+    require_true(f4 == 0u64 && entry_floats[f4].register_id == 2u32);
+    require_true(f8 == 1u64 && entry_floats[f8].register_id == 3u32);
+    require_true(f12 == 2u64 && entry_floats[f12].register_id == 5u32);
+    require_true(f99 == 3u64);
 }

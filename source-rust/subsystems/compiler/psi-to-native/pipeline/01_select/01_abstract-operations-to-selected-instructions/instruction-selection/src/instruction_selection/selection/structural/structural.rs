@@ -143,12 +143,50 @@ impl Transport {
         id
     }
 
+    pub(crate) fn push_view(&mut self, view: ByteViewHomes) {
+        if self
+            .views
+            .last()
+            .is_none_or(|last| last.place <= view.place)
+        {
+            self.views.push(view);
+        } else {
+            let insert_index = self
+                .views
+                .partition_point(|existing| existing.place <= view.place);
+            self.views.insert(insert_index, view);
+        }
+    }
+
+    pub(crate) fn push_element_view(&mut self, view: ElementViewHomes) {
+        if self
+            .element_views
+            .last()
+            .is_none_or(|last| last.place <= view.place)
+        {
+            self.element_views.push(view);
+        } else {
+            let insert_index = self
+                .element_views
+                .partition_point(|existing| existing.place <= view.place);
+            self.element_views.insert(insert_index, view);
+        }
+    }
+
     pub(crate) fn view(&self, place: PlaceId) -> Option<&ByteViewHomes> {
-        self.views.iter().find(|view| view.place == place)
+        let start_index = self.views.partition_point(|view| view.place < place);
+        self.views
+            .get(start_index)
+            .filter(|view| view.place == place)
     }
 
     pub(crate) fn element_view(&self, place: PlaceId) -> Option<&ElementViewHomes> {
-        self.element_views.iter().find(|view| view.place == place)
+        let start_index = self
+            .element_views
+            .partition_point(|view| view.place < place);
+        self.element_views
+            .get(start_index)
+            .filter(|view| view.place == place)
     }
 }
 

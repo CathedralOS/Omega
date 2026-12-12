@@ -340,8 +340,7 @@ public machine pack_intra_block_float_candidates(
         terminates by count - inst_index
     {
         transition (inst_index < count) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 pressure[inst_index] = 0u64;
                 zero_pressure(pressure, count, inst_index + 1u64)
@@ -357,8 +356,7 @@ public machine pack_intra_block_float_candidates(
         terminates by visited.length - slot_index
     {
         transition (slot_index < visited.length) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 visited[slot_index] = false;
                 init_visited(visited, slot_index + 1u64)
@@ -431,8 +429,7 @@ public machine pack_intra_block_float_candidates(
         terminates by end_exclusive - cursor
     {
         transition (cursor < end_exclusive) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let current: u64 = pressure[cursor];
                 let next_val: u64 = match current < 18446744073709551615u64 {
@@ -660,8 +657,7 @@ public machine insert_live_float_with_shadow_cap(
         terminates by count - write_index
     {
         transition (write_index + 1u64 < count) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 entries[write_index] = entries[write_index + 1u64];
                 shift_left(entries, count, write_index + 1u64)
@@ -685,5 +681,140 @@ public machine insert_live_float_with_shadow_cap(
                 entry_count - 1u64
             }
         }
+    }
+}
+
+machine lower_bound_entry_float_span(
+    entries: @[LiveFloatEntry],
+    entry_count: u64,
+    value_id: u32,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= entry_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].value_id < value_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= entry_count && remaining_span <= entry_count - next_low {
+                                true -> lower_bound_entry_float_span(entries, entry_count, value_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_entry_float_span(entries, entry_count, value_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine upper_bound_entry_float_span(
+    entries: @[LiveFloatEntry],
+    entry_count: u64,
+    value_id: u32,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= entry_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].value_id <= value_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= entry_count && remaining_span <= entry_count - next_low {
+                                true -> upper_bound_entry_float_span(entries, entry_count, value_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> upper_bound_entry_float_span(entries, entry_count, value_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_entry_floats_right_loop(
+    entries: @mutable [LiveFloatEntry],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < entries.length && insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    transition (cursor_index == insert_index) {
+        true -> {},
+        false -> {
+            entries[cursor_index] = entries[cursor_index - 1u64];
+            shift_entry_floats_right_loop(entries, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+// Mirrors `LiveFloatRegisters::insert_entry` sorted by `value_id`.
+public machine insert_entry_float_sorted(
+    entries: @mutable [LiveFloatEntry],
+    entry_count: u64,
+    entry: LiveFloatEntry
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match entry_count >= entries.length {
+        true -> entry_count,
+        false -> {
+            match entry_count == 0u64 || entries[entry_count - 1u64].value_id <= entry.value_id {
+                true -> {
+                    entries[entry_count] = entry;
+                    entry_count + 1u64
+                },
+                false -> {
+                    let insert_index: u64 = upper_bound_entry_float_span(entries, entry_count, entry.value_id, 0u64, entry_count);
+                    shift_entry_floats_right_loop(entries, insert_index, entry_count);
+                    entries[insert_index] = entry;
+                    entry_count + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LiveFloatRegisters::lookup_with_site` binary search on `entry_entries`.
+public machine lookup_entry_float_sorted(
+    entries: @[LiveFloatEntry],
+    entry_count: u64,
+    value_id: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    let start_index: u64 = lower_bound_entry_float_span(entries, entry_count, value_id, 0u64, entry_count);
+    match start_index < entry_count && entries[start_index].value_id == value_id {
+        true -> start_index,
+        false -> entry_count
     }
 }
