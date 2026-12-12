@@ -369,7 +369,9 @@ fn place_type_index(
             ));
         }
     }
-    parameter_rows.sort_unstable_by_key(|(id, _)| *id);
+    if parameter_rows.len() > 1 && !parameter_rows.is_sorted_by_key(|(id, _)| *id) {
+        parameter_rows.sort_unstable_by_key(|(id, _)| *id);
+    }
     let parameter_kinds =
         IdTable::from_rows_with_gaps(parameter_rows, 65_536).map_err(capture_inventory_failure)?;
     let mut declared = machine
@@ -377,7 +379,9 @@ fn place_type_index(
         .iter()
         .map(|place| place.id)
         .collect::<Vec<_>>();
-    declared.sort_unstable();
+    if declared.len() > 1 && !declared.is_sorted() {
+        declared.sort_unstable();
+    }
     if declared.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("scalar capture roster repeats a structural place");
     }
@@ -419,7 +423,9 @@ fn place_type_index(
     {
         return Err("scalar capture parameter has no declared storage place");
     }
-    type_rows.sort_unstable_by_key(|(id, _)| *id);
+    if type_rows.len() > 1 && !type_rows.is_sorted_by_key(|(id, _)| *id) {
+        type_rows.sort_unstable_by_key(|(id, _)| *id);
+    }
     IdTable::from_rows_with_gaps(type_rows, 65_536).map_err(capture_inventory_failure)
 }
 

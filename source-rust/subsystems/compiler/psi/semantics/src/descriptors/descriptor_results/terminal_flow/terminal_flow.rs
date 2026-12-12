@@ -70,8 +70,8 @@ pub(crate) fn adapt(
 enum BlockLookup {
     /// Small machines (<= 8 blocks): linear scan preserves duplicate detection with zero allocation.
     Linear,
-    /// Dense 1..=N block IDs in slot order: O(1) direct index with zero heap allocation.
-    Dense,
+    /// Contiguous `base..base+N` block IDs in slot order: O(1) direct index with zero heap allocation.
+    Dense(u64),
     /// Sparse or reordered block IDs: sorted flat pairs; duplicates are detected via neighbors.
     Sorted(Vec<(semantic_vocabulary::BlockId, usize)>),
 }
@@ -81,19 +81,23 @@ impl BlockLookup {
         if blocks.len() <= 8 {
             return Self::Linear;
         }
-        if blocks
-            .iter()
-            .enumerate()
-            .all(|(index, block)| block.id.get() == (index as u64) + 1)
+        let base = blocks[0].id.get();
+        if base.checked_add((blocks.len() - 1) as u64).is_some()
+            && blocks
+                .iter()
+                .enumerate()
+                .all(|(index, block)| block.id.get() == base + index as u64)
         {
-            return Self::Dense;
+            return Self::Dense(base);
         }
         let mut entries: Vec<(semantic_vocabulary::BlockId, usize)> = blocks
             .iter()
             .enumerate()
             .map(|(index, block)| (block.id, index))
             .collect();
-        entries.sort_unstable_by_key(|&(id, _)| id);
+        if !entries.is_sorted_by_key(|&(id, _)| id) {
+            entries.sort_unstable_by_key(|&(id, _)| id);
+        }
         Self::Sorted(entries)
     }
 
@@ -104,11 +108,17 @@ impl BlockLookup {
     ) -> Option<&'a terminal_psi::Block> {
         match self {
             Self::Linear => exactly_one(blocks.iter(), |block| block.id == target),
-            Self::Dense => {
-                let index = usize::try_from(target.get()).ok()?.checked_sub(1)?;
+            Self::Dense(base) => {
+                let offset = target.get().checked_sub(*base)?;
+                let index = usize::try_from(offset).ok()?;
                 blocks.get(index)
             }
             Self::Sorted(entries) => {
+                let first = entries.first()?.0;
+                let last = entries.last()?.0;
+                if target < first || target > last {
+                    return None;
+                }
                 let pos = entries.binary_search_by_key(&target, |&(id, _)| id).ok()?;
                 if (pos > 0 && entries[pos - 1].0 == target)
                     || (pos + 1 < entries.len() && entries[pos + 1].0 == target)

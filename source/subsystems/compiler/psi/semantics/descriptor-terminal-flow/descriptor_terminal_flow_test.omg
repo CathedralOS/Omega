@@ -642,3 +642,41 @@ public machine test_operations_authority_reference_capture_and_array_shapes()
     require_true(!mutable_view_array.valid);
     require_true(applied_array.valid && applied_array.uses_stored_origination);
 }
+
+public machine test_shifted_dense_block_lookup_and_provider_slot_coverage()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // Contiguous shifted block IDs (100..=108) classify as LOOKUP_MODE_DENSE and resolve in O(1).
+    let shifted_dense_ids: [u64; 9] = [
+        100u64,
+        101u64,
+        102u64,
+        103u64,
+        104u64,
+        105u64,
+        106u64,
+        107u64,
+        108u64
+    ];
+    let dummy_pairs: [|flow_core|::BlockIndexPair; 1] = [|flow_core|::BlockIndexPair { block_id: 0u64, slot_index: 0u64 }];
+    require_true(|flow_core|::classify_block_lookup_mode(@shifted_dense_ids[..]) == |flow_core|::LOOKUP_MODE_DENSE);
+    let shifted_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(
+        |flow_core|::LOOKUP_MODE_DENSE,
+        @shifted_dense_ids[..],
+        @dummy_pairs[..],
+        105u64
+    );
+    require_true(shifted_hit.found && shifted_hit.slot_index == 5u64);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @shifted_dense_ids[..], @dummy_pairs[..], 99u64).found);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @shifted_dense_ids[..], @dummy_pairs[..], 109u64).found);
+
+    // O(N + M) sorted unique slot coverage: exact unique match, extra outputs allowed, duplicate/missing refused.
+    let required_slots: [u64; 3] = [10u64, 20u64, 30u64];
+    let valid_outputs: [u64; 4] = [5u64, 10u64, 20u64, 30u64];
+    let duplicate_outputs: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
+    let missing_outputs: [u64; 2] = [10u64, 30u64];
+    require_true(|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @valid_outputs[..]));
+    require_true(!|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @duplicate_outputs[..]));
+    require_true(!|flow_core|::sorted_outputs_cover_unique_slots_u64(@required_slots[..], @missing_outputs[..]));
+}
