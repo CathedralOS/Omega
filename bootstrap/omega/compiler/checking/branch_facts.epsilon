@@ -963,6 +963,21 @@ machine OmegaScalarCompiler::match_result_meets_bound(
     @mutable self, source: @[u8], state: i32, before: i32, value: i32,
     bound: OmegaMatchBound, guard: i32, truth: i32
 ) -> i32 {
+    let outer: OmegaBranchFact = self.value_guard;
+    let first: i32 = self.first_operand_fact;
+    let count: i32 = self.operand_fact_count;
+    self.expire_volatile_facts(state);
+    self.enter_branch_outcome(state, guard, truth, 1);
+    let ok: i32 = self.match_bound_eval(source, state, before, value, bound,
+        self.value_guard.condition, self.value_guard.truth);
+    self.restore_branch_scope(outer, first, count);
+    return ok;
+}
+
+machine OmegaScalarCompiler::match_bound_eval(
+    @mutable self, source: @[u8], state: i32, before: i32, value: i32,
+    bound: OmegaMatchBound, guard: i32, truth: i32
+) -> i32 {
     transition self.pure_value(value) {
         1 -> check()
         _ -> call_arm()
