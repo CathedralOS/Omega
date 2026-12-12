@@ -17,8 +17,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -549,4 +548,84 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
         && res.oversized.largest_local_size_bytes == 956452632u32;
 
     require_true(empty_ok && oversized_ok);
+}
+
+public machine test_outgoing_argument_disjointness_and_sorted_loan_membership()
+    satisfies FrameAdmissionTests::run
+    crashes? Trap
+{
+    // Disjoint across same site (10: [0,8) & [8,16)) and overlapping bytes on different site (20: [0,8)) -> valid!
+    mutable ok_spans: [|fl|::OutgoingArgumentSpan; 3] = [
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 10u64,
+            argument_index: 1u32,
+            role: 0u8,
+            start_byte: 8u64,
+            end_byte: 16u64
+        },
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 20u64,
+            argument_index: 0u32,
+            role: 0u8,
+            start_byte: 0u64,
+            end_byte: 8u64
+        },
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 10u64,
+            argument_index: 0u32,
+            role: 0u8,
+            start_byte: 0u64,
+            end_byte: 8u64
+        }
+    ];
+    require_true(|fl|::outgoing_arguments_are_disjoint_and_unique(@mutable ok_spans[..], 3u64));
+
+    // Same site overlapping bytes [0, 8) and [4, 12) -> rejected!
+    mutable overlap_spans: [|fl|::OutgoingArgumentSpan; 2] = [
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 10u64,
+            argument_index: 0u32,
+            role: 0u8,
+            start_byte: 0u64,
+            end_byte: 8u64
+        },
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 10u64,
+            argument_index: 1u32,
+            role: 0u8,
+            start_byte: 4u64,
+            end_byte: 12u64
+        }
+    ];
+    require_true(!|fl|::outgoing_arguments_are_disjoint_and_unique(@mutable overlap_spans[..], 2u64));
+
+    // Duplicate slot id even with non-overlapping offsets -> rejected!
+    mutable dup_spans: [|fl|::OutgoingArgumentSpan; 2] = [
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 10u64,
+            argument_index: 0u32,
+            role: 0u8,
+            start_byte: 0u64,
+            end_byte: 8u64
+        },
+        |fl|::OutgoingArgumentSpan {
+            invocation_site: 10u64,
+            argument_index: 0u32,
+            role: 0u8,
+            start_byte: 16u64,
+            end_byte: 24u64
+        }
+    ];
+    require_true(!|fl|::outgoing_arguments_are_disjoint_and_unique(@mutable dup_spans[..], 2u64));
+
+    // Sorted local slot loan membership.
+    let locals: [|fl|::LocalStorageFrameSlotSpec; 3] = [
+        |fl|::LocalStorageFrameSlotSpec { slot_id: 2u64, size_bytes: 8u32 },
+        |fl|::LocalStorageFrameSlotSpec { slot_id: 7u64, size_bytes: 16u32 },
+        |fl|::LocalStorageFrameSlotSpec { slot_id: 14u64, size_bytes: 8u32 }
+    ];
+    let ok_loans: [u64; 2] = [2u64, 14u64];
+    let bad_loans: [u64; 2] = [2u64, 9u64];
+    require_true(|fl|::loans_exist_in_local_slots_sorted(@ok_loans[..], 2u64, @locals[..], 3u64));
+    require_true(!|fl|::loans_exist_in_local_slots_sorted(@bad_loans[..], 2u64, @locals[..], 3u64));
 }

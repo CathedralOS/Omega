@@ -867,3 +867,268 @@ machine check_link_or_stack_custody(
         }
     }
 }
+
+public data OutgoingArgumentSpan [copy] {
+    invocation_site: u64;
+    argument_index: u32;
+    role: u8;
+    start_byte: u64;
+    end_byte: u64;
+}
+
+machine outgoing_slot_id_eq(
+    left_slot: OutgoingArgumentSpan,
+    right_slot: OutgoingArgumentSpan
+) -> bool
+    reaches none
+{
+    left_slot.invocation_site == right_slot.invocation_site && left_slot.argument_index == right_slot.argument_index && left_slot.role == right_slot.role
+}
+
+machine outgoing_slot_id_lt(
+    left_slot: OutgoingArgumentSpan,
+    right_slot: OutgoingArgumentSpan
+) -> bool
+    reaches none
+{
+    left_slot.invocation_site < right_slot.invocation_site || (left_slot.invocation_site == right_slot.invocation_site && left_slot.argument_index < right_slot.argument_index)
+        || (left_slot.invocation_site == right_slot.invocation_site && left_slot.argument_index == right_slot.argument_index && left_slot.role < right_slot.role)
+}
+
+machine outgoing_span_lt(
+    left_slot: OutgoingArgumentSpan,
+    right_slot: OutgoingArgumentSpan
+) -> bool
+    reaches none
+{
+    left_slot.invocation_site < right_slot.invocation_site || (left_slot.invocation_site == right_slot.invocation_site && left_slot.start_byte < right_slot.start_byte)
+        || (left_slot.invocation_site == right_slot.invocation_site && left_slot.start_byte == right_slot.start_byte && left_slot.end_byte < right_slot.end_byte)
+}
+
+machine insert_outgoing_by_id_step(
+    entries: @mutable [OutgoingArgumentSpan],
+    pos_index: u64
+)
+    requires pos_index < entries.length
+    reaches none
+    terminates by pos_index
+{
+    transition (pos_index == 0u64) {
+        true -> {},
+        false -> {
+            let prev_entry: OutgoingArgumentSpan = entries[pos_index - 1u64];
+            let cur_entry: OutgoingArgumentSpan = entries[pos_index];
+            match outgoing_slot_id_lt(cur_entry, prev_entry) {
+                true -> {
+                    entries[pos_index - 1u64] = cur_entry;
+                    entries[pos_index] = prev_entry;
+                    insert_outgoing_by_id_step(entries, pos_index - 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine sort_outgoing_by_id_loop(
+    entries: @mutable [OutgoingArgumentSpan],
+    entry_count: u64,
+    cursor_index: u64
+)
+    requires entry_count <= entries.length && cursor_index <= entry_count
+    reaches none
+    terminates by entry_count - cursor_index
+{
+    transition (cursor_index >= entry_count) {
+        true -> {},
+        false -> {
+            insert_outgoing_by_id_step(entries, cursor_index);
+            sort_outgoing_by_id_loop(entries, entry_count, cursor_index + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_outgoing_id_loop(
+    entries: @[OutgoingArgumentSpan],
+    entry_count: u64,
+    cursor_index: u64
+) -> bool
+    requires entry_count <= entries.length && cursor_index >= 1u64 && cursor_index <= entry_count
+    reaches none
+    terminates by entry_count - cursor_index
+{
+    transition (cursor_index >= entry_count) {
+        true -> false,
+        false -> {
+            match outgoing_slot_id_eq(entries[cursor_index - 1u64], entries[cursor_index]) {
+                true -> true,
+                false -> has_duplicate_outgoing_id_loop(entries, entry_count, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_outgoing_by_span_step(
+    entries: @mutable [OutgoingArgumentSpan],
+    pos_index: u64
+)
+    requires pos_index < entries.length
+    reaches none
+    terminates by pos_index
+{
+    transition (pos_index == 0u64) {
+        true -> {},
+        false -> {
+            let prev_entry: OutgoingArgumentSpan = entries[pos_index - 1u64];
+            let cur_entry: OutgoingArgumentSpan = entries[pos_index];
+            match outgoing_span_lt(cur_entry, prev_entry) {
+                true -> {
+                    entries[pos_index - 1u64] = cur_entry;
+                    entries[pos_index] = prev_entry;
+                    insert_outgoing_by_span_step(entries, pos_index - 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine sort_outgoing_by_span_loop(
+    entries: @mutable [OutgoingArgumentSpan],
+    entry_count: u64,
+    cursor_index: u64
+)
+    requires entry_count <= entries.length && cursor_index <= entry_count
+    reaches none
+    terminates by entry_count - cursor_index
+{
+    transition (cursor_index >= entry_count) {
+        true -> {},
+        false -> {
+            insert_outgoing_by_span_step(entries, cursor_index);
+            sort_outgoing_by_span_loop(entries, entry_count, cursor_index + 1u64)
+        }
+    }
+}
+
+machine has_overlapping_outgoing_span_loop(
+    entries: @[OutgoingArgumentSpan],
+    entry_count: u64,
+    cursor_index: u64
+) -> bool
+    requires entry_count <= entries.length && cursor_index >= 1u64 && cursor_index <= entry_count
+    reaches none
+    terminates by entry_count - cursor_index
+{
+    transition (cursor_index >= entry_count) {
+        true -> false,
+        false -> {
+            let prev_entry: OutgoingArgumentSpan = entries[cursor_index - 1u64];
+            let cur_entry: OutgoingArgumentSpan = entries[cursor_index];
+            match prev_entry.invocation_site == cur_entry.invocation_site && cur_entry.start_byte < prev_entry.end_byte {
+                true -> true,
+                false -> has_overlapping_outgoing_span_loop(entries, entry_count, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `frame_layout.rs::outgoing_arguments_are_disjoint_and_unique`.
+public machine outgoing_arguments_are_disjoint_and_unique(
+    entries: @mutable [OutgoingArgumentSpan],
+    entry_count: u64
+) -> bool
+    requires entry_count <= entries.length
+    reaches none
+{
+    match entry_count <= 1u64 {
+        true -> true,
+        false -> {
+            sort_outgoing_by_id_loop(entries, entry_count, 1u64);
+            match has_duplicate_outgoing_id_loop(entries, entry_count, 1u64) {
+                true -> false,
+                false -> {
+                    sort_outgoing_by_span_loop(entries, entry_count, 1u64);
+                    !has_overlapping_outgoing_span_loop(entries, entry_count, 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_sorted_local_slot_span(
+    local_slots: @[LocalStorageFrameSlotSpec],
+    slot_count: u64,
+    target_slot_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> bool
+    requires slot_count <= local_slots.length && low_index <= slot_count && span_length <= slot_count - low_index
+    reaches none
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> false,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= slot_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_slot_id: u64 = local_slots[mid_index].slot_id;
+                    match mid_slot_id == target_slot_id {
+                        true -> true,
+                        false -> {
+                            match mid_slot_id < target_slot_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let step_count: u64 = half_span + 1u64;
+                                    let remaining_span: u64 = span_length - step_count;
+                                    match next_low <= slot_count && remaining_span <= slot_count - next_low {
+                                        true -> find_sorted_local_slot_span(local_slots, slot_count, target_slot_id, next_low, remaining_span),
+                                        false -> false
+                                    }
+                                },
+                                false -> find_sorted_local_slot_span(local_slots, slot_count, target_slot_id, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine check_loans_in_sorted_slots_loop(
+    loans: @[u64],
+    loan_count: u64,
+    local_slots: @[LocalStorageFrameSlotSpec],
+    slot_count: u64,
+    cursor_index: u64
+) -> bool
+    requires loan_count <= loans.length && slot_count <= local_slots.length && cursor_index <= loan_count
+    reaches none
+    terminates by loan_count - cursor_index
+{
+    transition (cursor_index >= loan_count) {
+        true -> true,
+        false -> {
+            match find_sorted_local_slot_span(local_slots, slot_count, loans[cursor_index], 0u64, slot_count) {
+                false -> false,
+                true -> check_loans_in_sorted_slots_loop(loans, loan_count, local_slots, slot_count, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine loans_exist_in_local_slots_sorted(
+    loans: @[u64],
+    loan_count: u64,
+    local_slots: @[LocalStorageFrameSlotSpec],
+    slot_count: u64
+) -> bool
+    requires loan_count <= loans.length && slot_count <= local_slots.length
+    reaches none
+{
+    check_loans_in_sorted_slots_loop(loans, loan_count, local_slots, slot_count, 0u64)
+}
