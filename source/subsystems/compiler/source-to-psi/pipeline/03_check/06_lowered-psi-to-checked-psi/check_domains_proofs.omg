@@ -3,6 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_polynomials.omg as cpoly;
 use {proof_admission_integer_bounds_and_open_terms}/polynomial_normal_form.omg as polynomial;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
@@ -3542,7 +3543,7 @@ machine proves_scaled_step(
             true -> {
                 let instruction: |psi|::Inst = ir.insts[definition];
                 match instruction.op == operation && instruction.type_id == |psi|::TY_U64 && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
-                        && exact_unsigned_step(state, instruction) {
+                        && |cpoly|::exact_unsigned_step(state, instruction) {
                     true -> instruction,
                     _ -> |psi|::Inst { .. }
                 }
@@ -3578,28 +3579,6 @@ machine proves_scaled_step(
     }
 }
 
-machine exact_unsigned_step(
-    cs: @|cst|::CheckState,
-    instruction: |psi|::Inst
-) -> bool {
-    let left: u64 = instruction.arg0;
-    let right: u64 = instruction.arg1;
-    transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
-            && cs.val_lo_neg[left] == 0 && cs.val_hi_neg[left] == 0 && cs.val_lo_neg[right] == 0 && cs.val_hi_neg[right] == 0 {
-        true -> {
-            let high: u64 = cs.val_hi[left];
-            let other_high: u64 = cs.val_hi[right];
-            match instruction.op {
-                |psi|::OP_ADD_TRAP -> other_high <= |cint|::U64_MAX - high,
-                |psi|::OP_SUB_TRAP -> other_high <= cs.val_lo[left],
-                |psi|::OP_MUL_TRAP -> high == 0 || other_high <= |cint|::U64_MAX / high,
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
 // Lift bounded, exact unsigned arithmetic into the integer ring. Shift
 // immutable parameters by their current lower bounds so a nonnegative
 // coefficient difference proves the order directly.
@@ -3616,7 +3595,7 @@ machine proves_product_premise(
             && entry.inst_count <= |psi|::MAX_INSTS - entry.first_inst {
         true -> {
             let goal: |psi|::Inst = ir.insts[comparison];
-            let low: |polynomial|::PolyResult = normalize_unsigned(ir, cs, goal.arg0, comparison, 6);
+            let low: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, goal.arg0, comparison, |psi|::TY_U64);
             let bound: ParameterUpperBound = parameter_upper_bound(ir, cs, goal, comparison);
             match low.status == |polynomial|::POLY_OK || bound.place > 0 {
                 true -> scan_premises(prog, ir, cs, goal.arg1, low, bound, entry.first_inst, entry.first_inst + entry.inst_count, comparison),
@@ -3647,7 +3626,7 @@ machine proves_product_premise(
                     && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CMP_LE;
                 let proved: bool = match usable && definition < |psi|::MAX_INSTS {
                     true ->
-                        (goal_low.status == |polynomial|::POLY_OK && bridges_premise(ir, cs, ir.insts[definition], definition, goal_high, goal_low.form))
+                        (goal_low.status == |polynomial|::POLY_OK && bridges_premise(prog, ir, cs, ir.insts[definition], definition, goal_high, goal_low.form))
                             || (bound.place > 0 && proves_weighted_bound(prog, ir, cs, ir.insts[definition], definition, bound)) || (before < |psi|::MAX_INSTS
                             && proves_scaled_step(ir, cs, ir.insts[definition], definition, ir.insts[before], before)),
                     _ -> false
@@ -3661,6 +3640,7 @@ machine proves_product_premise(
         }
     }
     machine bridges_premise(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         premise: |psi|::Inst,
@@ -3674,7 +3654,7 @@ machine proves_product_premise(
                 goal_high
             ) && proves_live_unsigned_order(cs, premise.arg1, goal_high)) {
             true -> {
-                let low: |polynomial|::PolyResult = normalize_unsigned(ir, cs, premise.arg0, definition, 6);
+                let low: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, premise.arg0, definition, |psi|::TY_U64);
                 match low.status == |polynomial|::POLY_OK {
                     true -> {
                         let difference: |polynomial|::PolyResult = |polynomial|::poly_merge(low.form, goal_low, true, 0i64);
@@ -3706,225 +3686,6 @@ machine proves_product_premise(
             index < form.len && index < 16 && form.terms[index].coeff >= 0i64 -> nonnegative_coefficients(form, index + 1),
             _ -> false
         }
-    }
-}
-
-machine normalize_unsigned(
-    ir: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState,
-    value: u64,
-    before: u64,
-    fuel: u64
-) -> |polynomial|::PolyResult {
-    transition fuel > 0 {
-        true -> step_depth(ir, cs, value, before, 5),
-        _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-    }
-    machine step_depth(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64,
-        depth: u64
-    ) -> |polynomial|::PolyResult {
-        let definition: u64 = |psi|::defining_inst(ir, value, before);
-        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
-            true -> {
-                let instruction: |psi|::Inst = ir.insts[definition];
-                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
-                transition {
-                    leaf.status == |polynomial|::POLY_OK -> leaf,
-                    depth > 0 && (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
-                        expand_binary(ir, cs, instruction, definition, depth),
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine expand_binary(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        instruction: |psi|::Inst,
-        definition: u64,
-        depth: u64
-    ) -> |polynomial|::PolyResult {
-        transition depth {
-            1 -> combine_unsigned(instruction, leaf_only(ir, cs, instruction.arg0, definition), leaf_only(ir, cs, instruction.arg1, definition)),
-            2 -> combine_unsigned(instruction, level_1(ir, cs, instruction.arg0, definition), level_1(ir, cs, instruction.arg1, definition)),
-            3 -> combine_unsigned(instruction, level_2(ir, cs, instruction.arg0, definition), level_2(ir, cs, instruction.arg1, definition)),
-            4 -> combine_unsigned(instruction, level_3(ir, cs, instruction.arg0, definition), level_3(ir, cs, instruction.arg1, definition)),
-            5 -> combine_unsigned(instruction, level_4(ir, cs, instruction.arg0, definition), level_4(ir, cs, instruction.arg1, definition)),
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine leaf_only(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64
-    ) -> |polynomial|::PolyResult {
-        let definition: u64 = |psi|::defining_inst(ir, value, before);
-        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
-            true -> normalize_leaf(ir, cs, ir.insts[definition]),
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine level_1(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64
-    ) -> |polynomial|::PolyResult {
-        let definition: u64 = |psi|::defining_inst(ir, value, before);
-        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
-            true -> {
-                let instruction: |psi|::Inst = ir.insts[definition];
-                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
-                transition {
-                    leaf.status == |polynomial|::POLY_OK -> leaf,
-                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
-                        combine_unsigned(instruction, leaf_only(ir, cs, instruction.arg0, definition), leaf_only(ir, cs, instruction.arg1, definition)),
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine level_2(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64
-    ) -> |polynomial|::PolyResult {
-        let definition: u64 = |psi|::defining_inst(ir, value, before);
-        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
-            true -> {
-                let instruction: |psi|::Inst = ir.insts[definition];
-                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
-                transition {
-                    leaf.status == |polynomial|::POLY_OK -> leaf,
-                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
-                        combine_unsigned(instruction, level_1(ir, cs, instruction.arg0, definition), level_1(ir, cs, instruction.arg1, definition)),
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine level_3(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64
-    ) -> |polynomial|::PolyResult {
-        let definition: u64 = |psi|::defining_inst(ir, value, before);
-        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
-            true -> {
-                let instruction: |psi|::Inst = ir.insts[definition];
-                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
-                transition {
-                    leaf.status == |polynomial|::POLY_OK -> leaf,
-                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
-                        combine_unsigned(instruction, level_2(ir, cs, instruction.arg0, definition), level_2(ir, cs, instruction.arg1, definition)),
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine level_4(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64
-    ) -> |polynomial|::PolyResult {
-        let definition: u64 = |psi|::defining_inst(ir, value, before);
-        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
-            true -> {
-                let instruction: |psi|::Inst = ir.insts[definition];
-                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
-                transition {
-                    leaf.status == |polynomial|::POLY_OK -> leaf,
-                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
-                        combine_unsigned(instruction, level_3(ir, cs, instruction.arg0, definition), level_3(ir, cs, instruction.arg1, definition)),
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine normalize_leaf(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        instruction: |psi|::Inst
-    ) -> |polynomial|::PolyResult {
-        let place: u64 = instruction.arg0;
-        transition {
-            instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.imm <= 16 ->
-                |polynomial|::PolyResult {
-                    status: |polynomial|::POLY_OK,
-                    form: |polynomial|::poly_constant(instruction.imm as i64, 0i64)
-                },
-            instruction.op == |psi|::OP_READ && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].type_id == |psi|::TY_U64 && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 ->
-                parameter_atom(ir, cs, place),
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine combine_unsigned(
-        instruction: |psi|::Inst,
-        left: |polynomial|::PolyResult,
-        right: |polynomial|::PolyResult
-    ) -> |polynomial|::PolyResult {
-        transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
-            true -> {
-                let result: |polynomial|::PolyResult = match instruction.op {
-                    |psi|::OP_MUL_TRAP -> |polynomial|::poly_product(left.form, right.form, 0i64),
-                    _ -> |polynomial|::poly_merge(left.form, right.form, instruction.op == |psi|::OP_SUB_TRAP, 0i64)
-                };
-                match result.status == |polynomial|::POLY_OK && small_coefficients(result.form, 0) {
-                    true -> result,
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine parameter_atom(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        place: u64
-    ) -> |polynomial|::PolyResult
-        requires place < |psi|::MAX_PLACES
-    {
-        let slot: u64 = |cint|::place_slot(ir, place);
-        transition place < |psi|::MAX_PLACES && slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1 && cs.place_lo_neg[slot] == 0 {
-            true -> {
-                let offset: u64 = match cs.place_lo[slot] <= 16 {
-                    true -> cs.place_lo[slot],
-                    _ -> 0
-                };
-                |polynomial|::poly_merge(|polynomial|::poly_atom(place as u32, 0i64), |polynomial|::poly_constant(offset as i64, 0i64), false, 0i64)
-            },
-            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-}
-
-// At most sixteen terms per input and small coefficients keep all
-// intermediate coefficient products and sums inside the ring helper's
-// exact range. Refuse before expanding another level.
-machine small_coefficients(
-    form: |polynomial|::PolyNormalForm,
-    index: u64
-) -> bool
-    requires index <= 16
-    terminates by 16u64 - index
-{
-    transition {
-        index == form.len -> true,
-        index < form.len && index < 16 && form.terms[index].coeff >= -16i64 && form.terms[index].coeff <= 16i64 -> small_coefficients(form, index + 1),
-        _ -> false
     }
 }
 
@@ -3980,14 +3741,6 @@ data PolyTarget [copy] {
     second: u64;
 }
 
-data WrappingPolynomialFrame [copy] {
-    definition: u64;
-    right_operand: u64;
-    operation: u8;
-    left_ready: bool;
-    left: |polynomial|::PolyNormalForm;
-}
-
 // Compare both equations in the same wrapping carrier. An exact polynomial
 // identity is valid modulo the carrier width. The observed value keys keep a
 // load before a mutation distinct from a load of the new value.
@@ -4010,14 +3763,13 @@ machine proves_wrapping_equality(
                     let base: u16 = |psi|::strip_domains(program, carrier);
                     transition |psi|::type_domain_mask(program, carrier) == |arena|::DOM_MASK_WRAPPING && base != |psi|::TY_BOOL && |psi|::int_bit_width(base) > 0 {
                         true -> {
-                            let difference: |polynomial|::PolyResult = normalize_equality(program, body, state, comparison, definition, carrier, base);
+                            let difference: |polynomial|::PolyResult = normalize_equality(program, body, state, comparison, definition, carrier);
                             difference.status == |polynomial|::POLY_OK && (difference.form.len == 0 || matches_local_equality(
                                 program,
                                 body,
                                 state,
                                 difference.form,
                                 carrier,
-                                base,
                                 |psi|::block_start(body, definition, 1),
                                 definition,
                                 64
@@ -4038,113 +3790,13 @@ machine proves_wrapping_equality(
         state: @|cst|::CheckState,
         comparison: |psi|::Inst,
         before: u64,
-        carrier: u16,
-        base: u16
+        carrier: u16
     ) -> |polynomial|::PolyResult {
-        let left: |polynomial|::PolyResult = normalize_value(program, body, state, comparison.arg0, before, carrier, base);
-        let right: |polynomial|::PolyResult = normalize_value(program, body, state, comparison.arg1, before, carrier, base);
+        let left: |polynomial|::PolyResult = |cpoly|::normalize(program, body, state, comparison.arg0, before, carrier);
+        let right: |polynomial|::PolyResult = |cpoly|::normalize(program, body, state, comparison.arg1, before, carrier);
         transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
             true -> |polynomial|::poly_merge(left.form, right.form, true, 0i64),
             false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-
-    machine normalize_value(
-        program: @|pops|::ProgramArena,
-        body: @|psi|::TerminalMachine,
-        state: @|cst|::CheckState,
-        value: u64,
-        before: u64,
-        carrier: u16,
-        base: u16
-    ) -> |polynomial|::PolyResult {
-        mutable frames: [WrappingPolynomialFrame; 6];
-        let empty_form: |polynomial|::PolyNormalForm = |polynomial|::PolyNormalForm { .. };
-        step_poly(program, body, state, carrier, base, true, value, before, empty_form, @mutable frames, 0, 256)
-    }
-
-    machine step_poly(
-        program: @|pops|::ProgramArena,
-        body: @|psi|::TerminalMachine,
-        state: @|cst|::CheckState,
-        carrier: u16,
-        base: u16,
-        visiting: bool,
-        value: u64,
-        before: u64,
-        form: |polynomial|::PolyNormalForm,
-        frames: @mutable [WrappingPolynomialFrame; 6],
-        depth: u64,
-        remaining: u64
-    ) -> |polynomial|::PolyResult
-        terminates by remaining
-    {
-        transition visiting {
-            true -> {
-                let definition: u64 = |psi|::defining_inst(body, value, before);
-                transition remaining > 0 && value > 0 && value < |psi|::MAX_VALS && state.val_known[value] == 1 && definition > 0 && definition < |psi|::MAX_INSTS
-                        && |psi|::strip_domains(program, body.vals[value].type_id) == base {
-                    true -> {
-                        let instruction: |psi|::Inst = body.insts[definition];
-                        let magnitude: u64 = state.val_lo[value];
-                        let exact: bool = magnitude == state.val_hi[value] && state.val_lo_neg[value] == state.val_hi_neg[value];
-                        let arithmetic: bool = instruction.type_id == carrier && instruction.imm == |psi|::ARITH_WRAP && (instruction.op == |psi|::OP_ADD_TRAP
-                            || instruction.op == |psi|::OP_SUB_TRAP || instruction.op == |psi|::OP_MUL_TRAP);
-                        transition {
-                            exact && magnitude <= 16 -> {
-                                let coefficient: i64 = match
-                                state.val_lo_neg[value] != 0 {
-                                    true -> 0i64 - (magnitude as i64), false -> magnitude as i64
-                                }
-                                ;
-                                let constant: |polynomial|::PolyNormalForm = |polynomial|::poly_constant(coefficient, 0i64);
-                                step_poly(program, body, state, carrier, base, false, 0, 0, constant, frames, depth, remaining - 1)
-                            },
-                            arithmetic && depth < 6 -> {
-                                frames[depth] = WrappingPolynomialFrame {
-                                    definition: definition,
-                                    right_operand: instruction.arg1,
-                                    operation: instruction.op,
-                                    ..
-                                };
-                                step_poly(program, body, state, carrier, base, true, instruction.arg0, definition, form, frames, depth + 1, remaining - 1)
-                            },
-                            _ -> {
-                                let atom: |polynomial|::PolyNormalForm = |polynomial|::poly_atom(|cown|::val_key_of(state, value) as u32, 0i64);
-                                step_poly(program, body, state, carrier, base, false, 0, 0, atom, frames, depth, remaining - 1)
-                            }
-                        }
-                    },
-                    false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            },
-            false -> {
-                transition {
-                    depth == 0 -> |polynomial|::PolyResult { status: |polynomial|::POLY_OK, form: form },
-                    depth > 0 && depth <= 6 && remaining > 0 -> {
-                        let frame_index: u64 = depth - 1;
-                        let frame: WrappingPolynomialFrame = frames[frame_index];
-                        transition frame.left_ready {
-                            true -> {
-                                let combined: |polynomial|::PolyResult = match frame.operation == |psi|::OP_MUL_TRAP {
-                                    true -> |polynomial|::poly_product(frame.left, form, 0i64),
-                                    false -> |polynomial|::poly_merge(frame.left, form, frame.operation == |psi|::OP_SUB_TRAP, 0i64)
-                                };
-                                transition combined.status == |polynomial|::POLY_OK && small_coefficients(combined.form, 0) {
-                                    true -> step_poly(program, body, state, carrier, base, false, 0, 0, combined.form, frames, frame_index, remaining - 1),
-                                    false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                                }
-                            },
-                            false -> {
-                                frames[frame_index].left = form;
-                                frames[frame_index].left_ready = true;
-                                step_poly(program, body, state, carrier, base, true, frame.right_operand, frame.definition, form, frames, depth, remaining - 1)
-                            }
-                        }
-                    },
-                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                }
-            }
         }
     }
 
@@ -4154,7 +3806,6 @@ machine proves_wrapping_equality(
         state: @|cst|::CheckState,
         goal: |polynomial|::PolyNormalForm,
         carrier: u16,
-        base: u16,
         block_start: u64,
         before: u64,
         remaining: u64
@@ -4166,9 +3817,9 @@ machine proves_wrapping_equality(
                 let index: u64 = before - 1;
                 let instruction: |psi|::Inst = body.insts[index];
                 transition {
-                    instruction.op == |psi|::OP_ASSUME && (body.inst_flags[index] & |psi|::INST_FIELD_ASSUMPTION) == 0 && matches_assumption(program, body, state, goal, carrier, base, instruction.arg0, index) ->
+                    instruction.op == |psi|::OP_ASSUME && (body.inst_flags[index] & |psi|::INST_FIELD_ASSUMPTION) == 0 && matches_assumption(program, body, state, goal, carrier, instruction.arg0, index) ->
                         true,
-                    _ -> matches_local_equality(program, body, state, goal, carrier, base, block_start, index, remaining - 1)
+                    _ -> matches_local_equality(program, body, state, goal, carrier, block_start, index, remaining - 1)
                 }
             },
             false -> false
@@ -4181,14 +3832,13 @@ machine proves_wrapping_equality(
         state: @|cst|::CheckState,
         goal: |polynomial|::PolyNormalForm,
         carrier: u16,
-        base: u16,
         condition: u64,
         before: u64
     ) -> bool {
         let definition: u64 = |psi|::defining_inst(body, condition, before);
         transition definition > 0 && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_CMP_EQ {
             true -> {
-                let premise: |polynomial|::PolyResult = normalize_equality(program, body, state, body.insts[definition], definition, carrier, base);
+                let premise: |polynomial|::PolyResult = normalize_equality(program, body, state, body.insts[definition], definition, carrier);
                 transition premise.status == |polynomial|::POLY_OK {
                     true -> {
                         let difference: |polynomial|::PolyResult = |polynomial|::poly_merge(goal, premise.form, true, 0i64);
@@ -6643,6 +6293,37 @@ machine difference_rank_step(
     }
 }
 
+// Cancel shared terms in the exact difference between entry and successor.
+// A zero difference preserves this component and leaves cycle progress to
+// the existing lexicographic and SCC checks.
+machine polynomial_rank_step(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    entry: u64,
+    next: u64,
+    before: u64
+) -> u8 {
+    let left: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, entry, before, |psi|::TY_U64);
+    transition left.status == |polynomial|::POLY_OK {
+        true -> {
+            let right: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, next, before, |psi|::TY_U64);
+            transition right.status == |polynomial|::POLY_OK {
+                true -> {
+                    let delta: |polynomial|::ConstDiffResult = |polynomial|::poly_constant_difference(left.form, right.form);
+                    match {
+                        delta.is_constant && delta.diff > 0i64 -> |arena|::EDGE_STRICT,
+                        delta.is_constant && delta.diff == 0i64 -> |arena|::EDGE_PRESERVE,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine check_rank_check_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -6663,9 +6344,10 @@ public machine check_rank_check_inst(
     transition {
         arity == 0 || arity > 4 || (arity as u8) != cs.entry_rank_arity -> |cint|::reject(cs, |cst|::CHK_TERM_MISSING_MEASURE, idx, ins.src_tok),
         first_a == 0 || first_a >= 512 || first_a + arity > 512 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-        _ -> check_nn(ir, ins, idx, bounded_distance, first_a, eid, arity, 0, fail_code, cs)
+        _ -> check_nn(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, 0, fail_code, cs)
     }
     machine check_nn(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         idx: u64,
@@ -6695,17 +6377,18 @@ public machine check_rank_check_inst(
                             }
                         );
                         transition ok {
-                            true -> check_nn(ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
+                            true -> check_nn(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
                             _ -> |cint|::reject(cs, |cst|::CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
                         }
                     },
                     _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
                 }
             },
-            _ -> check_lex(ir, ins, idx, bounded_distance, first_a, eid, arity, 0, fail_code, cs)
+            _ -> check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, 0, fail_code, cs)
         }
     }
     machine check_lex(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         idx: u64,
@@ -6743,7 +6426,7 @@ public machine check_rank_check_inst(
                                 let low: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[ev], mag: cs.val_lo[ev] };
                                 match {
                                     |cint|::sm_lt(high, low) -> finish_strict(eid, cs),
-                                    |cint|::sm_le(high, low) -> check_lex(ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
+                                    |cint|::sm_le(high, low) -> check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
                                     _ -> |cint|::reject(cs, fail_code, idx, ins.src_tok)
                                 }
                             },
@@ -6751,8 +6434,13 @@ public machine check_rank_check_inst(
                             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
                             difference == |arena|::EDGE_STRICT || copied == |arena|::EDGE_STRICT || prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
                             difference == |arena|::EDGE_PRESERVE || copied == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) ->
-                                check_lex(ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
-                            _ -> |cint|::reject(cs, fail_code, idx, ins.src_tok)
+                                check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
+                            _ ->
+                                match polynomial_rank_step(prog, ir, cs, ev, nv, idx) {
+                                    |arena|::EDGE_STRICT -> finish_strict(eid, cs),
+                                    |arena|::EDGE_PRESERVE -> check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
+                                    _ -> |cint|::reject(cs, fail_code, idx, ins.src_tok)
+                                }
                         }
                     },
                     _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
