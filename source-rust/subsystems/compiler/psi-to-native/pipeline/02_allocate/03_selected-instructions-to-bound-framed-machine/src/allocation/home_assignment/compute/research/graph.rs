@@ -1,0 +1,103 @@
+//! Retain the incoming virtual graph and all equality operations in producer order.
+//! An empty live range has no allocation domain and does not participate.
+use super::{FunctionAllocationLegality, FunctionLiveRanges};
+
+pub(super) fn record(
+    attempt: u64,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+) {
+    let join = |entries: Vec<String>| entries.join(" ");
+    let mut vertices = Vec::new();
+    let mut candidates = Vec::new();
+    for register in &legality.virtual_registers {
+        let Some(first) = register.spans.first() else {
+            continue;
+        };
+        vertices.push(register.virtual_register.0.to_string());
+        let views = first
+            .candidates
+            .iter()
+            .filter(|view| {
+                register
+                    .spans
+                    .iter()
+                    .all(|span| span.candidates.contains(view))
+                    && register
+                        .early_clobber_points
+                        .iter()
+                        .all(|point| point.candidates.contains(view))
+            })
+            .map(|view| view.0.to_string())
+            .collect::<Vec<_>>();
+        candidates.push(if views.is_empty() {
+            "-".to_owned()
+        } else {
+            views.join(".")
+        });
+    }
+    let edges = join(
+        ranges
+            .interference
+            .iter()
+            .map(|edge| format!("{}.{}", edge.lower.0, edge.higher.0))
+            .collect(),
+    );
+    let ties = join(
+        ranges
+            .tied_pairs
+            .iter()
+            .map(|tie| {
+                format!(
+                    "{}.{}.{}",
+                    tie.use_virtual_register.0, tie.def_virtual_register.0, tie.instruction.0
+                )
+            })
+            .collect(),
+    );
+    let transfers = join(
+        ranges
+            .edge_transfers
+            .iter()
+            .map(|edge| {
+                format!(
+                    "{}.{}.{}",
+                    edge.argument.0,
+                    edge.parameter.0,
+                    edge.psi_edge.get()
+                )
+            })
+            .collect(),
+    );
+    let early = join(
+        ranges
+            .early_clobbers
+            .iter()
+            .flat_map(|event| {
+                event.uses.iter().map(move |operand| {
+                    format!(
+                        "{}.{}",
+                        event.def_virtual_register.0, operand.virtual_register.0
+                    )
+                })
+            })
+            .collect(),
+    );
+    let copies = join(
+        ranges
+            .copy_affinities
+            .iter()
+            .map(|copy| format!("{}.{}", copy.source.0, copy.destination.0))
+            .collect(),
+    );
+    crate::record(
+        "graphs.csv",
+        "machine,attempt,vertices,candidates,edges,ties,transfers,early,copies",
+        &format!(
+            "{},{attempt},{},{},{edges},{ties},{transfers},{early},{copies}",
+            ranges.machine.get(),
+            join(vertices),
+            join(candidates)
+        ),
+    );
+}

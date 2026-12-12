@@ -2,6 +2,10 @@
 //! This module consumes plain data. It cannot call the allocator or rewrite its program.
 use std::collections::BinaryHeap;
 
+mod certificate;
+#[cfg(test)]
+mod replay;
+
 pub(super) const HEADER: &str = "production_status,production_saved,production_broken,solver_status,opt_saved,opt_broken,search_nodes,interference_chordal,width_lower,width_upper";
 
 pub(super) struct View {
@@ -38,7 +42,10 @@ impl Problem {
         let count = self.domains.len();
         self.domains.iter().flatten().all(|&index| {
             self.views.get(index).is_some_and(|view| {
-                !view.read.is_empty() && view.saved.iter().all(|unit| view.write.contains(unit))
+                !view.read.is_empty()
+                    && view.saved.iter().enumerate().all(|(offset, unit)| {
+                        view.write.contains(unit) && !view.saved[..offset].contains(unit)
+                    })
             })
         }) && self
             .interference
@@ -317,7 +324,20 @@ pub(super) fn report(problem: &Problem, production: Option<&[usize]>) -> String 
         _ => "invalid",
     };
     let (chordal, lower, upper) = width(problem);
-    let (status, optimum, trials) = solve(problem);
+    let (status, optimum, trials) = if let Some(homes) = production
+        && score.is_some()
+    {
+        let answer = certificate::certify(problem, homes);
+        if let Some(cost) = answer.cost {
+            assert!(answer.lower <= cost);
+            assert_eq!(problem.score(&answer.homes), Some(cost));
+            ("optimal", Some(cost), answer.nodes)
+        } else {
+            (answer.status, None, answer.nodes)
+        }
+    } else {
+        solve(problem)
+    };
     let fields = |cost: Option<Cost>| {
         cost.map_or_else(
             || ",".to_owned(),
@@ -342,53 +362,14 @@ mod tests {
             "/tests/fixtures/allocation_research/positive/prism/witnesses.csv"
         ));
         let fields = csv.lines().nth(1).unwrap().split(',').collect::<Vec<_>>();
-        let units = |field: &str| {
-            field
-                .split_terminator('.')
-                .map(|unit| unit.parse::<u16>().unwrap())
-                .collect::<Vec<_>>()
-        };
-        let indices = |field: &str| {
-            field
-                .split('.')
-                .map(|id| id.parse::<usize>().unwrap())
-                .collect::<Vec<_>>()
-        };
-        let edges = |field: &str| {
-            field
-                .split_whitespace()
-                .map(|pair| {
-                    let endpoints = indices(pair);
-                    (endpoints[0], endpoints[1])
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut views = Vec::new();
-        for row in fields[2].split_whitespace() {
-            let parts = row.split(':').collect::<Vec<_>>();
-            let index = parts[0].parse::<usize>().unwrap();
-            views.resize_with(index + 1, || View {
-                read: Vec::new(),
-                write: Vec::new(),
-                saved: Vec::new(),
-            });
-            views[index] = View {
-                read: units(parts[1]),
-                write: units(parts[2]),
-                saved: units(parts[3]),
-            };
-        }
-        let problem = Problem {
-            views,
-            domains: fields[3].split_whitespace().map(indices).collect(),
-            interference: edges(fields[4]),
-            early: edges(fields[5]),
-            copies: edges(fields[6]),
-        };
-        let mut assignment = indices(fields[7]);
+        let (problem, mut assignment) = super::replay::problem(&fields);
         assert!(problem.valid());
         assert_eq!(problem.score(&assignment), Some((0, 31)));
         assert_eq!(solve(&problem).1, Some((0, 21)));
+        assert_eq!(
+            certificate::certify(&problem, &assignment).cost,
+            Some((0, 21))
+        );
         // Independently check one explicit optimum for the five non-singletons.
         for (domain, view) in [(1, 44), (3, 36), (4, 40), (7, 0), (8, 10)] {
             assignment[domain] = view;
@@ -494,5 +475,57 @@ mod tests {
             .flat_map(|left| (0..left).map(move |right| (left, right)))
             .collect();
         assert_eq!(solve(&problem), ("budget", None, MAX_TRIALS));
+    }
+
+    #[test]
+    fn certificates_match_complete_enumeration_including_failed_local_choices() {
+        let mut problem = triangle();
+        problem.views[1].write.push(0);
+        problem.views[1].saved.push(0);
+        problem.views[0].saved.push(0);
+        problem.copies = vec![(0, 0), (0, 1), (1, 2), (1, 2), (2, 0)];
+        for original in [(0, 1), (1, 0)] {
+            problem.early = vec![original];
+            problem.interference = vec![(0, 2)];
+            for mask in 0..343 {
+                problem.domains = (0..3)
+                    .map(|position| {
+                        let bits = 1 + mask / 7usize.pow(position) % 7;
+                        (0..3).filter(|&view| bits & (1 << view) != 0).collect()
+                    })
+                    .collect();
+                let legal = (0..27)
+                    .filter_map(|index| {
+                        let homes = [index / 9, index / 3 % 3, index % 3];
+                        problem.score(&homes).map(|cost| (cost, homes))
+                    })
+                    .collect::<Vec<_>>();
+                if let Some(&(minimum, _)) = legal.iter().min() {
+                    for (_, homes) in legal {
+                        let proof = certificate::certify(&problem, &homes);
+                        assert_eq!(proof.cost, Some(minimum));
+                        assert_eq!(problem.score(&proof.homes), proof.cost);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn validates_before_certifying_and_uses_distinct_marked_units() {
+        let mut problem = triangle();
+        assert!(certificate::certify(&problem, &[0, 2, 2]).cost.is_none());
+        let valid = [1, 0, 2];
+        assert_eq!(certificate::certify(&problem, &valid).status, "zero");
+        problem.domains = vec![vec![0, 1, 2]; 3];
+        problem.views[2].saved.push(2);
+        let proof = certificate::certify(&problem, &valid);
+        assert_eq!(
+            (proof.status, proof.cost, proof.nodes),
+            ("bound", Some((1, 0)), 0)
+        );
+        problem.interference.clear();
+        let proof = certificate::certify(&problem, &valid);
+        assert_eq!(proof.cost, Some((0, 0)));
     }
 }

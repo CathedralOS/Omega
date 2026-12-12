@@ -1,6 +1,7 @@
 //! Capture real attempts separately from final admitted functions. Reconstruct
 //! equality components independently from the selected ties and edge transfers.
 //! Only legality and the frozen call-clobber summary are trusted inputs.
+mod graph;
 mod solver;
 
 use super::{RegisterHomeError, ipra, placement};
@@ -121,12 +122,26 @@ fn observe(
         peak = peak.max(live);
     }
     let machine = ranges.machine.get();
+    graph::record(attempt, legality, ranges);
     let (count, report) = match project(legality, ranges, physical, saved, homes) {
         Some((problem, assignment)) => {
+            witness(
+                "problems.csv",
+                machine,
+                attempt,
+                &problem,
+                assignment.as_deref(),
+            );
             let report = solver::report(&problem, assignment.as_deref());
             let fields = report.split(',').collect::<Vec<_>>();
             if fields[3] == "optimal" && (fields[0] != "valid" || fields[1..3] != fields[4..6]) {
-                witness(machine, attempt, &problem, assignment.as_deref());
+                witness(
+                    "witnesses.csv",
+                    machine,
+                    attempt,
+                    &problem,
+                    assignment.as_deref(),
+                );
             }
             (problem.domains.len().to_string(), report)
         }
@@ -298,7 +313,13 @@ fn project(
 }
 
 // Numeric replay inputs only. Each row contains the full referenced view table.
-fn witness(machine: u64, attempt: u64, problem: &Problem, assignment: Option<&[usize]>) {
+fn witness(
+    file: &str,
+    machine: u64,
+    attempt: u64,
+    problem: &Problem,
+    assignment: Option<&[usize]>,
+) {
     fn list(values: &[impl ToString]) -> String {
         values
             .iter()
@@ -341,7 +362,7 @@ fn witness(machine: u64, attempt: u64, problem: &Problem, assignment: Option<&[u
         .collect::<Vec<_>>()
         .join(" ");
     crate::record(
-        "witnesses.csv",
+        file,
         "machine,attempt,views,candidates,edges,early,copies,homes",
         &format!(
             "{machine},{attempt},{views},{candidates},{},{},{},{}",

@@ -13,6 +13,8 @@ The [allocation stage](../../../source-rust/subsystems/compiler/psi-to-native/pi
 
 ## Paired results on 12 December 2026
 
+These are the original measurements with the first enumeration algorithm. [The follow-up study](allocation_structure.md) independently certified the remaining 64 instances and found nine additional cases above the restricted minimum. It also describes the new graph and problem captures.
+
 The candidate made 19 more copies share a register and reduced the two Prism code sections by 80 bytes combined. The 12 image files occupied the same number of bytes in both settings. The ten non-Prism images had identical hashes. No measured spill or reload disappeared. An earlier run that enabled only pressure repair produced identical images for all 12 pairs. Its benefit is demonstrated on the constructed example.
 
 These measurements use the same release compiler for each pair, from `685b80e24dd3` based on `537975822e79`. Totals include library functions and count each target separately. Windows x86-64 ran locally and macOS ARM64 ran on a LAN Mac.
