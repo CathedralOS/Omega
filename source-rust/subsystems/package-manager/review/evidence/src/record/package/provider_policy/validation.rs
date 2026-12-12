@@ -208,9 +208,15 @@ impl PackagePolicySelectedProviders {
                         .map(|provider| (&plan.schema_declaration, provider, plan_index))
                 })
                 .collect::<Vec<_>>();
-            entries.sort_unstable_by(|left, right| {
-                (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2))
-            });
+            if entries.len() > 1
+                && !entries.is_sorted_by(|left, right| {
+                    (left.0, left.1, left.2) <= (right.0, right.1, right.2)
+                })
+            {
+                entries.sort_unstable_by(|left, right| {
+                    (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2))
+                });
+            }
             Some(entries)
         } else {
             None

@@ -370,6 +370,8 @@ impl PackagePolicyNativeBinding {
                         .any(|(i, name)| name.is_empty() || unbound_parameters[..i].contains(name))
                 } else if unbound_parameters.iter().any(String::is_empty) {
                     true
+                } else if unbound_parameters.windows(2).all(|pair| pair[0] < pair[1]) {
+                    false
                 } else {
                     let mut names: Vec<&str> =
                         unbound_parameters.iter().map(String::as_str).collect();
@@ -408,6 +410,18 @@ impl PackagePolicyNativeBinding {
                         application,
                         &calling.abi,
                         &[],
+                    )?
+                } else if calling.callbacks.binders.len() <= 16 {
+                    let mut omitted_callbacks = [0usize; 16];
+                    for (slot, binder) in
+                        omitted_callbacks.iter_mut().zip(&calling.callbacks.binders)
+                    {
+                        *slot = binder.static_parameter_ordinal as usize;
+                    }
+                    self.method.requirement.matches_closed_calling_application(
+                        application,
+                        &calling.abi,
+                        &omitted_callbacks[..calling.callbacks.binders.len()],
                     )?
                 } else {
                     let omitted_callbacks: Vec<usize> = calling
