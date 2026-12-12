@@ -51,14 +51,15 @@ pub(crate) fn validate_float_literal(
         return Err("invalid float literal");
     }
     if kind.has_suffix {
+        if text.ends_with("f32") || text.ends_with("f64") {
+            return Ok(());
+        }
         if text.ends_with("real") || text.ends_with("Real") {
             return Err(
                 "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
             );
         }
-        if !text.ends_with("f32") && !text.ends_with("f64") {
-            return Err("unknown float literal suffix");
-        }
+        return Err("unknown float literal suffix");
     }
 
     Ok(())
