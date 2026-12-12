@@ -873,6 +873,24 @@ public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
         @mutable rewrites[..]
     );
     require_true(df_esc.ok && df_esc.deleted_count == 0u64 && df_esc.forwarded_count == 1u64);
+
+    // 5. Canonicalized non-escaping ranges + O(log R) dominance lookup (1:1 with Rust spill_reload.rs):
+    //    Ranges [16, 24), [0, 8), [2, 6) (dominated by [0, 8)), [8, 16) (adjacent to [0, 8), NOT merged).
+    mutable esc_ranges: [|sr|::EscapeRange; 4] = [
+        |sr|::EscapeRange { lo: 16i64, hi: 24i64 },
+        |sr|::EscapeRange { lo: 0i64, hi: 8i64 },
+        |sr|::EscapeRange { lo: 2i64, hi: 6i64 },
+        |sr|::EscapeRange { lo: 8i64, hi: 16i64 }
+    ];
+    let canon_count: u64 = |sr|::canonicalize_escape_ranges(@mutable esc_ranges[..], 4u64);
+    require_true(canon_count == 3u64);
+    let known_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: false };
+    require_true(|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 0i32, size: 8u8 }));
+    require_true(|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 8i32, size: 8u8 }));
+    require_true(|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 16i32, size: 8u8 }));
+    // Straddling adjacent [0, 8) and [8, 16) must stay false (exact match with original any-interval check).
+    require_true(!|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 4i32, size: 8u8 }));
+    require_true(!|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 24i32, size: 8u8 }));
     require_true(rewrites[4u64].kind == |sr|::REWRITE_NONE);
     require_true(rewrites[5u64].kind == |sr|::REWRITE_MOV_REG && rewrites[5u64].src_reg == 3u8);
 }

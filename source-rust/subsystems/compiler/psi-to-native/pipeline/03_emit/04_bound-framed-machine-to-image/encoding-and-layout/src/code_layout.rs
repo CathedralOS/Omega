@@ -9,6 +9,41 @@ use std::sync::Arc;
 
 use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError, NativeCodeRegion};
 
+fn build_machine_index<T>(
+    items: &[T],
+    machine_of: impl Fn(&T) -> MachineId,
+) -> Vec<(MachineId, usize)> {
+    let mut entries = items
+        .iter()
+        .enumerate()
+        .map(|(item_index, item)| (machine_of(item), item_index))
+        .collect::<Vec<_>>();
+    if entries.len() > 1 && !entries.is_sorted_by_key(|&(machine, _)| machine) {
+        entries.sort_unstable_by_key(|&(machine, _)| machine);
+    }
+    entries
+}
+
+fn lookup_unique_by_machine(
+    entries: &[(MachineId, usize)],
+    machine: MachineId,
+) -> Result<Option<usize>, NativeCodeLayoutError> {
+    let start_index = entries.partition_point(|&(candidate, _)| candidate < machine);
+    let Some(&(found_machine, item_index)) = entries.get(start_index) else {
+        return Ok(None);
+    };
+    if found_machine != machine {
+        return Ok(None);
+    }
+    if entries
+        .get(start_index + 1)
+        .is_some_and(|&(next_machine, _)| next_machine == machine)
+    {
+        return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
+    }
+    Ok(Some(item_index))
+}
+
 pub(crate) fn requested_native_code_layouts(
     text: &machine_code::RelocationFreeTextSectionPlacement,
     frames: &[FunctionAppliedFrameProtocol],
@@ -17,14 +52,29 @@ pub(crate) fn requested_native_code_layouts(
         return Ok(Arc::from([]));
     }
     let mut layouts = Vec::<NativeCodeLayout>::new();
+    let mut seen_machines = Vec::<MachineId>::new();
+    let mut functions_by_machine: Option<Vec<(MachineId, usize)>> = None;
+    let mut frames_by_machine: Option<Vec<(MachineId, usize)>> = None;
     for address in &text.unresolved_image_addresses {
-        if let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference
-            && !layouts.iter().any(|layout| layout.machine == machine)
-        {
-            layouts.push(describe_native_code_layout_from_records(
-                text, frames, machine,
-            )?);
-        }
+        let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
+            continue;
+        };
+        let Err(insert_index) = seen_machines.binary_search(&machine) else {
+            continue;
+        };
+        seen_machines.insert(insert_index, machine);
+        let functions_index = functions_by_machine.get_or_insert_with(|| {
+            build_machine_index(&text.functions, |fragment| fragment.machine)
+        });
+        let frames_index = frames_by_machine
+            .get_or_insert_with(|| build_machine_index(frames, |frame| frame.machine));
+        layouts.push(describe_native_code_layout_from_records(
+            text,
+            frames,
+            functions_index,
+            frames_index,
+            machine,
+        )?);
     }
     Ok(layouts.into())
 }
@@ -32,28 +82,17 @@ pub(crate) fn requested_native_code_layouts(
 fn describe_native_code_layout_from_records(
     text: &machine_code::RelocationFreeTextSectionPlacement,
     applied_frames: &[FunctionAppliedFrameProtocol],
+    functions_by_machine: &[(MachineId, usize)],
+    frames_by_machine: &[(MachineId, usize)],
     machine: MachineId,
 ) -> Result<NativeCodeLayout, NativeCodeLayoutError> {
-    let mut fragments = text
-        .functions
-        .iter()
-        .filter(|fragment| fragment.machine == machine);
-    let fragment = fragments
-        .next()
+    let fragment_index = lookup_unique_by_machine(functions_by_machine, machine)?
         .ok_or(NativeCodeLayoutError::UnavailableRealization(machine))?;
-    if fragments.next().is_some() {
-        return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
-    }
+    let fragment = &text.functions[fragment_index];
     let entry = fragment.section_offset;
-    let mut frames = applied_frames
-        .iter()
-        .filter(|frame| frame.machine == machine);
-    let frame = frames
-        .next()
+    let frame_index = lookup_unique_by_machine(frames_by_machine, machine)?
         .ok_or(NativeCodeLayoutError::MissingFrameAttribution(machine))?;
-    if frames.next().is_some() {
-        return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
-    }
+    let frame = &applied_frames[frame_index];
     let span_capacity = fragment
         .blocks
         .iter()
