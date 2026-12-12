@@ -1,0 +1,3053 @@
+use demands.omg as demand_types;
+use typed_invocation.omg as invocation_lifecycle;
+use demand_order.omg as order_engine;
+use frontier.omg as frontier_engine;
+use demanded_values.omg as value_engine;
+use compile_time_invocations.omg as invocation_driver;
+
+public trait DemandsAndFrontierTests {
+    machine run()
+        crashes? Trap;
+}
+
+data TestTargetScratch {
+    targets: [|demand_types|::SymbolKey; 8];
+}
+
+data TestLayoutCandidateScratch {
+    layout_symbols: [|demand_types|::SymbolKey; 8];
+    instance_symbols: [|demand_types|::SymbolKey; 8];
+}
+
+data TestClosureScratch {
+    worklist_scratch: [|demand_types|::SymbolKey; 32];
+    header_scratch: [|demand_types|::SymbolKey; 16];
+    supplied_methods: [|demand_types|::SuppliedMethodPair; 16];
+    visited_slots: [bool; 8];
+    visited_specializations: [bool; 8];
+    selected_output: [|demand_types|::SymbolKey; 32];
+    expanded_supplies: [|demand_types|::SupplyRecord; 8];
+}
+
+data TestInvocationScratch {
+    symbols: [|invocation_lifecycle|::InvocationSymbolEntry; 8];
+    machines: [|invocation_lifecycle|::GeneratedMachineEntry; 4];
+    states: [|invocation_lifecycle|::GeneratedStateEntry; 4];
+    targets: [|invocation_lifecycle|::TransitionTargetValue; 4];
+    statements: [|invocation_lifecycle|::TransitionStatementEntry; 4];
+}
+
+data TestOrderScratch {
+    round_positions: [u32; 8];
+}
+
+data TestReachScratch {
+    source_output: [|demand_types|::SymbolKey; 16];
+    executed_output: [|demand_types|::SymbolKey; 16];
+}
+
+data TestValueScratch {
+    judgments: [|value_engine|::JudgedCallRecord; 2];
+    notes: [|value_engine|::CycleDiagnosticNote; 4];
+}
+
+data TestFrontierScratch {
+    output_jobs: [|frontier_engine|::SourceJobRow; 16];
+}
+
+data TestOrchestrationScratch {
+    layout_roots_output: [|demand_types|::SymbolKey; 8];
+    non_layout_holders_output: [|demand_types|::SymbolKey; 8];
+    evaluated_inputs_output: [|invocation_driver|::EvaluatedInputEntry; 8];
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |demand_types|::SymbolKey
+    reaches none
+{
+    |demand_types|::SymbolKey { arena_index: arena_index, generation: generation }
+}
+
+machine make_span(
+    source_id: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> |demand_types|::SourceSpan
+    reaches none
+{
+    |demand_types|::SourceSpan {
+        source_id: source_id,
+        start_offset: start_offset,
+        end_offset: end_offset
+    }
+}
+
+machine demand_refusal_is_stale(
+    refusal: |demand_types|::DemandRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |demand_types|::DemandRefusal::StaleSourceDeclaration -> true,
+        _ -> false
+    }
+}
+
+machine demand_refusal_is_lost_owner(
+    refusal: |demand_types|::DemandRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |demand_types|::DemandRefusal::LostOwningDeclaration -> true,
+        _ -> false
+    }
+}
+
+machine demand_refusal_is_invalid_subject(
+    refusal: |demand_types|::DemandRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |demand_types|::DemandRefusal::InvalidSubjectDeclaration -> true,
+        _ -> false
+    }
+}
+
+machine demand_refusal_is_missing_source_file(
+    refusal: |demand_types|::DemandRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |demand_types|::DemandRefusal::MissingDeclarationSourceFile -> true,
+        _ -> false
+    }
+}
+
+machine driver_refusal_is_fixed_layout_invalid(
+    refusal: |invocation_driver|::DriverRefusalTag
+) -> bool
+    reaches none
+{
+    match refusal {
+        |invocation_driver|::DriverRefusalTag::FixedLayoutScopeInvalid -> true,
+        _ -> false
+    }
+}
+
+machine driver_refusal_is_invocation_failed(
+    refusal: |invocation_driver|::DriverRefusalTag
+) -> bool
+    reaches none
+{
+    match refusal {
+        |invocation_driver|::DriverRefusalTag::CompileTimeInvocationFailed -> true,
+        _ -> false
+    }
+}
+
+machine driver_refusal_is_domain_plan_invalid(
+    refusal: |invocation_driver|::DriverRefusalTag
+) -> bool
+    reaches none
+{
+    match refusal {
+        |invocation_driver|::DriverRefusalTag::DomainAccessPlanInvalid -> true,
+        _ -> false
+    }
+}
+
+machine layout_dispatch_is_skip_closed(
+    dispatch: |invocation_driver|::SpecializedLayoutDispatch
+) -> bool
+    reaches none
+{
+    match dispatch {
+        |invocation_driver|::SpecializedLayoutDispatch::SkipNoMissingClosedStorage -> true,
+        _ -> false
+    }
+}
+
+machine layout_dispatch_is_skip_targets(
+    dispatch: |invocation_driver|::SpecializedLayoutDispatch
+) -> bool
+    reaches none
+{
+    match dispatch {
+        |invocation_driver|::SpecializedLayoutDispatch::SkipNoMissingTargets -> true,
+        _ -> false
+    }
+}
+
+machine layout_dispatch_is_evaluate(
+    dispatch: |invocation_driver|::SpecializedLayoutDispatch
+) -> bool
+    reaches none
+{
+    match dispatch {
+        |invocation_driver|::SpecializedLayoutDispatch::EvaluateMissingTargets -> true,
+        _ -> false
+    }
+}
+
+machine typed_refusal_is_invalid_requester(
+    refusal: |invocation_lifecycle|::TypedInvocationRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |invocation_lifecycle|::TypedInvocationRefusal::InvalidRequesterOrigin -> true,
+        _ -> false
+    }
+}
+
+machine typed_refusal_is_missing_caller(
+    refusal: |invocation_lifecycle|::TypedInvocationRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |invocation_lifecycle|::TypedInvocationRefusal::MissingGeneratedCaller -> true,
+        _ -> false
+    }
+}
+
+machine typed_refusal_is_duplicate_caller(
+    refusal: |invocation_lifecycle|::TypedInvocationRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        |invocation_lifecycle|::TypedInvocationRefusal::DuplicateGeneratedCaller -> true,
+        _ -> false
+    }
+}
+
+public machine test_reflect_callable_targets_positive_and_negative()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let callable_machine: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let callable_state_first: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
+    let callable_state_second: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
+    let ordinary_machine: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
+    let ordinary_state_first: |demand_types|::SymbolKey = make_symbol(21u32, 1u32);
+    let ordinary_state_second: |demand_types|::SymbolKey = make_symbol(22u32, 1u32);
+
+    let state_symbols: [|demand_types|::SymbolKey; 4] = [
+        callable_state_first,
+        callable_state_second,
+        ordinary_state_first,
+        ordinary_state_second
+    ];
+    let positive_machines: [|demand_types|::MachineVocabularyRow; 2] = [
+        |demand_types|::MachineVocabularyRow {
+            machine_symbol: ordinary_machine,
+            vocabulary: |demand_types|::CoreVocabularyKind::None,
+            state_start: 2u64,
+            state_count: 2u64
+        },
+        |demand_types|::MachineVocabularyRow {
+            machine_symbol: callable_machine,
+            vocabulary: |demand_types|::CoreVocabularyKind::ReflectionCallable,
+            state_start: 0u64,
+            state_count: 2u64
+        }
+    ];
+    mutable target_scratch: TestTargetScratch = TestTargetScratch { .. };
+    let positive_count: u64 = |demand_types|::collect_reflect_callable_targets(@positive_machines[..], @state_symbols[..], @mutable target_scratch.targets[..]);
+    assert_true(positive_count == 3u64);
+    assert_true(|demand_types|::symbol_key_equals(target_scratch.targets[0u64], callable_machine));
+    assert_true(|demand_types|::symbol_key_equals(target_scratch.targets[1u64], callable_state_first));
+    assert_true(|demand_types|::symbol_key_equals(target_scratch.targets[2u64], callable_state_second));
+
+    // Negative twin: no reflect::callable machine present -> empty target list.
+    let negative_machines: [|demand_types|::MachineVocabularyRow; 2] = [
+        |demand_types|::MachineVocabularyRow {
+            machine_symbol: ordinary_machine,
+            vocabulary: |demand_types|::CoreVocabularyKind::None,
+            state_start: 2u64,
+            state_count: 2u64
+        },
+        |demand_types|::MachineVocabularyRow {
+            machine_symbol: callable_machine,
+            vocabulary: |demand_types|::CoreVocabularyKind::FixedLayoutPlan,
+            state_start: 0u64,
+            state_count: 2u64
+        }
+    ];
+    let negative_count: u64 = |demand_types|::collect_reflect_callable_targets(@negative_machines[..], @state_symbols[..], @mutable target_scratch.targets[..]);
+    assert_true(negative_count == 0u64);
+}
+
+public machine test_layout_storage_candidates_positive_and_negative()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let layout_storage_symbol: |demand_types|::SymbolKey = make_symbol(100u32, 1u32);
+    let closed_instance_symbol: |demand_types|::SymbolKey = make_symbol(101u32, 1u32);
+    let ordinary_data_symbol: |demand_types|::SymbolKey = make_symbol(102u32, 1u32);
+    let unrelated_named_symbol: |demand_types|::SymbolKey = make_symbol(103u32, 1u32);
+
+    // Type references:
+    // 0: Generic(layout_storage_symbol, lifetimes = 0)
+    // 1: Constrained(0)
+    // 2: Generic(layout_storage_symbol, lifetimes = 1) -> must NOT match
+    // 3: Named(closed_instance_symbol)
+    // 4: Constrained(3)
+    // 5: Named(unrelated_named_symbol)
+    // 6: FixedArray
+    // 7: Unit
+    let type_references: [|demand_types|::TypeReferenceIndexRow; 8] = [
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Generic,
+            symbol: layout_storage_symbol,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Constrained,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Generic,
+            symbol: layout_storage_symbol,
+            lifetime_argument_count: 1u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Named,
+            symbol: closed_instance_symbol,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Constrained,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 3u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Named,
+            symbol: unrelated_named_symbol,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::FixedArray,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Unit,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        }
+    ];
+
+    let positive_definitions: [|demand_types|::DataDefinitionIndexRow; 3] = [
+        |demand_types|::DataDefinitionIndexRow {
+            symbol: layout_storage_symbol,
+            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::LayoutStorageData,
+            supply_mode: |demand_types|::DataSupplyModeKind::BoundaryOpaque,
+            has_generic_instance: false,
+            generic_instance_reference: 0u64
+        },
+        |demand_types|::DataDefinitionIndexRow {
+            symbol: closed_instance_symbol,
+            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::None,
+            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
+            has_generic_instance: true,
+            generic_instance_reference: 0u64
+        },
+        |demand_types|::DataDefinitionIndexRow {
+            symbol: ordinary_data_symbol,
+            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::LayoutStorageData,
+            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
+            has_generic_instance: false,
+            generic_instance_reference: 0u64
+        }
+    ];
+    mutable candidate_scratch: TestLayoutCandidateScratch = TestLayoutCandidateScratch { .. };
+    let counts: |demand_types|::LayoutStorageCandidateCounts = |demand_types|::build_layout_storage_candidates(
+        @positive_definitions[..],
+        @type_references[..],
+        @mutable candidate_scratch.layout_symbols[..],
+        @mutable candidate_scratch.instance_symbols[..]
+    );
+    assert_true(!counts.overflowed);
+    assert_true(!|demand_types|::layout_candidates_is_empty(counts));
+    assert_true(counts.layout_data_count == 1u64);
+    assert_true(counts.instance_count == 1u64);
+    assert_true(|demand_types|::symbol_key_equals(candidate_scratch.layout_symbols[0u64], layout_storage_symbol));
+    assert_true(|demand_types|::symbol_key_equals(candidate_scratch.instance_symbols[0u64], closed_instance_symbol));
+
+    // Positive matches: Generic(0 lifetimes), Constrained(Generic), Named(instance), Constrained(Named).
+    assert_true(|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        0u64
+    ));
+    assert_true(|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        1u64
+    ));
+    assert_true(|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        3u64
+    ));
+    assert_true(|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        4u64
+    ));
+
+    // Negative matches: Generic with lifetime argument, unrelated Named, FixedArray, Unit.
+    assert_true(!|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        2u64
+    ));
+    assert_true(!|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        5u64
+    ));
+    assert_true(!|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        6u64
+    ));
+    assert_true(!|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        counts.instance_count,
+        @type_references[..],
+        7u64
+    ));
+
+    // Negative twin: Ordinary supply_mode LayoutStorageData is NOT collected -> empty candidates.
+    let ordinary_only: [|demand_types|::DataDefinitionIndexRow; 2] = [
+        |demand_types|::DataDefinitionIndexRow {
+            symbol: layout_storage_symbol,
+            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::LayoutStorageData,
+            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
+            has_generic_instance: false,
+            generic_instance_reference: 0u64
+        },
+        |demand_types|::DataDefinitionIndexRow {
+            symbol: closed_instance_symbol,
+            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::None,
+            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
+            has_generic_instance: true,
+            generic_instance_reference: 0u64
+        }
+    ];
+    let empty_counts: |demand_types|::LayoutStorageCandidateCounts = |demand_types|::build_layout_storage_candidates(
+        @ordinary_only[..],
+        @type_references[..],
+        @mutable candidate_scratch.layout_symbols[..],
+        @mutable candidate_scratch.instance_symbols[..]
+    );
+    assert_true(|demand_types|::layout_candidates_is_empty(empty_counts));
+    assert_true(empty_counts.instance_count == 0u64);
+    assert_true(!|demand_types|::layout_candidate_may_match(
+        @candidate_scratch.layout_symbols[..],
+        empty_counts.layout_data_count,
+        @candidate_scratch.instance_symbols[..],
+        empty_counts.instance_count,
+        @type_references[..],
+        0u64
+    ));
+}
+
+public machine test_specialized_scopes_entry_and_provider_captures()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let template_entry: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let other_entry: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
+    let closed_entry: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
+    let provider_app_symbol: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
+    let conformance_declaration: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
+    let wrong_declaration: |demand_types|::SymbolKey = make_symbol(41u32, 1u32);
+    let lexical_owner: |demand_types|::SymbolKey = make_symbol(50u32, 1u32);
+    let wrong_owner: |demand_types|::SymbolKey = make_symbol(51u32, 1u32);
+    let captured_instance_first: |demand_types|::SymbolKey = make_symbol(60u32, 1u32);
+    let captured_instance_second: |demand_types|::SymbolKey = make_symbol(61u32, 1u32);
+
+    let base_scopes: [|demand_types|::TargetLayoutScopeRecord; 2] = [
+        |demand_types|::TargetLayoutScopeRecord {
+            target_id: 1u64,
+            checks_subject: true,
+            entry_start: 0u64,
+            entry_count: 1u64,
+            provider_start: 0u64,
+            provider_count: 1u64
+        },
+        |demand_types|::TargetLayoutScopeRecord {
+            target_id: 2u64,
+            checks_subject: false,
+            entry_start: 1u64,
+            entry_count: 1u64,
+            provider_start: 1u64,
+            provider_count: 1u64
+        }
+    ];
+    let base_scope_entries: [|demand_types|::SymbolKey; 2] = [template_entry, other_entry];
+    let provider_selections: [|demand_types|::ProviderSelectionRecord; 2] = [
+        |demand_types|::ProviderSelectionRecord {
+            subject_kind: |demand_types|::ProviderSelectionKind::BoundaryTrait,
+            subject_symbol: make_symbol(70u32, 1u32),
+            coordinate_start: 0u64,
+            coordinate_count: 0u64,
+            provider_symbol: conformance_declaration,
+            provider_applied: true,
+            provider_application: provider_app_symbol
+        },
+        |demand_types|::ProviderSelectionRecord {
+            subject_kind: |demand_types|::ProviderSelectionKind::BoundaryTrait,
+            subject_symbol: make_symbol(71u32, 1u32),
+            coordinate_start: 0u64,
+            coordinate_count: 0u64,
+            provider_symbol: conformance_declaration,
+            provider_applied: false,
+            provider_application: provider_app_symbol
+        }
+    ];
+    let product_operands: [|invocation_driver|::ProductOperandRecord; 1] = [|invocation_driver|::ProductOperandRecord { application: provider_app_symbol, is_valid: true, has_implementation: true, declaration: conformance_declaration, identity_encoding: 9001u64, owner: lexical_owner }];
+    let captured_members: [|demand_types|::SymbolKey; 3] = [
+        captured_instance_first,
+        captured_instance_second,
+        captured_instance_first
+    ];
+    let captured_applications: [|invocation_driver|::CapturedMachineApplicationRecord; 4] = [
+        // Exact 3-way match (includes duplicate captured_instance_first to verify deduplication).
+        |invocation_driver|::CapturedMachineApplicationRecord {
+            declaration: conformance_declaration,
+            identity_encoding: 9001u64,
+            binding_lexical_owner: lexical_owner,
+            member_start: 0u64,
+            member_count: 3u64
+        },
+        // Mismatch 1: wrong declaration.
+        |invocation_driver|::CapturedMachineApplicationRecord {
+            declaration: wrong_declaration,
+            identity_encoding: 9001u64,
+            binding_lexical_owner: lexical_owner,
+            member_start: 0u64,
+            member_count: 1u64
+        },
+        // Mismatch 2: wrong identity_encoding.
+        |invocation_driver|::CapturedMachineApplicationRecord {
+            declaration: conformance_declaration,
+            identity_encoding: 9002u64,
+            binding_lexical_owner: lexical_owner,
+            member_start: 0u64,
+            member_count: 1u64
+        },
+        // Mismatch 3: wrong binding_lexical_owner.
+        |invocation_driver|::CapturedMachineApplicationRecord {
+            declaration: conformance_declaration,
+            identity_encoding: 9001u64,
+            binding_lexical_owner: wrong_owner,
+            member_start: 0u64,
+            member_count: 1u64
+        }
+    ];
+    let entries: [|invocation_driver|::EntryApplicationRecord; 2] = [
+        |invocation_driver|::EntryApplicationRecord {
+            source_identity: 42u64,
+            application_index: 0u64,
+            application_valid: true,
+            registration_operation: template_entry,
+            closed_symbol: closed_entry
+        },
+        // Duplicate closed_entry must not duplicate inside scope 0.
+        |invocation_driver|::EntryApplicationRecord {
+            source_identity: 42u64,
+            application_index: 1u64,
+            application_valid: true,
+            registration_operation: template_entry,
+            closed_symbol: closed_entry
+        }
+    ];
+
+    mutable scope_table: |invocation_driver|::SpecializedScopeTable = |invocation_driver|::specialized_scope_table_empty();
+    let outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+        42u64,
+        @base_scopes[..],
+        @base_scope_entries[..],
+        @provider_selections[..],
+        @entries[..],
+        @product_operands[..],
+        @captured_applications[..],
+        @captured_members[..],
+        @mutable scope_table
+    );
+    assert_true(|invocation_driver|::driver_refusal_is_none(outcome.refusal));
+    // Scope 0: template_entry, closed_entry, captured_instance_first, captured_instance_second (4).
+    // Scope 1: other_entry only (unapplied provider + does not contain template_entry) (1).
+    assert_true(scope_table.entry_counts[0u64] == 4u64);
+    assert_true(scope_table.entry_counts[1u64] == 1u64);
+    assert_true(outcome.total_entry_count == 5u64);
+    assert_true(|invocation_driver|::specialized_scope_contains_entry(@scope_table, 0u64, closed_entry));
+    assert_true(|invocation_driver|::specialized_scope_contains_entry(@scope_table, 0u64, captured_instance_first));
+    assert_true(|invocation_driver|::specialized_scope_contains_entry(@scope_table, 0u64, captured_instance_second));
+    assert_true(!|invocation_driver|::specialized_scope_contains_entry(@scope_table, 1u64, closed_entry));
+
+    // Negative twin 1: mismatched source_identity -> FixedLayoutScopeInvalid.
+    let wrong_source_entries: [|invocation_driver|::EntryApplicationRecord; 1] = [|invocation_driver|::EntryApplicationRecord { source_identity: 99u64, application_index: 0u64, application_valid: true, registration_operation: template_entry, closed_symbol: closed_entry }];
+    let wrong_source_outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+        42u64,
+        @base_scopes[..],
+        @base_scope_entries[..],
+        @provider_selections[..],
+        @wrong_source_entries[..],
+        @product_operands[..],
+        @captured_applications[..],
+        @captured_members[..],
+        @mutable scope_table
+    );
+    assert_true(driver_refusal_is_fixed_layout_invalid(wrong_source_outcome.refusal));
+
+    // Negative twin 2: invalid application handle -> FixedLayoutScopeInvalid.
+    let invalid_handle_entries: [|invocation_driver|::EntryApplicationRecord; 1] = [|invocation_driver|::EntryApplicationRecord { source_identity: 42u64, application_index: 0u64, application_valid: false, registration_operation: template_entry, closed_symbol: closed_entry }];
+    let invalid_handle_outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+        42u64,
+        @base_scopes[..],
+        @base_scope_entries[..],
+        @provider_selections[..],
+        @invalid_handle_entries[..],
+        @product_operands[..],
+        @captured_applications[..],
+        @captured_members[..],
+        @mutable scope_table
+    );
+    assert_true(driver_refusal_is_fixed_layout_invalid(invalid_handle_outcome.refusal));
+
+    // Negative twin 3: only the 3 mismatched captures -> 0 captured instances added.
+    let empty_entries: [|invocation_driver|::EntryApplicationRecord; 0] = [];
+    let mismatch_only_outcome: |invocation_driver|::SpecializedScopeOutcome = |invocation_driver|::extend_specialized_scopes(
+        42u64,
+        @base_scopes[..],
+        @base_scope_entries[..],
+        @provider_selections[..],
+        @empty_entries[..],
+        @product_operands[..],
+        @captured_applications[1u64..4u64],
+        @captured_members[..],
+        @mutable scope_table
+    );
+    assert_true(|invocation_driver|::driver_refusal_is_none(mismatch_only_outcome.refusal));
+    assert_true(scope_table.entry_counts[0u64] == 1u64);
+    assert_true(scope_table.entry_counts[1u64] == 1u64);
+}
+
+public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let root_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
+    let empty_scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let empty_selections: [|demand_types|::ProviderSelectionRecord; 0] = [];
+    let empty_entries: [|invocation_driver|::EntryApplicationRecord; 0] = [];
+    let empty_operands: [|invocation_driver|::ProductOperandRecord; 0] = [];
+    let empty_captures: [|invocation_driver|::CapturedMachineApplicationRecord; 0] = [];
+    let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
+    let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
+    let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
+    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
+    let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
+    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
+    let empty_slots: [|demand_types|::DependencySlotRow; 0] = [];
+    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+    let empty_descriptors: [|value_engine|::DemandedValueDescriptor; 0] = [];
+    let empty_behaviors: [|value_engine|::ValueEvaluationBehavior; 0] = [];
+    let valid_roots: [|demand_types|::SymbolKey; 1] = [root_symbol];
+    let stale_roots: [|demand_types|::SymbolKey; 1] = [|demand_types|::NO_SYMBOL_KEY];
+
+    mutable settlement_log: |value_engine|::SettlementExecutionLog = |value_engine|::settlement_log_empty();
+
+    // Positive fast-exit: 0 const arguments skips settlement cleanly.
+    let zero_args_outcome: |invocation_driver|::SpecializedConstArgumentsOutcome = |invocation_driver|::evaluate_specialized_const_arguments(
+        7u64,
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_entries[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_symbols[..],
+        @valid_roots[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_slots[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @empty_descriptors[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_behaviors[..],
+        1u64,
+        @mutable settlement_log
+    );
+    assert_true(|invocation_driver|::driver_refusal_is_none(zero_args_outcome.refusal));
+    assert_true(!zero_args_outcome.evaluated);
+
+    // Negative twin 1: stale root in evaluate_specialized_const_arguments -> CompileTimeInvocationFailed.
+    let stale_args_outcome: |invocation_driver|::SpecializedConstArgumentsOutcome = |invocation_driver|::evaluate_specialized_const_arguments(
+        7u64,
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_entries[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_symbols[..],
+        @stale_roots[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_slots[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @empty_descriptors[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_behaviors[..],
+        1u64,
+        @mutable settlement_log
+    );
+    assert_true(driver_refusal_is_invocation_failed(stale_args_outcome.refusal));
+
+    // Layout fast-exit 1: has_missing_closed_storage == false returns SkipNoMissingClosedStorage
+    // BEFORE demand closure (even if stale_roots would fail demand closure!).
+    let empty_flags: [bool; 0] = [];
+    let skip_closed_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
+        7u64,
+        false,
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_entries[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_symbols[..],
+        @stale_roots[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_slots[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @empty_descriptors[..],
+        @empty_flags[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_behaviors[..],
+        1u64,
+        @mutable settlement_log
+    );
+    assert_true(layout_dispatch_is_skip_closed(skip_closed_outcome.dispatch));
+    assert_true(|invocation_driver|::driver_refusal_is_none(skip_closed_outcome.refusal));
+
+    // Negative twin 2: identical stale_roots with has_missing_closed_storage == true maps to
+    // FixedLayoutScopeInvalid (NOT CompileTimeInvocationFailed!).
+    let stale_layouts_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
+        7u64,
+        true,
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_entries[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_symbols[..],
+        @stale_roots[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_slots[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @empty_descriptors[..],
+        @empty_flags[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_behaviors[..],
+        1u64,
+        @mutable settlement_log
+    );
+    assert_true(driver_refusal_is_fixed_layout_invalid(stale_layouts_outcome.refusal));
+
+    // Layout fast-exit 2: retain_missing_targets keeps 0 layouts -> SkipNoMissingTargets.
+    let one_layout: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_LAYOUT, local_index: 0u32, holder_start: 0u32, holder_end: 1u32, root_start: 0u32, root_end: 1u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 1u64 }];
+    let one_behavior: [|value_engine|::ValueEvaluationBehavior; 1] = [|value_engine|::ValueEvaluationBehavior { has_planned_call: false, planned_call: |value_engine|::EMPTY_PLANNED_CALL, actual_call: |value_engine|::EMPTY_PLANNED_CALL, succeeds: true, entry_id: 77u64, error_code: 0u64 }];
+    let none_missing: [bool; 1] = [false];
+    let skip_targets_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
+        7u64,
+        true,
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_entries[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_symbols[..],
+        @valid_roots[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_slots[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @one_layout[..],
+        @none_missing[..],
+        @valid_roots[..],
+        @valid_roots[..],
+        @empty_symbols[..],
+        @one_behavior[..],
+        1u64,
+        @mutable settlement_log
+    );
+    assert_true(layout_dispatch_is_skip_targets(skip_targets_outcome.dispatch));
+
+    // Positive: 1 missing target layout -> EvaluateMissingTargets & settled_layout_count == 1.
+    let layout_holder_symbols: [|demand_types|::SymbolKey; 1] = [make_symbol(2u32, 1u32)];
+    let one_missing: [bool; 1] = [true];
+    let evaluate_outcome: |invocation_driver|::SpecializedLayoutsOutcome = |invocation_driver|::evaluate_specialized_layouts(
+        7u64,
+        true,
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_entries[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_symbols[..],
+        @valid_roots[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_slots[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @one_layout[..],
+        @one_missing[..],
+        @layout_holder_symbols[..],
+        @valid_roots[..],
+        @empty_symbols[..],
+        @one_behavior[..],
+        1u64,
+        @mutable settlement_log
+    );
+    assert_true(layout_dispatch_is_evaluate(evaluate_outcome.dispatch));
+    assert_true(evaluate_outcome.settled_layout_count == 1u64);
+    assert_true(evaluate_outcome.rounds_executed == 1u64);
+}
+
+public machine test_demands_conformance_isolation_and_supplies()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let requirement_first: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let requirement_second: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
+    let machine_first: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
+    let machine_second: |demand_types|::SymbolKey = make_symbol(21u32, 1u32);
+    let conformance_provider: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
+    let header_dependency: |demand_types|::SymbolKey = make_symbol(31u32, 1u32);
+    let non_conformance_provider: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
+    let provider_body_dependency: |demand_types|::SymbolKey = make_symbol(41u32, 1u32);
+
+    // Conformance provider has edges to BOTH machine_first and unrequested machine_second.
+    let dependency_slots: [|demand_types|::DependencySlotRow; 2] = [
+        |demand_types|::DependencySlotRow {
+            owner_symbol: conformance_provider,
+            edge_start: 0u64,
+            edge_count: 2u64,
+            only_described_start: 0u64,
+            only_described_count: 0u64
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: non_conformance_provider,
+            edge_start: 2u64,
+            edge_count: 1u64,
+            only_described_start: 0u64,
+            only_described_count: 0u64
+        }
+    ];
+    let dependency_edges: [|demand_types|::SymbolKey; 3] = [machine_first, machine_second, provider_body_dependency];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let conformance_headers: [|demand_types|::ConformanceHeaderRow; 1] = [|demand_types|::ConformanceHeaderRow { conformance_symbol: conformance_provider, dependency_start: 0u64, dependency_count: 1u64 }];
+    let conformance_header_dependencies: [|demand_types|::SymbolKey; 1] = [header_dependency];
+    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
+    let realizations: [|demand_types|::SupplyRealizationRow; 2] = [
+        |demand_types|::SupplyRealizationRow {
+            provider_symbol: conformance_provider,
+            requirement_symbol: requirement_first,
+            has_unique_machine: true,
+            machine_symbol: machine_first,
+            has_generic_or_bound_parameters: false
+        },
+        |demand_types|::SupplyRealizationRow {
+            provider_symbol: conformance_provider,
+            requirement_symbol: requirement_second,
+            has_unique_machine: true,
+            machine_symbol: machine_second,
+            has_generic_or_bound_parameters: false
+        }
+    ];
+    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
+    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+
+    mutable closure_scratch: TestClosureScratch = TestClosureScratch { .. };
+
+    // Positive: conformance header isolation pulls requirement_first, machine_first, header_dependency,
+    // AND includes conformance_provider post-closure, while NOT pulling unrequested machine_second!
+    let conformance_supply: [|demand_types|::SupplyRecord; 1] = [|demand_types|::SupplyRecord { slot: requirement_first, provider: conformance_provider }];
+    let isolated: |demand_types|::DeclarationSelectionOutcome = |demand_types|::resolve_supplied_roots(
+        @empty_symbols[..],
+        0u64,
+        @conformance_supply[..],
+        1u64,
+        @conformance_headers[..],
+        @conformance_header_dependencies[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @realizations[..],
+        @empty_specs[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @mutable closure_scratch.worklist_scratch[..],
+        @mutable closure_scratch.header_scratch[..],
+        @mutable closure_scratch.supplied_methods[..],
+        @mutable closure_scratch.visited_slots[..],
+        @mutable closure_scratch.visited_specializations[..],
+        @mutable closure_scratch.selected_output[..]
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(isolated.refusal));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], isolated.selected_count, requirement_first));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], isolated.selected_count, machine_first));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], isolated.selected_count, header_dependency));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], isolated.selected_count, conformance_provider));
+    assert_true(!|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], isolated.selected_count, machine_second));
+
+    // Negative twin: non-conformance provider pushes supply.provider directly to roots and traverses its edges.
+    let direct_supply: [|demand_types|::SupplyRecord; 1] = [|demand_types|::SupplyRecord { slot: requirement_first, provider: non_conformance_provider }];
+    let direct_outcome: |demand_types|::DeclarationSelectionOutcome = |demand_types|::resolve_supplied_roots(
+        @empty_symbols[..],
+        0u64,
+        @direct_supply[..],
+        1u64,
+        @conformance_headers[..],
+        @conformance_header_dependencies[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @realizations[..],
+        @empty_specs[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @mutable closure_scratch.worklist_scratch[..],
+        @mutable closure_scratch.header_scratch[..],
+        @mutable closure_scratch.supplied_methods[..],
+        @mutable closure_scratch.visited_slots[..],
+        @mutable closure_scratch.visited_specializations[..],
+        @mutable closure_scratch.selected_output[..]
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(direct_outcome.refusal));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], direct_outcome.selected_count, provider_body_dependency));
+
+    // Operator family expansion (3 coordinates -> 3 SupplyRecords) + BoundaryTrait (1 SupplyRecord).
+    let operator_coordinates: [|demand_types|::SymbolKey; 3] = [
+        make_symbol(80u32, 1u32),
+        make_symbol(81u32, 1u32),
+        make_symbol(82u32, 1u32)
+    ];
+    let selections: [|demand_types|::ProviderSelectionRecord; 2] = [
+        |demand_types|::ProviderSelectionRecord {
+            subject_kind: |demand_types|::ProviderSelectionKind::BoundaryOperatorFamily,
+            subject_symbol: |demand_types|::NO_SYMBOL_KEY,
+            coordinate_start: 0u64,
+            coordinate_count: 3u64,
+            provider_symbol: conformance_provider,
+            provider_applied: false,
+            provider_application: |demand_types|::NO_SYMBOL_KEY
+        },
+        |demand_types|::ProviderSelectionRecord {
+            subject_kind: |demand_types|::ProviderSelectionKind::BoundaryTrait,
+            subject_symbol: requirement_first,
+            coordinate_start: 0u64,
+            coordinate_count: 0u64,
+            provider_symbol: non_conformance_provider,
+            provider_applied: false,
+            provider_application: |demand_types|::NO_SYMBOL_KEY
+        }
+    ];
+    let expand_outcome: |demand_types|::SupplyExpandOutcome = |demand_types|::expand_selected_supplies(
+        @selections[..],
+        0u64,
+        2u64,
+        @operator_coordinates[..],
+        @mutable closure_scratch.expanded_supplies[..],
+        0u64
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(expand_outcome.refusal));
+    assert_true(expand_outcome.next_count == 4u64);
+    assert_true(|demand_types|::symbol_key_equals(closure_scratch.expanded_supplies[0u64].slot, operator_coordinates[0u64]));
+    assert_true(|demand_types|::symbol_key_equals(closure_scratch.expanded_supplies[2u64].slot, operator_coordinates[2u64]));
+    assert_true(|demand_types|::symbol_key_equals(closure_scratch.expanded_supplies[3u64].slot, requirement_first));
+
+    // Negative twin: stale supply.slot is still pushed to roots and fails closed with StaleSourceDeclaration.
+    let stale_supply: [|demand_types|::SupplyRecord; 1] = [|demand_types|::SupplyRecord { slot: |demand_types|::NO_SYMBOL_KEY, provider: conformance_provider }];
+    let stale_outcome: |demand_types|::DeclarationSelectionOutcome = |demand_types|::resolve_supplied_roots(
+        @empty_symbols[..],
+        0u64,
+        @stale_supply[..],
+        1u64,
+        @conformance_headers[..],
+        @conformance_header_dependencies[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @realizations[..],
+        @empty_specs[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @mutable closure_scratch.worklist_scratch[..],
+        @mutable closure_scratch.header_scratch[..],
+        @mutable closure_scratch.supplied_methods[..],
+        @mutable closure_scratch.visited_slots[..],
+        @mutable closure_scratch.visited_specializations[..],
+        @mutable closure_scratch.selected_output[..]
+    );
+    assert_true(demand_refusal_is_stale(stale_outcome.refusal));
+}
+
+public machine test_demands_generic_specializations_only_described_and_subjects()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let entry_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
+    let requirement_template: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let closed_requirement: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
+    let generic_machine: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
+    let specialized_instance: |demand_types|::SymbolKey = make_symbol(21u32, 1u32);
+    let reflected_target: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
+    let reflected_body_dependency: |demand_types|::SymbolKey = make_symbol(31u32, 1u32);
+    let provider_symbol: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
+
+    // entry_symbol -> [closed_requirement, reflected_target], with reflected_target in only_described!
+    // reflected_target -> [reflected_body_dependency] (MUST NOT be pulled in).
+    let dependency_slots: [|demand_types|::DependencySlotRow; 2] = [
+        |demand_types|::DependencySlotRow {
+            owner_symbol: entry_symbol,
+            edge_start: 0u64,
+            edge_count: 2u64,
+            only_described_start: 0u64,
+            only_described_count: 1u64
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: reflected_target,
+            edge_start: 2u64,
+            edge_count: 1u64,
+            only_described_start: 0u64,
+            only_described_count: 0u64
+        }
+    ];
+    let dependency_edges: [|demand_types|::SymbolKey; 3] = [
+        closed_requirement,
+        reflected_target,
+        reflected_body_dependency
+    ];
+    let only_described_edges: [|demand_types|::SymbolKey; 1] = [reflected_target];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
+    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
+    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+
+    let generic_realizations: [|demand_types|::SupplyRealizationRow; 1] = [|demand_types|::SupplyRealizationRow { provider_symbol: provider_symbol, requirement_symbol: requirement_template, has_unique_machine: true, machine_symbol: generic_machine, has_generic_or_bound_parameters: true }];
+    let specializations: [|demand_types|::MachineSpecializationReceipt; 1] = [|demand_types|::MachineSpecializationReceipt { template_symbol: generic_machine, closed_requirement_template: requirement_template, closed_requirement_symbol: closed_requirement, instance_symbol: specialized_instance, has_closed_requirement: true }];
+    let roots: [|demand_types|::SymbolKey; 1] = [entry_symbol];
+    let supplies: [|demand_types|::SupplyRecord; 1] = [|demand_types|::SupplyRecord { slot: requirement_template, provider: provider_symbol }];
+
+    mutable closure_scratch: TestClosureScratch = TestClosureScratch { .. };
+
+    // Positive: generic realization propagates specialized_instance; only_described keeps reflected_target
+    // without pulling reflected_body_dependency.
+    let positive_closure: |demand_types|::DeclarationSelectionOutcome = |demand_types|::resolve_supplied_roots(
+        @roots[..],
+        1u64,
+        @supplies[..],
+        1u64,
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @generic_realizations[..],
+        @specializations[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @only_described_edges[..],
+        @empty_owners[..],
+        @mutable closure_scratch.worklist_scratch[..],
+        @mutable closure_scratch.header_scratch[..],
+        @mutable closure_scratch.supplied_methods[..],
+        @mutable closure_scratch.visited_slots[..],
+        @mutable closure_scratch.visited_specializations[..],
+        @mutable closure_scratch.selected_output[..]
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(positive_closure.refusal));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], positive_closure.selected_count, specialized_instance));
+    assert_true(|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], positive_closure.selected_count, reflected_target));
+    assert_true(!|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], positive_closure.selected_count, reflected_body_dependency));
+
+    // Negative twin: non-generic realization does NOT pull specialized_instance.
+    let non_generic_realizations: [|demand_types|::SupplyRealizationRow; 1] = [|demand_types|::SupplyRealizationRow { provider_symbol: provider_symbol, requirement_symbol: requirement_template, has_unique_machine: true, machine_symbol: generic_machine, has_generic_or_bound_parameters: false }];
+    let non_generic_closure: |demand_types|::DeclarationSelectionOutcome = |demand_types|::resolve_supplied_roots(
+        @roots[..],
+        1u64,
+        @supplies[..],
+        1u64,
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @non_generic_realizations[..],
+        @specializations[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @only_described_edges[..],
+        @empty_owners[..],
+        @mutable closure_scratch.worklist_scratch[..],
+        @mutable closure_scratch.header_scratch[..],
+        @mutable closure_scratch.supplied_methods[..],
+        @mutable closure_scratch.visited_slots[..],
+        @mutable closure_scratch.visited_specializations[..],
+        @mutable closure_scratch.selected_output[..]
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(non_generic_closure.refusal));
+    assert_true(!|demand_types|::sorted_symbol_contains(@closure_scratch.selected_output[..], non_generic_closure.selected_count, specialized_instance));
+
+    // Negative twin: refusal_declaration mapping to NO_SYMBOL_KEY fails closed with LostOwningDeclaration.
+    let broken_owners: [|demand_types|::RefusalOwnerRow; 1] = [|demand_types|::RefusalOwnerRow { symbol: entry_symbol, owner_symbol: |demand_types|::NO_SYMBOL_KEY }];
+    let lost_owner_closure: |demand_types|::DeclarationSelectionOutcome = |demand_types|::resolve_supplied_roots(
+        @roots[..],
+        1u64,
+        @supplies[..],
+        0u64,
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @generic_realizations[..],
+        @specializations[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @only_described_edges[..],
+        @broken_owners[..],
+        @mutable closure_scratch.worklist_scratch[..],
+        @mutable closure_scratch.header_scratch[..],
+        @mutable closure_scratch.supplied_methods[..],
+        @mutable closure_scratch.visited_slots[..],
+        @mutable closure_scratch.visited_specializations[..],
+        @mutable closure_scratch.selected_output[..]
+    );
+    assert_true(demand_refusal_is_lost_owner(lost_owner_closure.refusal));
+
+    // Subject membership positive + negative twins (`source_subjects::contains`).
+    let subject_packages: [u64; 1] = [500u64];
+    let user_in_package: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        symbol: make_symbol(70u32, 1u32),
+        is_valid: true,
+        has_source_file: true,
+        source_is_selected: true,
+        origin: |demand_types|::SourceOriginKind::User,
+        dependency_scope: |demand_types|::DependencyScopeKind::Product,
+        source_id: 1u64,
+        has_package_identity: true,
+        package_identity: 500u64
+    };
+    let positive_subject: |demand_types|::SubjectMembershipOutcome = |demand_types|::source_subject_contains(
+        user_in_package,
+        false,
+        @subject_packages[..],
+        |demand_types|::DependencyScopeKind::Product,
+        false,
+        0u64
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(positive_subject.refusal));
+    assert_true(positive_subject.included);
+
+    let toolchain_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        symbol: make_symbol(71u32, 1u32),
+        is_valid: true,
+        has_source_file: true,
+        source_is_selected: true,
+        origin: |demand_types|::SourceOriginKind::Toolchain,
+        dependency_scope: |demand_types|::DependencyScopeKind::Product,
+        source_id: 1u64,
+        has_package_identity: true,
+        package_identity: 500u64
+    };
+    let excluded_toolchain: |demand_types|::SubjectMembershipOutcome = |demand_types|::source_subject_contains(
+        toolchain_subject,
+        false,
+        @subject_packages[..],
+        |demand_types|::DependencyScopeKind::Product,
+        false,
+        0u64
+    );
+    assert_true(!excluded_toolchain.included);
+
+    let invalid_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        symbol: |demand_types|::NO_SYMBOL_KEY,
+        is_valid: false,
+        has_source_file: true,
+        source_is_selected: true,
+        origin: |demand_types|::SourceOriginKind::User,
+        dependency_scope: |demand_types|::DependencyScopeKind::Product,
+        source_id: 1u64,
+        has_package_identity: true,
+        package_identity: 500u64
+    };
+    assert_true(demand_refusal_is_invalid_subject(|demand_types|::source_subject_contains(
+        invalid_subject,
+        false,
+        @subject_packages[..],
+        |demand_types|::DependencyScopeKind::Product,
+        false,
+        0u64
+    ).refusal));
+
+    let missing_file_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        symbol: make_symbol(72u32, 1u32),
+        is_valid: true,
+        has_source_file: false,
+        source_is_selected: true,
+        origin: |demand_types|::SourceOriginKind::User,
+        dependency_scope: |demand_types|::DependencyScopeKind::Product,
+        source_id: 1u64,
+        has_package_identity: true,
+        package_identity: 500u64
+    };
+    assert_true(demand_refusal_is_missing_source_file(|demand_types|::source_subject_contains(
+        missing_file_subject,
+        false,
+        @subject_packages[..],
+        |demand_types|::DependencyScopeKind::Product,
+        false,
+        0u64
+    ).refusal));
+}
+
+public machine test_typed_invocation_lifecycle_and_refusals()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let requester_symbol: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
+    let unknown_requester: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
+    mutable scratch: TestInvocationScratch = TestInvocationScratch { .. };
+    scratch.symbols[0u64] = |invocation_lifecycle|::InvocationSymbolEntry {
+        symbol: requester_symbol,
+        parent: |demand_types|::NO_SYMBOL_KEY,
+        declaration_owner: |demand_types|::NO_SYMBOL_KEY,
+        generated_from: |demand_types|::NO_SYMBOL_KEY,
+        child_start: 0u64,
+        child_count: 0u64,
+        kind: |invocation_lifecycle|::SymbolKind::Machine,
+        name_id: 100u64
+    };
+    scratch.symbols[1u64] = |invocation_lifecycle|::InvocationSymbolEntry {
+        symbol: unknown_requester,
+        parent: |demand_types|::NO_SYMBOL_KEY,
+        declaration_owner: |demand_types|::NO_SYMBOL_KEY,
+        generated_from: |demand_types|::NO_SYMBOL_KEY,
+        child_start: 0u64,
+        child_count: 0u64,
+        kind: |invocation_lifecycle|::SymbolKind::Unknown,
+        name_id: 101u64
+    };
+
+    // Negative twin 1: Unknown requester -> InvalidRequesterOrigin.
+    let bad_requester_outcome: |invocation_lifecycle|::TypedInvocationDeclarationOutcome = |invocation_lifecycle|::begin_typed_invocation(
+        @mutable scratch.symbols[..],
+        2u64,
+        10u32,
+        unknown_requester,
+        200u64
+    );
+    assert_true(typed_refusal_is_invalid_requester(bad_requester_outcome.refusal));
+
+    // Positive Phase 1: begin_typed_invocation mints Machine + contiguous child State.
+    let phase_one: |invocation_lifecycle|::TypedInvocationDeclarationOutcome = |invocation_lifecycle|::begin_typed_invocation(
+        @mutable scratch.symbols[..],
+        2u64,
+        10u32,
+        requester_symbol,
+        200u64
+    );
+    assert_true(|invocation_lifecycle|::typed_invocation_refusal_is_none(phase_one.refusal));
+    assert_true(phase_one.next_symbol_count == 4u64);
+    assert_true(|demand_types|::symbol_key_equals(scratch.symbols[2u64].generated_from, requester_symbol));
+    assert_true(|demand_types|::symbol_key_equals(scratch.symbols[3u64].parent, phase_one.declaration.symbol));
+    assert_true(|demand_types|::symbol_key_equals(scratch.symbols[3u64].generated_from, phase_one.declaration.symbol));
+
+    // Positive Phase 2: define_typed_invocation registers Machine BEFORE body statements.
+    let phase_two: |invocation_lifecycle|::TypedInvocationBodyOutcome = |invocation_lifecycle|::define_typed_invocation(
+        phase_one.declaration,
+        @mutable scratch.machines[..],
+        0u64,
+        77u64,
+        3u64,
+        2u64
+    );
+    assert_true(|invocation_lifecycle|::typed_invocation_refusal_is_none(phase_two.refusal));
+    assert_true(phase_two.next_machine_count == 1u64);
+    assert_true(scratch.machines[0u64].lifetime_parameter_count == 2u64);
+    assert_true(scratch.machines[0u64].state_count == 0u64);
+
+    // Positive Phase 3: finalize_return_expression attaches transition and updates unique slot.
+    let expression_span: |demand_types|::SourceSpan = make_span(3u64, 14u64, 29u64);
+    let phase_three: |invocation_lifecycle|::TypedInvocationReturnOutcome = |invocation_lifecycle|::finalize_return_expression(
+        phase_two.body,
+        @mutable scratch.machines[..],
+        1u64,
+        @mutable scratch.states[..],
+        0u64,
+        @mutable scratch.targets[..],
+        0u64,
+        @mutable scratch.statements[..],
+        0u64,
+        999u64,
+        true,
+        expression_span
+    );
+    assert_true(|invocation_lifecycle|::typed_invocation_refusal_is_none(phase_three.refusal));
+    assert_true(|demand_types|::symbol_key_equals(phase_three.owner_symbol, phase_one.declaration.symbol));
+    assert_true(phase_three.next_state_count == 1u64);
+    assert_true(phase_three.next_target_count == 1u64);
+    assert_true(phase_three.next_statement_count == 1u64);
+    assert_true(scratch.machines[0u64].state_count == 1u64);
+    assert_true(scratch.targets[0u64].expression_handle == 999u64);
+    assert_true(scratch.statements[0u64].source_span.start_offset == 14u64);
+
+    // Negative twin 2: missing caller (0 matches) -> MissingGeneratedCaller.
+    let missing_caller: |invocation_lifecycle|::TypedInvocationReturnOutcome = |invocation_lifecycle|::finalize_return_expression(
+        phase_two.body,
+        @mutable scratch.machines[..],
+        0u64,
+        @mutable scratch.states[..],
+        0u64,
+        @mutable scratch.targets[..],
+        0u64,
+        @mutable scratch.statements[..],
+        0u64,
+        999u64,
+        true,
+        expression_span
+    );
+    assert_true(typed_refusal_is_missing_caller(missing_caller.refusal));
+
+    // Negative twin 3: duplicate caller (2 matches) -> DuplicateGeneratedCaller.
+    scratch.machines[1u64] = scratch.machines[0u64];
+    let duplicate_caller: |invocation_lifecycle|::TypedInvocationReturnOutcome = |invocation_lifecycle|::finalize_return_expression(
+        phase_two.body,
+        @mutable scratch.machines[..],
+        2u64,
+        @mutable scratch.states[..],
+        0u64,
+        @mutable scratch.targets[..],
+        0u64,
+        @mutable scratch.statements[..],
+        0u64,
+        999u64,
+        true,
+        expression_span
+    );
+    assert_true(typed_refusal_is_duplicate_caller(duplicate_caller.refusal));
+}
+
+public machine test_demand_order_chains_generations_diamonds_and_settle_guards()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
+    let declaration_zero: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
+    let declaration_one: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
+    let declaration_two: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
+    let declaration_three: |demand_types|::SymbolKey = make_symbol(4u32, 1u32);
+    let declaration_four: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
+    let declaration_five: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
+
+    // 1. Chain 0 -> 1 -> 2, 3 free => rounds [2, 3], [1], [0], Finished.
+    let chain_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+    let chain_holders: [|demand_types|::SymbolKey; 4] = [
+        declaration_zero,
+        declaration_one,
+        declaration_two,
+        declaration_three
+    ];
+    let chain_read_starts: [u32; 5] = [0u32, 1u32, 2u32, 2u32, 2u32];
+    let chain_reads: [|demand_types|::SymbolKey; 2] = [declaration_one, declaration_two];
+    let waits_all_true: [bool; 4] = [true, true, true, true];
+    mutable order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @chain_holder_starts[..],
+        @chain_holders[..],
+        @chain_read_starts[..],
+        @chain_reads[..],
+        @waits_all_true[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    mutable order_scratch: TestOrderScratch = TestOrderScratch { .. };
+    let first_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(first_round.kind == |order_engine|::ROUND_KIND_EVALUATE);
+    assert_true(first_round.item_count == 2u64);
+    assert_true(order_scratch.round_positions[0u64] == 2u32 && order_scratch.round_positions[1u64] == 3u32);
+    // Negative settle guards: settling 0 prematurely fails with STILL_WAITING; out-of-range fails.
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_STILL_WAITING);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 9u64) == |order_engine|::ORDER_STATUS_OUT_OF_RANGE);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 2u64) == |order_engine|::ORDER_STATUS_OK);
+    // Double settle fails with ALREADY_SETTLED.
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 2u64) == |order_engine|::ORDER_STATUS_ALREADY_SETTLED);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 3u64) == |order_engine|::ORDER_STATUS_OK);
+
+    let second_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(second_round.kind == |order_engine|::ROUND_KIND_EVALUATE);
+    assert_true(second_round.item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
+
+    let third_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(third_round.kind == |order_engine|::ROUND_KIND_EVALUATE);
+    assert_true(third_round.item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
+    let done_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(done_round.kind == |order_engine|::ROUND_KIND_FINISHED);
+
+    // 2. Generation-sensitive shared holder + duplicate reads.
+    let generation_one_holder: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
+    let generation_two_holder: |demand_types|::SymbolKey = make_symbol(3u32, 2u32);
+    let shared_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 3u32];
+    let shared_holders: [|demand_types|::SymbolKey; 3] = [
+        generation_one_holder,
+        generation_two_holder,
+        generation_one_holder
+    ];
+    let generation_one_read_starts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 2u32];
+    let generation_one_reads: [|demand_types|::SymbolKey; 2] = [generation_one_holder, generation_one_holder];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @shared_holder_starts[..],
+        @shared_holders[..],
+        @generation_one_read_starts[..],
+        @generation_one_reads[..],
+        @waits_all_true[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let bounds_generation_one: |order_engine|::NeedSliceBounds = |order_engine|::demand_order_needs_bounds(@order, 3u64);
+    assert_true(bounds_generation_one.start_offset <= 510u64 && bounds_generation_one.start_offset <= bounds_generation_one.end_offset && bounds_generation_one.end_offset <= 512u64);
+    assert_true(bounds_generation_one.end_offset - bounds_generation_one.start_offset == 2u64);
+    let first_need_slot: u64 = bounds_generation_one.start_offset;
+    assert_true(order.needs[first_need_slot] == 0u32);
+    assert_true(order.needs[first_need_slot + 1u64] == 2u32);
+
+    // Negative twin: reading (3, 2) matches ONLY value 1.
+    let generation_two_read_starts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 1u32];
+    let generation_two_reads: [|demand_types|::SymbolKey; 1] = [generation_two_holder];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @shared_holder_starts[..],
+        @shared_holders[..],
+        @generation_two_read_starts[..],
+        @generation_two_reads[..],
+        @waits_all_true[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let bounds_generation_two: |order_engine|::NeedSliceBounds = |order_engine|::demand_order_needs_bounds(@order, 3u64);
+    assert_true(bounds_generation_two.start_offset < 512u64 && bounds_generation_two.start_offset <= bounds_generation_two.end_offset && bounds_generation_two.end_offset <= 512u64);
+    assert_true(bounds_generation_two.end_offset - bounds_generation_two.start_offset == 1u64);
+    assert_true(order.needs[bounds_generation_two.start_offset] == 1u32);
+
+    // 3. Diamond DAG + multi-holder deduplication + unheld declaration -> [3], [0, 1], [2], Finished.
+    let diamond_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 5u32];
+    let diamond_holders: [|demand_types|::SymbolKey; 5] = [
+        declaration_zero,
+        declaration_one,
+        declaration_two,
+        declaration_three,
+        declaration_four
+    ];
+    let diamond_read_starts: [u32; 5] = [0u32, 2u32, 4u32, 7u32, 7u32];
+    let diamond_reads: [|demand_types|::SymbolKey; 7] = [
+        declaration_three,
+        declaration_four,
+        declaration_three,
+        declaration_four,
+        declaration_zero,
+        declaration_one,
+        declaration_five
+    ];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @diamond_holder_starts[..],
+        @diamond_holders[..],
+        @diamond_read_starts[..],
+        @diamond_reads[..],
+        @waits_all_true[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let diamond_first: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(diamond_first.item_count == 1u64 && order_scratch.round_positions[0u64] == 3u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 3u64) == |order_engine|::ORDER_STATUS_OK);
+    let diamond_second: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(diamond_second.item_count == 2u64 && order_scratch.round_positions[0u64] == 0u32 && order_scratch.round_positions[1u64] == 1u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
+    let diamond_third: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(diamond_third.item_count == 1u64 && order_scratch.round_positions[0u64] == 2u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 2u64) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
+}
+
+public machine test_demand_order_cycles_self_wait_rotation_and_suppression()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
+    let declaration_zero: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
+    let declaration_one: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
+    let declaration_two: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
+    let declaration_three: |demand_types|::SymbolKey = make_symbol(4u32, 1u32);
+    mutable order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
+    mutable order_scratch: TestOrderScratch = TestOrderScratch { .. };
+
+    // 1. Stem 0 -> 1 <-> 2, 3 free => round [3], then NoFirstStep([1, 2]) (stem 0 stripped).
+    let four_holder_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+    let four_holders: [|demand_types|::SymbolKey; 4] = [
+        declaration_zero,
+        declaration_one,
+        declaration_two,
+        declaration_three
+    ];
+    let stem_read_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 3u32];
+    let stem_reads: [|demand_types|::SymbolKey; 3] = [declaration_one, declaration_two, declaration_one];
+    let waits_four: [bool; 4] = [true, true, true, true];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @four_holder_starts[..],
+        @four_holders[..],
+        @stem_read_starts[..],
+        @stem_reads[..],
+        @waits_four[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let free_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(free_round.kind == |order_engine|::ROUND_KIND_EVALUATE && free_round.item_count == 1u64);
+    assert_true(order_scratch.round_positions[0u64] == 3u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 3u64) == |order_engine|::ORDER_STATUS_OK);
+    let cycle_round: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(cycle_round.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
+    assert_true(cycle_round.item_count == 2u64);
+    assert_true(order_scratch.round_positions[0u64] == 1u32 && order_scratch.round_positions[1u64] == 2u32);
+
+    // 2. Self-cycle with waits_for_itself = true vs false twin.
+    let two_holder_starts: [u32; 3] = [0u32, 1u32, 2u32];
+    let two_holders: [|demand_types|::SymbolKey; 2] = [declaration_zero, declaration_one];
+    let self_read_starts: [u32; 3] = [0u32, 2u32, 2u32];
+    let self_reads: [|demand_types|::SymbolKey; 2] = [declaration_zero, declaration_one];
+    let waits_self_true: [bool; 2] = [true, true];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @two_holder_starts[..],
+        @two_holders[..],
+        @self_read_starts[..],
+        @self_reads[..],
+        @waits_self_true[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let self_round_first: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(self_round_first.item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
+    let self_round_second: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(self_round_second.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
+    assert_true(self_round_second.item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
+
+    // Positive twin: waits_for_itself = [false, true] settles [1], [0], Finished.
+    let waits_self_false: [bool; 2] = [false, true];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @two_holder_starts[..],
+        @two_holders[..],
+        @self_read_starts[..],
+        @self_reads[..],
+        @waits_self_false[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
+
+    // 3. Mutual cycle with transitive self-reads prefers non-self edge -> NoFirstStep([0, 1]).
+    let mutual_read_starts: [u32; 3] = [0u32, 2u32, 4u32];
+    let mutual_reads: [|demand_types|::SymbolKey; 4] = [
+        declaration_zero,
+        declaration_one,
+        declaration_zero,
+        declaration_one
+    ];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @two_holder_starts[..],
+        @two_holders[..],
+        @mutual_read_starts[..],
+        @mutual_reads[..],
+        @waits_self_true[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let mutual_cycle: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(mutual_cycle.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
+    assert_true(mutual_cycle.item_count == 2u64);
+    assert_true(order_scratch.round_positions[0u64] == 0u32 && order_scratch.round_positions[1u64] == 1u32);
+
+    // 4. Canonical rotation: 0 -> 2 -> 3 -> 1 -> 2 strips stem 0 and rotates [2, 3, 1] -> [1, 2, 3].
+    let rotation_read_starts: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+    let rotation_reads: [|demand_types|::SymbolKey; 4] = [
+        declaration_two,
+        declaration_two,
+        declaration_three,
+        declaration_one
+    ];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @four_holder_starts[..],
+        @four_holders[..],
+        @rotation_read_starts[..],
+        @rotation_reads[..],
+        @waits_four[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let rotated_cycle: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(rotated_cycle.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP);
+    assert_true(rotated_cycle.item_count == 3u64);
+    assert_true(order_scratch.round_positions[0u64] == 1u32 && order_scratch.round_positions[1u64] == 2u32 && order_scratch.round_positions[2u64] == 3u32);
+
+    // 5. Empty demand set -> immediate Finished.
+    let zero_starts: [u32; 1] = [0u32];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let empty_waits: [bool; 0] = [];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @zero_starts[..],
+        @empty_symbols[..],
+        @zero_starts[..],
+        @empty_symbols[..],
+        @empty_waits[..],
+        @empty_suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
+
+    // 6. waits_on_holder suppression via EdgePolicyPair breaks 0 <-> 1 cycle -> [1], [0], Finished.
+    let plain_mutual_starts: [u32; 3] = [0u32, 1u32, 2u32];
+    let plain_mutual_reads: [|demand_types|::SymbolKey; 2] = [declaration_one, declaration_zero];
+    let suppressed: [|order_engine|::EdgePolicyPair; 1] = [|order_engine|::EdgePolicyPair { reader_index: 1u32, target_index: 0u32, holder_symbol: declaration_zero }];
+    assert_true(|order_engine|::demand_order_build(
+        @mutable order,
+        @two_holder_starts[..],
+        @two_holders[..],
+        @plain_mutual_starts[..],
+        @plain_mutual_reads[..],
+        @waits_self_true[..],
+        @suppressed[..]
+    ) == |order_engine|::ORDER_STATUS_OK);
+    let suppressed_first: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(suppressed_first.item_count == 1u64 && order_scratch.round_positions[0u64] == 1u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 1u64) == |order_engine|::ORDER_STATUS_OK);
+    let suppressed_second: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]);
+    assert_true(suppressed_second.item_count == 1u64 && order_scratch.round_positions[0u64] == 0u32);
+    assert_true(|order_engine|::demand_order_settle(@mutable order, 0u64) == |order_engine|::ORDER_STATUS_OK);
+    assert_true(|order_engine|::demand_order_next_round(@mutable order, @mutable order_scratch.round_positions[..]).kind == |order_engine|::ROUND_KIND_FINISHED);
+}
+
+public machine test_computation_reach_two_queue_priority()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let symbol_alpha: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
+    let symbol_beta: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
+    let symbol_gamma: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
+    let symbol_delta: |demand_types|::SymbolKey = make_symbol(4u32, 1u32);
+    let symbol_epsilon: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
+    let symbol_zeta: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
+    let state_child_of_beta: |demand_types|::SymbolKey = make_symbol(99u32, 1u32);
+
+    // Alpha executes Beta (via state_child_of_beta normalized to Beta) and reflects Gamma.
+    // Gamma has normal edge to Delta.
+    // Beta executes Epsilon and reflects Zeta.
+    // Epsilon executes Delta (so Delta is dual-reached!).
+    let dependency_slots: [|demand_types|::DependencySlotRow; 4] = [
+        |demand_types|::DependencySlotRow {
+            owner_symbol: symbol_alpha,
+            edge_start: 0u64,
+            edge_count: 3u64,
+            only_described_start: 0u64,
+            only_described_count: 1u64
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: symbol_beta,
+            edge_start: 3u64,
+            edge_count: 2u64,
+            only_described_start: 1u64,
+            only_described_count: 1u64
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: symbol_gamma,
+            edge_start: 5u64,
+            edge_count: 1u64,
+            only_described_start: 0u64,
+            only_described_count: 0u64
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: symbol_epsilon,
+            edge_start: 6u64,
+            edge_count: 1u64,
+            only_described_start: 0u64,
+            only_described_count: 0u64
+        }
+    ];
+    // Include an invalid symbol in Alpha's edges to verify invalid handles are skipped cleanly.
+    let dependency_edges: [|demand_types|::SymbolKey; 7] = [
+        state_child_of_beta,
+        symbol_gamma,
+        |demand_types|::NO_SYMBOL_KEY,
+        symbol_epsilon,
+        symbol_zeta,
+        symbol_delta,
+        symbol_delta
+    ];
+    let only_described_edges: [|demand_types|::SymbolKey; 2] = [symbol_gamma, symbol_zeta];
+    let refusal_owners: [|demand_types|::RefusalOwnerRow; 1] = [|demand_types|::RefusalOwnerRow { symbol: state_child_of_beta, owner_symbol: symbol_beta }];
+    let start_roots: [|demand_types|::SymbolKey; 1] = [symbol_alpha];
+    mutable reach_scratch: TestReachScratch = TestReachScratch { .. };
+
+    let reach: |value_engine|::ComputationReachResult = |value_engine|::compute_computation_reach(
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @only_described_edges[..],
+        @refusal_owners[..],
+        @start_roots[..],
+        0u64,
+        1u64,
+        @mutable reach_scratch.source_output[..],
+        @mutable reach_scratch.executed_output[..]
+    );
+    assert_true(!reach.overflowed);
+    assert_true(reach.source_count == 6u64);
+    assert_true(reach.executed_count == 4u64);
+    // Executed contains {Alpha, Beta, Delta, Epsilon}; excludes reflected-only {Gamma, Zeta}.
+    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_alpha));
+    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_beta));
+    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_delta));
+    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_epsilon));
+    assert_true(!|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_gamma));
+    assert_true(!|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reach.executed_count, symbol_zeta));
+
+    // Negative twin: pure reflected-only path Alpha -(described)-> Gamma -> Delta keeps BOTH
+    // Gamma and Delta out of `executed`, while keeping them in `source`!
+    let reflected_only_slots: [|demand_types|::DependencySlotRow; 2] = [
+        |demand_types|::DependencySlotRow {
+            owner_symbol: symbol_alpha,
+            edge_start: 0u64,
+            edge_count: 1u64,
+            only_described_start: 0u64,
+            only_described_count: 1u64
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: symbol_gamma,
+            edge_start: 1u64,
+            edge_count: 1u64,
+            only_described_start: 0u64,
+            only_described_count: 0u64
+        }
+    ];
+    let reflected_only_edges: [|demand_types|::SymbolKey; 2] = [symbol_gamma, symbol_delta];
+    let reflected_only_described: [|demand_types|::SymbolKey; 1] = [symbol_gamma];
+    let reflected_reach: |value_engine|::ComputationReachResult = |value_engine|::compute_computation_reach(
+        @reflected_only_slots[..],
+        @reflected_only_edges[..],
+        @reflected_only_described[..],
+        @refusal_owners[..],
+        @start_roots[..],
+        0u64,
+        1u64,
+        @mutable reach_scratch.source_output[..],
+        @mutable reach_scratch.executed_output[..]
+    );
+    assert_true(!reflected_reach.overflowed);
+    assert_true(reflected_reach.source_count == 3u64);
+    assert_true(reflected_reach.executed_count == 1u64);
+    assert_true(|demand_types|::sorted_symbol_contains(@reach_scratch.source_output[..], reflected_reach.source_count, symbol_delta));
+    assert_true(!|demand_types|::sorted_symbol_contains(@reach_scratch.executed_output[..], reflected_reach.executed_count, symbol_delta));
+}
+
+public machine test_demanded_values_settlement_sharing_caching_and_cycles()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let layout_holder: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let access_domain: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
+    let argument_holder: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
+    let initializer_const: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
+    let helper_machine: |demand_types|::SymbolKey = make_symbol(50u32, 1u32);
+
+    // Kind 0 Layout (free), Kind 1 AccessPlan (reads own domain -> allowed because waits_for_itself=false!),
+    // Kind 2 ConstArgument (reads helper_machine -> initializer_const), Kind 3 Initializer (reads layout_holder).
+    // Expected rounds:
+    // Round 0: Layout (0) & AccessPlan (1) -> served = true (Layout), 2 planned calls -> shared_call_rounds += 1.
+    // Round 1: Initializer (3) -> served = false (no refresh!), 1 planned call -> no share.
+    // Round 2: ConstArgument (2) -> served = true (refresh!).
+    let dependency_slots: [|demand_types|::DependencySlotRow; 1] = [|demand_types|::DependencySlotRow { owner_symbol: helper_machine, edge_start: 0u64, edge_count: 1u64, only_described_start: 0u64, only_described_count: 0u64 }];
+    let dependency_edges: [|demand_types|::SymbolKey; 1] = [initializer_const];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+    let const_symbols: [|demand_types|::SymbolKey; 1] = [initializer_const];
+
+    let descriptors: [|value_engine|::DemandedValueDescriptor; 4] = [
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_LAYOUT,
+            local_index: 0u32,
+            holder_start: 0u32,
+            holder_end: 1u32,
+            root_start: 0u32,
+            root_end: 0u32,
+            has_span: true,
+            span: make_span(1u64, 1u64, 5u64),
+            description_id: 100u64
+        },
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_ACCESS_PLAN,
+            local_index: 0u32,
+            holder_start: 1u32,
+            holder_end: 2u32,
+            root_start: 0u32,
+            root_end: 1u32,
+            has_span: true,
+            span: make_span(1u64, 10u64, 15u64),
+            description_id: 200u64
+        },
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_CONST_ARGUMENT,
+            local_index: 0u32,
+            holder_start: 2u32,
+            holder_end: 3u32,
+            root_start: 1u32,
+            root_end: 2u32,
+            has_span: true,
+            span: make_span(1u64, 20u64, 25u64),
+            description_id: 300u64
+        },
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_INITIALIZER,
+            local_index: 0u32,
+            holder_start: 3u32,
+            holder_end: 4u32,
+            root_start: 2u32,
+            root_end: 3u32,
+            has_span: true,
+            span: make_span(1u64, 30u64, 35u64),
+            description_id: 400u64
+        }
+    ];
+    let holders: [|demand_types|::SymbolKey; 4] = [
+        layout_holder,
+        access_domain,
+        argument_holder,
+        initializer_const
+    ];
+    let roots: [|demand_types|::SymbolKey; 3] = [access_domain, helper_machine, layout_holder];
+
+    let layout_call: |value_engine|::PlannedCallKey = |value_engine|::PlannedCallKey {
+        program_kind: |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES,
+        requester_symbol: layout_holder,
+        target_symbol: make_symbol(90u32, 1u32),
+        argument_fingerprint: 11u64
+    };
+    let access_call: |value_engine|::PlannedCallKey = |value_engine|::PlannedCallKey {
+        program_kind: |value_engine|::CALL_PROGRAM_GENERAL,
+        requester_symbol: access_domain,
+        target_symbol: make_symbol(91u32, 1u32),
+        argument_fingerprint: 22u64
+    };
+    let behaviors: [|value_engine|::ValueEvaluationBehavior; 4] = [
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: true,
+            planned_call: layout_call,
+            actual_call: layout_call,
+            succeeds: true,
+            entry_id: 1u64,
+            error_code: 0u64
+        },
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: true,
+            planned_call: access_call,
+            actual_call: access_call,
+            succeeds: true,
+            entry_id: 2u64,
+            error_code: 0u64
+        },
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: false,
+            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+            succeeds: true,
+            entry_id: 3u64,
+            error_code: 0u64
+        },
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: false,
+            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+            succeeds: true,
+            entry_id: 4u64,
+            error_code: 0u64
+        }
+    ];
+
+    mutable log: |value_engine|::SettlementExecutionLog = |value_engine|::settlement_log_empty();
+    let status: u8 = |value_engine|::settle_in_demand_order(
+        @descriptors[..],
+        @holders[..],
+        @roots[..],
+        @const_symbols[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @behaviors[..],
+        true,
+        50u64,
+        true,
+        4u64,
+        false,
+        0u64,
+        @mutable log
+    );
+    assert_true(status == |value_engine|::SETTLE_STATUS_OK);
+    assert_true(log.rounds_executed == 3u64);
+    assert_true(log.used_first_program);
+    assert_true(log.programs_prepared == 2u64);
+    assert_true(log.shared_call_rounds == 1u64);
+    assert_true(log.judgment_cache_hits == 2u64);
+    assert_true(log.refresh_count == 2u64);
+    assert_true(log.evaluated_count == 4u64);
+    assert_true(log.evaluated_positions[0u64] == 0u32 && log.evaluated_positions[1u64] == 1u32);
+    assert_true(log.evaluated_positions[2u64] == 3u32 && log.evaluated_positions[3u64] == 2u32);
+    // Recorded reaches: ConstArgument (pos 2) recorded ONLY initializer_const (1); Initializer (pos 3) recorded layout_holder (1).
+    assert_true(log.recorded_reach_count == 2u64);
+    assert_true(|demand_types|::symbol_key_equals(log.recorded_reaches[0u64].reached_symbol, initializer_const));
+    assert_true(|demand_types|::symbol_key_equals(log.recorded_reaches[1u64].reached_symbol, layout_holder));
+
+    // Caller sharing, judge_batch single-element bypass, and demand_entry cache mismatch twins.
+    mutable single_round_program: |value_engine|::RoundProgramState = |value_engine|::round_program_create(0u64, 10u64, false);
+    assert_true(!|value_engine|::round_program_share_calls(@mutable single_round_program, 1u64));
+    assert_true(single_round_program.layout_policies_generation == 11u64);
+    assert_true(|value_engine|::round_program_share_calls(@mutable single_round_program, 2u64));
+    assert_true(single_round_program.layout_policies_generation == 12u64);
+
+    let single_demand: [|value_engine|::RoundDemandRow; 1] = [|value_engine|::RoundDemandRow { position: 0u32, kind: |value_engine|::VALUE_KIND_LAYOUT, local_index: 0u32, has_planned_call: true, planned_call: layout_call }];
+    mutable value_scratch: TestValueScratch = TestValueScratch { .. };
+    value_scratch.judgments[0u64].has_judgment = true;
+    let single_judged: u64 = |value_engine|::judge_round_batch(
+        @single_round_program,
+        @single_demand[..],
+        0u64,
+        1u64,
+        @behaviors[..],
+        @mutable value_scratch.judgments[..]
+    );
+    assert_true(single_judged == 0u64);
+    assert_true(!value_scratch.judgments[0u64].has_judgment);
+
+    let matched_record: |value_engine|::JudgedCallRecord = |value_engine|::JudgedCallRecord {
+        has_judgment: true,
+        program_generation: 12u64,
+        program_kind: |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES,
+        planned_call: layout_call,
+        succeeded: true,
+        entry_id: 1u64,
+        error_code: 0u64
+    };
+    assert_true(|value_engine|::demand_entry_matches_judgment(12u64, |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES, layout_call, matched_record));
+    // Negative cache mismatch twins: wrong generation, wrong kind, wrong fingerprint.
+    assert_true(!|value_engine|::demand_entry_matches_judgment(13u64, |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES, layout_call, matched_record));
+    assert_true(!|value_engine|::demand_entry_matches_judgment(12u64, |value_engine|::CALL_PROGRAM_GENERAL, layout_call, matched_record));
+    assert_true(!|value_engine|::demand_entry_matches_judgment(12u64, |value_engine|::CALL_PROGRAM_LAYOUT_POLICIES, access_call, matched_record));
+
+    // Negative twin: partial settlement before multi-node cycle (FREE settles in Round 0,
+    // Round 1 refuses mutual cycle [capacity argument, TOTAL constant] with 1 note).
+    let free_const: |demand_types|::SymbolKey = make_symbol(60u32, 1u32);
+    let cycle_descriptors: [|value_engine|::DemandedValueDescriptor; 3] = [
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_CONST_ARGUMENT,
+            local_index: 0u32,
+            holder_start: 0u32,
+            holder_end: 1u32,
+            root_start: 0u32,
+            root_end: 1u32,
+            has_span: true,
+            span: make_span(2u64, 5u64, 15u64),
+            description_id: 501u64
+        },
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_INITIALIZER,
+            local_index: 0u32,
+            holder_start: 1u32,
+            holder_end: 2u32,
+            root_start: 1u32,
+            root_end: 2u32,
+            has_span: true,
+            span: make_span(2u64, 20u64, 30u64),
+            description_id: 502u64
+        },
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_INITIALIZER,
+            local_index: 1u32,
+            holder_start: 2u32,
+            holder_end: 3u32,
+            root_start: 0u32,
+            root_end: 0u32,
+            has_span: false,
+            span: |demand_types|::EMPTY_SOURCE_SPAN,
+            description_id: 503u64
+        }
+    ];
+    let cycle_holders: [|demand_types|::SymbolKey; 3] = [argument_holder, initializer_const, free_const];
+    let cycle_roots: [|demand_types|::SymbolKey; 2] = [initializer_const, argument_holder];
+    let cycle_status: u8 = |value_engine|::settle_in_demand_order(
+        @cycle_descriptors[..],
+        @cycle_holders[..],
+        @cycle_roots[..],
+        @const_symbols[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @behaviors[0u64..3u64],
+        false,
+        0u64,
+        false,
+        2u64,
+        false,
+        0u64,
+        @mutable log
+    );
+    assert_true(cycle_status == |value_engine|::SETTLE_STATUS_CYCLE);
+    assert_true(log.evaluated_count == 1u64 && log.evaluated_positions[0u64] == 2u32);
+    assert_true(log.cycle_header.shape == |value_engine|::CYCLE_DIAGNOSTIC_MULTI);
+    assert_true(log.cycle_header.primary_position == 0u32);
+    assert_true(log.cycle_header.note_count == 1u64);
+    assert_true(log.cycle_notes[0u64].position == 1u32);
+    assert_true(log.cycle_header.refusal_kind == |frontier_engine|::DRIVER_REFUSAL_COMPILE_TIME_EVALUATION_CYCLE);
+
+    // Self-cycle & empty-cycle diagnostic shapes.
+    let empty_cycle_positions: [u32; 0] = [];
+    let empty_header: |value_engine|::CycleDiagnosticHeader = |value_engine|::build_no_first_step_diagnostic(
+        @cycle_descriptors[..],
+        @empty_cycle_positions[..],
+        0u64,
+        @mutable value_scratch.notes[..]
+    );
+    assert_true(empty_header.shape == |value_engine|::CYCLE_DIAGNOSTIC_EMPTY);
+    let self_cycle_positions: [u32; 1] = [1u32];
+    let self_header: |value_engine|::CycleDiagnosticHeader = |value_engine|::build_no_first_step_diagnostic(
+        @cycle_descriptors[..],
+        @self_cycle_positions[..],
+        1u64,
+        @mutable value_scratch.notes[..]
+    );
+    assert_true(self_header.shape == |value_engine|::CYCLE_DIAGNOSTIC_SELF);
+    assert_true(self_header.note_count == 0u64 && self_header.primary_description_id == 502u64);
+
+    // Mid-round evaluation error: second value in a 2-value round fails -> first settles, refresh skipped.
+    let failing_behaviors: [|value_engine|::ValueEvaluationBehavior; 2] = [
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: false,
+            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+            succeeds: true,
+            entry_id: 1u64,
+            error_code: 0u64
+        },
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: false,
+            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+            succeeds: false,
+            entry_id: 0u64,
+            error_code: 777u64
+        }
+    ];
+    let fail_status: u8 = |value_engine|::settle_in_demand_order(
+        @descriptors[0u64..2u64],
+        @holders[..],
+        @roots[..],
+        @const_symbols[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @failing_behaviors[..],
+        false,
+        0u64,
+        false,
+        2u64,
+        false,
+        0u64,
+        @mutable log
+    );
+    assert_true(fail_status == |value_engine|::SETTLE_STATUS_EVALUATION_FAILED);
+    assert_true(log.evaluated_count == 1u64 && log.failed_position == 1u32);
+    assert_true(log.failed_error_code == 777u64 && log.refresh_count == 0u64);
+
+    // Empty demand set returns OK with 0 rounds & 0 refreshes.
+    let empty_descriptors: [|value_engine|::DemandedValueDescriptor; 0] = [];
+    let empty_behaviors: [|value_engine|::ValueEvaluationBehavior; 0] = [];
+    assert_true(|value_engine|::settle_in_demand_order(
+        @empty_descriptors[..],
+        @holders[..],
+        @roots[..],
+        @const_symbols[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        @empty_behaviors[..],
+        false,
+        0u64,
+        false,
+        1u64,
+        false,
+        0u64,
+        @mutable log
+    ) == |value_engine|::SETTLE_STATUS_OK);
+    assert_true(log.rounds_executed == 0u64 && log.refresh_count == 0u64);
+}
+
+public machine test_frontier_recorded_work_and_declared_jobs()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let unevaluated_const: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let entry_backed_const: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
+    let entry_machine: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
+    let ordinary_machine: |demand_types|::SymbolKey = make_symbol(13u32, 1u32);
+
+    let constants: [|frontier_engine|::ConstDeclarationRow; 2] = [
+        |frontier_engine|::ConstDeclarationRow {
+            symbol: unevaluated_const,
+            has_evaluated_value: false,
+            has_valid_evaluation_entry: false,
+            evaluation_entry_symbol: |demand_types|::NO_SYMBOL_KEY
+        },
+        |frontier_engine|::ConstDeclarationRow {
+            symbol: entry_backed_const,
+            has_evaluated_value: false,
+            has_valid_evaluation_entry: true,
+            evaluation_entry_symbol: entry_machine
+        }
+    ];
+    // Positive baseline: unencoded wire schema allowed, constant_owned reads allowed, valid designated args allowed.
+    let constant_owned_use: [|frontier_engine|::ConstantUseSite; 2] = [
+        |frontier_engine|::ConstantUseSite {
+            enclosing_declaration: entry_machine,
+            constant_symbol: unevaluated_const,
+            has_valid_expression_span: true,
+            expression_span: make_span(1u64, 1u64, 2u64)
+        },
+        |frontier_engine|::ConstantUseSite {
+            enclosing_declaration: ordinary_machine,
+            constant_symbol: entry_backed_const,
+            has_valid_expression_span: true,
+            expression_span: make_span(1u64, 3u64, 4u64)
+        }
+    ];
+    let valid_designated: [|frontier_engine|::DesignatedTypeArgumentRow; 1] = [|frontier_engine|::DesignatedTypeArgumentRow { type_reference_valid: true, owner_symbol_valid: true }];
+    mutable summary: |frontier_engine|::RecordedWorkSummary = |frontier_engine|::recorded_work_summary_empty();
+    summary.unencoded_wire_schema_count = 2u64;
+    assert_true(|frontier_engine|::require_no_recorded_work(summary, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // Negative 7 gates:
+    // Gate 1: unevaluated constant read from ordinary_machine.
+    let bad_use: [|frontier_engine|::ConstantUseSite; 1] = [|frontier_engine|::ConstantUseSite { enclosing_declaration: ordinary_machine, constant_symbol: unevaluated_const, has_valid_expression_span: true, expression_span: make_span(5u64, 10u64, 20u64) }];
+    let gate_one: |frontier_engine|::FrontierError = |frontier_engine|::require_no_recorded_work(summary, @constants[..], @bad_use[..], @valid_designated[..]);
+    assert_true(gate_one.status == |frontier_engine|::FRONTIER_STATUS_UNEVALUATED_CONSTANT_USE);
+    assert_true(gate_one.has_span && gate_one.span.source_id == 5u64);
+
+    // Gate 2: constant recipes.
+    mutable summary_gate_two: |frontier_engine|::RecordedWorkSummary = summary;
+    summary_gate_two.constant_recipe_count = 1u64;
+    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_two, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_CONSTANT_EVALUATION);
+    // Gate 3: pending const range endpoints.
+    mutable summary_gate_three: |frontier_engine|::RecordedWorkSummary = summary;
+    summary_gate_three.pending_const_range_endpoint_count = 1u64;
+    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_three, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_CONST_RANGE_ENDPOINT);
+    // Gate 4: encoded wire schema.
+    mutable summary_gate_four: |frontier_engine|::RecordedWorkSummary = summary;
+    summary_gate_four.encoded_wire_schema_count = 1u64;
+    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_four, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_WIRE_SCHEMA);
+    // Gate 5: access policy.
+    mutable summary_gate_five: |frontier_engine|::RecordedWorkSummary = summary;
+    summary_gate_five.access_view_plan_count = 1u64;
+    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_five, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_ACCESS_POLICY);
+    // Gate 6: layout policy.
+    mutable summary_gate_six: |frontier_engine|::RecordedWorkSummary = summary;
+    summary_gate_six.plan_laid_target_layout_count = 1u64;
+    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_six, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_LAYOUT_POLICY);
+    // Gate 7: designated static type argument custody.
+    let bad_designated: [|frontier_engine|::DesignatedTypeArgumentRow; 1] = [|frontier_engine|::DesignatedTypeArgumentRow { type_reference_valid: true, owner_symbol_valid: false }];
+    assert_true(|frontier_engine|::require_no_recorded_work(summary, @constants[..], @constant_owned_use[..], @bad_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_DESIGNATED_TYPE_ARGUMENT_CUSTODY);
+
+    // Empty array literal vacuously returns true for is_callable_description_const_expression
+    // EVEN when callable_targets is empty!
+    let empty_array_expressions: [|frontier_engine|::ExpressionCandidateRow; 4] = [
+        // 0: empty array literal []
+        |frontier_engine|::ExpressionCandidateRow {
+            expression_id: 0u32,
+            has_materialization_source: false,
+            is_integer_or_boolean_literal: false,
+            is_call: false,
+            call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
+            is_array_literal: true,
+            element_start: 0u64,
+            element_count: 0u64,
+            owner_start: 0u64,
+            owner_count: 0u64
+        },
+        // 1: ordinary closed const expression (not literal, not callable)
+        |frontier_engine|::ExpressionCandidateRow {
+            expression_id: 1u32,
+            has_materialization_source: false,
+            is_integer_or_boolean_literal: false,
+            is_call: false,
+            call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
+            is_array_literal: false,
+            element_start: 0u64,
+            element_count: 0u64,
+            owner_start: 0u64,
+            owner_count: 0u64
+        },
+        // 2: materialized expression with valid owner
+        |frontier_engine|::ExpressionCandidateRow {
+            expression_id: 2u32,
+            has_materialization_source: true,
+            is_integer_or_boolean_literal: false,
+            is_call: false,
+            call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
+            is_array_literal: false,
+            element_start: 0u64,
+            element_count: 0u64,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        // 3: orphan materialized expression (0 owner slots -> silently dropped)
+        |frontier_engine|::ExpressionCandidateRow {
+            expression_id: 3u32,
+            has_materialization_source: true,
+            is_integer_or_boolean_literal: false,
+            is_call: false,
+            call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
+            is_array_literal: false,
+            element_start: 0u64,
+            element_count: 0u64,
+            owner_start: 0u64,
+            owner_count: 0u64
+        }
+    ];
+    let empty_indices: [u64; 0] = [];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    assert_true(|frontier_engine|::is_callable_description_const_expression(@empty_array_expressions[..], @empty_indices[..], @empty_symbols[..], 0u64, 0u64));
+    assert_true(!|frontier_engine|::is_callable_description_const_expression(@empty_array_expressions[..], @empty_indices[..], @empty_symbols[..], 0u64, 1u64));
+
+    // declared_jobs: layout precedence, open FixedArray binder exemption vs non-binder refusal,
+    // ConstExpression filters, orphan drop, and all-invalid-owner refusal.
+    let layout_symbol: |demand_types|::SymbolKey = make_symbol(70u32, 1u32);
+    let owner_alpha: |demand_types|::SymbolKey = make_symbol(80u32, 1u32);
+    let owner_beta: |demand_types|::SymbolKey = make_symbol(81u32, 1u32);
+    let type_references: [|demand_types|::TypeReferenceIndexRow; 5] = [
+        // 0: Generic layout storage (unplanned) -> LayoutPolicyStorage
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Generic,
+            symbol: layout_symbol,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        // 1: ConstExpression(expr 1) closed -> TypeExpressionEvaluation
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::ConstExpression,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        // 2: ConstExpression(expr 0 = empty array []) -> skipped!
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::ConstExpression,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        // 3: Open FixedArray in binder scope -> skipped!
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::FixedArray,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        // 4: Open FixedArray NOT in binder scope -> ArrayExtentEvaluation!
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::FixedArray,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        }
+    ];
+    let type_candidates: [|frontier_engine|::TypeReferenceCandidateRow; 5] = [
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 0u64,
+            has_layout_storage_arguments: true,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 1u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 1u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 2u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 3u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: false,
+            has_declared_array_extent: false,
+            array_length_is_expression: true,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: true,
+            owner_start: 1u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 4u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: false,
+            has_declared_array_extent: false,
+            array_length_is_expression: true,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 1u64,
+            owner_count: 1u64
+        }
+    ];
+    let layout_data_symbols: [|demand_types|::SymbolKey; 1] = [layout_symbol];
+    let owners_list: [|demand_types|::SymbolKey; 2] = [owner_alpha, owner_beta];
+    mutable frontier_scratch: TestFrontierScratch = TestFrontierScratch { .. };
+    let declared: |frontier_engine|::DeclaredJobsOutcome = |frontier_engine|::collect_declared_jobs(
+        @empty_array_expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @type_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @owners_list[..],
+        @owners_list[..],
+        @mutable frontier_scratch.output_jobs[..]
+    );
+    assert_true(declared.error.status == |frontier_engine|::FRONTIER_STATUS_OK);
+    // Emitted: MaterializedExpression (expr 2), LayoutPolicyStorage (type 0),
+    // TypeExpressionEvaluation (type 1), ArrayExtentEvaluation (type 4) => 4 jobs total.
+    assert_true(declared.job_count == 4u64);
+    assert_true(frontier_scratch.output_jobs[0u64].request == |frontier_engine|::DEFERRED_REQUEST_MATERIALIZED_EXPRESSION);
+    assert_true(frontier_scratch.output_jobs[1u64].request == |frontier_engine|::DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE);
+    assert_true(frontier_scratch.output_jobs[2u64].request == |frontier_engine|::DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION);
+    assert_true(frontier_scratch.output_jobs[3u64].request == |frontier_engine|::DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION);
+
+    // Negative twin: candidate with >= 1 owner slot where ALL owners are invalid -> OUTSIDE_EVERY_DECLARATION.
+    let invalid_owners: [|demand_types|::SymbolKey; 2] = [|demand_types|::NO_SYMBOL_KEY, |demand_types|::NO_SYMBOL_KEY];
+    let outside_outcome: |frontier_engine|::DeclaredJobsOutcome = |frontier_engine|::collect_declared_jobs(
+        @empty_array_expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @type_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @invalid_owners[..],
+        @owners_list[..],
+        @mutable frontier_scratch.output_jobs[..]
+    );
+    assert_true(outside_outcome.error.status == |frontier_engine|::FRONTIER_STATUS_OUTSIDE_EVERY_DECLARATION);
+    assert_true(outside_outcome.error.refusal_kind == |frontier_engine|::DRIVER_REFUSAL_DEFERRED_EVALUATION_UNSUPPORTED);
+}
+
+public machine test_frontier_defer_refresh_require_and_authority_rejoin()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    let layout_symbol: |demand_types|::SymbolKey = make_symbol(70u32, 1u32);
+    let owner_alpha: |demand_types|::SymbolKey = make_symbol(80u32, 1u32);
+    let owner_beta: |demand_types|::SymbolKey = make_symbol(81u32, 1u32);
+    let empty_constants: [|frontier_engine|::ConstDeclarationRow; 0] = [];
+    let empty_uses: [|frontier_engine|::ConstantUseSite; 0] = [];
+    let empty_designated: [|frontier_engine|::DesignatedTypeArgumentRow; 0] = [];
+    let empty_indices: [u64; 0] = [];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+    let symbol_spans: [|frontier_engine|::SymbolSpanRow; 2] = [
+        |frontier_engine|::SymbolSpanRow { symbol: owner_alpha, span: make_span(1u64, 10u64, 20u64) },
+        |frontier_engine|::SymbolSpanRow { symbol: owner_beta, span: make_span(1u64, 30u64, 40u64) }
+    ];
+    let expressions: [|frontier_engine|::ExpressionCandidateRow; 1] = [|frontier_engine|::ExpressionCandidateRow { expression_id: 0u32, has_materialization_source: false, is_integer_or_boolean_literal: false, is_call: false, call_target_symbol: |demand_types|::NO_SYMBOL_KEY, is_array_literal: false, element_start: 0u64, element_count: 0u64, owner_start: 0u64, owner_count: 0u64 }];
+    let type_references: [|demand_types|::TypeReferenceIndexRow; 3] = [
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::Generic,
+            symbol: layout_symbol,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::ConstExpression,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        },
+        |demand_types|::TypeReferenceIndexRow {
+            kind: |demand_types|::TypeReferenceKind::FixedArray,
+            symbol: |demand_types|::NO_SYMBOL_KEY,
+            lifetime_argument_count: 0u64,
+            inner_reference: 0u64
+        }
+    ];
+    let initial_candidates: [|frontier_engine|::TypeReferenceCandidateRow; 3] = [
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 0u64,
+            has_layout_storage_arguments: true,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 1u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 2u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: true,
+            array_length_is_const_call: false,
+            array_length_argument_closed: true,
+            open_extent_in_binder_scope: false,
+            owner_start: 1u64,
+            owner_count: 1u64
+        }
+    ];
+    let layout_data_symbols: [|demand_types|::SymbolKey; 1] = [layout_symbol];
+    let owners_list: [|demand_types|::SymbolKey; 2] = [owner_alpha, owner_beta];
+    let clean_summary: |frontier_engine|::RecordedWorkSummary = |frontier_engine|::recorded_work_summary_empty();
+
+    mutable refusal_table: |frontier_engine|::DeferredRefusalTable = |frontier_engine|::deferred_refusal_table_empty();
+    // Seed an unrelated obligation (UndeclaredCallName) to verify refresh preserves it untouched.
+    assert_true(|frontier_engine|::record_deferred_refusal_row(
+        @mutable refusal_table,
+        @empty_owners[..],
+        owner_alpha,
+        |frontier_engine|::DEFERRED_REQUEST_UNDECLARED_CALL_NAME,
+        make_span(1u64, 1u64, 2u64)
+    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // Negative before defer: require_recorded_requests fails with UNRECORDED_REQUEST.
+    assert_true(|frontier_engine|::require_recorded_requests(
+        @refusal_table,
+        clean_summary,
+        @empty_constants[..],
+        @empty_uses[..],
+        @empty_designated[..],
+        @expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @initial_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @owners_list[..],
+        @owners_list[..],
+        @empty_owners[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_UNRECORDED_REQUEST);
+
+    // Defer requests -> require_recorded_requests passes!
+    assert_true(|frontier_engine|::defer_declared_requests(
+        @mutable refusal_table,
+        clean_summary,
+        @empty_constants[..],
+        @empty_uses[..],
+        @empty_designated[..],
+        @expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @initial_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @owners_list[..],
+        @owners_list[..],
+        @empty_owners[..],
+        @symbol_spans[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(refusal_table.row_count == 4u64);
+    assert_true(|frontier_engine|::require_recorded_requests(
+        @refusal_table,
+        clean_summary,
+        @empty_constants[..],
+        @empty_uses[..],
+        @empty_designated[..],
+        @expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @initial_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @owners_list[..],
+        @owners_list[..],
+        @empty_owners[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // Resolve layout (has_installed_layout_plan = true) and array extent (has_declared_array_extent = true),
+    // leaving TypeExpressionEvaluation unresolved. Refresh must drop resolved layout & array extent,
+    // keep unresolved TypeExpressionEvaluation, AND preserve unrelated UndeclaredCallName!
+    let refreshed_candidates: [|frontier_engine|::TypeReferenceCandidateRow; 3] = [
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 0u64,
+            has_layout_storage_arguments: true,
+            has_installed_layout_plan: true,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 1u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: false,
+            array_length_is_expression: false,
+            array_length_is_const_call: false,
+            array_length_argument_closed: false,
+            open_extent_in_binder_scope: false,
+            owner_start: 0u64,
+            owner_count: 1u64
+        },
+        |frontier_engine|::TypeReferenceCandidateRow {
+            type_reference_index: 2u64,
+            has_layout_storage_arguments: false,
+            has_installed_layout_plan: false,
+            const_expression_index: 0u64,
+            has_constant_recipe: false,
+            index_argument_closed: true,
+            has_declared_array_extent: true,
+            array_length_is_expression: true,
+            array_length_is_const_call: false,
+            array_length_argument_closed: true,
+            open_extent_in_binder_scope: false,
+            owner_start: 1u64,
+            owner_count: 1u64
+        }
+    ];
+    assert_true(|frontier_engine|::refresh_evaluated_requests(
+        @mutable refusal_table,
+        @expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @refreshed_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @owners_list[..],
+        @owners_list[..],
+        @empty_owners[..],
+        @symbol_spans[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(refusal_table.row_count == 2u64);
+    assert_true(|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_alpha, |frontier_engine|::DEFERRED_REQUEST_UNDECLARED_CALL_NAME));
+    assert_true(|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_alpha, |frontier_engine|::DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION));
+    assert_true(!|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_alpha, |frontier_engine|::DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE));
+    assert_true(!|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_beta, |frontier_engine|::DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION));
+
+    // PreCheckEvaluation authority rejoining (1:1 mirror of frontier.rs unit test + edge twins).
+    let root_package: u64 = 1001u64;
+    let helper_package: u64 = 1002u64;
+    let extra_client_package: u64 = 1003u64;
+    mutable full_scope: |frontier_engine|::DeclarationAuthorityScope = |frontier_engine|::declaration_authority_scope_empty();
+    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable full_scope, root_package));
+    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable full_scope, helper_package));
+    assert_true(|frontier_engine|::declaration_authority_scope_grant_edge(@mutable full_scope, root_package, helper_package));
+    mutable revoked_scope: |frontier_engine|::DeclarationAuthorityScope = |frontier_engine|::declaration_authority_scope_empty();
+    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable revoked_scope, root_package));
+    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable revoked_scope, helper_package));
+
+    let retained_files: [|frontier_engine|::RetainedSourceFile; 3] = [
+        |frontier_engine|::RetainedSourceFile {
+            is_toolchain: false,
+            has_package_identity: true,
+            package_identity: root_package
+        },
+        // Toolchain file and unowned file must be ignored.
+        |frontier_engine|::RetainedSourceFile {
+            is_toolchain: true,
+            has_package_identity: true,
+            package_identity: extra_client_package
+        },
+        |frontier_engine|::RetainedSourceFile {
+            is_toolchain: false,
+            has_package_identity: false,
+            package_identity: 0u64
+        }
+    ];
+
+    let current_state: |frontier_engine|::PreCheckEvaluationState = |frontier_engine|::pre_check_new(true, full_scope);
+    mutable lost_state: |frontier_engine|::PreCheckEvaluationState = |frontier_engine|::pre_check_from_parts(true, full_scope, false);
+
+    // Negative: dropping root -> helper grant fails closed and latches needs_scope_check = true.
+    assert_true(|frontier_engine|::pre_check_rejoin_source_authority(@mutable lost_state, @retained_files[..], true, revoked_scope) == |frontier_engine|::AUTHORITY_REJOIN_LOST_GRANT);
+    assert_true(lost_state.needs_scope_check);
+    assert_true(!|frontier_engine|::pre_check_same_pending_work(@current_state, @lost_state));
+
+    let pair_before_recovery: [|frontier_engine|::PreCheckEvaluationState; 2] = [current_state, lost_state];
+    let not_rejoined: |frontier_engine|::FrontierError = |frontier_engine|::pre_check_require_rejoined_authorities(@pair_before_recovery[..]);
+    assert_true(not_rejoined.status == |frontier_engine|::FRONTIER_STATUS_AUTHORITY_NOT_REJOINED);
+    assert_true(not_rejoined.refusal_kind == |frontier_engine|::DRIVER_REFUSAL_SOURCE_AUTHORITY_NOT_REJOINED);
+
+    // Negative: dropping authority from Some -> None fails with LOST_AUTHORITY.
+    assert_true(|frontier_engine|::pre_check_rejoin_source_authority(
+        @mutable lost_state,
+        @retained_files[..],
+        false,
+        |frontier_engine|::declaration_authority_scope_empty()
+    ) == |frontier_engine|::AUTHORITY_REJOIN_LOST_AUTHORITY);
+    assert_true(lost_state.needs_scope_check);
+
+    // Positive recovery: rejoining with full_scope clears needs_scope_check and matches current_state.
+    assert_true(|frontier_engine|::pre_check_rejoin_source_authority(@mutable lost_state, @retained_files[..], true, full_scope) == |frontier_engine|::AUTHORITY_REJOIN_OK);
+    assert_true(!lost_state.needs_scope_check);
+    assert_true(|frontier_engine|::pre_check_same_pending_work(@current_state, @lost_state));
+    let pair_after_recovery: [|frontier_engine|::PreCheckEvaluationState; 2] = [current_state, lost_state];
+    assert_true(|frontier_engine|::pre_check_require_rejoined_authorities(@pair_after_recovery[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
+}
+
+public machine test_orchestrate_demanded_values_full_pipeline()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    check_orchestration_capacity(2u64, 3u64, 2u64);
+    check_orchestration_capacity(1u64, 3u64, 2u64);
+    check_orchestration_capacity(2u64, 2u64, 2u64);
+    check_orchestration_capacity(2u64, 3u64, 1u64);
+}
+
+machine check_orchestration_capacity(
+    root_capacity: u64,
+    holder_capacity: u64,
+    input_capacity: u64
+)
+    crashes? Trap
+    requires root_capacity <= 2u64
+    requires holder_capacity <= 3u64
+    requires input_capacity <= 2u64
+{
+    let entry_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
+    let layout_first_holder: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
+    let layout_second_holder: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
+    let plan_holder: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
+    let argument_holder: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
+    let initializer_holder: |demand_types|::SymbolKey = make_symbol(40u32, 1u32);
+    let layout_first_root: |demand_types|::SymbolKey = make_symbol(50u32, 1u32);
+    let layout_second_root: |demand_types|::SymbolKey = make_symbol(51u32, 1u32);
+
+    // Layout 0 reads layout_first_root (no dependency on non-layout holders -> precompilable!).
+    // Layout 1 reads layout_second_root -> initializer_holder (depends on a non-layout holder -> NOT precompiled!).
+    let dependency_slots: [|demand_types|::DependencySlotRow; 1] = [|demand_types|::DependencySlotRow { owner_symbol: layout_second_root, edge_start: 0u64, edge_count: 1u64, only_described_start: 0u64, only_described_count: 0u64 }];
+    let dependency_edges: [|demand_types|::SymbolKey; 1] = [initializer_holder];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
+    let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
+    let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
+    let empty_scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
+    let empty_selections: [|demand_types|::ProviderSelectionRecord; 0] = [];
+    let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
+    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
+    let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
+    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
+    let empty_owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+    let request_entries: [|demand_types|::SymbolKey; 1] = [entry_symbol];
+
+    let holders: [|demand_types|::SymbolKey; 5] = [
+        layout_first_holder,
+        layout_second_holder,
+        plan_holder,
+        argument_holder,
+        initializer_holder
+    ];
+    let roots: [|demand_types|::SymbolKey; 2] = [layout_first_root, layout_second_root];
+    let const_symbols: [|demand_types|::SymbolKey; 1] = [initializer_holder];
+
+    let layout_descriptors: [|value_engine|::DemandedValueDescriptor; 2] = [
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_LAYOUT,
+            local_index: 0u32,
+            holder_start: 0u32,
+            holder_end: 1u32,
+            root_start: 0u32,
+            root_end: 1u32,
+            has_span: false,
+            span: |demand_types|::EMPTY_SOURCE_SPAN,
+            description_id: 1u64
+        },
+        |value_engine|::DemandedValueDescriptor {
+            kind: |value_engine|::VALUE_KIND_LAYOUT,
+            local_index: 1u32,
+            holder_start: 1u32,
+            holder_end: 2u32,
+            root_start: 1u32,
+            root_end: 2u32,
+            has_span: false,
+            span: |demand_types|::EMPTY_SOURCE_SPAN,
+            description_id: 2u64
+        }
+    ];
+    let plan_descriptors: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_ACCESS_PLAN, local_index: 0u32, holder_start: 2u32, holder_end: 3u32, root_start: 0u32, root_end: 0u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 3u64 }];
+    let argument_descriptors: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_CONST_ARGUMENT, local_index: 0u32, holder_start: 3u32, holder_end: 4u32, root_start: 0u32, root_end: 0u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 4u64 }];
+    let initializer_descriptors: [|value_engine|::DemandedValueDescriptor; 1] = [|value_engine|::DemandedValueDescriptor { kind: |value_engine|::VALUE_KIND_INITIALIZER, local_index: 0u32, holder_start: 4u32, holder_end: 5u32, root_start: 0u32, root_end: 1u32, has_span: false, span: |demand_types|::EMPTY_SOURCE_SPAN, description_id: 5u64 }];
+    let ok_behavior_argument: [|value_engine|::ValueEvaluationBehavior; 1] = [|value_engine|::ValueEvaluationBehavior { has_planned_call: false, planned_call: |value_engine|::EMPTY_PLANNED_CALL, actual_call: |value_engine|::EMPTY_PLANNED_CALL, succeeds: true, entry_id: 3001u64, error_code: 0u64 }];
+    let ok_behavior_initializer: [|value_engine|::ValueEvaluationBehavior; 1] = [|value_engine|::ValueEvaluationBehavior { has_planned_call: false, planned_call: |value_engine|::EMPTY_PLANNED_CALL, actual_call: |value_engine|::EMPTY_PLANNED_CALL, succeeds: true, entry_id: 4001u64, error_code: 0u64 }];
+    let ok_behaviors_two: [|value_engine|::ValueEvaluationBehavior; 2] = [
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: false,
+            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+            succeeds: true,
+            entry_id: 1001u64,
+            error_code: 0u64
+        },
+        |value_engine|::ValueEvaluationBehavior {
+            has_planned_call: false,
+            planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+            actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+            succeeds: true,
+            entry_id: 1002u64,
+            error_code: 0u64
+        }
+    ];
+
+    mutable orchestration_scratch: TestOrchestrationScratch = TestOrchestrationScratch { .. };
+    mutable settlement_log: |value_engine|::SettlementExecutionLog = |value_engine|::settlement_log_empty();
+
+    let summary: |invocation_driver|::EvaluationOrchestrationSummary = |invocation_driver|::evaluate_demanded_values_with_timings(
+        @request_entries[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        true,
+        @layout_descriptors[..],
+        @plan_descriptors[..],
+        @argument_descriptors[..],
+        @initializer_descriptors[..],
+        @holders[..],
+        @roots[..],
+        @const_symbols[..],
+        @ok_behaviors_two[..],
+        @ok_behavior_argument[..],
+        @ok_behavior_argument[..],
+        @ok_behavior_initializer[..],
+        2u64,
+        @mutable orchestration_scratch.layout_roots_output[0u64..root_capacity],
+        @mutable orchestration_scratch.non_layout_holders_output[0u64..holder_capacity],
+        @mutable orchestration_scratch.evaluated_inputs_output[0u64..input_capacity],
+        @mutable settlement_log
+    );
+    match root_capacity < 2u64 || holder_capacity < 3u64 || input_capacity < 2u64 {
+        true -> {
+            assert_true(driver_refusal_is_invocation_failed(summary.refusal));
+            assert_true(summary.precompiled_layout_policy_count == 0u64);
+            assert_true(summary.total_input_count == 0u64);
+            assert_true(settlement_log.evaluated_count == 0u64);
+        },
+        false -> {
+            assert_true(|invocation_driver|::driver_refusal_is_none(summary.refusal));
+            assert_true(summary.used_layout_bootstrap);
+            assert_true(summary.precompiled_layout_policy_count == 1u64);
+            assert_true(summary.layout_root_count == 2u64);
+            assert_true(summary.non_layout_holder_count == 3u64);
+            assert_true(|demand_types|::symbol_key_equals(orchestration_scratch.non_layout_holders_output[0u64], plan_holder));
+            assert_true(|demand_types|::symbol_key_equals(orchestration_scratch.non_layout_holders_output[1u64], argument_holder));
+            assert_true(|demand_types|::symbol_key_equals(orchestration_scratch.non_layout_holders_output[2u64], initializer_holder));
+            // Arguments strictly before Initializers in EvaluatedValues.inputs!
+            assert_true(summary.total_input_count == 2u64);
+            assert_true(orchestration_scratch.evaluated_inputs_output[0u64].kind == |value_engine|::VALUE_KIND_CONST_ARGUMENT);
+            assert_true(orchestration_scratch.evaluated_inputs_output[0u64].value_id == 3001u64);
+            assert_true(orchestration_scratch.evaluated_inputs_output[1u64].kind == |value_engine|::VALUE_KIND_INITIALIZER);
+            assert_true(orchestration_scratch.evaluated_inputs_output[1u64].value_id == 4001u64);
+            assert_true(summary.recorded_constant_reach_count == 1u64);
+        }
+    };
+    // Negative twin: access plan discovery failure maps to DomainAccessPlanInvalid.
+    let bad_plan_summary: |invocation_driver|::EvaluationOrchestrationSummary = |invocation_driver|::evaluate_demanded_values_with_timings(
+        @request_entries[..],
+        @empty_symbols[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_scopes[..],
+        @empty_symbols[..],
+        @empty_selections[..],
+        @empty_symbols[..],
+        @empty_headers[..],
+        @empty_symbols[..],
+        @empty_traits[..],
+        @empty_symbols[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @dependency_slots[..],
+        @dependency_edges[..],
+        @empty_symbols[..],
+        @empty_owners[..],
+        false,
+        @layout_descriptors[..],
+        @plan_descriptors[..],
+        @argument_descriptors[..],
+        @initializer_descriptors[..],
+        @holders[..],
+        @roots[..],
+        @const_symbols[..],
+        @ok_behaviors_two[..],
+        @ok_behavior_argument[..],
+        @ok_behavior_argument[..],
+        @ok_behavior_initializer[..],
+        2u64,
+        @mutable orchestration_scratch.layout_roots_output[..],
+        @mutable orchestration_scratch.non_layout_holders_output[..],
+        @mutable orchestration_scratch.evaluated_inputs_output[..],
+        @mutable settlement_log
+    );
+    assert_true(driver_refusal_is_domain_plan_invalid(bad_plan_summary.refusal));
+}

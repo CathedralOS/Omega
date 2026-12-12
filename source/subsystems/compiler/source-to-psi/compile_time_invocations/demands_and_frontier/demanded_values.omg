@@ -1,0 +1,1830 @@
+/*
+source-to-psi/compile_time_invocations/demands_and_frontier/demanded_values.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/demanded_values.rs`:
+- 4 compile-time value kinds (`Layouts`, `AccessPlans`, `ConstArguments`, `Initializers`) with exact
+  `waits_for_itself`, `serves_recorded_requests`, and `call_program` policies,
+- Two-stack `compute_computation_reach` draining `pending` completely before `described`,
+- `RoundProgramState` caller sharing iff `planned_call_count > 1`,
+- `judge_round_batch` single-element bypass and `demand_entry_matches_judgment` exact cache match,
+- `settle_in_demand_order` with `serves_recorded_requests`-gated refresh and partial-settlement-before-cycle/error semantics,
+- `build_no_first_step_diagnostic` for empty, self, and multi-node cycles.
+*/
+
+use demands.omg as demand_types;
+use demand_order.omg as order_engine;
+use frontier.omg as frontier_engine;
+
+public const VALUE_KIND_LAYOUT: u8 = 0u8;
+public const VALUE_KIND_ACCESS_PLAN: u8 = 1u8;
+public const VALUE_KIND_CONST_ARGUMENT: u8 = 2u8;
+public const VALUE_KIND_INITIALIZER: u8 = 3u8;
+
+public const CALL_PROGRAM_GENERAL: u8 = 0u8;
+public const CALL_PROGRAM_LAYOUT_POLICIES: u8 = 1u8;
+
+public const SETTLE_STATUS_OK: u8 = 0u8;
+public const SETTLE_STATUS_CYCLE: u8 = 1u8;
+public const SETTLE_STATUS_EVALUATION_FAILED: u8 = 2u8;
+public const SETTLE_STATUS_REFRESH_FAILED: u8 = 3u8;
+public const SETTLE_STATUS_CAPACITY_EXCEEDED: u8 = 4u8;
+public const SETTLE_STATUS_ORDER_FAILED: u8 = 5u8;
+
+public const CYCLE_DIAGNOSTIC_EMPTY: u8 = 0u8;
+public const CYCLE_DIAGNOSTIC_SELF: u8 = 1u8;
+public const CYCLE_DIAGNOSTIC_MULTI: u8 = 2u8;
+
+public const REACH_MAX_SYMBOLS: u64 = 128u64;
+public const SETTLE_MAX_VALUES: u64 = 64u64;
+public const SETTLE_MAX_READS: u64 = 512u64;
+public const SETTLE_MAX_REACH_RECORDS: u64 = 256u64;
+
+public data DemandedValueDescriptor [copy] {
+    kind: u8;
+    local_index: u32;
+    holder_start: u32;
+    holder_end: u32;
+    root_start: u32;
+    root_end: u32;
+    has_span: bool;
+    span: |demand_types|::SourceSpan;
+    description_id: u64;
+}
+
+public data ComputationReachResult [copy] {
+    source_count: u64;
+    executed_count: u64;
+    overflowed: bool;
+}
+
+public data PlannedCallKey [copy] {
+    program_kind: u8;
+    requester_symbol: |demand_types|::SymbolKey;
+    target_symbol: |demand_types|::SymbolKey;
+    argument_fingerprint: u64;
+}
+
+public const EMPTY_PLANNED_CALL: PlannedCallKey = PlannedCallKey {
+    program_kind: CALL_PROGRAM_GENERAL,
+    requester_symbol: |demand_types|::NO_SYMBOL_KEY,
+    target_symbol: |demand_types|::NO_SYMBOL_KEY,
+    argument_fingerprint: 0u64
+};
+
+public data RoundDemandRow [copy] {
+    position: u32;
+    kind: u8;
+    local_index: u32;
+    has_planned_call: bool;
+    planned_call: PlannedCallKey;
+}
+
+public data JudgedCallRecord [copy] {
+    has_judgment: bool;
+    program_generation: u64;
+    program_kind: u8;
+    planned_call: PlannedCallKey;
+    succeeded: bool;
+    entry_id: u64;
+    error_code: u64;
+}
+
+public data RoundProgramState [copy] {
+    round_number: u64;
+    calls_generation: u64;
+    layout_policies_generation: u64;
+    shared_caller_count: u64;
+    shared_layouts_enabled: bool;
+}
+
+public data ValueEvaluationBehavior [copy] {
+    has_planned_call: bool;
+    planned_call: PlannedCallKey;
+    actual_call: PlannedCallKey;
+    succeeds: bool;
+    entry_id: u64;
+    error_code: u64;
+}
+
+public data RecordedReachEntry [copy] {
+    descriptor_position: u32;
+    kind: u8;
+    reached_symbol: |demand_types|::SymbolKey;
+}
+
+public data CycleDiagnosticHeader [copy] {
+    shape: u8;
+    refusal_kind: u8;
+    primary_position: u32;
+    primary_kind: u8;
+    primary_local_index: u32;
+    primary_description_id: u64;
+    primary_has_span: bool;
+    primary_span: |demand_types|::SourceSpan;
+    note_count: u64;
+}
+
+public data CycleDiagnosticNote [copy] {
+    position: u32;
+    kind: u8;
+    local_index: u32;
+    description_id: u64;
+    has_span: bool;
+    span: |demand_types|::SourceSpan;
+}
+
+public data SettlementExecutionLog {
+    status: u8;
+    rounds_executed: u64;
+    programs_prepared: u64;
+    used_first_program: bool;
+    shared_call_rounds: u64;
+    kind_chunk_count: u64;
+    judgment_cache_hits: u64;
+    judgment_cache_misses: u64;
+    refresh_count: u64;
+    failed_position: u32;
+    failed_error_code: u64;
+    evaluated_count: u64;
+    evaluated_positions: [u32; 64];
+    evaluated_round_numbers: [u64; 64];
+    recorded_reach_count: u64;
+    recorded_reaches: [RecordedReachEntry; 256];
+    cycle_header: CycleDiagnosticHeader;
+    cycle_notes: [CycleDiagnosticNote; 64];
+}
+
+public machine settlement_log_empty(
+) -> SettlementExecutionLog
+    reaches none
+{
+    SettlementExecutionLog { status: SETTLE_STATUS_OK, .. }
+}
+
+public machine value_kind_waits_for_itself(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind != VALUE_KIND_ACCESS_PLAN
+}
+
+public machine value_kind_serves_recorded_requests(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind == VALUE_KIND_LAYOUT || kind == VALUE_KIND_CONST_ARGUMENT
+}
+
+public machine value_kind_call_program(
+    kind: u8
+) -> u8
+    reaches none
+{
+    match kind == VALUE_KIND_LAYOUT {
+        true -> CALL_PROGRAM_LAYOUT_POLICIES,
+        false -> CALL_PROGRAM_GENERAL
+    }
+}
+
+public machine planned_call_equals(
+    left: PlannedCallKey,
+    right: PlannedCallKey
+) -> bool
+    reaches none
+{
+    left.program_kind == right.program_kind && |demand_types|::symbol_key_equals(left.requester_symbol, right.requester_symbol) && |demand_types|::symbol_key_equals(
+        left.target_symbol,
+        right.target_symbol
+    ) && left.argument_fingerprint == right.argument_fingerprint
+}
+
+public machine round_program_create(
+    round_number: u64,
+    calls_generation: u64,
+    shared_layouts_enabled: bool
+) -> RoundProgramState
+    reaches none
+{
+    RoundProgramState {
+        round_number: round_number,
+        calls_generation: calls_generation,
+        layout_policies_generation: |demand_types|::bounded_add_u64(calls_generation, 1u64),
+        shared_caller_count: 0u64,
+        shared_layouts_enabled: shared_layouts_enabled
+    }
+}
+
+// 1:1 port of `RoundProgram::share_calls`: only shares and refreshes layout_policies when plans > 1.
+public machine round_program_share_calls(
+    round_program: @mutable RoundProgramState,
+    planned_call_count: u64
+) -> bool
+    reaches none
+{
+    match planned_call_count > 1u64 {
+        false -> false,
+        true -> {
+            round_program.shared_caller_count = planned_call_count;
+            round_program.layout_policies_generation = |demand_types|::bounded_add_u64(round_program.layout_policies_generation, 1u64);
+            true
+        }
+    }
+}
+
+public machine round_program_generation_for_kind(
+    round_program: @RoundProgramState,
+    program_kind: u8
+) -> u64
+    reaches none
+{
+    match program_kind == CALL_PROGRAM_LAYOUT_POLICIES {
+        true -> round_program.layout_policies_generation,
+        false -> round_program.calls_generation
+    }
+}
+
+// 1:1 port of `PreparedBuildMachineProgram::demand_entry` cache match guard.
+public machine demand_entry_matches_judgment(
+    current_program_generation: u64,
+    current_program_kind: u8,
+    requested_plan: PlannedCallKey,
+    judged: JudgedCallRecord
+) -> bool
+    reaches none
+{
+    judged.has_judgment && judged.program_generation == current_program_generation && judged.program_kind == current_program_kind && planned_call_equals(
+        judged.planned_call,
+        requested_plan
+    )
+}
+
+// 1:1 port of `RoundProgram::judge_batch` (returns 0 judged when batch_count == 1).
+public machine judge_round_batch(
+    round_program: @RoundProgramState,
+    batch_demands: @[RoundDemandRow],
+    batch_start: u64,
+    batch_count: u64,
+    behaviors: @[ValueEvaluationBehavior],
+    batch_judgments: @mutable [JudgedCallRecord]
+) -> u64
+    reaches none
+    requires batch_start <= batch_demands.length
+    requires batch_count <= batch_demands.length - batch_start
+    requires batch_count <= batch_judgments.length
+    ensures result <= batch_count
+{
+    let empty_record: JudgedCallRecord = JudgedCallRecord {
+        has_judgment: false,
+        program_generation: 0u64,
+        program_kind: CALL_PROGRAM_GENERAL,
+        planned_call: EMPTY_PLANNED_CALL,
+        succeeded: false,
+        entry_id: 0u64,
+        error_code: 0u64
+    };
+    match batch_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match batch_count == 1u64 {
+                true -> {
+                    batch_judgments[0u64] = empty_record;
+                    0u64
+                },
+                false -> judge_items(round_program, batch_demands, batch_start, batch_count, 0u64, behaviors, batch_judgments, 0u64)
+            }
+    }
+
+    machine judge_items(
+        round_program: @RoundProgramState,
+        batch_demands: @[RoundDemandRow],
+        batch_start: u64,
+        batch_count: u64,
+        item_offset: u64,
+        behaviors: @[ValueEvaluationBehavior],
+        batch_judgments: @mutable [JudgedCallRecord],
+        judged_count: u64
+    ) -> u64
+        reaches none
+        requires batch_start <= batch_demands.length
+        requires batch_count <= batch_demands.length - batch_start
+        requires batch_count <= batch_judgments.length
+        requires item_offset <= batch_count
+        requires judged_count <= item_offset
+        ensures result <= batch_count
+        terminates by batch_count - item_offset
+    {
+        transition item_offset < batch_count {
+            false -> judged_count,
+            true -> {
+                let demand_row: RoundDemandRow = batch_demands[batch_start + item_offset];
+                let position_index: u64 = demand_row.position as u64;
+                match demand_row.has_planned_call && position_index < behaviors.length {
+                    false -> {
+                        batch_judgments[item_offset] = JudgedCallRecord {
+                            has_judgment: false,
+                            program_generation: 0u64,
+                            program_kind: CALL_PROGRAM_GENERAL,
+                            planned_call: EMPTY_PLANNED_CALL,
+                            succeeded: false,
+                            entry_id: 0u64,
+                            error_code: 0u64
+                        };
+                        judge_items(round_program, batch_demands, batch_start, batch_count, item_offset + 1u64, behaviors, batch_judgments, judged_count)
+                    },
+                    true -> {
+                        let program_kind: u8 = value_kind_call_program(demand_row.kind);
+                        let program_generation: u64 = round_program_generation_for_kind(round_program, program_kind);
+                        let behavior: ValueEvaluationBehavior = behaviors[position_index];
+                        batch_judgments[item_offset] = JudgedCallRecord {
+                            has_judgment: true,
+                            program_generation: program_generation,
+                            program_kind: program_kind,
+                            planned_call: demand_row.planned_call,
+                            succeeded: behavior.succeeds,
+                            entry_id: behavior.entry_id,
+                            error_code: behavior.error_code
+                        };
+                        judge_items(round_program, batch_demands, batch_start, batch_count, item_offset + 1u64, behaviors, batch_judgments, judged_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DependencyLookup [copy] {
+    found: bool;
+    slot_index: u64;
+}
+
+machine find_dependency_row(
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    owner_symbol: |demand_types|::SymbolKey
+) -> DependencyLookup
+    reaches none
+{
+    scan(dependency_slots, 0u64, owner_symbol)
+
+    machine scan(
+        dependency_slots: @[|demand_types|::DependencySlotRow],
+        entry_index: u64,
+        owner_symbol: |demand_types|::SymbolKey
+    ) -> DependencyLookup
+        reaches none
+        requires entry_index <= dependency_slots.length
+        terminates by dependency_slots.length - entry_index
+    {
+        transition entry_index < dependency_slots.length {
+            false -> DependencyLookup { found: false, slot_index: 0u64 },
+            true ->
+                match |demand_types|::symbol_key_equals(dependency_slots[entry_index].owner_symbol, owner_symbol) {
+                    true -> DependencyLookup { found: true, slot_index: entry_index },
+                    false -> scan(dependency_slots, entry_index + 1u64, owner_symbol)
+                }
+        }
+    }
+}
+
+machine sorted_subslice_contains(
+    symbols: @[|demand_types|::SymbolKey],
+    range_start: u64,
+    range_count: u64,
+    target_symbol: |demand_types|::SymbolKey
+) -> bool
+    reaches none
+{
+    match range_start <= symbols.length && range_count <= symbols.length - range_start {
+        false -> false,
+        true -> search_range(symbols, range_start, range_count, target_symbol)
+    }
+
+    machine search_range(
+        symbols: @[|demand_types|::SymbolKey],
+        low_index: u64,
+        remaining_span: u64,
+        target_symbol: |demand_types|::SymbolKey
+    ) -> bool
+        reaches none
+        requires low_index <= symbols.length
+        requires remaining_span <= symbols.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span == 0u64 {
+            true -> false,
+            false -> {
+                let remaining_minus_one: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span <= remaining_minus_one && half_span < symbols.length - low_index {
+                    false -> false,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
+                        let midpoint_symbol: |demand_types|::SymbolKey = symbols[midpoint];
+                        match |demand_types|::symbol_key_equals(midpoint_symbol, target_symbol) {
+                            true -> true,
+                            false ->
+                                match |demand_types|::symbol_key_less(midpoint_symbol, target_symbol) {
+                                    true -> search_range(symbols, midpoint + 1u64, remaining_minus_one - half_span, target_symbol),
+                                    false -> search_range(symbols, low_index, half_span, target_symbol)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data EdgeExpandOutcome [copy] {
+    pending_count: u64;
+    described_count: u64;
+    overflowed: bool;
+}
+
+data ReachWorklistScratch {
+    pending_stack: [|demand_types|::SymbolKey; 256];
+    described_stack: [|demand_types|::SymbolKey; 256];
+}
+
+// 1:1 port of `demanded_values::computation_reach`.
+// Drains `pending_stack` (executable edges) completely before ever popping `described_stack`
+// (reflected-only edges). A declaration reached both ways enters both `source` and `executed`.
+public machine compute_computation_reach(
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    start_roots: @[|demand_types|::SymbolKey],
+    start_root_start: u64,
+    start_root_count: u64,
+    source_output: @mutable [|demand_types|::SymbolKey],
+    executed_output: @mutable [|demand_types|::SymbolKey]
+) -> ComputationReachResult
+    reaches none
+    requires start_root_start <= start_roots.length
+    requires start_root_count <= start_roots.length - start_root_start
+    ensures result.source_count <= source_output.length
+    ensures result.executed_count <= executed_output.length
+{
+    mutable worklists: ReachWorklistScratch = ReachWorklistScratch { .. };
+    let seeded_pending: EdgeExpandOutcome = copy_start_roots(start_roots, start_root_start, start_root_count, 0u64, @mutable worklists.pending_stack[..], 0u64);
+    match seeded_pending.overflowed {
+        true -> ComputationReachResult { source_count: 0u64, executed_count: 0u64, overflowed: true },
+        false -> {
+            let step_budget: u64 = |demand_types|::bounded_add_u64(start_root_count, dependency_edges.length);
+            let reach: ComputationReachResult = drain_worklists(
+                dependency_slots,
+                dependency_edges,
+                only_described_edges,
+                refusal_owners,
+                @mutable worklists.pending_stack[..],
+                seeded_pending.pending_count,
+                @mutable worklists.described_stack[..],
+                0u64,
+                source_output,
+                0u64,
+                executed_output,
+                0u64,
+                step_budget
+            );
+            |demand_types|::sort_symbols_in_place(executed_output, reach.executed_count);
+            reach
+        }
+    }
+
+    machine copy_start_roots(
+        start_roots: @[|demand_types|::SymbolKey],
+        start_root_start: u64,
+        start_root_count: u64,
+        root_offset: u64,
+        pending_stack: @mutable [|demand_types|::SymbolKey],
+        pending_count: u64
+    ) -> EdgeExpandOutcome
+        reaches none
+        requires start_root_start <= start_roots.length
+        requires start_root_count <= start_roots.length - start_root_start
+        requires root_offset <= start_root_count
+        requires pending_count <= pending_stack.length
+        ensures result.pending_count <= pending_stack.length
+        terminates by start_root_count - root_offset
+    {
+        transition root_offset < start_root_count {
+            false -> EdgeExpandOutcome {
+                    pending_count: pending_count,
+                    described_count: 0u64,
+                    overflowed: false
+                },
+            true ->
+                match pending_count < pending_stack.length {
+                    false -> EdgeExpandOutcome {
+                            pending_count: pending_count,
+                            described_count: 0u64,
+                            overflowed: true
+                        },
+                    true -> {
+                        pending_stack[pending_count] = start_roots[start_root_start + root_offset];
+                        copy_start_roots(start_roots, start_root_start, start_root_count, root_offset + 1u64, pending_stack, pending_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine push_outgoing_edges(
+        dependency_edges: @[|demand_types|::SymbolKey],
+        edge_start: u64,
+        edge_count: u64,
+        edge_offset: u64,
+        only_described_edges: @[|demand_types|::SymbolKey],
+        described_start: u64,
+        described_count_in_row: u64,
+        executes: bool,
+        pending_stack: @mutable [|demand_types|::SymbolKey],
+        pending_count: u64,
+        described_stack: @mutable [|demand_types|::SymbolKey],
+        described_count: u64
+    ) -> EdgeExpandOutcome
+        reaches none
+        requires edge_offset <= edge_count
+        requires pending_count <= pending_stack.length
+        requires described_count <= described_stack.length
+        ensures result.pending_count <= pending_stack.length
+        ensures result.described_count <= described_stack.length
+        terminates by edge_count - edge_offset
+    {
+        transition edge_offset < edge_count {
+            false -> EdgeExpandOutcome {
+                    pending_count: pending_count,
+                    described_count: described_count,
+                    overflowed: false
+                },
+            true ->
+                match edge_start <= dependency_edges.length && edge_offset < dependency_edges.length - edge_start {
+                    false -> EdgeExpandOutcome {
+                            pending_count: pending_count,
+                            described_count: described_count,
+                            overflowed: true
+                        },
+                    true -> {
+                        let edge_index: u64 = edge_start + edge_offset;
+                        let edge_symbol: |demand_types|::SymbolKey = dependency_edges[edge_index];
+                        let push_to_pending: bool = executes && !sorted_subslice_contains(
+                            only_described_edges,
+                            described_start,
+                            described_count_in_row,
+                            edge_symbol
+                        );
+                        match push_to_pending {
+                            true ->
+                                match pending_count < pending_stack.length {
+                                    false -> EdgeExpandOutcome {
+                                            pending_count: pending_count,
+                                            described_count: described_count,
+                                            overflowed: true
+                                        },
+                                    true -> {
+                                        pending_stack[pending_count] = edge_symbol;
+                                        push_outgoing_edges(
+                                            dependency_edges,
+                                            edge_start,
+                                            edge_count,
+                                            edge_offset + 1u64,
+                                            only_described_edges,
+                                            described_start,
+                                            described_count_in_row,
+                                            executes,
+                                            pending_stack,
+                                            pending_count + 1u64,
+                                            described_stack,
+                                            described_count
+                                        )
+                                    }
+                                },
+                            false ->
+                                match described_count < described_stack.length {
+                                    false -> EdgeExpandOutcome {
+                                            pending_count: pending_count,
+                                            described_count: described_count,
+                                            overflowed: true
+                                        },
+                                    true -> {
+                                        described_stack[described_count] = edge_symbol;
+                                        push_outgoing_edges(
+                                            dependency_edges,
+                                            edge_start,
+                                            edge_count,
+                                            edge_offset + 1u64,
+                                            only_described_edges,
+                                            described_start,
+                                            described_count_in_row,
+                                            executes,
+                                            pending_stack,
+                                            pending_count,
+                                            described_stack,
+                                            described_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine drain_worklists(
+        dependency_slots: @[|demand_types|::DependencySlotRow],
+        dependency_edges: @[|demand_types|::SymbolKey],
+        only_described_edges: @[|demand_types|::SymbolKey],
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        pending_stack: @mutable [|demand_types|::SymbolKey],
+        pending_count: u64,
+        described_stack: @mutable [|demand_types|::SymbolKey],
+        described_count: u64,
+        source_output: @mutable [|demand_types|::SymbolKey],
+        source_count: u64,
+        executed_output: @mutable [|demand_types|::SymbolKey],
+        executed_count: u64,
+        remaining_steps: u64
+    ) -> ComputationReachResult
+        reaches none
+        requires pending_count <= pending_stack.length
+        requires described_count <= described_stack.length
+        requires source_count <= source_output.length
+        requires executed_count <= executed_output.length
+        ensures result.source_count <= source_output.length
+        ensures result.executed_count <= executed_output.length
+        terminates by remaining_steps
+    {
+        transition (pending_count > 0u64 || described_count > 0u64) && remaining_steps > 0u64 {
+            false ->
+                ComputationReachResult {
+                    source_count: source_count,
+                    executed_count: executed_count,
+                    overflowed: pending_count > 0u64 || described_count > 0u64
+                },
+            true ->
+                match pending_count > 0u64 {
+                    true -> {
+                        let popped_symbol: |demand_types|::SymbolKey = pending_stack[pending_count - 1u64];
+                        process_popped(
+                            dependency_slots,
+                            dependency_edges,
+                            only_described_edges,
+                            refusal_owners,
+                            pending_stack,
+                            pending_count - 1u64,
+                            described_stack,
+                            described_count,
+                            source_output,
+                            source_count,
+                            executed_output,
+                            executed_count,
+                            remaining_steps - 1u64,
+                            true,
+                            popped_symbol
+                        )
+                    },
+                    false -> {
+                        let popped_symbol: |demand_types|::SymbolKey = described_stack[described_count - 1u64];
+                        process_popped(
+                            dependency_slots,
+                            dependency_edges,
+                            only_described_edges,
+                            refusal_owners,
+                            pending_stack,
+                            pending_count,
+                            described_stack,
+                            described_count - 1u64,
+                            source_output,
+                            source_count,
+                            executed_output,
+                            executed_count,
+                            remaining_steps - 1u64,
+                            false,
+                            popped_symbol
+                        )
+                    }
+                }
+        }
+    }
+
+    machine process_popped(
+        dependency_slots: @[|demand_types|::DependencySlotRow],
+        dependency_edges: @[|demand_types|::SymbolKey],
+        only_described_edges: @[|demand_types|::SymbolKey],
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        pending_stack: @mutable [|demand_types|::SymbolKey],
+        next_pending: u64,
+        described_stack: @mutable [|demand_types|::SymbolKey],
+        next_described: u64,
+        source_output: @mutable [|demand_types|::SymbolKey],
+        source_count: u64,
+        executed_output: @mutable [|demand_types|::SymbolKey],
+        executed_count: u64,
+        next_remaining_steps: u64,
+        executes: bool,
+        popped_symbol: |demand_types|::SymbolKey
+    ) -> ComputationReachResult
+        reaches none
+        requires next_pending <= pending_stack.length
+        requires next_described <= described_stack.length
+        requires source_count <= source_output.length
+        requires executed_count <= executed_output.length
+        ensures result.source_count <= source_output.length
+        ensures result.executed_count <= executed_output.length
+        terminates by next_remaining_steps
+    {
+        match |demand_types|::symbol_key_is_valid(popped_symbol) {
+            false ->
+                drain_worklists(
+                    dependency_slots,
+                    dependency_edges,
+                    only_described_edges,
+                    refusal_owners,
+                    pending_stack,
+                    next_pending,
+                    described_stack,
+                    next_described,
+                    source_output,
+                    source_count,
+                    executed_output,
+                    executed_count,
+                    next_remaining_steps
+                ),
+            true -> {
+                let normalized_symbol: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, popped_symbol);
+                let inserted: |demand_types|::InsertSymbolOutcome = |demand_types|::sorted_symbol_insert_unique(source_output, source_count, normalized_symbol);
+                match inserted.overflowed || inserted.next_count > source_output.length {
+                    true -> ComputationReachResult {
+                            source_count: source_count,
+                            executed_count: executed_count,
+                            overflowed: true
+                        },
+                    false ->
+                        match inserted.inserted {
+                            false ->
+                                drain_worklists(
+                                    dependency_slots,
+                                    dependency_edges,
+                                    only_described_edges,
+                                    refusal_owners,
+                                    pending_stack,
+                                    next_pending,
+                                    described_stack,
+                                    next_described,
+                                    source_output,
+                                    inserted.next_count,
+                                    executed_output,
+                                    executed_count,
+                                    next_remaining_steps
+                                ),
+                            true ->
+                                match executes {
+                                    true ->
+                                        match executed_count < executed_output.length {
+                                            false ->
+                                                ComputationReachResult {
+                                                    source_count: inserted.next_count,
+                                                    executed_count: executed_count,
+                                                    overflowed: true
+                                                },
+                                            true -> {
+                                                executed_output[executed_count] = normalized_symbol;
+                                                expand_and_continue(
+                                                    dependency_slots,
+                                                    dependency_edges,
+                                                    only_described_edges,
+                                                    refusal_owners,
+                                                    pending_stack,
+                                                    next_pending,
+                                                    described_stack,
+                                                    next_described,
+                                                    source_output,
+                                                    inserted.next_count,
+                                                    executed_output,
+                                                    executed_count + 1u64,
+                                                    next_remaining_steps,
+                                                    true,
+                                                    normalized_symbol
+                                                )
+                                            }
+                                        },
+                                    false ->
+                                        expand_and_continue(
+                                            dependency_slots,
+                                            dependency_edges,
+                                            only_described_edges,
+                                            refusal_owners,
+                                            pending_stack,
+                                            next_pending,
+                                            described_stack,
+                                            next_described,
+                                            source_output,
+                                            inserted.next_count,
+                                            executed_output,
+                                            executed_count,
+                                            next_remaining_steps,
+                                            false,
+                                            normalized_symbol
+                                        )
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine expand_and_continue(
+        dependency_slots: @[|demand_types|::DependencySlotRow],
+        dependency_edges: @[|demand_types|::SymbolKey],
+        only_described_edges: @[|demand_types|::SymbolKey],
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        pending_stack: @mutable [|demand_types|::SymbolKey],
+        next_pending: u64,
+        described_stack: @mutable [|demand_types|::SymbolKey],
+        next_described: u64,
+        source_output: @mutable [|demand_types|::SymbolKey],
+        next_source_count: u64,
+        executed_output: @mutable [|demand_types|::SymbolKey],
+        next_executed_count: u64,
+        next_remaining_steps: u64,
+        executes: bool,
+        normalized_symbol: |demand_types|::SymbolKey
+    ) -> ComputationReachResult
+        reaches none
+        requires next_pending <= pending_stack.length
+        requires next_described <= described_stack.length
+        requires next_source_count <= source_output.length
+        requires next_executed_count <= executed_output.length
+        ensures result.source_count <= source_output.length
+        ensures result.executed_count <= executed_output.length
+        terminates by next_remaining_steps
+    {
+        let found_row: DependencyLookup = find_dependency_row(dependency_slots, normalized_symbol);
+        match found_row.found && found_row.slot_index < dependency_slots.length {
+            false ->
+                drain_worklists(
+                    dependency_slots,
+                    dependency_edges,
+                    only_described_edges,
+                    refusal_owners,
+                    pending_stack,
+                    next_pending,
+                    described_stack,
+                    next_described,
+                    source_output,
+                    next_source_count,
+                    executed_output,
+                    next_executed_count,
+                    next_remaining_steps
+                ),
+            true -> {
+                let row: |demand_types|::DependencySlotRow = dependency_slots[found_row.slot_index];
+                let pushed: EdgeExpandOutcome = push_outgoing_edges(
+                    dependency_edges,
+                    row.edge_start,
+                    row.edge_count,
+                    0u64,
+                    only_described_edges,
+                    row.only_described_start,
+                    row.only_described_count,
+                    executes,
+                    pending_stack,
+                    next_pending,
+                    described_stack,
+                    next_described
+                );
+                match pushed.overflowed {
+                    true -> ComputationReachResult {
+                            source_count: next_source_count,
+                            executed_count: next_executed_count,
+                            overflowed: true
+                        },
+                    false ->
+                        drain_worklists(
+                            dependency_slots,
+                            dependency_edges,
+                            only_described_edges,
+                            refusal_owners,
+                            pending_stack,
+                            pushed.pending_count,
+                            described_stack,
+                            pushed.described_count,
+                            source_output,
+                            next_source_count,
+                            executed_output,
+                            next_executed_count,
+                            next_remaining_steps
+                        )
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `demanded_values::no_first_step`.
+public machine build_no_first_step_diagnostic(
+    descriptors: @[DemandedValueDescriptor],
+    cycle_positions: @[u32],
+    cycle_length: u64,
+    notes_output: @mutable [CycleDiagnosticNote]
+) -> CycleDiagnosticHeader
+    reaches none
+    requires cycle_length <= cycle_positions.length
+{
+    match cycle_length == 0u64 {
+        true ->
+            CycleDiagnosticHeader {
+                shape: CYCLE_DIAGNOSTIC_EMPTY,
+                refusal_kind: |frontier_engine|::DRIVER_REFUSAL_COMPILE_TIME_EVALUATION_CYCLE,
+                primary_position: 0u32,
+                primary_kind: 0u8,
+                primary_local_index: 0u32,
+                primary_description_id: 0u64,
+                primary_has_span: false,
+                primary_span: |demand_types|::EMPTY_SOURCE_SPAN,
+                note_count: 0u64
+            },
+        false -> {
+            let first_position: u32 = cycle_positions[0u64];
+            let first_index: u64 = first_position as u64;
+            let primary_descriptor: DemandedValueDescriptor = match first_index < descriptors.length {
+                true -> descriptors[first_index],
+                false ->
+                    DemandedValueDescriptor {
+                        kind: 0u8,
+                        local_index: 0u32,
+                        holder_start: 0u32,
+                        holder_end: 0u32,
+                        root_start: 0u32,
+                        root_end: 0u32,
+                        has_span: false,
+                        span: |demand_types|::EMPTY_SOURCE_SPAN,
+                        description_id: 0u64
+                    }
+            };
+            match cycle_length == 1u64 {
+                true ->
+                    CycleDiagnosticHeader {
+                        shape: CYCLE_DIAGNOSTIC_SELF,
+                        refusal_kind: |frontier_engine|::DRIVER_REFUSAL_COMPILE_TIME_EVALUATION_CYCLE,
+                        primary_position: first_position,
+                        primary_kind: primary_descriptor.kind,
+                        primary_local_index: primary_descriptor.local_index,
+                        primary_description_id: primary_descriptor.description_id,
+                        primary_has_span: primary_descriptor.has_span,
+                        primary_span: primary_descriptor.span,
+                        note_count: 0u64
+                    },
+                false -> {
+                    let written_notes: u64 = write_notes(descriptors, cycle_positions, cycle_length, 1u64, notes_output, 0u64);
+                    CycleDiagnosticHeader {
+                        shape: CYCLE_DIAGNOSTIC_MULTI,
+                        refusal_kind: |frontier_engine|::DRIVER_REFUSAL_COMPILE_TIME_EVALUATION_CYCLE,
+                        primary_position: first_position,
+                        primary_kind: primary_descriptor.kind,
+                        primary_local_index: primary_descriptor.local_index,
+                        primary_description_id: primary_descriptor.description_id,
+                        primary_has_span: primary_descriptor.has_span,
+                        primary_span: primary_descriptor.span,
+                        note_count: written_notes
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_notes(
+        descriptors: @[DemandedValueDescriptor],
+        cycle_positions: @[u32],
+        cycle_length: u64,
+        cycle_index: u64,
+        notes_output: @mutable [CycleDiagnosticNote],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires cycle_length <= cycle_positions.length
+        requires cycle_index <= cycle_length
+        requires written_count <= notes_output.length
+        terminates by cycle_length - cycle_index
+    {
+        transition cycle_index < cycle_length {
+            false -> written_count,
+            true ->
+                match written_count < notes_output.length {
+                    false -> written_count,
+                    true -> {
+                        let position: u32 = cycle_positions[cycle_index];
+                        let position_index: u64 = position as u64;
+                        let descriptor: DemandedValueDescriptor = match position_index < descriptors.length {
+                            true -> descriptors[position_index],
+                            false ->
+                                DemandedValueDescriptor {
+                                    kind: 0u8,
+                                    local_index: 0u32,
+                                    holder_start: 0u32,
+                                    holder_end: 0u32,
+                                    root_start: 0u32,
+                                    root_end: 0u32,
+                                    has_span: false,
+                                    span: |demand_types|::EMPTY_SOURCE_SPAN,
+                                    description_id: 0u64
+                                }
+                        };
+                        notes_output[written_count] = CycleDiagnosticNote {
+                            position: position,
+                            kind: descriptor.kind,
+                            local_index: descriptor.local_index,
+                            description_id: descriptor.description_id,
+                            has_span: descriptor.has_span,
+                            span: descriptor.span
+                        };
+                        write_notes(descriptors, cycle_positions, cycle_length, cycle_index + 1u64, notes_output, written_count + 1u64)
+                    }
+                }
+        }
+    }
+}
+
+data BatchEvalOutcome [copy] {
+    status: u8;
+    served: bool;
+}
+
+data BuildInputsOutcome [copy] {
+    status: u8;
+    read_count: u64;
+}
+
+data SettleInputsScratch {
+    holder_starts: [u32; 65];
+    flat_holders: [|demand_types|::SymbolKey; 256];
+    read_starts: [u32; 65];
+    flat_reads: [|demand_types|::SymbolKey; 512];
+    waits_for_itself: [bool; 64];
+}
+
+data ReachOutputScratch {
+    source_symbols: [|demand_types|::SymbolKey; 128];
+    executed_symbols: [|demand_types|::SymbolKey; 128];
+}
+
+data BatchJudgmentsScratch {
+    judgments: [JudgedCallRecord; 64];
+}
+
+data RoundWorkScratch {
+    round_positions: [u32; 64];
+    round_demands: [RoundDemandRow; 64];
+}
+
+// 1:1 port of `demanded_values::settle_in_demand_order`.
+public machine settle_in_demand_order(
+    descriptors: @[DemandedValueDescriptor],
+    holder_symbols: @[|demand_types|::SymbolKey],
+    root_symbols: @[|demand_types|::SymbolKey],
+    const_symbols: @[|demand_types|::SymbolKey],
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    behaviors: @[ValueEvaluationBehavior],
+    has_first_program: bool,
+    first_program_generation: u64,
+    first_program_shared_layouts: bool,
+    worker_count: u64,
+    fail_refresh_on_round: bool,
+    fail_refresh_round_number: u64,
+    log: @mutable SettlementExecutionLog
+) -> u8
+    reaches none
+{
+    log.status = SETTLE_STATUS_OK;
+    log.rounds_executed = 0u64;
+    log.programs_prepared = 0u64;
+    log.used_first_program = false;
+    log.shared_call_rounds = 0u64;
+    log.kind_chunk_count = 0u64;
+    log.judgment_cache_hits = 0u64;
+    log.judgment_cache_misses = 0u64;
+    log.refresh_count = 0u64;
+    log.failed_position = 0u32;
+    log.failed_error_code = 0u64;
+    log.evaluated_count = 0u64;
+    log.recorded_reach_count = 0u64;
+    let value_count: u64 = descriptors.length;
+    match value_count == 0u64 {
+        true -> SETTLE_STATUS_OK,
+        false ->
+            match value_count > SETTLE_MAX_VALUES || behaviors.length < value_count {
+                true -> {
+                    log.status = SETTLE_STATUS_CAPACITY_EXCEEDED;
+                    SETTLE_STATUS_CAPACITY_EXCEEDED
+                },
+                false -> {
+                    mutable inputs_scratch: SettleInputsScratch = SettleInputsScratch { .. };
+                    let prepared_inputs: BuildInputsOutcome = build_order_inputs(
+                        descriptors,
+                        0u64,
+                        holder_symbols,
+                        root_symbols,
+                        const_symbols,
+                        dependency_slots,
+                        dependency_edges,
+                        only_described_edges,
+                        refusal_owners,
+                        @mutable inputs_scratch.holder_starts[..],
+                        @mutable inputs_scratch.flat_holders[..],
+                        0u64,
+                        @mutable inputs_scratch.read_starts[..],
+                        @mutable inputs_scratch.flat_reads[..],
+                        0u64,
+                        @mutable inputs_scratch.waits_for_itself[..],
+                        log
+                    );
+                    match prepared_inputs.status != SETTLE_STATUS_OK {
+                        true -> {
+                            log.status = prepared_inputs.status;
+                            prepared_inputs.status
+                        },
+                        false -> {
+                            mutable order: |order_engine|::DemandOrderState = |order_engine|::demand_order_empty();
+                            let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
+                            let build_status: u8 = |order_engine|::demand_order_build(
+                                @mutable order,
+                                @inputs_scratch.holder_starts[0u64..value_count + 1u64],
+                                @inputs_scratch.flat_holders[..],
+                                @inputs_scratch.read_starts[0u64..value_count + 1u64],
+                                @inputs_scratch.flat_reads[0u64..prepared_inputs.read_count],
+                                @inputs_scratch.waits_for_itself[0u64..value_count],
+                                @empty_suppressed[..]
+                            );
+                            match build_status != |order_engine|::ORDER_STATUS_OK {
+                                true -> {
+                                    log.status = SETTLE_STATUS_ORDER_FAILED;
+                                    SETTLE_STATUS_ORDER_FAILED
+                                },
+                                false -> {
+                                    let effective_workers: u64 = match worker_count == 0u64 {
+                                        true -> 1u64,
+                                        false -> worker_count
+                                    };
+                                    let next_generation_start: u64 = match first_program_generation == 0u64 {
+                                        true -> 100u64,
+                                        false -> |demand_types|::bounded_add_u64(first_program_generation, 10u64)
+                                    };
+                                    let final_status: u8 = run_rounds(
+                                        @mutable order,
+                                        descriptors,
+                                        behaviors,
+                                        has_first_program,
+                                        first_program_generation,
+                                        first_program_shared_layouts,
+                                        next_generation_start,
+                                        effective_workers,
+                                        fail_refresh_on_round,
+                                        fail_refresh_round_number,
+                                        0u64,
+                                        value_count + 1u64,
+                                        log
+                                    );
+                                    log.status = final_status;
+                                    final_status
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine append_holder_slice(
+        holder_symbols: @[|demand_types|::SymbolKey],
+        holder_offset: u64,
+        holder_end: u64,
+        flat_holders: @mutable [|demand_types|::SymbolKey],
+        written_count: u64
+    ) -> BuildInputsOutcome
+        reaches none
+        requires holder_offset <= holder_end
+        requires holder_end <= holder_symbols.length
+        requires written_count <= flat_holders.length
+        ensures result.read_count <= flat_holders.length
+        terminates by holder_end - holder_offset
+    {
+        transition holder_offset < holder_end {
+            false -> BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: written_count },
+            true ->
+                match written_count < flat_holders.length {
+                    false -> BuildInputsOutcome {
+                            status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                            read_count: written_count
+                        },
+                    true -> {
+                        flat_holders[written_count] = holder_symbols[holder_offset];
+                        append_holder_slice(holder_symbols, holder_offset + 1u64, holder_end, flat_holders, written_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine append_executed_reads(
+        executed_symbols: @[|demand_types|::SymbolKey],
+        executed_count: u64,
+        executed_index: u64,
+        flat_reads: @mutable [|demand_types|::SymbolKey],
+        written_count: u64
+    ) -> BuildInputsOutcome
+        reaches none
+        requires executed_count <= executed_symbols.length
+        requires executed_index <= executed_count
+        requires written_count <= flat_reads.length
+        ensures result.read_count <= flat_reads.length
+        terminates by executed_count - executed_index
+    {
+        transition executed_index < executed_count {
+            false -> BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: written_count },
+            true ->
+                match written_count < flat_reads.length {
+                    false -> BuildInputsOutcome {
+                            status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                            read_count: written_count
+                        },
+                    true -> {
+                        flat_reads[written_count] = executed_symbols[executed_index];
+                        append_executed_reads(executed_symbols, executed_count, executed_index + 1u64, flat_reads, written_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine record_kind_reaches(
+        descriptor_position: u32,
+        kind: u8,
+        source_symbols: @[|demand_types|::SymbolKey],
+        source_count: u64,
+        source_index: u64,
+        const_symbols: @[|demand_types|::SymbolKey],
+        log: @mutable SettlementExecutionLog
+    )
+        reaches none
+        requires source_count <= source_symbols.length
+        requires source_index <= source_count
+        terminates by source_count - source_index
+    {
+        transition source_index < source_count {
+            false -> {
+            },
+            true -> {
+                let reached: |demand_types|::SymbolKey = source_symbols[source_index];
+                let should_record: bool = match kind == VALUE_KIND_INITIALIZER {
+                    true -> true,
+                    false ->
+                        match kind == VALUE_KIND_CONST_ARGUMENT {
+                            true -> |demand_types|::sorted_symbol_contains(const_symbols, const_symbols.length, reached),
+                            false -> false
+                        }
+                };
+                match should_record && log.recorded_reach_count < SETTLE_MAX_REACH_RECORDS {
+                    true -> {
+                        log.recorded_reaches[log.recorded_reach_count] = RecordedReachEntry {
+                            descriptor_position: descriptor_position,
+                            kind: kind,
+                            reached_symbol: reached
+                        };
+                        log.recorded_reach_count = log.recorded_reach_count + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                record_kind_reaches(descriptor_position, kind, source_symbols, source_count, source_index + 1u64, const_symbols, log)
+            }
+        }
+    }
+
+    machine build_order_inputs(
+        descriptors: @[DemandedValueDescriptor],
+        value_index: u64,
+        holder_symbols: @[|demand_types|::SymbolKey],
+        root_symbols: @[|demand_types|::SymbolKey],
+        const_symbols: @[|demand_types|::SymbolKey],
+        dependency_slots: @[|demand_types|::DependencySlotRow],
+        dependency_edges: @[|demand_types|::SymbolKey],
+        only_described_edges: @[|demand_types|::SymbolKey],
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        holder_starts: @mutable [u32],
+        flat_holders: @mutable [|demand_types|::SymbolKey],
+        holder_count: u64,
+        read_starts: @mutable [u32],
+        flat_reads: @mutable [|demand_types|::SymbolKey],
+        read_count: u64,
+        waits_for_itself: @mutable [bool],
+        log: @mutable SettlementExecutionLog
+    ) -> BuildInputsOutcome
+        reaches none
+        requires descriptors.length <= SETTLE_MAX_VALUES
+        requires value_index <= descriptors.length
+        requires holder_starts.length == 65u64
+        requires read_starts.length == 65u64
+        requires waits_for_itself.length == 64u64
+        requires flat_holders.length <= 256u64
+        requires flat_reads.length <= 512u64
+        requires holder_count <= flat_holders.length
+        requires read_count <= flat_reads.length
+        ensures result.read_count <= flat_reads.length
+        terminates by descriptors.length - value_index
+    {
+        transition value_index < descriptors.length {
+            false -> {
+                holder_starts[value_index] = holder_count as u32;
+                read_starts[value_index] = read_count as u32;
+                BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: read_count }
+            },
+            true -> {
+                let descriptor: DemandedValueDescriptor = descriptors[value_index];
+                holder_starts[value_index] = holder_count as u32;
+                read_starts[value_index] = read_count as u32;
+                waits_for_itself[value_index] = value_kind_waits_for_itself(descriptor.kind);
+                let holder_start: u64 = descriptor.holder_start as u64;
+                let holder_end: u64 = descriptor.holder_end as u64;
+                let root_start: u64 = descriptor.root_start as u64;
+                let root_end: u64 = descriptor.root_end as u64;
+                match holder_start <= holder_end && holder_end <= holder_symbols.length && root_start <= root_end && root_end <= root_symbols.length {
+                    false -> BuildInputsOutcome {
+                            status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                            read_count: read_count
+                        },
+                    true -> {
+                        let copied_holders: BuildInputsOutcome = append_holder_slice(holder_symbols, holder_start, holder_end, flat_holders, holder_count);
+                        match copied_holders.status != SETTLE_STATUS_OK {
+                            true -> BuildInputsOutcome { status: copied_holders.status, read_count: read_count },
+                            false -> {
+                                mutable reach_scratch: ReachOutputScratch = ReachOutputScratch { .. };
+                                let reach: ComputationReachResult = compute_computation_reach(
+                                    dependency_slots,
+                                    dependency_edges,
+                                    only_described_edges,
+                                    refusal_owners,
+                                    root_symbols,
+                                    root_start,
+                                    root_end - root_start,
+                                    @mutable reach_scratch.source_symbols[..],
+                                    @mutable reach_scratch.executed_symbols[..]
+                                );
+                                match reach.overflowed {
+                                    true -> BuildInputsOutcome {
+                                            status: SETTLE_STATUS_CAPACITY_EXCEEDED,
+                                            read_count: read_count
+                                        },
+                                    false -> {
+                                        record_kind_reaches(
+                                            value_index as u32,
+                                            descriptor.kind,
+                                            @reach_scratch.source_symbols[..],
+                                            reach.source_count,
+                                            0u64,
+                                            const_symbols,
+                                            log
+                                        );
+                                        let copied_reads: BuildInputsOutcome = append_executed_reads(
+                                            @reach_scratch.executed_symbols[..],
+                                            reach.executed_count,
+                                            0u64,
+                                            flat_reads,
+                                            read_count
+                                        );
+                                        match copied_reads.status != SETTLE_STATUS_OK {
+                                            true -> copied_reads,
+                                            false ->
+                                                build_order_inputs(
+                                                    descriptors,
+                                                    value_index + 1u64,
+                                                    holder_symbols,
+                                                    root_symbols,
+                                                    const_symbols,
+                                                    dependency_slots,
+                                                    dependency_edges,
+                                                    only_described_edges,
+                                                    refusal_owners,
+                                                    holder_starts,
+                                                    flat_holders,
+                                                    copied_holders.read_count,
+                                                    read_starts,
+                                                    flat_reads,
+                                                    copied_reads.read_count,
+                                                    waits_for_itself,
+                                                    log
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_round_demands(
+        round_positions: @[u32],
+        round_length: u64,
+        entry_index: u64,
+        descriptors: @[DemandedValueDescriptor],
+        behaviors: @[ValueEvaluationBehavior],
+        round_demands: @mutable [RoundDemandRow],
+        planned_count: u64
+    ) -> u64
+        reaches none
+        requires round_length <= round_positions.length
+        requires round_length <= round_demands.length
+        requires entry_index <= round_length
+        requires planned_count <= entry_index
+        terminates by round_length - entry_index
+    {
+        transition entry_index < round_length {
+            false -> planned_count,
+            true -> {
+                let position: u32 = round_positions[entry_index];
+                let position_index: u64 = position as u64;
+                let has_descriptor: bool = position_index < descriptors.length && position_index < behaviors.length;
+                match has_descriptor {
+                    false -> {
+                        round_demands[entry_index] = RoundDemandRow {
+                            position: position,
+                            kind: 0u8,
+                            local_index: 0u32,
+                            has_planned_call: false,
+                            planned_call: EMPTY_PLANNED_CALL
+                        };
+                        build_round_demands(round_positions, round_length, entry_index + 1u64, descriptors, behaviors, round_demands, planned_count)
+                    },
+                    true -> {
+                        let descriptor: DemandedValueDescriptor = descriptors[position_index];
+                        let behavior: ValueEvaluationBehavior = behaviors[position_index];
+                        round_demands[entry_index] = RoundDemandRow {
+                            position: position,
+                            kind: descriptor.kind,
+                            local_index: descriptor.local_index,
+                            has_planned_call: behavior.has_planned_call,
+                            planned_call: behavior.planned_call
+                        };
+                        let next_planned: u64 = match behavior.has_planned_call {
+                            true -> planned_count + 1u64,
+                            false -> planned_count
+                        };
+                        build_round_demands(round_positions, round_length, entry_index + 1u64, descriptors, behaviors, round_demands, next_planned)
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_kind_chunks(
+        round_demands: @[RoundDemandRow],
+        round_length: u64,
+        entry_index: u64,
+        has_previous: bool,
+        previous_kind: u8,
+        chunk_count: u64
+    ) -> u64
+        reaches none
+        requires round_length <= round_demands.length
+        requires entry_index <= round_length
+        requires chunk_count <= entry_index
+        terminates by round_length - entry_index
+    {
+        transition entry_index < round_length {
+            false -> chunk_count,
+            true -> {
+                let current_kind: u8 = round_demands[entry_index].kind;
+                let starts_chunk: bool = !has_previous || current_kind != previous_kind;
+                count_kind_chunks(
+                    round_demands,
+                    round_length,
+                    entry_index + 1u64,
+                    true,
+                    current_kind,
+                    match starts_chunk {
+                        true -> chunk_count + 1u64,
+                        false -> chunk_count
+                    }
+                )
+            }
+        }
+    }
+
+    machine evaluate_batch_items(
+        order: @mutable |order_engine|::DemandOrderState,
+        round_program: @RoundProgramState,
+        round_demands: @[RoundDemandRow],
+        batch_start: u64,
+        batch_count: u64,
+        item_offset: u64,
+        behaviors: @[ValueEvaluationBehavior],
+        batch_judgments: @[JudgedCallRecord],
+        served_so_far: bool,
+        log: @mutable SettlementExecutionLog
+    ) -> BatchEvalOutcome
+        reaches none
+        requires batch_start <= round_demands.length
+        requires batch_count <= round_demands.length - batch_start
+        requires batch_count <= batch_judgments.length
+        requires item_offset <= batch_count
+        terminates by batch_count - item_offset
+    {
+        transition item_offset < batch_count {
+            false -> BatchEvalOutcome { status: SETTLE_STATUS_OK, served: served_so_far },
+            true -> {
+                let demand_row: RoundDemandRow = round_demands[batch_start + item_offset];
+                let position_index: u64 = demand_row.position as u64;
+                let judgment: JudgedCallRecord = batch_judgments[item_offset];
+                match position_index < behaviors.length {
+                    false -> {
+                        log.failed_position = demand_row.position;
+                        log.failed_error_code = 1u64;
+                        BatchEvalOutcome {
+                            status: SETTLE_STATUS_EVALUATION_FAILED,
+                            served: served_so_far
+                        }
+                    },
+                    true -> {
+                        let behavior: ValueEvaluationBehavior = behaviors[position_index];
+                        let program_kind: u8 = value_kind_call_program(demand_row.kind);
+                        let generation: u64 = round_program_generation_for_kind(round_program, program_kind);
+                        let matched_cache: bool = demand_entry_matches_judgment(generation, program_kind, behavior.actual_call, judgment);
+                        match matched_cache {
+                            true -> {
+                                log.judgment_cache_hits = |demand_types|::bounded_add_u64(log.judgment_cache_hits, 1u64);
+                            },
+                            false -> {
+                                log.judgment_cache_misses = |demand_types|::bounded_add_u64(log.judgment_cache_misses, 1u64);
+                            }
+                        };
+                        match behavior.succeeds {
+                            false -> {
+                                log.failed_position = demand_row.position;
+                                log.failed_error_code = behavior.error_code;
+                                BatchEvalOutcome {
+                                    status: SETTLE_STATUS_EVALUATION_FAILED,
+                                    served: served_so_far
+                                }
+                            },
+                            true -> {
+                                match log.evaluated_count < SETTLE_MAX_VALUES {
+                                    true -> {
+                                        log.evaluated_positions[log.evaluated_count] = demand_row.position;
+                                        log.evaluated_round_numbers[log.evaluated_count] = round_program.round_number;
+                                        log.evaluated_count = log.evaluated_count + 1u64;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                                let settle_status: u8 = |order_engine|::demand_order_settle(order, position_index);
+                                match settle_status != |order_engine|::ORDER_STATUS_OK {
+                                    true -> BatchEvalOutcome { status: SETTLE_STATUS_ORDER_FAILED, served: served_so_far },
+                                    false ->
+                                        evaluate_batch_items(
+                                            order,
+                                            round_program,
+                                            round_demands,
+                                            batch_start,
+                                            batch_count,
+                                            item_offset + 1u64,
+                                            behaviors,
+                                            batch_judgments,
+                                            served_so_far || value_kind_serves_recorded_requests(demand_row.kind),
+                                            log
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_round_batches(
+        order: @mutable |order_engine|::DemandOrderState,
+        round_program: @RoundProgramState,
+        round_demands: @[RoundDemandRow],
+        round_length: u64,
+        batch_start: u64,
+        effective_workers: u64,
+        behaviors: @[ValueEvaluationBehavior],
+        served_so_far: bool,
+        remaining_batches: u64,
+        log: @mutable SettlementExecutionLog
+    ) -> BatchEvalOutcome
+        reaches none
+        requires round_length <= round_demands.length
+        requires round_length <= SETTLE_MAX_VALUES
+        requires batch_start <= round_length
+        requires effective_workers >= 1u64
+        terminates by remaining_batches
+    {
+        transition batch_start < round_length && remaining_batches > 0u64 {
+            false -> BatchEvalOutcome { status: SETTLE_STATUS_OK, served: served_so_far },
+            true -> {
+                let remaining_in_round: u64 = round_length - batch_start;
+                let step_count: u64 = match remaining_in_round <= effective_workers {
+                    true -> remaining_in_round,
+                    false -> effective_workers
+                };
+                match step_count >= 1u64 && step_count <= remaining_in_round && step_count <= round_demands.length - batch_start && step_count <= SETTLE_MAX_VALUES {
+                    false -> BatchEvalOutcome { status: SETTLE_STATUS_ORDER_FAILED, served: served_so_far },
+                    true -> {
+                        let next_batch_start: u64 = batch_start + step_count;
+                        mutable judgment_scratch: BatchJudgmentsScratch = BatchJudgmentsScratch { .. };
+                        _ = judge_round_batch(round_program, round_demands, batch_start, step_count, behaviors, @mutable judgment_scratch.judgments[..]);
+                        let batch_outcome: BatchEvalOutcome = evaluate_batch_items(
+                            order,
+                            round_program,
+                            round_demands,
+                            batch_start,
+                            step_count,
+                            0u64,
+                            behaviors,
+                            @judgment_scratch.judgments[..],
+                            served_so_far,
+                            log
+                        );
+                        match batch_outcome.status != SETTLE_STATUS_OK || next_batch_start > round_length {
+                            true -> batch_outcome,
+                            false ->
+                                execute_round_batches(
+                                    order,
+                                    round_program,
+                                    round_demands,
+                                    round_length,
+                                    next_batch_start,
+                                    effective_workers,
+                                    behaviors,
+                                    batch_outcome.served,
+                                    remaining_batches - 1u64,
+                                    log
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_rounds(
+        order: @mutable |order_engine|::DemandOrderState,
+        descriptors: @[DemandedValueDescriptor],
+        behaviors: @[ValueEvaluationBehavior],
+        first_program_available: bool,
+        first_program_generation: u64,
+        shared_layouts_enabled: bool,
+        next_generation: u64,
+        effective_workers: u64,
+        fail_refresh_on_round: bool,
+        fail_refresh_round_number: u64,
+        round_number: u64,
+        remaining_rounds: u64,
+        log: @mutable SettlementExecutionLog
+    ) -> u8
+        reaches none
+        requires effective_workers >= 1u64
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> SETTLE_STATUS_ORDER_FAILED,
+            true -> {
+                mutable round_scratch: RoundWorkScratch = RoundWorkScratch { .. };
+                let round_outcome: |order_engine|::RoundOutcome = |order_engine|::demand_order_next_round(order, @mutable round_scratch.round_positions[..]);
+                match round_outcome.kind == |order_engine|::ROUND_KIND_FINISHED {
+                    true -> SETTLE_STATUS_OK,
+                    false ->
+                        match round_outcome.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP {
+                            true -> {
+                                let capped_cycle_length: u64 = match round_outcome.item_count <= SETTLE_MAX_VALUES {
+                                    true -> round_outcome.item_count,
+                                    false -> SETTLE_MAX_VALUES
+                                };
+                                match capped_cycle_length <= SETTLE_MAX_VALUES {
+                                    true -> {
+                                        log.cycle_header = build_no_first_step_diagnostic(
+                                            descriptors,
+                                            @round_scratch.round_positions[..],
+                                            capped_cycle_length,
+                                            @mutable log.cycle_notes[..]
+                                        );
+                                    },
+                                    false -> {
+                                    }
+                                };
+                                SETTLE_STATUS_CYCLE
+                            },
+                            false -> {
+                                let calls_generation: u64 = match first_program_available {
+                                    true -> {
+                                        log.used_first_program = true;
+                                        first_program_generation
+                                    },
+                                    false -> {
+                                        log.programs_prepared = |demand_types|::bounded_add_u64(log.programs_prepared, 1u64);
+                                        next_generation
+                                    }
+                                };
+                                let advanced_generation: u64 = match first_program_available {
+                                    true -> next_generation,
+                                    false -> |demand_types|::bounded_add_u64(next_generation, 10u64)
+                                };
+                                mutable round_program: RoundProgramState = round_program_create(round_number, calls_generation, shared_layouts_enabled);
+                                let round_length: u64 = match round_outcome.item_count <= SETTLE_MAX_VALUES {
+                                    true -> round_outcome.item_count,
+                                    false -> SETTLE_MAX_VALUES
+                                };
+                                match round_length <= SETTLE_MAX_VALUES {
+                                    false -> SETTLE_STATUS_ORDER_FAILED,
+                                    true -> {
+                                        let planned_count: u64 = build_round_demands(
+                                            @round_scratch.round_positions[..],
+                                            round_length,
+                                            0u64,
+                                            descriptors,
+                                            behaviors,
+                                            @mutable round_scratch.round_demands[..],
+                                            0u64
+                                        );
+                                        let chunks_in_round: u64 = count_kind_chunks(@round_scratch.round_demands[..], round_length, 0u64, false, 0u8, 0u64);
+                                        log.kind_chunk_count = |demand_types|::bounded_add_u64(log.kind_chunk_count, chunks_in_round);
+                                        let did_share: bool = round_program_share_calls(@mutable round_program, planned_count);
+                                        match did_share {
+                                            true -> {
+                                                log.shared_call_rounds = |demand_types|::bounded_add_u64(log.shared_call_rounds, 1u64);
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        let round_eval: BatchEvalOutcome = execute_round_batches(
+                                            order,
+                                            @round_program,
+                                            @round_scratch.round_demands[..],
+                                            round_length,
+                                            0u64,
+                                            effective_workers,
+                                            behaviors,
+                                            false,
+                                            round_length,
+                                            log
+                                        );
+                                        match round_eval.status != SETTLE_STATUS_OK {
+                                            true -> round_eval.status,
+                                            false -> {
+                                                log.rounds_executed = |demand_types|::bounded_add_u64(log.rounds_executed, 1u64);
+                                                let next_round_number: u64 = |demand_types|::bounded_add_u64(round_number, 1u64);
+                                                match round_eval.served {
+                                                    true -> {
+                                                        log.refresh_count = |demand_types|::bounded_add_u64(log.refresh_count, 1u64);
+                                                        match fail_refresh_on_round && round_number == fail_refresh_round_number {
+                                                            true -> SETTLE_STATUS_REFRESH_FAILED,
+                                                            false ->
+                                                                run_rounds(
+                                                                    order,
+                                                                    descriptors,
+                                                                    behaviors,
+                                                                    false,
+                                                                    first_program_generation,
+                                                                    shared_layouts_enabled,
+                                                                    advanced_generation,
+                                                                    effective_workers,
+                                                                    fail_refresh_on_round,
+                                                                    fail_refresh_round_number,
+                                                                    next_round_number,
+                                                                    remaining_rounds - 1u64,
+                                                                    log
+                                                                )
+                                                        }
+                                                    },
+                                                    false ->
+                                                        run_rounds(
+                                                            order,
+                                                            descriptors,
+                                                            behaviors,
+                                                            false,
+                                                            first_program_generation,
+                                                            shared_layouts_enabled,
+                                                            advanced_generation,
+                                                            effective_workers,
+                                                            fail_refresh_on_round,
+                                                            fail_refresh_round_number,
+                                                            next_round_number,
+                                                            remaining_rounds - 1u64,
+                                                            log
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

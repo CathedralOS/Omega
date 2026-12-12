@@ -1,0 +1,2899 @@
+/*
+source-to-psi/compile_time_invocations/demands_and_frontier/demands.omg:
+1:1 Omega port of:
+- `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/demands.rs`
+  (`demanded_declarations`, `FixedLayoutTargetScope::{demanded_declarations, selected_supplies}`,
+   `from_supplied_roots`, plus `DeclarationSelection::from_supplied_computation_roots`
+   and `source_subjects::contains`),
+- shared pre-index helpers from `compile_time_invocations.rs`
+  (`reflect_callable_targets`, `LayoutStorageCandidates::{of, is_empty, may_match}`).
+*/
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public const NO_SYMBOL_KEY: SymbolKey = SymbolKey { arena_index: 0u32, generation: 0u32 };
+
+public data SourceSpan [copy] {
+    source_id: u64;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public const EMPTY_SOURCE_SPAN: SourceSpan = SourceSpan { source_id: 0u64, start_offset: 0u64, end_offset: 0u64 };
+
+public machine symbol_key_is_valid(
+    symbol: SymbolKey
+) -> bool
+    reaches none
+{
+    symbol.arena_index != 0u32
+}
+
+public machine symbol_key_equals(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool
+    reaches none
+{
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine symbol_key_less(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool
+    reaches none
+{
+    match left.arena_index != right.arena_index {
+        true -> left.arena_index < right.arena_index,
+        false -> left.generation < right.generation
+    }
+}
+
+public data InsertSymbolOutcome [copy] {
+    inserted: bool;
+    overflowed: bool;
+    next_count: u64;
+}
+
+public machine bounded_add_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine find_symbol_insert_position(
+    symbols: @[SymbolKey],
+    symbol_count: u64,
+    target_symbol: SymbolKey
+) -> u64
+    reaches none
+    requires symbol_count <= symbols.length
+    ensures result <= symbol_count
+{
+    search_range(symbols, 0u64, symbol_count, target_symbol, symbol_count)
+
+    machine search_range(
+        symbols: @[SymbolKey],
+        low_index: u64,
+        high_index: u64,
+        target_symbol: SymbolKey,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires high_index <= symbols.length
+        requires low_index <= high_index
+        ensures result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match symbol_key_less(symbols[midpoint], target_symbol) {
+                    true -> search_range(symbols, midpoint + 1u64, high_index, target_symbol, remaining_steps - 1u64),
+                    false -> search_range(symbols, low_index, midpoint, target_symbol, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine sorted_symbol_contains(
+    symbols: @[SymbolKey],
+    symbol_count: u64,
+    target_symbol: SymbolKey
+) -> bool
+    reaches none
+    requires symbol_count <= symbols.length
+{
+    let candidate_position: u64 = find_symbol_insert_position(symbols, symbol_count, target_symbol);
+    match candidate_position < symbol_count {
+        false -> false,
+        true -> symbol_key_equals(symbols[candidate_position], target_symbol)
+    }
+}
+
+machine shift_symbols_right(
+    symbols: @mutable [SymbolKey],
+    insert_position: u64,
+    write_index: u64
+)
+    reaches none
+    requires insert_position <= write_index
+    requires write_index < symbols.length
+    terminates by write_index - insert_position
+{
+    transition write_index > insert_position {
+        false -> {
+        },
+        true -> {
+            symbols[write_index] = symbols[write_index - 1u64];
+            shift_symbols_right(symbols, insert_position, write_index - 1u64)
+        }
+    }
+}
+
+public machine sorted_symbol_insert_unique(
+    symbols: @mutable [SymbolKey],
+    current_count: u64,
+    symbol: SymbolKey
+) -> InsertSymbolOutcome
+    reaches none
+    requires current_count <= symbols.length
+    ensures result.next_count <= symbols.length
+{
+    let insert_position: u64 = find_symbol_insert_position(symbols, current_count, symbol);
+    match insert_position < current_count && symbol_key_equals(symbols[insert_position], symbol) {
+        true -> InsertSymbolOutcome {
+                inserted: false,
+                overflowed: false,
+                next_count: current_count
+            },
+        false ->
+            match current_count < symbols.length {
+                false -> InsertSymbolOutcome { inserted: false, overflowed: true, next_count: current_count },
+                true -> {
+                    shift_symbols_right(symbols, insert_position, current_count);
+                    symbols[insert_position] = symbol;
+                    InsertSymbolOutcome {
+                        inserted: true,
+                        overflowed: false,
+                        next_count: current_count + 1u64
+                    }
+                }
+            }
+    }
+}
+
+public machine linear_symbol_contains(
+    symbols: @[SymbolKey],
+    symbol_count: u64,
+    target_symbol: SymbolKey
+) -> bool
+    reaches none
+    requires symbol_count <= symbols.length
+{
+    scan(symbols, symbol_count, 0u64, target_symbol)
+
+    machine scan(
+        symbols: @[SymbolKey],
+        symbol_count: u64,
+        entry_index: u64,
+        target_symbol: SymbolKey
+    ) -> bool
+        reaches none
+        requires symbol_count <= symbols.length
+        requires entry_index <= symbol_count
+        terminates by symbol_count - entry_index
+    {
+        transition entry_index < symbol_count {
+            false -> false,
+            true ->
+                match symbol_key_equals(symbols[entry_index], target_symbol) {
+                    true -> true,
+                    false -> scan(symbols, symbol_count, entry_index + 1u64, target_symbol)
+                }
+        }
+    }
+}
+
+machine insert_symbol_into_prefix(
+    symbols: @mutable [SymbolKey],
+    target_symbol: SymbolKey,
+    cursor_index: u64
+)
+    reaches none
+    requires cursor_index < symbols.length
+    terminates by cursor_index
+{
+    transition cursor_index > 0u64 {
+        false -> {
+            symbols[0u64] = target_symbol;
+        },
+        true ->
+            match symbol_key_less(target_symbol, symbols[cursor_index - 1u64]) {
+                false -> {
+                    symbols[cursor_index] = target_symbol;
+                },
+                true -> {
+                    symbols[cursor_index] = symbols[cursor_index - 1u64];
+                    insert_symbol_into_prefix(symbols, target_symbol, cursor_index - 1u64)
+                }
+            }
+    }
+}
+
+public machine sort_symbols_in_place(
+    symbols: @mutable [SymbolKey],
+    symbol_count: u64
+)
+    reaches none
+    requires symbol_count <= symbols.length
+{
+    match symbol_count <= 1u64 {
+        true -> {
+        },
+        false -> sort_step(symbols, symbol_count, 1u64)
+    }
+
+    machine sort_step(
+        symbols: @mutable [SymbolKey],
+        symbol_count: u64,
+        sorted_prefix_count: u64
+    )
+        reaches none
+        requires symbol_count <= symbols.length
+        requires sorted_prefix_count <= symbol_count
+        terminates by symbol_count - sorted_prefix_count
+    {
+        transition sorted_prefix_count < symbol_count {
+            false -> {
+            },
+            true -> {
+                let candidate: SymbolKey = symbols[sorted_prefix_count];
+                insert_symbol_into_prefix(symbols, candidate, sorted_prefix_count);
+                sort_step(symbols, symbol_count, sorted_prefix_count + 1u64)
+            }
+        }
+    }
+}
+
+public machine sort_and_deduplicate_symbols(
+    symbols: @mutable [SymbolKey],
+    symbol_count: u64
+) -> u64
+    reaches none
+    requires symbol_count <= symbols.length
+    ensures result <= symbol_count
+{
+    match symbol_count <= 1u64 {
+        true -> symbol_count,
+        false -> {
+            sort_symbols_in_place(symbols, symbol_count);
+            compact_sorted(symbols, symbol_count, 1u64, 1u64)
+        }
+    }
+
+    machine compact_sorted(
+        symbols: @mutable [SymbolKey],
+        symbol_count: u64,
+        read_index: u64,
+        write_count: u64
+    ) -> u64
+        reaches none
+        requires symbol_count <= symbols.length
+        requires write_count >= 1u64
+        requires write_count <= read_index
+        requires read_index <= symbol_count
+        ensures result <= symbol_count
+        terminates by symbol_count - read_index
+    {
+        transition read_index < symbol_count {
+            false -> write_count,
+            true -> {
+                let current_symbol: SymbolKey = symbols[read_index];
+                let previous_symbol: SymbolKey = symbols[write_count - 1u64];
+                match symbol_key_equals(current_symbol, previous_symbol) {
+                    true -> compact_sorted(symbols, symbol_count, read_index + 1u64, write_count),
+                    false -> {
+                        symbols[write_count] = current_symbol;
+                        compact_sorted(symbols, symbol_count, read_index + 1u64, write_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Shared pre-index helpers (from compile_time_invocations.rs) ---
+
+public data CoreVocabularyKind [copy] {
+    case None;
+    case ReflectionCallable;
+    case FixedLayoutPlan;
+    case Other;
+}
+
+public data MachineVocabularyRow [copy] {
+    machine_symbol: SymbolKey;
+    vocabulary: CoreVocabularyKind;
+    state_start: u64;
+    state_count: u64;
+}
+
+machine vocabulary_is_reflection_callable(
+    vocabulary: CoreVocabularyKind
+) -> bool
+    reaches none
+{
+    match vocabulary {
+        CoreVocabularyKind::ReflectionCallable -> true,
+        _ -> false
+    }
+}
+
+public machine collect_reflect_callable_targets(
+    machines: @[MachineVocabularyRow],
+    state_symbols: @[SymbolKey],
+    output_targets: @mutable [SymbolKey]
+) -> u64
+    reaches none
+    ensures result <= output_targets.length
+{
+    walk_machines(machines, state_symbols, output_targets, 0u64, 0u64)
+
+    machine append_states(
+        state_symbols: @[SymbolKey],
+        state_start: u64,
+        state_count: u64,
+        state_offset: u64,
+        output_targets: @mutable [SymbolKey],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires state_offset <= state_count
+        requires written_count <= output_targets.length
+        ensures result <= output_targets.length
+        terminates by state_count - state_offset
+    {
+        transition state_offset < state_count {
+            false -> written_count,
+            true ->
+                match state_start <= state_symbols.length && state_offset < state_symbols.length - state_start && written_count < output_targets.length {
+                    false -> written_count,
+                    true -> {
+                        let source_index: u64 = state_start + state_offset;
+                        output_targets[written_count] = state_symbols[source_index];
+                        append_states(state_symbols, state_start, state_count, state_offset + 1u64, output_targets, written_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine walk_machines(
+        machines: @[MachineVocabularyRow],
+        state_symbols: @[SymbolKey],
+        output_targets: @mutable [SymbolKey],
+        machine_index: u64,
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires machine_index <= machines.length
+        requires written_count <= output_targets.length
+        ensures result <= output_targets.length
+        terminates by machines.length - machine_index
+    {
+        transition machine_index < machines.length {
+            false -> written_count,
+            true -> {
+                let row: MachineVocabularyRow = machines[machine_index];
+                match vocabulary_is_reflection_callable(row.vocabulary) {
+                    false -> walk_machines(machines, state_symbols, output_targets, machine_index + 1u64, written_count),
+                    true ->
+                        match written_count < output_targets.length {
+                            false -> written_count,
+                            true -> {
+                                output_targets[written_count] = row.machine_symbol;
+                                let after_states: u64 = append_states(
+                                    state_symbols,
+                                    row.state_start,
+                                    row.state_count,
+                                    0u64,
+                                    output_targets,
+                                    written_count + 1u64
+                                );
+                                walk_machines(machines, state_symbols, output_targets, machine_index + 1u64, after_states)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public data DataSupplyModeKind [copy] {
+    case Ordinary;
+    case BoundaryOpaque;
+}
+
+public data SealedIntrinsicKind [copy] {
+    case None;
+    case LayoutStorageData;
+    case Other;
+}
+
+public data DataDefinitionIndexRow [copy] {
+    symbol: SymbolKey;
+    sealed_intrinsic: SealedIntrinsicKind;
+    supply_mode: DataSupplyModeKind;
+    has_generic_instance: bool;
+    generic_instance_reference: u64;
+}
+
+public data TypeReferenceKind [copy] {
+    case Named;
+    case Generic;
+    case Constrained;
+    case ConstExpression;
+    case FixedArray;
+    case Reference;
+    case Slice;
+    case Callable;
+    case Unit;
+}
+
+public data TypeReferenceIndexRow [copy] {
+    kind: TypeReferenceKind;
+    symbol: SymbolKey;
+    lifetime_argument_count: u64;
+    inner_reference: u64;
+}
+
+public data LayoutStorageCandidateCounts [copy] {
+    layout_data_count: u64;
+    instance_count: u64;
+    overflowed: bool;
+}
+
+machine definition_is_layout_storage_data(
+    definition: DataDefinitionIndexRow
+) -> bool
+    reaches none
+{
+    let is_layout_intrinsic: bool = match definition.sealed_intrinsic {
+        SealedIntrinsicKind::LayoutStorageData -> true,
+        _ -> false
+    };
+    let is_boundary_opaque: bool = match definition.supply_mode {
+        DataSupplyModeKind::BoundaryOpaque -> true,
+        _ -> false
+    };
+    is_layout_intrinsic && is_boundary_opaque
+}
+
+public machine build_layout_storage_candidates(
+    definitions: @[DataDefinitionIndexRow],
+    type_references: @[TypeReferenceIndexRow],
+    layout_data_symbols: @mutable [SymbolKey],
+    instance_symbols: @mutable [SymbolKey]
+) -> LayoutStorageCandidateCounts
+    reaches none
+    ensures result.layout_data_count <= layout_data_symbols.length
+    ensures result.instance_count <= instance_symbols.length
+{
+    let pass_one_outcome: LayoutStorageCandidateCounts = collect_layout_data(definitions, layout_data_symbols, 0u64, 0u64, false);
+    match pass_one_outcome.layout_data_count == 0u64 {
+        true -> LayoutStorageCandidateCounts {
+                layout_data_count: 0u64,
+                instance_count: 0u64,
+                overflowed: pass_one_outcome.overflowed
+            },
+        false ->
+            collect_instances(
+                definitions,
+                type_references,
+                layout_data_symbols,
+                pass_one_outcome.layout_data_count,
+                instance_symbols,
+                0u64,
+                0u64,
+                pass_one_outcome.overflowed
+            )
+    }
+
+    machine collect_layout_data(
+        definitions: @[DataDefinitionIndexRow],
+        layout_data_symbols: @mutable [SymbolKey],
+        definition_index: u64,
+        written_count: u64,
+        overflowed: bool
+    ) -> LayoutStorageCandidateCounts
+        reaches none
+        requires definition_index <= definitions.length
+        requires written_count <= layout_data_symbols.length
+        ensures result.layout_data_count <= layout_data_symbols.length
+        ensures result.instance_count == 0u64
+        terminates by definitions.length - definition_index
+    {
+        transition definition_index < definitions.length {
+            false -> LayoutStorageCandidateCounts {
+                    layout_data_count: written_count,
+                    instance_count: 0u64,
+                    overflowed: overflowed
+                },
+            true -> {
+                let definition: DataDefinitionIndexRow = definitions[definition_index];
+                match definition_is_layout_storage_data(definition) {
+                    false -> collect_layout_data(definitions, layout_data_symbols, definition_index + 1u64, written_count, overflowed),
+                    true ->
+                        match written_count < layout_data_symbols.length {
+                            false -> collect_layout_data(definitions, layout_data_symbols, definition_index + 1u64, written_count, true),
+                            true -> {
+                                layout_data_symbols[written_count] = definition.symbol;
+                                collect_layout_data(definitions, layout_data_symbols, definition_index + 1u64, written_count + 1u64, overflowed)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine collect_instances(
+        definitions: @[DataDefinitionIndexRow],
+        type_references: @[TypeReferenceIndexRow],
+        layout_data_symbols: @[SymbolKey],
+        layout_data_count: u64,
+        instance_symbols: @mutable [SymbolKey],
+        definition_index: u64,
+        written_count: u64,
+        overflowed: bool
+    ) -> LayoutStorageCandidateCounts
+        reaches none
+        requires layout_data_count <= layout_data_symbols.length
+        requires definition_index <= definitions.length
+        requires written_count <= instance_symbols.length
+        ensures result.layout_data_count == layout_data_count
+        ensures result.instance_count <= instance_symbols.length
+        terminates by definitions.length - definition_index
+    {
+        transition definition_index < definitions.length {
+            false -> LayoutStorageCandidateCounts {
+                    layout_data_count: layout_data_count,
+                    instance_count: written_count,
+                    overflowed: overflowed
+                },
+            true -> {
+                let definition: DataDefinitionIndexRow = definitions[definition_index];
+                let matches_instance: bool = match definition.has_generic_instance && definition.generic_instance_reference < type_references.length {
+                    false -> false,
+                    true -> {
+                        let instance_node: TypeReferenceIndexRow = type_references[definition.generic_instance_reference];
+                        match instance_node.kind {
+                            TypeReferenceKind::Generic -> linear_symbol_contains(layout_data_symbols, layout_data_count, instance_node.symbol),
+                            _ -> false
+                        }
+                    }
+                };
+                match matches_instance {
+                    false ->
+                        collect_instances(
+                            definitions,
+                            type_references,
+                            layout_data_symbols,
+                            layout_data_count,
+                            instance_symbols,
+                            definition_index + 1u64,
+                            written_count,
+                            overflowed
+                        ),
+                    true ->
+                        match written_count < instance_symbols.length {
+                            false ->
+                                collect_instances(
+                                    definitions,
+                                    type_references,
+                                    layout_data_symbols,
+                                    layout_data_count,
+                                    instance_symbols,
+                                    definition_index + 1u64,
+                                    written_count,
+                                    true
+                                ),
+                            true -> {
+                                instance_symbols[written_count] = definition.symbol;
+                                collect_instances(
+                                    definitions,
+                                    type_references,
+                                    layout_data_symbols,
+                                    layout_data_count,
+                                    instance_symbols,
+                                    definition_index + 1u64,
+                                    written_count + 1u64,
+                                    overflowed
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine layout_candidates_is_empty(
+    counts: LayoutStorageCandidateCounts
+) -> bool
+    reaches none
+{
+    counts.layout_data_count == 0u64
+}
+
+public machine unconstrained_type_reference_index(
+    type_references: @[TypeReferenceIndexRow],
+    reference_index: u64
+) -> u64
+    reaches none
+{
+    peel_constraints(type_references, reference_index, type_references.length)
+
+    machine peel_constraints(
+        type_references: @[TypeReferenceIndexRow],
+        current_reference: u64,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && current_reference < type_references.length {
+            false -> current_reference,
+            true -> {
+                let row: TypeReferenceIndexRow = type_references[current_reference];
+                match row.kind {
+                    TypeReferenceKind::Constrained -> peel_constraints(type_references, row.inner_reference, remaining_steps - 1u64),
+                    _ -> current_reference
+                }
+            }
+        }
+    }
+}
+
+public machine layout_candidate_may_match(
+    layout_data_symbols: @[SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[SymbolKey],
+    instance_count: u64,
+    type_references: @[TypeReferenceIndexRow],
+    reference_index: u64
+) -> bool
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+{
+    match layout_data_count == 0u64 || reference_index >= type_references.length {
+        true -> false,
+        false -> {
+            let resolved_index: u64 = unconstrained_type_reference_index(type_references, reference_index);
+            match resolved_index < type_references.length {
+                false -> false,
+                true -> {
+                    let target_row: TypeReferenceIndexRow = type_references[resolved_index];
+                    match target_row.kind {
+                        TypeReferenceKind::Generic ->
+                            target_row.lifetime_argument_count == 0u64 && linear_symbol_contains(layout_data_symbols, layout_data_count, target_row.symbol),
+                        TypeReferenceKind::Named -> linear_symbol_contains(instance_symbols, instance_count, target_row.symbol),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Demand closure & supply expansion (from demands.rs) ---
+
+public data DemandRefusal [copy] {
+    case None;
+    case StaleSourceDeclaration;
+    case LostOwningDeclaration;
+    case InvalidSubjectDeclaration;
+    case MissingDeclarationSourceFile;
+    case CapacityExceeded;
+}
+
+public data SupplyRecord [copy] {
+    slot: SymbolKey;
+    provider: SymbolKey;
+}
+
+public data ProviderSelectionKind [copy] {
+    case BoundaryTrait;
+    case BoundaryRequirement;
+    case BoundaryOperatorFamily;
+}
+
+public data ProviderSelectionRecord [copy] {
+    subject_kind: ProviderSelectionKind;
+    subject_symbol: SymbolKey;
+    coordinate_start: u64;
+    coordinate_count: u64;
+    provider_symbol: SymbolKey;
+    provider_applied: bool;
+    provider_application: SymbolKey;
+}
+
+public data BoundCallableShapeRecord [copy] {
+    implementation: SymbolKey;
+    semantic_schema_symbol: SymbolKey;
+    requirement_symbol: SymbolKey;
+}
+
+public data DependencyScopeKind [copy] {
+    case Build;
+    case Product;
+}
+
+public data SourceOriginKind [copy] {
+    case User;
+    case Toolchain;
+    case ToolchainContract;
+}
+
+public data SubjectDeclarationMetadata [copy] {
+    symbol: SymbolKey;
+    is_valid: bool;
+    has_source_file: bool;
+    source_is_selected: bool;
+    origin: SourceOriginKind;
+    dependency_scope: DependencyScopeKind;
+    source_id: u64;
+    has_package_identity: bool;
+    package_identity: u64;
+}
+
+public data TargetLayoutScopeRecord [copy] {
+    target_id: u64;
+    checks_subject: bool;
+    entry_start: u64;
+    entry_count: u64;
+    provider_start: u64;
+    provider_count: u64;
+}
+
+public data ConformanceHeaderRow [copy] {
+    conformance_symbol: SymbolKey;
+    dependency_start: u64;
+    dependency_count: u64;
+}
+
+public data TraitRequirementRow [copy] {
+    trait_symbol: SymbolKey;
+    requirement_start: u64;
+    requirement_count: u64;
+}
+
+public data SupplyRealizationRow [copy] {
+    provider_symbol: SymbolKey;
+    requirement_symbol: SymbolKey;
+    has_unique_machine: bool;
+    machine_symbol: SymbolKey;
+    has_generic_or_bound_parameters: bool;
+}
+
+public data SuppliedMethodPair [copy] {
+    requirement_symbol: SymbolKey;
+    machine_symbol: SymbolKey;
+}
+
+public data MachineSpecializationReceipt [copy] {
+    template_symbol: SymbolKey;
+    closed_requirement_template: SymbolKey;
+    closed_requirement_symbol: SymbolKey;
+    instance_symbol: SymbolKey;
+    has_closed_requirement: bool;
+}
+
+public data DependencySlotRow [copy] {
+    owner_symbol: SymbolKey;
+    edge_start: u64;
+    edge_count: u64;
+    only_described_start: u64;
+    only_described_count: u64;
+}
+
+public data RefusalOwnerRow [copy] {
+    symbol: SymbolKey;
+    owner_symbol: SymbolKey;
+}
+
+public data SubjectMembershipOutcome [copy] {
+    refusal: DemandRefusal;
+    included: bool;
+}
+
+public data SupplyExpandOutcome [copy] {
+    refusal: DemandRefusal;
+    next_count: u64;
+}
+
+public data DeclarationSelectionOutcome [copy] {
+    refusal: DemandRefusal;
+    selected_count: u64;
+}
+
+public machine demand_refusal_is_none(
+    refusal: DemandRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        DemandRefusal::None -> true,
+        _ -> false
+    }
+}
+
+machine dependency_scope_equals(
+    left: DependencyScopeKind,
+    right: DependencyScopeKind
+) -> bool
+    reaches none
+{
+    match left {
+        DependencyScopeKind::Build ->
+            match right {
+                DependencyScopeKind::Build -> true,
+                DependencyScopeKind::Product -> false
+            },
+        DependencyScopeKind::Product ->
+            match right {
+                DependencyScopeKind::Build -> false,
+                DependencyScopeKind::Product -> true
+            }
+    }
+}
+
+machine source_origin_is_toolchain(
+    origin: SourceOriginKind
+) -> bool
+    reaches none
+{
+    match origin {
+        SourceOriginKind::User -> false,
+        SourceOriginKind::Toolchain -> true,
+        SourceOriginKind::ToolchainContract -> true
+    }
+}
+
+machine source_origin_is_user(
+    origin: SourceOriginKind
+) -> bool
+    reaches none
+{
+    match origin {
+        SourceOriginKind::User -> true,
+        _ -> false
+    }
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    target_value: u64
+) -> bool
+    reaches none
+{
+    scan(values, 0u64, target_value)
+
+    machine scan(
+        values: @[u64],
+        entry_index: u64,
+        target_value: u64
+    ) -> bool
+        reaches none
+        requires entry_index <= values.length
+        terminates by values.length - entry_index
+    {
+        transition entry_index < values.length {
+            false -> false,
+            true ->
+                match values[entry_index] == target_value {
+                    true -> true,
+                    false -> scan(values, entry_index + 1u64, target_value)
+                }
+        }
+    }
+}
+
+// 1:1 port of `source_subjects::contains`.
+public machine source_subject_contains(
+    metadata: SubjectDeclarationMetadata,
+    subjects_include_standalone: bool,
+    subject_packages: @[u64],
+    purpose: DependencyScopeKind,
+    has_build_entry: bool,
+    build_entry_source_id: u64
+) -> SubjectMembershipOutcome
+    reaches none
+{
+    match metadata.is_valid && symbol_key_is_valid(metadata.symbol) {
+        false -> SubjectMembershipOutcome {
+                refusal: DemandRefusal::InvalidSubjectDeclaration,
+                included: false
+            },
+        true ->
+            match metadata.has_source_file {
+                false -> SubjectMembershipOutcome {
+                        refusal: DemandRefusal::MissingDeclarationSourceFile,
+                        included: false
+                    },
+                true -> {
+                    let purpose_is_build: bool = dependency_scope_equals(purpose, DependencyScopeKind::Build);
+                    let build_source_matches: bool = !purpose_is_build || !has_build_entry || metadata.source_id == build_entry_source_id;
+                    let package_matches: bool = match metadata.has_package_identity {
+                        true -> u64_slice_contains(subject_packages, metadata.package_identity),
+                        false -> false
+                    };
+                    let standalone_matches: bool = subjects_include_standalone && !metadata.has_package_identity && source_origin_is_user(metadata.origin);
+                    let included: bool = metadata.source_is_selected && !source_origin_is_toolchain(metadata.origin) && dependency_scope_equals(
+                        metadata.dependency_scope,
+                        purpose
+                    ) && build_source_matches && (package_matches || standalone_matches);
+                    SubjectMembershipOutcome { refusal: DemandRefusal::None, included: included }
+                }
+            }
+    }
+}
+
+// 1:1 port of `FixedLayoutTargetScope::selected_supplies` + `provider_settlement::selected_supplies`.
+public machine expand_selected_supplies(
+    selections: @[ProviderSelectionRecord],
+    selection_start: u64,
+    selection_count: u64,
+    operator_coordinates: @[SymbolKey],
+    output_supplies: @mutable [SupplyRecord],
+    current_count: u64
+) -> SupplyExpandOutcome
+    reaches none
+    requires current_count <= output_supplies.length
+    ensures result.next_count <= output_supplies.length
+{
+    walk_selections(selections, selection_start, selection_count, 0u64, operator_coordinates, output_supplies, current_count)
+
+    machine append_coordinates(
+        operator_coordinates: @[SymbolKey],
+        coordinate_start: u64,
+        coordinate_count: u64,
+        coordinate_offset: u64,
+        provider_symbol: SymbolKey,
+        output_supplies: @mutable [SupplyRecord],
+        written_count: u64
+    ) -> SupplyExpandOutcome
+        reaches none
+        requires coordinate_offset <= coordinate_count
+        requires written_count <= output_supplies.length
+        ensures result.next_count <= output_supplies.length
+        terminates by coordinate_count - coordinate_offset
+    {
+        transition coordinate_offset < coordinate_count {
+            false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
+            true ->
+                match coordinate_start <= operator_coordinates.length && coordinate_offset < operator_coordinates.length - coordinate_start {
+                    false -> SupplyExpandOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            next_count: written_count
+                        },
+                    true -> {
+                        let coordinate_index: u64 = coordinate_start + coordinate_offset;
+                        match written_count < output_supplies.length {
+                            false -> SupplyExpandOutcome {
+                                    refusal: DemandRefusal::CapacityExceeded,
+                                    next_count: written_count
+                                },
+                            true -> {
+                                output_supplies[written_count] = SupplyRecord {
+                                    slot: operator_coordinates[coordinate_index],
+                                    provider: provider_symbol
+                                };
+                                append_coordinates(
+                                    operator_coordinates,
+                                    coordinate_start,
+                                    coordinate_count,
+                                    coordinate_offset + 1u64,
+                                    provider_symbol,
+                                    output_supplies,
+                                    written_count + 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine walk_selections(
+        selections: @[ProviderSelectionRecord],
+        selection_start: u64,
+        selection_count: u64,
+        selection_offset: u64,
+        operator_coordinates: @[SymbolKey],
+        output_supplies: @mutable [SupplyRecord],
+        written_count: u64
+    ) -> SupplyExpandOutcome
+        reaches none
+        requires selection_offset <= selection_count
+        requires written_count <= output_supplies.length
+        ensures result.next_count <= output_supplies.length
+        terminates by selection_count - selection_offset
+    {
+        transition selection_offset < selection_count {
+            false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
+            true ->
+                match selection_start <= selections.length && selection_offset < selections.length - selection_start {
+                    false -> SupplyExpandOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            next_count: written_count
+                        },
+                    true -> {
+                        let selection_index: u64 = selection_start + selection_offset;
+                        let selection: ProviderSelectionRecord = selections[selection_index];
+                        match selection.subject_kind {
+                            ProviderSelectionKind::BoundaryOperatorFamily -> {
+                                let expanded: SupplyExpandOutcome = append_coordinates(
+                                    operator_coordinates,
+                                    selection.coordinate_start,
+                                    selection.coordinate_count,
+                                    0u64,
+                                    selection.provider_symbol,
+                                    output_supplies,
+                                    written_count
+                                );
+                                match demand_refusal_is_none(expanded.refusal) {
+                                    false -> expanded,
+                                    true ->
+                                        walk_selections(
+                                            selections,
+                                            selection_start,
+                                            selection_count,
+                                            selection_offset + 1u64,
+                                            operator_coordinates,
+                                            output_supplies,
+                                            expanded.next_count
+                                        )
+                                }
+                            },
+                            _ ->
+                                match written_count < output_supplies.length {
+                                    false -> SupplyExpandOutcome {
+                                            refusal: DemandRefusal::CapacityExceeded,
+                                            next_count: written_count
+                                        },
+                                    true -> {
+                                        output_supplies[written_count] = SupplyRecord {
+                                            slot: selection.subject_symbol,
+                                            provider: selection.provider_symbol
+                                        };
+                                        walk_selections(
+                                            selections,
+                                            selection_start,
+                                            selection_count,
+                                            selection_offset + 1u64,
+                                            operator_coordinates,
+                                            output_supplies,
+                                            written_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine lookup_refusal_declaration(
+    refusal_owners: @[RefusalOwnerRow],
+    symbol: SymbolKey
+) -> SymbolKey
+    reaches none
+{
+    scan(refusal_owners, 0u64, symbol)
+
+    machine scan(
+        refusal_owners: @[RefusalOwnerRow],
+        entry_index: u64,
+        symbol: SymbolKey
+    ) -> SymbolKey
+        reaches none
+        requires entry_index <= refusal_owners.length
+        terminates by refusal_owners.length - entry_index
+    {
+        transition entry_index < refusal_owners.length {
+            false -> symbol,
+            true -> {
+                let row: RefusalOwnerRow = refusal_owners[entry_index];
+                match symbol_key_equals(row.symbol, symbol) {
+                    true -> row.owner_symbol,
+                    false -> scan(refusal_owners, entry_index + 1u64, symbol)
+                }
+            }
+        }
+    }
+}
+
+data OptionalIndex [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+machine find_conformance_header(
+    conformance_headers: @[ConformanceHeaderRow],
+    provider_symbol: SymbolKey
+) -> OptionalIndex
+    reaches none
+{
+    scan(conformance_headers, 0u64, provider_symbol)
+
+    machine scan(
+        conformance_headers: @[ConformanceHeaderRow],
+        entry_index: u64,
+        provider_symbol: SymbolKey
+    ) -> OptionalIndex
+        reaches none
+        requires entry_index <= conformance_headers.length
+        terminates by conformance_headers.length - entry_index
+    {
+        transition entry_index < conformance_headers.length {
+            false -> OptionalIndex { found: false, entry_index: 0u64 },
+            true ->
+                match symbol_key_equals(conformance_headers[entry_index].conformance_symbol, provider_symbol) {
+                    true -> OptionalIndex { found: true, entry_index: entry_index },
+                    false -> scan(conformance_headers, entry_index + 1u64, provider_symbol)
+                }
+        }
+    }
+}
+
+machine find_trait_requirements(
+    trait_requirements: @[TraitRequirementRow],
+    slot_symbol: SymbolKey
+) -> OptionalIndex
+    reaches none
+{
+    scan(trait_requirements, 0u64, slot_symbol)
+
+    machine scan(
+        trait_requirements: @[TraitRequirementRow],
+        entry_index: u64,
+        slot_symbol: SymbolKey
+    ) -> OptionalIndex
+        reaches none
+        requires entry_index <= trait_requirements.length
+        terminates by trait_requirements.length - entry_index
+    {
+        transition entry_index < trait_requirements.length {
+            false -> OptionalIndex { found: false, entry_index: 0u64 },
+            true ->
+                match symbol_key_equals(trait_requirements[entry_index].trait_symbol, slot_symbol) {
+                    true -> OptionalIndex { found: true, entry_index: entry_index },
+                    false -> scan(trait_requirements, entry_index + 1u64, slot_symbol)
+                }
+        }
+    }
+}
+
+machine find_supply_realization(
+    supply_realizations: @[SupplyRealizationRow],
+    provider_symbol: SymbolKey,
+    requirement_symbol: SymbolKey
+) -> OptionalIndex
+    reaches none
+{
+    scan(supply_realizations, 0u64, provider_symbol, requirement_symbol)
+
+    machine scan(
+        supply_realizations: @[SupplyRealizationRow],
+        entry_index: u64,
+        provider_symbol: SymbolKey,
+        requirement_symbol: SymbolKey
+    ) -> OptionalIndex
+        reaches none
+        requires entry_index <= supply_realizations.length
+        terminates by supply_realizations.length - entry_index
+    {
+        transition entry_index < supply_realizations.length {
+            false -> OptionalIndex { found: false, entry_index: 0u64 },
+            true -> {
+                let row: SupplyRealizationRow = supply_realizations[entry_index];
+                match symbol_key_equals(row.provider_symbol, provider_symbol) && symbol_key_equals(row.requirement_symbol, requirement_symbol) {
+                    true -> OptionalIndex { found: true, entry_index: entry_index },
+                    false -> scan(supply_realizations, entry_index + 1u64, provider_symbol, requirement_symbol)
+                }
+            }
+        }
+    }
+}
+
+machine find_dependency_slot(
+    dependency_slots: @[DependencySlotRow],
+    owner_symbol: SymbolKey
+) -> OptionalIndex
+    reaches none
+{
+    scan(dependency_slots, 0u64, owner_symbol)
+
+    machine scan(
+        dependency_slots: @[DependencySlotRow],
+        entry_index: u64,
+        owner_symbol: SymbolKey
+    ) -> OptionalIndex
+        reaches none
+        requires entry_index <= dependency_slots.length
+        terminates by dependency_slots.length - entry_index
+    {
+        transition entry_index < dependency_slots.length {
+            false -> OptionalIndex { found: false, entry_index: 0u64 },
+            true ->
+                match symbol_key_equals(dependency_slots[entry_index].owner_symbol, owner_symbol) {
+                    true -> OptionalIndex { found: true, entry_index: entry_index },
+                    false -> scan(dependency_slots, entry_index + 1u64, owner_symbol)
+                }
+        }
+    }
+}
+
+machine supplied_methods_contains(
+    supplied_methods: @[SuppliedMethodPair],
+    method_count: u64,
+    requirement_symbol: SymbolKey,
+    machine_symbol: SymbolKey
+) -> bool
+    reaches none
+    requires method_count <= supplied_methods.length
+{
+    scan(supplied_methods, method_count, 0u64, requirement_symbol, machine_symbol)
+
+    machine scan(
+        supplied_methods: @[SuppliedMethodPair],
+        method_count: u64,
+        entry_index: u64,
+        requirement_symbol: SymbolKey,
+        machine_symbol: SymbolKey
+    ) -> bool
+        reaches none
+        requires method_count <= supplied_methods.length
+        requires entry_index <= method_count
+        terminates by method_count - entry_index
+    {
+        transition entry_index < method_count {
+            false -> false,
+            true -> {
+                let pair: SuppliedMethodPair = supplied_methods[entry_index];
+                match symbol_key_equals(pair.requirement_symbol, requirement_symbol) && symbol_key_equals(pair.machine_symbol, machine_symbol) {
+                    true -> true,
+                    false -> scan(supplied_methods, method_count, entry_index + 1u64, requirement_symbol, machine_symbol)
+                }
+            }
+        }
+    }
+}
+
+data SupplySeedProgress [copy] {
+    refusal: DemandRefusal;
+    worklist_count: u64;
+    header_count: u64;
+    supplied_method_count: u64;
+}
+
+data EdgeSplitProgress [copy] {
+    refusal: DemandRefusal;
+    worklist_count: u64;
+    selected_count: u64;
+}
+
+data WorklistPushOutcome [copy] {
+    refusal: DemandRefusal;
+    worklist_count: u64;
+}
+
+machine push_symbol_to_buffer(
+    buffer: @mutable [SymbolKey],
+    current_count: u64,
+    symbol: SymbolKey
+) -> WorklistPushOutcome
+    reaches none
+    requires current_count <= buffer.length
+    ensures result.worklist_count <= buffer.length
+{
+    match current_count < buffer.length {
+        false -> WorklistPushOutcome {
+                refusal: DemandRefusal::CapacityExceeded,
+                worklist_count: current_count
+            },
+        true -> {
+            buffer[current_count] = symbol;
+            WorklistPushOutcome {
+                refusal: DemandRefusal::None,
+                worklist_count: current_count + 1u64
+            }
+        }
+    }
+}
+
+machine clear_bool_slice(
+    flags: @mutable [bool],
+    flag_count: u64
+)
+    reaches none
+    requires flag_count <= flags.length
+{
+    walk(flags, flag_count, 0u64)
+
+    machine walk(
+        flags: @mutable [bool],
+        flag_count: u64,
+        flag_index: u64
+    )
+        reaches none
+        requires flag_count <= flags.length
+        requires flag_index <= flag_count
+        terminates by flag_count - flag_index
+    {
+        transition flag_index < flag_count {
+            false -> {
+            },
+            true -> {
+                flags[flag_index] = false;
+                walk(flags, flag_count, flag_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `demands::from_supplied_roots` + `DeclarationSelection::from_supplied_computation_roots`.
+public machine resolve_supplied_roots(
+    initial_roots: @[SymbolKey],
+    initial_root_count: u64,
+    supplies: @[SupplyRecord],
+    supply_count: u64,
+    conformance_headers: @[ConformanceHeaderRow],
+    conformance_header_dependencies: @[SymbolKey],
+    trait_requirements: @[TraitRequirementRow],
+    trait_requirement_symbols: @[SymbolKey],
+    supply_realizations: @[SupplyRealizationRow],
+    machine_specializations: @[MachineSpecializationReceipt],
+    dependency_slots: @[DependencySlotRow],
+    dependency_edges: @[SymbolKey],
+    only_described_edges: @[SymbolKey],
+    refusal_owners: @[RefusalOwnerRow],
+    worklist_scratch: @mutable [SymbolKey],
+    header_scratch: @mutable [SymbolKey],
+    supplied_method_scratch: @mutable [SuppliedMethodPair],
+    visited_slot_scratch: @mutable [bool],
+    visited_specialization_scratch: @mutable [bool],
+    selected_output: @mutable [SymbolKey]
+) -> DeclarationSelectionOutcome
+    reaches none
+    requires initial_root_count <= initial_roots.length
+    requires supply_count <= supplies.length
+    requires dependency_slots.length <= visited_slot_scratch.length
+    requires machine_specializations.length <= visited_specialization_scratch.length
+    ensures result.selected_count <= selected_output.length
+{
+    clear_bool_slice(visited_slot_scratch, dependency_slots.length);
+    clear_bool_slice(visited_specialization_scratch, machine_specializations.length);
+    let copied_roots: WorklistPushOutcome = copy_initial_roots(initial_roots, initial_root_count, 0u64, worklist_scratch, 0u64);
+    match demand_refusal_is_none(copied_roots.refusal) {
+        false -> DeclarationSelectionOutcome { refusal: copied_roots.refusal, selected_count: 0u64 },
+        true -> {
+            let seeded: SupplySeedProgress = seed_supplies(
+                supplies,
+                supply_count,
+                0u64,
+                conformance_headers,
+                conformance_header_dependencies,
+                trait_requirements,
+                trait_requirement_symbols,
+                supply_realizations,
+                worklist_scratch,
+                copied_roots.worklist_count,
+                header_scratch,
+                0u64,
+                supplied_method_scratch,
+                0u64
+            );
+            match demand_refusal_is_none(seeded.refusal) {
+                false -> DeclarationSelectionOutcome { refusal: seeded.refusal, selected_count: 0u64 },
+                true -> {
+                    let closure_step_budget: u64 = bounded_add_u64(
+                        bounded_add_u64(seeded.worklist_count, dependency_edges.length),
+                        machine_specializations.length
+                    );
+                    let closure_outcome: DeclarationSelectionOutcome = run_closure_worklist(
+                        dependency_slots,
+                        dependency_edges,
+                        only_described_edges,
+                        refusal_owners,
+                        machine_specializations,
+                        supplied_method_scratch,
+                        seeded.supplied_method_count,
+                        worklist_scratch,
+                        seeded.worklist_count,
+                        visited_slot_scratch,
+                        visited_specialization_scratch,
+                        selected_output,
+                        0u64,
+                        closure_step_budget
+                    );
+                    match demand_refusal_is_none(closure_outcome.refusal) {
+                        false -> closure_outcome,
+                        true -> {
+                            let deduplicated_count: u64 = sort_and_deduplicate_symbols(selected_output, closure_outcome.selected_count);
+                            include_headers_post_closure(header_scratch, seeded.header_count, 0u64, selected_output, deduplicated_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_initial_roots(
+        initial_roots: @[SymbolKey],
+        initial_root_count: u64,
+        root_index: u64,
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires initial_root_count <= initial_roots.length
+        requires root_index <= initial_root_count
+        requires worklist_count <= worklist_scratch.length
+        ensures result.worklist_count <= worklist_scratch.length
+        terminates by initial_root_count - root_index
+    {
+        transition root_index < initial_root_count {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
+            true -> {
+                let pushed: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, initial_roots[root_index]);
+                match demand_refusal_is_none(pushed.refusal) {
+                    false -> pushed,
+                    true -> copy_initial_roots(initial_roots, initial_root_count, root_index + 1u64, worklist_scratch, pushed.worklist_count)
+                }
+            }
+        }
+    }
+
+    machine append_header_dependencies(
+        conformance_header_dependencies: @[SymbolKey],
+        dependency_start: u64,
+        dependency_count: u64,
+        dependency_offset: u64,
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires dependency_offset <= dependency_count
+        requires worklist_count <= worklist_scratch.length
+        ensures result.worklist_count <= worklist_scratch.length
+        terminates by dependency_count - dependency_offset
+    {
+        transition dependency_offset < dependency_count {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
+            true ->
+                match dependency_start <= conformance_header_dependencies.length && dependency_offset < conformance_header_dependencies.length - dependency_start {
+                    false -> WorklistPushOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            worklist_count: worklist_count
+                        },
+                    true -> {
+                        let dependency_index: u64 = dependency_start + dependency_offset;
+                        let pushed: WorklistPushOutcome = push_symbol_to_buffer(
+                            worklist_scratch,
+                            worklist_count,
+                            conformance_header_dependencies[dependency_index]
+                        );
+                        match demand_refusal_is_none(pushed.refusal) {
+                            false -> pushed,
+                            true ->
+                                append_header_dependencies(
+                                    conformance_header_dependencies,
+                                    dependency_start,
+                                    dependency_count,
+                                    dependency_offset + 1u64,
+                                    worklist_scratch,
+                                    pushed.worklist_count
+                                )
+                        }
+                    }
+                }
+        }
+    }
+
+    machine process_single_requirement(
+        provider_symbol: SymbolKey,
+        requirement_symbol: SymbolKey,
+        supply_realizations: @[SupplyRealizationRow],
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64,
+        header_count: u64,
+        supplied_method_scratch: @mutable [SuppliedMethodPair],
+        supplied_method_count: u64
+    ) -> SupplySeedProgress
+        reaches none
+        requires worklist_count <= worklist_scratch.length
+        requires supplied_method_count <= supplied_method_scratch.length
+        ensures result.worklist_count <= worklist_scratch.length
+        ensures result.header_count == header_count
+        ensures result.supplied_method_count <= supplied_method_scratch.length
+    {
+        let pushed_requirement: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, requirement_symbol);
+        match demand_refusal_is_none(pushed_requirement.refusal) {
+            false ->
+                SupplySeedProgress {
+                    refusal: pushed_requirement.refusal,
+                    worklist_count: pushed_requirement.worklist_count,
+                    header_count: header_count,
+                    supplied_method_count: supplied_method_count
+                },
+            true -> {
+                let found_realization: OptionalIndex = find_supply_realization(supply_realizations, provider_symbol, requirement_symbol);
+                match found_realization.found && found_realization.entry_index < supply_realizations.length {
+                    false ->
+                        SupplySeedProgress {
+                            refusal: DemandRefusal::None,
+                            worklist_count: pushed_requirement.worklist_count,
+                            header_count: header_count,
+                            supplied_method_count: supplied_method_count
+                        },
+                    true -> {
+                        let realization: SupplyRealizationRow = supply_realizations[found_realization.entry_index];
+                        match realization.has_unique_machine {
+                            false ->
+                                SupplySeedProgress {
+                                    refusal: DemandRefusal::None,
+                                    worklist_count: pushed_requirement.worklist_count,
+                                    header_count: header_count,
+                                    supplied_method_count: supplied_method_count
+                                },
+                            true -> {
+                                let pushed_machine: WorklistPushOutcome = push_symbol_to_buffer(
+                                    worklist_scratch,
+                                    pushed_requirement.worklist_count,
+                                    realization.machine_symbol
+                                );
+                                match demand_refusal_is_none(pushed_machine.refusal) {
+                                    false ->
+                                        SupplySeedProgress {
+                                            refusal: pushed_machine.refusal,
+                                            worklist_count: pushed_machine.worklist_count,
+                                            header_count: header_count,
+                                            supplied_method_count: supplied_method_count
+                                        },
+                                    true ->
+                                        match realization.has_generic_or_bound_parameters {
+                                            false ->
+                                                SupplySeedProgress {
+                                                    refusal: DemandRefusal::None,
+                                                    worklist_count: pushed_machine.worklist_count,
+                                                    header_count: header_count,
+                                                    supplied_method_count: supplied_method_count
+                                                },
+                                            true ->
+                                                match supplied_method_count < supplied_method_scratch.length {
+                                                    false ->
+                                                        SupplySeedProgress {
+                                                            refusal: DemandRefusal::CapacityExceeded,
+                                                            worklist_count: pushed_machine.worklist_count,
+                                                            header_count: header_count,
+                                                            supplied_method_count: supplied_method_count
+                                                        },
+                                                    true -> {
+                                                        supplied_method_scratch[supplied_method_count] = SuppliedMethodPair {
+                                                            requirement_symbol: requirement_symbol,
+                                                            machine_symbol: realization.machine_symbol
+                                                        };
+                                                        SupplySeedProgress {
+                                                            refusal: DemandRefusal::None,
+                                                            worklist_count: pushed_machine.worklist_count,
+                                                            header_count: header_count,
+                                                            supplied_method_count: supplied_method_count + 1u64
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_trait_requirements(
+        provider_symbol: SymbolKey,
+        trait_requirement_symbols: @[SymbolKey],
+        requirement_start: u64,
+        requirement_count: u64,
+        requirement_offset: u64,
+        supply_realizations: @[SupplyRealizationRow],
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64,
+        header_count: u64,
+        supplied_method_scratch: @mutable [SuppliedMethodPair],
+        supplied_method_count: u64
+    ) -> SupplySeedProgress
+        reaches none
+        requires requirement_offset <= requirement_count
+        requires worklist_count <= worklist_scratch.length
+        requires supplied_method_count <= supplied_method_scratch.length
+        ensures result.worklist_count <= worklist_scratch.length
+        ensures result.header_count == header_count
+        ensures result.supplied_method_count <= supplied_method_scratch.length
+        terminates by requirement_count - requirement_offset
+    {
+        transition requirement_offset < requirement_count {
+            false ->
+                SupplySeedProgress {
+                    refusal: DemandRefusal::None,
+                    worklist_count: worklist_count,
+                    header_count: header_count,
+                    supplied_method_count: supplied_method_count
+                },
+            true ->
+                match requirement_start <= trait_requirement_symbols.length && requirement_offset < trait_requirement_symbols.length - requirement_start {
+                    false ->
+                        SupplySeedProgress {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            worklist_count: worklist_count,
+                            header_count: header_count,
+                            supplied_method_count: supplied_method_count
+                        },
+                    true -> {
+                        let requirement_index: u64 = requirement_start + requirement_offset;
+                        let step_outcome: SupplySeedProgress = process_single_requirement(
+                            provider_symbol,
+                            trait_requirement_symbols[requirement_index],
+                            supply_realizations,
+                            worklist_scratch,
+                            worklist_count,
+                            header_count,
+                            supplied_method_scratch,
+                            supplied_method_count
+                        );
+                        match demand_refusal_is_none(step_outcome.refusal) {
+                            false -> step_outcome,
+                            true ->
+                                walk_trait_requirements(
+                                    provider_symbol,
+                                    trait_requirement_symbols,
+                                    requirement_start,
+                                    requirement_count,
+                                    requirement_offset + 1u64,
+                                    supply_realizations,
+                                    worklist_scratch,
+                                    step_outcome.worklist_count,
+                                    header_count,
+                                    supplied_method_scratch,
+                                    step_outcome.supplied_method_count
+                                )
+                        }
+                    }
+                }
+        }
+    }
+
+    machine seed_supplies(
+        supplies: @[SupplyRecord],
+        supply_count: u64,
+        supply_index: u64,
+        conformance_headers: @[ConformanceHeaderRow],
+        conformance_header_dependencies: @[SymbolKey],
+        trait_requirements: @[TraitRequirementRow],
+        trait_requirement_symbols: @[SymbolKey],
+        supply_realizations: @[SupplyRealizationRow],
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64,
+        header_scratch: @mutable [SymbolKey],
+        header_count: u64,
+        supplied_method_scratch: @mutable [SuppliedMethodPair],
+        supplied_method_count: u64
+    ) -> SupplySeedProgress
+        reaches none
+        requires supply_count <= supplies.length
+        requires supply_index <= supply_count
+        requires worklist_count <= worklist_scratch.length
+        requires header_count <= header_scratch.length
+        requires supplied_method_count <= supplied_method_scratch.length
+        ensures result.worklist_count <= worklist_scratch.length
+        ensures result.header_count <= header_scratch.length
+        ensures result.supplied_method_count <= supplied_method_scratch.length
+        terminates by supply_count - supply_index
+    {
+        transition supply_index < supply_count {
+            false ->
+                SupplySeedProgress {
+                    refusal: DemandRefusal::None,
+                    worklist_count: worklist_count,
+                    header_count: header_count,
+                    supplied_method_count: supplied_method_count
+                },
+            true -> {
+                let supply: SupplyRecord = supplies[supply_index];
+                // Always push supply.slot BEFORE validity check so stale slots fail closed in closure.
+                let pushed_slot: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, supply.slot);
+                match demand_refusal_is_none(pushed_slot.refusal) {
+                    false ->
+                        SupplySeedProgress {
+                            refusal: pushed_slot.refusal,
+                            worklist_count: pushed_slot.worklist_count,
+                            header_count: header_count,
+                            supplied_method_count: supplied_method_count
+                        },
+                    true ->
+                        match symbol_key_is_valid(supply.slot) {
+                            false ->
+                                seed_supplies(
+                                    supplies,
+                                    supply_count,
+                                    supply_index + 1u64,
+                                    conformance_headers,
+                                    conformance_header_dependencies,
+                                    trait_requirements,
+                                    trait_requirement_symbols,
+                                    supply_realizations,
+                                    worklist_scratch,
+                                    pushed_slot.worklist_count,
+                                    header_scratch,
+                                    header_count,
+                                    supplied_method_scratch,
+                                    supplied_method_count
+                                ),
+                            true -> {
+                                let found_header: OptionalIndex = find_conformance_header(conformance_headers, supply.provider);
+                                let after_provider: SupplySeedProgress = match found_header.found && found_header.entry_index < conformance_headers.length {
+                                    true -> {
+                                        let header_row: ConformanceHeaderRow = conformance_headers[found_header.entry_index];
+                                        match linear_symbol_contains(header_scratch, header_count, header_row.conformance_symbol) {
+                                            true ->
+                                                SupplySeedProgress {
+                                                    refusal: DemandRefusal::None,
+                                                    worklist_count: pushed_slot.worklist_count,
+                                                    header_count: header_count,
+                                                    supplied_method_count: supplied_method_count
+                                                },
+                                            false ->
+                                                match header_count < header_scratch.length {
+                                                    false ->
+                                                        SupplySeedProgress {
+                                                            refusal: DemandRefusal::CapacityExceeded,
+                                                            worklist_count: pushed_slot.worklist_count,
+                                                            header_count: header_count,
+                                                            supplied_method_count: supplied_method_count
+                                                        },
+                                                    true -> {
+                                                        header_scratch[header_count] = header_row.conformance_symbol;
+                                                        let pushed_deps: WorklistPushOutcome = append_header_dependencies(
+                                                            conformance_header_dependencies,
+                                                            header_row.dependency_start,
+                                                            header_row.dependency_count,
+                                                            0u64,
+                                                            worklist_scratch,
+                                                            pushed_slot.worklist_count
+                                                        );
+                                                        SupplySeedProgress {
+                                                            refusal: pushed_deps.refusal,
+                                                            worklist_count: pushed_deps.worklist_count,
+                                                            header_count: header_count + 1u64,
+                                                            supplied_method_count: supplied_method_count
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    false -> {
+                                        let pushed_provider: WorklistPushOutcome = push_symbol_to_buffer(
+                                            worklist_scratch,
+                                            pushed_slot.worklist_count,
+                                            supply.provider
+                                        );
+                                        SupplySeedProgress {
+                                            refusal: pushed_provider.refusal,
+                                            worklist_count: pushed_provider.worklist_count,
+                                            header_count: header_count,
+                                            supplied_method_count: supplied_method_count
+                                        }
+                                    }
+                                };
+                                match after_provider.worklist_count <= worklist_scratch.length && after_provider.header_count <= header_scratch.length
+                                        && after_provider.supplied_method_count <= supplied_method_scratch.length {
+                                    false ->
+                                        SupplySeedProgress {
+                                            refusal: DemandRefusal::CapacityExceeded,
+                                            worklist_count: worklist_count,
+                                            header_count: header_count,
+                                            supplied_method_count: supplied_method_count
+                                        },
+                                    true ->
+                                        match demand_refusal_is_none(after_provider.refusal) {
+                                            false -> after_provider,
+                                            true -> {
+                                                let found_trait: OptionalIndex = find_trait_requirements(trait_requirements, supply.slot);
+                                                let after_requirements: SupplySeedProgress = match found_trait.found && found_trait.entry_index < trait_requirements.length {
+                                                    true -> {
+                                                        let trait_row: TraitRequirementRow = trait_requirements[found_trait.entry_index];
+                                                        walk_trait_requirements(
+                                                            supply.provider,
+                                                            trait_requirement_symbols,
+                                                            trait_row.requirement_start,
+                                                            trait_row.requirement_count,
+                                                            0u64,
+                                                            supply_realizations,
+                                                            worklist_scratch,
+                                                            after_provider.worklist_count,
+                                                            after_provider.header_count,
+                                                            supplied_method_scratch,
+                                                            after_provider.supplied_method_count
+                                                        )
+                                                    },
+                                                    false ->
+                                                        process_single_requirement(
+                                                            supply.provider,
+                                                            supply.slot,
+                                                            supply_realizations,
+                                                            worklist_scratch,
+                                                            after_provider.worklist_count,
+                                                            after_provider.header_count,
+                                                            supplied_method_scratch,
+                                                            after_provider.supplied_method_count
+                                                        )
+                                                };
+                                                match demand_refusal_is_none(after_requirements.refusal) {
+                                                    false -> after_requirements,
+                                                    true ->
+                                                        seed_supplies(
+                                                            supplies,
+                                                            supply_count,
+                                                            supply_index + 1u64,
+                                                            conformance_headers,
+                                                            conformance_header_dependencies,
+                                                            trait_requirements,
+                                                            trait_requirement_symbols,
+                                                            supply_realizations,
+                                                            worklist_scratch,
+                                                            after_requirements.worklist_count,
+                                                            header_scratch,
+                                                            after_requirements.header_count,
+                                                            supplied_method_scratch,
+                                                            after_requirements.supplied_method_count
+                                                        )
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    // Two-pointer split of sorted `edges` against sorted `only_described`.
+    machine split_dependency_edges(
+        dependency_edges: @[SymbolKey],
+        edge_start: u64,
+        edge_count: u64,
+        edge_offset: u64,
+        only_described_edges: @[SymbolKey],
+        described_start: u64,
+        described_count: u64,
+        described_offset: u64,
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64,
+        selected_output: @mutable [SymbolKey],
+        selected_count: u64,
+        remaining_steps: u64
+    ) -> EdgeSplitProgress
+        reaches none
+        requires edge_offset <= edge_count
+        requires described_offset <= described_count
+        requires worklist_count <= worklist_scratch.length
+        requires selected_count <= selected_output.length
+        ensures result.worklist_count <= worklist_scratch.length
+        ensures result.selected_count <= selected_output.length
+        terminates by remaining_steps
+    {
+        transition edge_offset < edge_count && remaining_steps > 0u64 {
+            false ->
+                EdgeSplitProgress {
+                    refusal: match edge_offset < edge_count {
+                        true -> DemandRefusal::CapacityExceeded,
+                        false -> DemandRefusal::None
+                    },
+                    worklist_count: worklist_count,
+                    selected_count: selected_count
+                },
+            true ->
+                match edge_start <= dependency_edges.length && edge_offset < dependency_edges.length - edge_start {
+                    false -> EdgeSplitProgress {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            worklist_count: worklist_count,
+                            selected_count: selected_count
+                        },
+                    true -> {
+                        let edge_index: u64 = edge_start + edge_offset;
+                        let edge_symbol: SymbolKey = dependency_edges[edge_index];
+                        match described_offset < described_count {
+                            true ->
+                                match described_start <= only_described_edges.length && described_offset < only_described_edges.length - described_start {
+                                    false ->
+                                        EdgeSplitProgress {
+                                            refusal: DemandRefusal::CapacityExceeded,
+                                            worklist_count: worklist_count,
+                                            selected_count: selected_count
+                                        },
+                                    true -> {
+                                        let described_index: u64 = described_start + described_offset;
+                                        let described_symbol: SymbolKey = only_described_edges[described_index];
+                                        match symbol_key_less(described_symbol, edge_symbol) {
+                                            true ->
+                                                split_dependency_edges(
+                                                    dependency_edges,
+                                                    edge_start,
+                                                    edge_count,
+                                                    edge_offset,
+                                                    only_described_edges,
+                                                    described_start,
+                                                    described_count,
+                                                    described_offset + 1u64,
+                                                    worklist_scratch,
+                                                    worklist_count,
+                                                    selected_output,
+                                                    selected_count,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            false ->
+                                                match symbol_key_equals(described_symbol, edge_symbol) {
+                                                    true -> {
+                                                        // Described-only edge: include for identity, do not expand.
+                                                        let pushed_selected: WorklistPushOutcome = push_symbol_to_buffer(
+                                                            selected_output,
+                                                            selected_count,
+                                                            edge_symbol
+                                                        );
+                                                        match demand_refusal_is_none(pushed_selected.refusal) {
+                                                            false ->
+                                                                EdgeSplitProgress {
+                                                                    refusal: pushed_selected.refusal,
+                                                                    worklist_count: worklist_count,
+                                                                    selected_count: pushed_selected.worklist_count
+                                                                },
+                                                            true ->
+                                                                split_dependency_edges(
+                                                                    dependency_edges,
+                                                                    edge_start,
+                                                                    edge_count,
+                                                                    edge_offset + 1u64,
+                                                                    only_described_edges,
+                                                                    described_start,
+                                                                    described_count,
+                                                                    described_offset + 1u64,
+                                                                    worklist_scratch,
+                                                                    worklist_count,
+                                                                    selected_output,
+                                                                    pushed_selected.worklist_count,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let pushed_work: WorklistPushOutcome = push_symbol_to_buffer(
+                                                            worklist_scratch,
+                                                            worklist_count,
+                                                            edge_symbol
+                                                        );
+                                                        match demand_refusal_is_none(pushed_work.refusal) {
+                                                            false ->
+                                                                EdgeSplitProgress {
+                                                                    refusal: pushed_work.refusal,
+                                                                    worklist_count: pushed_work.worklist_count,
+                                                                    selected_count: selected_count
+                                                                },
+                                                            true ->
+                                                                split_dependency_edges(
+                                                                    dependency_edges,
+                                                                    edge_start,
+                                                                    edge_count,
+                                                                    edge_offset + 1u64,
+                                                                    only_described_edges,
+                                                                    described_start,
+                                                                    described_count,
+                                                                    described_offset,
+                                                                    worklist_scratch,
+                                                                    pushed_work.worklist_count,
+                                                                    selected_output,
+                                                                    selected_count,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                },
+                            false -> {
+                                let pushed_work: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, edge_symbol);
+                                match demand_refusal_is_none(pushed_work.refusal) {
+                                    false ->
+                                        EdgeSplitProgress {
+                                            refusal: pushed_work.refusal,
+                                            worklist_count: pushed_work.worklist_count,
+                                            selected_count: selected_count
+                                        },
+                                    true ->
+                                        split_dependency_edges(
+                                            dependency_edges,
+                                            edge_start,
+                                            edge_count,
+                                            edge_offset + 1u64,
+                                            only_described_edges,
+                                            described_start,
+                                            described_count,
+                                            described_offset,
+                                            worklist_scratch,
+                                            pushed_work.worklist_count,
+                                            selected_output,
+                                            selected_count,
+                                            remaining_steps - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine enqueue_specialization_instances(
+        owner_symbol: SymbolKey,
+        machine_specializations: @[MachineSpecializationReceipt],
+        specialization_index: u64,
+        supplied_method_scratch: @[SuppliedMethodPair],
+        supplied_method_count: u64,
+        visited_specialization_scratch: @mutable [bool],
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires machine_specializations.length <= visited_specialization_scratch.length
+        requires specialization_index <= machine_specializations.length
+        requires supplied_method_count <= supplied_method_scratch.length
+        requires worklist_count <= worklist_scratch.length
+        ensures result.worklist_count <= worklist_scratch.length
+        terminates by machine_specializations.length - specialization_index
+    {
+        transition specialization_index < machine_specializations.length {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
+            true -> {
+                let receipt: MachineSpecializationReceipt = machine_specializations[specialization_index];
+                let should_enqueue: bool = !visited_specialization_scratch[specialization_index] && receipt.has_closed_requirement && symbol_key_equals(
+                    receipt.closed_requirement_symbol,
+                    owner_symbol
+                ) && supplied_methods_contains(supplied_method_scratch, supplied_method_count, receipt.closed_requirement_template, receipt.template_symbol);
+                match should_enqueue {
+                    false ->
+                        enqueue_specialization_instances(
+                            owner_symbol,
+                            machine_specializations,
+                            specialization_index + 1u64,
+                            supplied_method_scratch,
+                            supplied_method_count,
+                            visited_specialization_scratch,
+                            worklist_scratch,
+                            worklist_count
+                        ),
+                    true -> {
+                        visited_specialization_scratch[specialization_index] = true;
+                        let pushed: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, receipt.instance_symbol);
+                        match demand_refusal_is_none(pushed.refusal) {
+                            false -> pushed,
+                            true ->
+                                enqueue_specialization_instances(
+                                    owner_symbol,
+                                    machine_specializations,
+                                    specialization_index + 1u64,
+                                    supplied_method_scratch,
+                                    supplied_method_count,
+                                    visited_specialization_scratch,
+                                    worklist_scratch,
+                                    pushed.worklist_count
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_closure_worklist(
+        dependency_slots: @[DependencySlotRow],
+        dependency_edges: @[SymbolKey],
+        only_described_edges: @[SymbolKey],
+        refusal_owners: @[RefusalOwnerRow],
+        machine_specializations: @[MachineSpecializationReceipt],
+        supplied_method_scratch: @[SuppliedMethodPair],
+        supplied_method_count: u64,
+        worklist_scratch: @mutable [SymbolKey],
+        worklist_count: u64,
+        visited_slot_scratch: @mutable [bool],
+        visited_specialization_scratch: @mutable [bool],
+        selected_output: @mutable [SymbolKey],
+        selected_count: u64,
+        remaining_steps: u64
+    ) -> DeclarationSelectionOutcome
+        reaches none
+        requires dependency_slots.length <= visited_slot_scratch.length
+        requires machine_specializations.length <= visited_specialization_scratch.length
+        requires supplied_method_count <= supplied_method_scratch.length
+        requires worklist_count <= worklist_scratch.length
+        requires selected_count <= selected_output.length
+        ensures result.selected_count <= selected_output.length
+        terminates by remaining_steps
+    {
+        transition worklist_count > 0u64 && remaining_steps > 0u64 {
+            false ->
+                DeclarationSelectionOutcome {
+                    refusal: match worklist_count > 0u64 {
+                        true -> DemandRefusal::CapacityExceeded,
+                        false -> DemandRefusal::None
+                    },
+                    selected_count: selected_count
+                },
+            true -> {
+                let next_worklist_count: u64 = worklist_count - 1u64;
+                let popped_symbol: SymbolKey = worklist_scratch[next_worklist_count];
+                match symbol_key_is_valid(popped_symbol) {
+                    false -> DeclarationSelectionOutcome {
+                            refusal: DemandRefusal::StaleSourceDeclaration,
+                            selected_count: selected_count
+                        },
+                    true -> {
+                        let owner_symbol: SymbolKey = lookup_refusal_declaration(refusal_owners, popped_symbol);
+                        match symbol_key_is_valid(owner_symbol) {
+                            false -> DeclarationSelectionOutcome {
+                                    refusal: DemandRefusal::LostOwningDeclaration,
+                                    selected_count: selected_count
+                                },
+                            true -> {
+                                let found_slot: OptionalIndex = find_dependency_slot(dependency_slots, owner_symbol);
+                                match found_slot.found && found_slot.entry_index < dependency_slots.length {
+                                    true ->
+                                        match visited_slot_scratch[found_slot.entry_index] {
+                                            true ->
+                                                run_closure_worklist(
+                                                    dependency_slots,
+                                                    dependency_edges,
+                                                    only_described_edges,
+                                                    refusal_owners,
+                                                    machine_specializations,
+                                                    supplied_method_scratch,
+                                                    supplied_method_count,
+                                                    worklist_scratch,
+                                                    next_worklist_count,
+                                                    visited_slot_scratch,
+                                                    visited_specialization_scratch,
+                                                    selected_output,
+                                                    selected_count,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            false -> {
+                                                visited_slot_scratch[found_slot.entry_index] = true;
+                                                let pushed_owner: WorklistPushOutcome = push_symbol_to_buffer(selected_output, selected_count, owner_symbol);
+                                                match demand_refusal_is_none(pushed_owner.refusal) {
+                                                    false ->
+                                                        DeclarationSelectionOutcome {
+                                                            refusal: pushed_owner.refusal,
+                                                            selected_count: pushed_owner.worklist_count
+                                                        },
+                                                    true -> {
+                                                        let slot_row: DependencySlotRow = dependency_slots[found_slot.entry_index];
+                                                        let split_outcome: EdgeSplitProgress = split_dependency_edges(
+                                                            dependency_edges,
+                                                            slot_row.edge_start,
+                                                            slot_row.edge_count,
+                                                            0u64,
+                                                            only_described_edges,
+                                                            slot_row.only_described_start,
+                                                            slot_row.only_described_count,
+                                                            0u64,
+                                                            worklist_scratch,
+                                                            next_worklist_count,
+                                                            selected_output,
+                                                            pushed_owner.worklist_count,
+                                                            bounded_add_u64(slot_row.edge_count, slot_row.only_described_count)
+                                                        );
+                                                        match demand_refusal_is_none(split_outcome.refusal) {
+                                                            false ->
+                                                                DeclarationSelectionOutcome {
+                                                                    refusal: split_outcome.refusal,
+                                                                    selected_count: split_outcome.selected_count
+                                                                },
+                                                            true -> {
+                                                                let spec_outcome: WorklistPushOutcome = enqueue_specialization_instances(
+                                                                    owner_symbol,
+                                                                    machine_specializations,
+                                                                    0u64,
+                                                                    supplied_method_scratch,
+                                                                    supplied_method_count,
+                                                                    visited_specialization_scratch,
+                                                                    worklist_scratch,
+                                                                    split_outcome.worklist_count
+                                                                );
+                                                                match demand_refusal_is_none(spec_outcome.refusal) {
+                                                                    false ->
+                                                                        DeclarationSelectionOutcome {
+                                                                            refusal: spec_outcome.refusal,
+                                                                            selected_count: split_outcome.selected_count
+                                                                        },
+                                                                    true ->
+                                                                        run_closure_worklist(
+                                                                            dependency_slots,
+                                                                            dependency_edges,
+                                                                            only_described_edges,
+                                                                            refusal_owners,
+                                                                            machine_specializations,
+                                                                            supplied_method_scratch,
+                                                                            supplied_method_count,
+                                                                            worklist_scratch,
+                                                                            spec_outcome.worklist_count,
+                                                                            visited_slot_scratch,
+                                                                            visited_specialization_scratch,
+                                                                            selected_output,
+                                                                            split_outcome.selected_count,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    false -> {
+                                        let pushed_owner: WorklistPushOutcome = push_symbol_to_buffer(selected_output, selected_count, owner_symbol);
+                                        match demand_refusal_is_none(pushed_owner.refusal) {
+                                            false -> DeclarationSelectionOutcome {
+                                                    refusal: pushed_owner.refusal,
+                                                    selected_count: pushed_owner.worklist_count
+                                                },
+                                            true -> {
+                                                let spec_outcome: WorklistPushOutcome = enqueue_specialization_instances(
+                                                    owner_symbol,
+                                                    machine_specializations,
+                                                    0u64,
+                                                    supplied_method_scratch,
+                                                    supplied_method_count,
+                                                    visited_specialization_scratch,
+                                                    worklist_scratch,
+                                                    next_worklist_count
+                                                );
+                                                match demand_refusal_is_none(spec_outcome.refusal) {
+                                                    false ->
+                                                        DeclarationSelectionOutcome {
+                                                            refusal: spec_outcome.refusal,
+                                                            selected_count: pushed_owner.worklist_count
+                                                        },
+                                                    true ->
+                                                        run_closure_worklist(
+                                                            dependency_slots,
+                                                            dependency_edges,
+                                                            only_described_edges,
+                                                            refusal_owners,
+                                                            machine_specializations,
+                                                            supplied_method_scratch,
+                                                            supplied_method_count,
+                                                            worklist_scratch,
+                                                            spec_outcome.worklist_count,
+                                                            visited_slot_scratch,
+                                                            visited_specialization_scratch,
+                                                            selected_output,
+                                                            pushed_owner.worklist_count,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine include_headers_post_closure(
+        header_scratch: @[SymbolKey],
+        header_count: u64,
+        header_index: u64,
+        selected_output: @mutable [SymbolKey],
+        selected_count: u64
+    ) -> DeclarationSelectionOutcome
+        reaches none
+        requires header_count <= header_scratch.length
+        requires header_index <= header_count
+        requires selected_count <= selected_output.length
+        ensures result.selected_count <= selected_output.length
+        terminates by header_count - header_index
+    {
+        transition header_index < header_count {
+            false -> DeclarationSelectionOutcome { refusal: DemandRefusal::None, selected_count: selected_count },
+            true -> {
+                let inserted: InsertSymbolOutcome = sorted_symbol_insert_unique(selected_output, selected_count, header_scratch[header_index]);
+                match inserted.overflowed {
+                    true -> DeclarationSelectionOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            selected_count: inserted.next_count
+                        },
+                    false -> include_headers_post_closure(header_scratch, header_count, header_index + 1u64, selected_output, inserted.next_count)
+                }
+            }
+        }
+    }
+}
+
+data ScopeGatherOutcome [copy] {
+    refusal: DemandRefusal;
+    root_count: u64;
+    supply_count: u64;
+}
+
+// 1:1 port of `demands::demanded_declarations`.
+public machine demanded_declarations(
+    request_entries: @[SymbolKey],
+    request_selected: @[SymbolKey],
+    request_bindings: @[BoundCallableShapeRecord],
+    request_supplies: @[SupplyRecord],
+    has_subjects: bool,
+    subjects_include_standalone: bool,
+    subject_packages: @[u64],
+    purpose: DependencyScopeKind,
+    has_build_entry: bool,
+    build_entry_source_id: u64,
+    program_declarations: @[SubjectDeclarationMetadata],
+    has_deferred_subject_machines: bool,
+    deferred_subject_machines: @[SymbolKey],
+    scopes: @[TargetLayoutScopeRecord],
+    scope_entry_declarations: @[SymbolKey],
+    scope_provider_selections: @[ProviderSelectionRecord],
+    operator_coordinates: @[SymbolKey],
+    conformance_headers: @[ConformanceHeaderRow],
+    conformance_header_dependencies: @[SymbolKey],
+    trait_requirements: @[TraitRequirementRow],
+    trait_requirement_symbols: @[SymbolKey],
+    supply_realizations: @[SupplyRealizationRow],
+    machine_specializations: @[MachineSpecializationReceipt],
+    dependency_slots: @[DependencySlotRow],
+    dependency_edges: @[SymbolKey],
+    only_described_edges: @[SymbolKey],
+    refusal_owners: @[RefusalOwnerRow],
+    root_scratch: @mutable [SymbolKey],
+    supply_scratch: @mutable [SupplyRecord],
+    worklist_scratch: @mutable [SymbolKey],
+    header_scratch: @mutable [SymbolKey],
+    supplied_method_scratch: @mutable [SuppliedMethodPair],
+    visited_slot_scratch: @mutable [bool],
+    visited_specialization_scratch: @mutable [bool],
+    selected_output: @mutable [SymbolKey]
+) -> DeclarationSelectionOutcome
+    reaches none
+    requires dependency_slots.length <= visited_slot_scratch.length
+    requires machine_specializations.length <= visited_specialization_scratch.length
+    ensures result.selected_count <= selected_output.length
+{
+    let after_entries: WorklistPushOutcome = append_symbol_slice(request_entries, 0u64, root_scratch, 0u64);
+    match demand_refusal_is_none(after_entries.refusal) {
+        false -> DeclarationSelectionOutcome { refusal: after_entries.refusal, selected_count: 0u64 },
+        true -> {
+            let after_selected: WorklistPushOutcome = append_symbol_slice(request_selected, 0u64, root_scratch, after_entries.worklist_count);
+            match demand_refusal_is_none(after_selected.refusal) {
+                false -> DeclarationSelectionOutcome { refusal: after_selected.refusal, selected_count: 0u64 },
+                true -> {
+                    let after_bindings: WorklistPushOutcome = append_bindings(request_bindings, 0u64, root_scratch, after_selected.worklist_count);
+                    match demand_refusal_is_none(after_bindings.refusal) {
+                        false -> DeclarationSelectionOutcome { refusal: after_bindings.refusal, selected_count: 0u64 },
+                        true -> {
+                            let after_subjects: WorklistPushOutcome = match has_subjects {
+                                false -> after_bindings,
+                                true ->
+                                    append_subjects(
+                                        program_declarations,
+                                        0u64,
+                                        subjects_include_standalone,
+                                        subject_packages,
+                                        purpose,
+                                        has_build_entry,
+                                        build_entry_source_id,
+                                        has_deferred_subject_machines,
+                                        deferred_subject_machines,
+                                        root_scratch,
+                                        after_bindings.worklist_count
+                                    )
+                            };
+                            match demand_refusal_is_none(after_subjects.refusal) {
+                                false -> DeclarationSelectionOutcome { refusal: after_subjects.refusal, selected_count: 0u64 },
+                                true -> {
+                                    let copied_supplies: SupplyExpandOutcome = copy_request_supplies(request_supplies, 0u64, supply_scratch, 0u64);
+                                    match demand_refusal_is_none(copied_supplies.refusal) {
+                                        false -> DeclarationSelectionOutcome { refusal: copied_supplies.refusal, selected_count: 0u64 },
+                                        true -> {
+                                            let after_scopes: ScopeGatherOutcome = gather_scopes(
+                                                scopes,
+                                                0u64,
+                                                scope_entry_declarations,
+                                                scope_provider_selections,
+                                                operator_coordinates,
+                                                root_scratch,
+                                                after_subjects.worklist_count,
+                                                supply_scratch,
+                                                copied_supplies.next_count
+                                            );
+                                            match demand_refusal_is_none(after_scopes.refusal) {
+                                                false -> DeclarationSelectionOutcome { refusal: after_scopes.refusal, selected_count: 0u64 },
+                                                true ->
+                                                    resolve_supplied_roots(
+                                                        root_scratch,
+                                                        after_scopes.root_count,
+                                                        supply_scratch,
+                                                        after_scopes.supply_count,
+                                                        conformance_headers,
+                                                        conformance_header_dependencies,
+                                                        trait_requirements,
+                                                        trait_requirement_symbols,
+                                                        supply_realizations,
+                                                        machine_specializations,
+                                                        dependency_slots,
+                                                        dependency_edges,
+                                                        only_described_edges,
+                                                        refusal_owners,
+                                                        worklist_scratch,
+                                                        header_scratch,
+                                                        supplied_method_scratch,
+                                                        visited_slot_scratch,
+                                                        visited_specialization_scratch,
+                                                        selected_output
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_symbol_slice(
+        source_symbols: @[SymbolKey],
+        source_index: u64,
+        destination_symbols: @mutable [SymbolKey],
+        destination_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires source_index <= source_symbols.length
+        requires destination_count <= destination_symbols.length
+        ensures result.worklist_count <= destination_symbols.length
+        terminates by source_symbols.length - source_index
+    {
+        transition source_index < source_symbols.length {
+            false -> WorklistPushOutcome {
+                    refusal: DemandRefusal::None,
+                    worklist_count: destination_count
+                },
+            true -> {
+                let pushed: WorklistPushOutcome = push_symbol_to_buffer(destination_symbols, destination_count, source_symbols[source_index]);
+                match demand_refusal_is_none(pushed.refusal) {
+                    false -> pushed,
+                    true -> append_symbol_slice(source_symbols, source_index + 1u64, destination_symbols, pushed.worklist_count)
+                }
+            }
+        }
+    }
+
+    machine append_symbol_range(
+        source_symbols: @[SymbolKey],
+        range_start: u64,
+        range_count: u64,
+        range_offset: u64,
+        destination_symbols: @mutable [SymbolKey],
+        destination_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires range_offset <= range_count
+        requires destination_count <= destination_symbols.length
+        ensures result.worklist_count <= destination_symbols.length
+        terminates by range_count - range_offset
+    {
+        transition range_offset < range_count {
+            false -> WorklistPushOutcome {
+                    refusal: DemandRefusal::None,
+                    worklist_count: destination_count
+                },
+            true ->
+                match range_start <= source_symbols.length && range_offset < source_symbols.length - range_start {
+                    false -> WorklistPushOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            worklist_count: destination_count
+                        },
+                    true -> {
+                        let source_index: u64 = range_start + range_offset;
+                        let pushed: WorklistPushOutcome = push_symbol_to_buffer(destination_symbols, destination_count, source_symbols[source_index]);
+                        match demand_refusal_is_none(pushed.refusal) {
+                            false -> pushed,
+                            true ->
+                                append_symbol_range(source_symbols, range_start, range_count, range_offset + 1u64, destination_symbols, pushed.worklist_count)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine append_bindings(
+        bindings: @[BoundCallableShapeRecord],
+        binding_index: u64,
+        root_scratch: @mutable [SymbolKey],
+        root_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires binding_index <= bindings.length
+        requires root_count <= root_scratch.length
+        ensures result.worklist_count <= root_scratch.length
+        terminates by bindings.length - binding_index
+    {
+        transition binding_index < bindings.length {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
+            true -> {
+                let binding: BoundCallableShapeRecord = bindings[binding_index];
+                let first_push: WorklistPushOutcome = push_symbol_to_buffer(root_scratch, root_count, binding.implementation);
+                match demand_refusal_is_none(first_push.refusal) {
+                    false -> first_push,
+                    true -> {
+                        let second_push: WorklistPushOutcome = push_symbol_to_buffer(root_scratch, first_push.worklist_count, binding.semantic_schema_symbol);
+                        match demand_refusal_is_none(second_push.refusal) {
+                            false -> second_push,
+                            true -> {
+                                let third_push: WorklistPushOutcome = push_symbol_to_buffer(
+                                    root_scratch,
+                                    second_push.worklist_count,
+                                    binding.requirement_symbol
+                                );
+                                match demand_refusal_is_none(third_push.refusal) {
+                                    false -> third_push,
+                                    true -> append_bindings(bindings, binding_index + 1u64, root_scratch, third_push.worklist_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_subjects(
+        program_declarations: @[SubjectDeclarationMetadata],
+        declaration_index: u64,
+        subjects_include_standalone: bool,
+        subject_packages: @[u64],
+        purpose: DependencyScopeKind,
+        has_build_entry: bool,
+        build_entry_source_id: u64,
+        has_deferred_subject_machines: bool,
+        deferred_subject_machines: @[SymbolKey],
+        root_scratch: @mutable [SymbolKey],
+        root_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires declaration_index <= program_declarations.length
+        requires root_count <= root_scratch.length
+        ensures result.worklist_count <= root_scratch.length
+        terminates by program_declarations.length - declaration_index
+    {
+        transition declaration_index < program_declarations.length {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
+            true -> {
+                let metadata: SubjectDeclarationMetadata = program_declarations[declaration_index];
+                let is_deferred: bool = has_deferred_subject_machines && sorted_symbol_contains(
+                    deferred_subject_machines,
+                    deferred_subject_machines.length,
+                    metadata.symbol
+                );
+                match is_deferred {
+                    true ->
+                        append_subjects(
+                            program_declarations,
+                            declaration_index + 1u64,
+                            subjects_include_standalone,
+                            subject_packages,
+                            purpose,
+                            has_build_entry,
+                            build_entry_source_id,
+                            has_deferred_subject_machines,
+                            deferred_subject_machines,
+                            root_scratch,
+                            root_count
+                        ),
+                    false -> {
+                        let membership: SubjectMembershipOutcome = source_subject_contains(
+                            metadata,
+                            subjects_include_standalone,
+                            subject_packages,
+                            purpose,
+                            has_build_entry,
+                            build_entry_source_id
+                        );
+                        match demand_refusal_is_none(membership.refusal) {
+                            false -> WorklistPushOutcome { refusal: membership.refusal, worklist_count: root_count },
+                            true ->
+                                match membership.included {
+                                    false ->
+                                        append_subjects(
+                                            program_declarations,
+                                            declaration_index + 1u64,
+                                            subjects_include_standalone,
+                                            subject_packages,
+                                            purpose,
+                                            has_build_entry,
+                                            build_entry_source_id,
+                                            has_deferred_subject_machines,
+                                            deferred_subject_machines,
+                                            root_scratch,
+                                            root_count
+                                        ),
+                                    true -> {
+                                        let pushed: WorklistPushOutcome = push_symbol_to_buffer(root_scratch, root_count, metadata.symbol);
+                                        match demand_refusal_is_none(pushed.refusal) {
+                                            false -> pushed,
+                                            true ->
+                                                append_subjects(
+                                                    program_declarations,
+                                                    declaration_index + 1u64,
+                                                    subjects_include_standalone,
+                                                    subject_packages,
+                                                    purpose,
+                                                    has_build_entry,
+                                                    build_entry_source_id,
+                                                    has_deferred_subject_machines,
+                                                    deferred_subject_machines,
+                                                    root_scratch,
+                                                    pushed.worklist_count
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_request_supplies(
+        request_supplies: @[SupplyRecord],
+        supply_index: u64,
+        supply_scratch: @mutable [SupplyRecord],
+        written_count: u64
+    ) -> SupplyExpandOutcome
+        reaches none
+        requires supply_index <= request_supplies.length
+        requires written_count <= supply_scratch.length
+        ensures result.next_count <= supply_scratch.length
+        terminates by request_supplies.length - supply_index
+    {
+        transition supply_index < request_supplies.length {
+            false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
+            true ->
+                match written_count < supply_scratch.length {
+                    false -> SupplyExpandOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            next_count: written_count
+                        },
+                    true -> {
+                        supply_scratch[written_count] = request_supplies[supply_index];
+                        copy_request_supplies(request_supplies, supply_index + 1u64, supply_scratch, written_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine gather_scopes(
+        scopes: @[TargetLayoutScopeRecord],
+        scope_index: u64,
+        scope_entry_declarations: @[SymbolKey],
+        scope_provider_selections: @[ProviderSelectionRecord],
+        operator_coordinates: @[SymbolKey],
+        root_scratch: @mutable [SymbolKey],
+        root_count: u64,
+        supply_scratch: @mutable [SupplyRecord],
+        supply_count: u64
+    ) -> ScopeGatherOutcome
+        reaches none
+        requires scope_index <= scopes.length
+        requires root_count <= root_scratch.length
+        requires supply_count <= supply_scratch.length
+        ensures result.root_count <= root_scratch.length
+        ensures result.supply_count <= supply_scratch.length
+        terminates by scopes.length - scope_index
+    {
+        transition scope_index < scopes.length {
+            false -> ScopeGatherOutcome {
+                    refusal: DemandRefusal::None,
+                    root_count: root_count,
+                    supply_count: supply_count
+                },
+            true -> {
+                let scope: TargetLayoutScopeRecord = scopes[scope_index];
+                let after_entries: WorklistPushOutcome = append_symbol_range(
+                    scope_entry_declarations,
+                    scope.entry_start,
+                    scope.entry_count,
+                    0u64,
+                    root_scratch,
+                    root_count
+                );
+                match demand_refusal_is_none(after_entries.refusal) {
+                    false -> ScopeGatherOutcome {
+                            refusal: after_entries.refusal,
+                            root_count: after_entries.worklist_count,
+                            supply_count: supply_count
+                        },
+                    true -> {
+                        let after_supplies: SupplyExpandOutcome = expand_selected_supplies(
+                            scope_provider_selections,
+                            scope.provider_start,
+                            scope.provider_count,
+                            operator_coordinates,
+                            supply_scratch,
+                            supply_count
+                        );
+                        match demand_refusal_is_none(after_supplies.refusal) {
+                            false ->
+                                ScopeGatherOutcome {
+                                    refusal: after_supplies.refusal,
+                                    root_count: after_entries.worklist_count,
+                                    supply_count: after_supplies.next_count
+                                },
+                            true ->
+                                gather_scopes(
+                                    scopes,
+                                    scope_index + 1u64,
+                                    scope_entry_declarations,
+                                    scope_provider_selections,
+                                    operator_coordinates,
+                                    root_scratch,
+                                    after_entries.worklist_count,
+                                    supply_scratch,
+                                    after_supplies.next_count
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `FixedLayoutTargetScope::demanded_declarations`.
+public machine scope_demanded_declarations(
+    scope: TargetLayoutScopeRecord,
+    scope_entry_declarations: @[SymbolKey],
+    scope_provider_selections: @[ProviderSelectionRecord],
+    operator_coordinates: @[SymbolKey],
+    conformance_headers: @[ConformanceHeaderRow],
+    conformance_header_dependencies: @[SymbolKey],
+    trait_requirements: @[TraitRequirementRow],
+    trait_requirement_symbols: @[SymbolKey],
+    supply_realizations: @[SupplyRealizationRow],
+    machine_specializations: @[MachineSpecializationReceipt],
+    dependency_slots: @[DependencySlotRow],
+    dependency_edges: @[SymbolKey],
+    only_described_edges: @[SymbolKey],
+    refusal_owners: @[RefusalOwnerRow],
+    root_scratch: @mutable [SymbolKey],
+    supply_scratch: @mutable [SupplyRecord],
+    worklist_scratch: @mutable [SymbolKey],
+    header_scratch: @mutable [SymbolKey],
+    supplied_method_scratch: @mutable [SuppliedMethodPair],
+    visited_slot_scratch: @mutable [bool],
+    visited_specialization_scratch: @mutable [bool],
+    selected_output: @mutable [SymbolKey]
+) -> DeclarationSelectionOutcome
+    reaches none
+    requires dependency_slots.length <= visited_slot_scratch.length
+    requires machine_specializations.length <= visited_specialization_scratch.length
+    ensures result.selected_count <= selected_output.length
+{
+    let copied_entries: WorklistPushOutcome = copy_scope_entries(scope_entry_declarations, scope.entry_start, scope.entry_count, 0u64, root_scratch, 0u64);
+    match demand_refusal_is_none(copied_entries.refusal) {
+        false -> DeclarationSelectionOutcome { refusal: copied_entries.refusal, selected_count: 0u64 },
+        true -> {
+            let expanded_supplies: SupplyExpandOutcome = expand_selected_supplies(
+                scope_provider_selections,
+                scope.provider_start,
+                scope.provider_count,
+                operator_coordinates,
+                supply_scratch,
+                0u64
+            );
+            match demand_refusal_is_none(expanded_supplies.refusal) {
+                false -> DeclarationSelectionOutcome { refusal: expanded_supplies.refusal, selected_count: 0u64 },
+                true ->
+                    resolve_supplied_roots(
+                        root_scratch,
+                        copied_entries.worklist_count,
+                        supply_scratch,
+                        expanded_supplies.next_count,
+                        conformance_headers,
+                        conformance_header_dependencies,
+                        trait_requirements,
+                        trait_requirement_symbols,
+                        supply_realizations,
+                        machine_specializations,
+                        dependency_slots,
+                        dependency_edges,
+                        only_described_edges,
+                        refusal_owners,
+                        worklist_scratch,
+                        header_scratch,
+                        supplied_method_scratch,
+                        visited_slot_scratch,
+                        visited_specialization_scratch,
+                        selected_output
+                    )
+            }
+        }
+    }
+
+    machine copy_scope_entries(
+        scope_entry_declarations: @[SymbolKey],
+        entry_start: u64,
+        entry_count: u64,
+        entry_offset: u64,
+        root_scratch: @mutable [SymbolKey],
+        written_count: u64
+    ) -> WorklistPushOutcome
+        reaches none
+        requires entry_offset <= entry_count
+        requires written_count <= root_scratch.length
+        ensures result.worklist_count <= root_scratch.length
+        terminates by entry_count - entry_offset
+    {
+        transition entry_offset < entry_count {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: written_count },
+            true ->
+                match entry_start <= scope_entry_declarations.length && entry_offset < scope_entry_declarations.length - entry_start {
+                    false -> WorklistPushOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            worklist_count: written_count
+                        },
+                    true -> {
+                        let source_index: u64 = entry_start + entry_offset;
+                        let pushed: WorklistPushOutcome = push_symbol_to_buffer(root_scratch, written_count, scope_entry_declarations[source_index]);
+                        match demand_refusal_is_none(pushed.refusal) {
+                            false -> pushed,
+                            true ->
+                                copy_scope_entries(scope_entry_declarations, entry_start, entry_count, entry_offset + 1u64, root_scratch, pushed.worklist_count)
+                        }
+                    }
+                }
+        }
+    }
+}

@@ -1,0 +1,480 @@
+/*
+source-to-psi/compile_time_invocations/demands_and_frontier/typed_invocation.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/typed_invocation.rs`:
+3-phase generated caller lifecycle:
+- Phase 1: `begin_typed_invocation` (`TypedInvocationDeclaration::new`)
+- Phase 2: `define_typed_invocation` (`TypedInvocationDeclaration::define`, registers machine BEFORE body statements)
+- Phase 3: `finalize_return_expression` (`TypedInvocationBody::return_expression`, fail-closed unique caller check)
+*/
+
+use demands.omg as demand_types;
+
+public data SymbolKind [copy] {
+    case Unknown;
+    case Machine;
+    case State;
+    case Data;
+    case Const;
+    case Trait;
+    case Other;
+}
+
+public data InvocationSymbolEntry [copy] {
+    symbol: |demand_types|::SymbolKey;
+    parent: |demand_types|::SymbolKey;
+    declaration_owner: |demand_types|::SymbolKey;
+    generated_from: |demand_types|::SymbolKey;
+    child_start: u64;
+    child_count: u64;
+    kind: SymbolKind;
+    name_id: u64;
+}
+
+public data GeneratedMachineEntry [copy] {
+    symbol: |demand_types|::SymbolKey;
+    name_id: u64;
+    lifetime_parameter_start: u64;
+    lifetime_parameter_count: u64;
+    state_start: u64;
+    state_count: u64;
+}
+
+public data GeneratedStateEntry [copy] {
+    symbol: |demand_types|::SymbolKey;
+    name_id: u64;
+    return_type_handle: u64;
+    statement_start: u64;
+    statement_count: u64;
+}
+
+public data TransitionTargetValue [copy] {
+    expression_handle: u64;
+}
+
+public data TransitionStatementEntry [copy] {
+    target_index: u64;
+    source_span: |demand_types|::SourceSpan;
+}
+
+public data TypedInvocationRefusal [copy] {
+    case None;
+    case InvalidRequesterOrigin;
+    case SymbolTableCapacityExceeded;
+    case MachineTableCapacityExceeded;
+    case StateTableCapacityExceeded;
+    case TargetTableCapacityExceeded;
+    case StatementTableCapacityExceeded;
+    case MissingGeneratedCaller;
+    case DuplicateGeneratedCaller;
+    case InvalidReturnExpression;
+}
+
+public data TypedInvocationDeclaration [copy] {
+    symbol: |demand_types|::SymbolKey;
+    state_symbol: |demand_types|::SymbolKey;
+    name_id: u64;
+}
+
+public data TypedInvocationBody [copy] {
+    machine: GeneratedMachineEntry;
+    state: GeneratedStateEntry;
+}
+
+public data TypedInvocationDeclarationOutcome [copy] {
+    refusal: TypedInvocationRefusal;
+    declaration: TypedInvocationDeclaration;
+    next_symbol_count: u64;
+    next_arena_index: u32;
+}
+
+public data TypedInvocationBodyOutcome [copy] {
+    refusal: TypedInvocationRefusal;
+    body: TypedInvocationBody;
+    next_machine_count: u64;
+}
+
+public data TypedInvocationReturnOutcome [copy] {
+    refusal: TypedInvocationRefusal;
+    owner_symbol: |demand_types|::SymbolKey;
+    next_state_count: u64;
+    next_target_count: u64;
+    next_statement_count: u64;
+}
+
+public data SymbolLookupOutcome [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+machine symbol_kind_is_unknown(
+    kind: SymbolKind
+) -> bool
+    reaches none
+{
+    match kind {
+        SymbolKind::Unknown -> true,
+        _ -> false
+    }
+}
+
+public machine typed_invocation_refusal_is_none(
+    refusal: TypedInvocationRefusal
+) -> bool
+    reaches none
+{
+    match refusal {
+        TypedInvocationRefusal::None -> true,
+        _ -> false
+    }
+}
+
+public machine find_symbol_entry(
+    symbols: @[InvocationSymbolEntry],
+    symbol_count: u64,
+    target_symbol: |demand_types|::SymbolKey
+) -> SymbolLookupOutcome
+    reaches none
+    requires symbol_count <= symbols.length
+{
+    scan(symbols, symbol_count, 0u64, target_symbol)
+
+    machine scan(
+        symbols: @[InvocationSymbolEntry],
+        symbol_count: u64,
+        entry_index: u64,
+        target_symbol: |demand_types|::SymbolKey
+    ) -> SymbolLookupOutcome
+        reaches none
+        requires symbol_count <= symbols.length
+        requires entry_index <= symbol_count
+        terminates by symbol_count - entry_index
+    {
+        transition entry_index < symbol_count {
+            false -> SymbolLookupOutcome { found: false, entry_index: 0u64 },
+            true ->
+                match |demand_types|::symbol_key_equals(symbols[entry_index].symbol, target_symbol) {
+                    true -> SymbolLookupOutcome { found: true, entry_index: entry_index },
+                    false -> scan(symbols, symbol_count, entry_index + 1u64, target_symbol)
+                }
+        }
+    }
+}
+
+// Phase 1: 1:1 port of `TypedInvocationDeclaration::new`.
+public machine begin_typed_invocation(
+    symbols: @mutable [InvocationSymbolEntry],
+    symbol_count: u64,
+    next_arena_index: u32,
+    requester: |demand_types|::SymbolKey,
+    name_id: u64
+) -> TypedInvocationDeclarationOutcome
+    reaches none
+    requires symbol_count <= symbols.length
+    ensures result.next_symbol_count <= symbols.length
+{
+    let empty_declaration: TypedInvocationDeclaration = TypedInvocationDeclaration {
+        symbol: |demand_types|::NO_SYMBOL_KEY,
+        state_symbol: |demand_types|::NO_SYMBOL_KEY,
+        name_id: name_id
+    };
+    let found_requester: SymbolLookupOutcome = find_symbol_entry(symbols, symbol_count, requester);
+    let requester_valid: bool = |demand_types|::symbol_key_is_valid(requester) && found_requester.found && found_requester.entry_index < symbol_count
+        && !symbol_kind_is_unknown(symbols[found_requester.entry_index].kind);
+    match requester_valid {
+        false ->
+            TypedInvocationDeclarationOutcome {
+                refusal: TypedInvocationRefusal::InvalidRequesterOrigin,
+                declaration: empty_declaration,
+                next_symbol_count: symbol_count,
+                next_arena_index: next_arena_index
+            },
+        true ->
+            match symbols.length >= 2u64 && symbol_count <= symbols.length - 2u64 && next_arena_index > 0u32 && next_arena_index <= 4294967293u32 {
+                false ->
+                    TypedInvocationDeclarationOutcome {
+                        refusal: TypedInvocationRefusal::SymbolTableCapacityExceeded,
+                        declaration: empty_declaration,
+                        next_symbol_count: symbol_count,
+                        next_arena_index: next_arena_index
+                    },
+                true -> {
+                    let machine_symbol: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: next_arena_index, generation: 1u32 };
+                    let state_symbol: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: next_arena_index + 1u32, generation: 1u32 };
+                    symbols[symbol_count] = InvocationSymbolEntry {
+                        symbol: machine_symbol,
+                        parent: |demand_types|::NO_SYMBOL_KEY,
+                        declaration_owner: |demand_types|::NO_SYMBOL_KEY,
+                        generated_from: requester,
+                        child_start: symbol_count + 1u64,
+                        child_count: 1u64,
+                        kind: SymbolKind::Machine,
+                        name_id: name_id
+                    };
+                    symbols[symbol_count + 1u64] = InvocationSymbolEntry {
+                        symbol: state_symbol,
+                        parent: machine_symbol,
+                        declaration_owner: |demand_types|::NO_SYMBOL_KEY,
+                        generated_from: machine_symbol,
+                        child_start: 0u64,
+                        child_count: 0u64,
+                        kind: SymbolKind::State,
+                        name_id: name_id
+                    };
+                    TypedInvocationDeclarationOutcome {
+                        refusal: TypedInvocationRefusal::None,
+                        declaration: TypedInvocationDeclaration {
+                            symbol: machine_symbol,
+                            state_symbol: state_symbol,
+                            name_id: name_id
+                        },
+                        next_symbol_count: symbol_count + 2u64,
+                        next_arena_index: next_arena_index + 2u32
+                    }
+                }
+            }
+    }
+}
+
+// Phase 2: 1:1 port of `TypedInvocationDeclaration::define`.
+// Registers the caller machine in `machines` BEFORE body statements or types are materialized.
+public machine define_typed_invocation(
+    declaration: TypedInvocationDeclaration,
+    machines: @mutable [GeneratedMachineEntry],
+    machine_count: u64,
+    return_type_handle: u64,
+    lifetime_parameter_start: u64,
+    lifetime_parameter_count: u64
+) -> TypedInvocationBodyOutcome
+    reaches none
+    requires machine_count <= machines.length
+    ensures result.next_machine_count <= machines.length
+{
+    let machine_entry: GeneratedMachineEntry = GeneratedMachineEntry {
+        symbol: declaration.symbol,
+        name_id: declaration.name_id,
+        lifetime_parameter_start: lifetime_parameter_start,
+        lifetime_parameter_count: lifetime_parameter_count,
+        state_start: 0u64,
+        state_count: 0u64
+    };
+    let state_entry: GeneratedStateEntry = GeneratedStateEntry {
+        symbol: declaration.state_symbol,
+        name_id: declaration.name_id,
+        return_type_handle: return_type_handle,
+        statement_start: 0u64,
+        statement_count: 0u64
+    };
+    let body: TypedInvocationBody = TypedInvocationBody { machine: machine_entry, state: state_entry };
+    match machine_count < machines.length {
+        false -> TypedInvocationBodyOutcome {
+                refusal: TypedInvocationRefusal::MachineTableCapacityExceeded,
+                body: body,
+                next_machine_count: machine_count
+            },
+        true -> {
+            machines[machine_count] = machine_entry;
+            TypedInvocationBodyOutcome {
+                refusal: TypedInvocationRefusal::None,
+                body: body,
+                next_machine_count: machine_count + 1u64
+            }
+        }
+    }
+}
+
+data MachinePositionScan [copy] {
+    match_count: u64;
+    first_position: u64;
+}
+
+machine scan_machine_positions_for_symbol(
+    machines: @[GeneratedMachineEntry],
+    machine_count: u64,
+    owner_symbol: |demand_types|::SymbolKey
+) -> MachinePositionScan
+    reaches none
+    requires machine_count <= machines.length
+{
+    walk(machines, machine_count, 0u64, owner_symbol, 0u64, 0u64)
+
+    machine walk(
+        machines: @[GeneratedMachineEntry],
+        machine_count: u64,
+        entry_index: u64,
+        owner_symbol: |demand_types|::SymbolKey,
+        match_count: u64,
+        first_position: u64
+    ) -> MachinePositionScan
+        reaches none
+        requires machine_count <= machines.length
+        requires entry_index <= machine_count
+        requires match_count <= entry_index
+        terminates by machine_count - entry_index
+    {
+        transition entry_index < machine_count {
+            false -> MachinePositionScan { match_count: match_count, first_position: first_position },
+            true ->
+                match |demand_types|::symbol_key_equals(machines[entry_index].symbol, owner_symbol) {
+                    false -> walk(machines, machine_count, entry_index + 1u64, owner_symbol, match_count, first_position),
+                    true ->
+                        walk(
+                            machines,
+                            machine_count,
+                            entry_index + 1u64,
+                            owner_symbol,
+                            match_count + 1u64,
+                            match match_count == 0u64 {
+                                true -> entry_index,
+                                false -> first_position
+                            }
+                        )
+                }
+        }
+    }
+}
+
+// Phase 3: 1:1 port of `TypedInvocationBody::return_expression`.
+public machine finalize_return_expression(
+    body: TypedInvocationBody,
+    machines: @mutable [GeneratedMachineEntry],
+    machine_count: u64,
+    states: @mutable [GeneratedStateEntry],
+    state_count: u64,
+    targets: @mutable [TransitionTargetValue],
+    target_count: u64,
+    statements: @mutable [TransitionStatementEntry],
+    statement_count: u64,
+    expression_handle: u64,
+    expression_valid: bool,
+    source_span: |demand_types|::SourceSpan
+) -> TypedInvocationReturnOutcome
+    reaches none
+    requires machine_count <= machines.length
+    requires state_count <= states.length
+    requires target_count <= targets.length
+    requires statement_count <= statements.length
+    ensures result.next_state_count <= states.length
+    ensures result.next_target_count <= targets.length
+    ensures result.next_statement_count <= statements.length
+{
+    let owner_symbol: |demand_types|::SymbolKey = body.
+    machine.symbol;
+    let scan_result: MachinePositionScan = scan_machine_positions_for_symbol(machines, machine_count, owner_symbol);
+    match scan_result.match_count == 0u64 {
+        true ->
+            TypedInvocationReturnOutcome {
+                refusal: TypedInvocationRefusal::MissingGeneratedCaller,
+                owner_symbol: |demand_types|::NO_SYMBOL_KEY,
+                next_state_count: state_count,
+                next_target_count: target_count,
+                next_statement_count: statement_count
+            },
+        false ->
+            match scan_result.match_count > 1u64 || scan_result.first_position >= machine_count {
+                true ->
+                    TypedInvocationReturnOutcome {
+                        refusal: TypedInvocationRefusal::DuplicateGeneratedCaller,
+                        owner_symbol: |demand_types|::NO_SYMBOL_KEY,
+                        next_state_count: state_count,
+                        next_target_count: target_count,
+                        next_statement_count: statement_count
+                    },
+                false ->
+                    match expression_valid {
+                        false ->
+                            TypedInvocationReturnOutcome {
+                                refusal: TypedInvocationRefusal::InvalidReturnExpression,
+                                owner_symbol: |demand_types|::NO_SYMBOL_KEY,
+                                next_state_count: state_count,
+                                next_target_count: target_count,
+                                next_statement_count: statement_count
+                            },
+                        true ->
+                            match target_count < targets.length {
+                                false ->
+                                    TypedInvocationReturnOutcome {
+                                        refusal: TypedInvocationRefusal::TargetTableCapacityExceeded,
+                                        owner_symbol: |demand_types|::NO_SYMBOL_KEY,
+                                        next_state_count: state_count,
+                                        next_target_count: target_count,
+                                        next_statement_count: statement_count
+                                    },
+                                true ->
+                                    match statement_count < statements.length {
+                                        false ->
+                                            TypedInvocationReturnOutcome {
+                                                refusal: TypedInvocationRefusal::StatementTableCapacityExceeded,
+                                                owner_symbol: |demand_types|::NO_SYMBOL_KEY,
+                                                next_state_count: state_count,
+                                                next_target_count: target_count,
+                                                next_statement_count: statement_count
+                                            },
+                                        true ->
+                                            match state_count < states.length {
+                                                false ->
+                                                    TypedInvocationReturnOutcome {
+                                                        refusal: TypedInvocationRefusal::StateTableCapacityExceeded,
+                                                        owner_symbol: |demand_types|::NO_SYMBOL_KEY,
+                                                        next_state_count: state_count,
+                                                        next_target_count: target_count,
+                                                        next_statement_count: statement_count
+                                                    },
+                                                true -> {
+                                                    targets[target_count] = TransitionTargetValue { expression_handle: expression_handle };
+                                                    statements[statement_count] = TransitionStatementEntry {
+                                                        target_index: target_count,
+                                                        source_span: source_span
+                                                    };
+                                                    let updated_statement_start: u64 = match body.
+                                                    state.statement_count == 0u64 {
+                                                        true -> statement_count, false -> body.state.statement_start
+                                                    }
+                                                    ;
+                                                    let next_state_statement_count: u64 = match body.
+                                                    state.statement_count < 18446744073709551615u64 {
+                                                        true -> body.state.statement_count + 1u64, false -> body.state.statement_count
+                                                    }
+                                                    ;
+                                                    let finalized_state: GeneratedStateEntry = GeneratedStateEntry {
+                                                        symbol: body.state.symbol,
+                                                        name_id: body.state.name_id,
+                                                        return_type_handle: body.state.return_type_handle,
+                                                        statement_start: updated_statement_start,
+                                                        statement_count: next_state_statement_count
+                                                    };
+                                                    states[state_count] = finalized_state;
+                                                    let updated_state_start: u64 = match body.
+                                                    machine.state_count == 0u64 {
+                                                        true -> state_count, false -> body.
+                                                        machine.state_start
+                                                    }
+                                                    ;
+                                                    let next_machine_state_count: u64 = match body.
+                                                    machine.state_count < 18446744073709551615u64 {
+                                                        true -> body.
+                                                        machine.state_count + 1u64, false -> body.machine.state_count
+                                                    }
+                                                    ;
+                                                    machines[scan_result.first_position] = GeneratedMachineEntry {
+                                                        symbol: body.machine.symbol,
+                                                        name_id: body.machine.name_id,
+                                                        lifetime_parameter_start: body.machine.lifetime_parameter_start,
+                                                        lifetime_parameter_count: body.machine.lifetime_parameter_count,
+                                                        state_start: updated_state_start,
+                                                        state_count: next_machine_state_count
+                                                    };
+                                                    TypedInvocationReturnOutcome {
+                                                        refusal: TypedInvocationRefusal::None,
+                                                        owner_symbol: owner_symbol,
+                                                        next_state_count: state_count + 1u64,
+                                                        next_target_count: target_count + 1u64,
+                                                        next_statement_count: statement_count + 1u64
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
