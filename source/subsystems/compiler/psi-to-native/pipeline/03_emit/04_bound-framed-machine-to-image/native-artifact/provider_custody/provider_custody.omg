@@ -141,7 +141,7 @@ machine find_sole_port_effect_loop(
     service: u64,
     port: u16,
     value: u8,
-    settlement_ordinal: u64,
+    expected_ordinal: u64,
     settlement_code_offset: u64,
     effects: @[ObjectPortEffectRow],
     index: u64,
@@ -155,10 +155,9 @@ machine find_sole_port_effect_loop(
         true -> PortEffectMatch { ok: found_count == 1u64, index: found_index },
         false -> {
             let row: ObjectPortEffectRow = effects[index];
-            let ord_ok: bool = settlement_ordinal >= 1u64 && row.operation_ordinal == settlement_ordinal - 1u64;
             let off_ok: bool = settlement_code_offset >= row.code_offset && settlement_code_offset - row.code_offset == row.byte_count;
             let hit: bool = row.machine_id == machine_id && row.psi_operation == effect_op && row.service == service && row.port == port && row.value == value
-                && ord_ok && off_ok;
+                && row.operation_ordinal == expected_ordinal && off_ok;
             match hit {
                 true ->
                     find_sole_port_effect_loop(
@@ -167,7 +166,7 @@ machine find_sole_port_effect_loop(
                         service,
                         port,
                         value,
-                        settlement_ordinal,
+                        expected_ordinal,
                         settlement_code_offset,
                         effects,
                         index + 1u64,
@@ -181,7 +180,7 @@ machine find_sole_port_effect_loop(
                         service,
                         port,
                         value,
-                        settlement_ordinal,
+                        expected_ordinal,
                         settlement_code_offset,
                         effects,
                         index + 1u64,
@@ -241,22 +240,13 @@ public machine decode_immediate_port_read_u8_3(
     }
 }
 
-machine bytes_equal_loop(
+machine bytes_equal_4(
     a: @[u8],
-    b: @[u8],
-    index: u64
+    b: @[u8]
 ) -> bool
-    requires a.length == b.length && index <= a.length
-    terminates by a.length - index
+    requires a.length == IMMEDIATE_PORT_WRITE_WIDTH && b.length == IMMEDIATE_PORT_WRITE_WIDTH
 {
-    match index >= a.length {
-        true -> true,
-        false ->
-            match a[index] == b[index] {
-                false -> false,
-                true -> bytes_equal_loop(a, b, index + 1u64)
-            }
-    }
+    a[0u64] == b[0u64] && a[1u64] == b[1u64] && a[2u64] == b[2u64] && a[3u64] == b[3u64]
 }
 
 public machine validate_metadata_port_effect_custody(
@@ -278,17 +268,18 @@ public machine validate_metadata_port_effect_custody(
     final_image_bytes: @[u8],
     relocs: @[TextRelocationSpan]
 ) -> PortEffectMatch {
-    let basic_ok: bool = architecture == ARCH_X86_64 && empty_args_and_unit_result && settlement_byte_count == 0u64 && op_in_provenance;
+    let basic_ok: bool = architecture == ARCH_X86_64 && empty_args_and_unit_result && settlement_byte_count == 0u64 && op_in_provenance && settlement_ordinal >= 1u64;
     match basic_ok {
         false -> PortEffectMatch { ok: false, index: 0u64 },
         true -> {
+            let expected_ordinal: u64 = settlement_ordinal - 1u64;
             let found: PortEffectMatch = find_sole_port_effect_loop(
                 machine_id,
                 effect_op,
                 service,
                 port,
                 value,
-                settlement_ordinal,
+                expected_ordinal,
                 settlement_code_offset,
                 effects,
                 0u64,
@@ -305,7 +296,7 @@ public machine validate_metadata_port_effect_custody(
                         true -> {
                             let bytes_ok: bool = machine_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && object_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH
                                 && final_image_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && decode_immediate_port_write_4(machine_bytes, port, value)
-                                && bytes_equal_loop(machine_bytes, object_bytes, 0u64) && bytes_equal_loop(object_bytes, final_image_bytes, 0u64);
+                                && bytes_equal_4(machine_bytes, object_bytes) && bytes_equal_4(object_bytes, final_image_bytes);
                             let reloc_free: bool = !any_text_reloc_intersects_loop(row.text_offset, row.text_offset + IMMEDIATE_PORT_WRITE_WIDTH, relocs, 0u64);
                             PortEffectMatch { ok: bytes_ok && reloc_free, index: found.index }
                         }
@@ -402,14 +393,14 @@ public machine validate_floating_control_rejoin(
         false ->
             match section_arch == ARCH_AARCH64 {
                 true ->
-                    aarch64_control.present && !x86_control.present && aarch64_control.target_id == section_target_id && aarch64_control.saved_slot_byte_offset % 8u64 == 0u64
+                    aarch64_control.present && !x86_control.present && aarch64_control.target_id == section_target_id && (aarch64_control.saved_slot_byte_offset & 7u64) == 0u64
                         && aarch64_control.save_offset <= section_byte_len && aarch64_control.save_byte_count <= section_byte_len - aarch64_control.save_offset
                         && aarch64_control.restore_offset <= section_byte_len && aarch64_control.restore_byte_count <= section_byte_len - aarch64_control.restore_offset
                         && decoded_slots_ok && decoded_save_slot == aarch64_control.saved_slot_byte_offset && decoded_restore_slot == aarch64_control.saved_slot_byte_offset,
                 false ->
                     match section_arch == ARCH_X86_64 {
                         true ->
-                            x86_control.present && !aarch64_control.present && x86_control.target_id == section_target_id && x86_control.saved_slot_byte_offset % 8u64 == 0u64
+                            x86_control.present && !aarch64_control.present && x86_control.target_id == section_target_id && (x86_control.saved_slot_byte_offset & 7u64) == 0u64
                                 && x86_control.save_offset <= section_byte_len && x86_control.save_byte_count <= section_byte_len - x86_control.save_offset
                                 && x86_control.restore_offset <= section_byte_len && x86_control.restore_byte_count <= section_byte_len - x86_control.restore_offset
                                 && decoded_slots_ok && decoded_save_slot == x86_control.saved_slot_byte_offset && decoded_restore_slot == x86_control.saved_slot_byte_offset,
