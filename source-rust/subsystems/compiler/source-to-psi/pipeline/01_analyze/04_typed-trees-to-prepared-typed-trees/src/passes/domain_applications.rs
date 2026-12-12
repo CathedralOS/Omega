@@ -11,6 +11,7 @@ pub(crate) fn prepare(
     // A family's own predicates are checked even when no caller applies it.
     // Use the same argument substitution as for any other application.
     let mut schemas = Vec::new();
+    let mut arguments_scratch = Vec::new();
     for position in 0..program.domain_definitions().len() {
         let domain = program.domain_definitions().at(position);
         if domain.type_parameters.is_empty()
@@ -22,13 +23,11 @@ pub(crate) fn prepare(
         {
             continue;
         }
-        let (symbol, carrier, arguments) = (
-            domain.symbol,
-            domain.target_type,
-            domain.index_arguments.clone(),
-        );
+        let (symbol, carrier) = (domain.symbol, domain.target_type);
+        arguments_scratch.clear();
+        arguments_scratch.extend_from_slice(&domain.index_arguments);
         let application = program
-            .retain_domain_application(symbol, carrier, &arguments)
+            .retain_domain_application(symbol, carrier, &arguments_scratch)
             .map_err(|error| error.message);
         schemas.push(prepared_source::DomainSchema {
             declaration: symbol,
@@ -45,12 +44,14 @@ pub(crate) fn prepare(
 pub(crate) fn prepare_pending(program: &mut TypedTrees) {
     // Copying a fact may retain more applications. Visit those rows in the same pass.
     let mut position = 0;
+    let mut arguments_scratch = Vec::new();
     while let Some(row) = program.applied_domain_applications.get(position) {
         if row.theory.is_none() {
             let declaration = row.declaration;
             let identity = row.identity;
-            let arguments = row.arguments.clone();
-            let theory = apply(program, declaration, identity, &arguments);
+            arguments_scratch.clear();
+            arguments_scratch.extend_from_slice(&row.arguments);
+            let theory = apply(program, declaration, identity, &arguments_scratch);
             program
                 .applied_domain_applications
                 .set_theory(position, theory.map_err(str::to_owned));
@@ -108,7 +109,9 @@ fn apply(
         );
         theory.target_type = application.type_reference(program, theory.target_type)?;
         theory.subject_symbol = subject;
-        theory.facts = application.facts(program, theory.facts)?;
+        if !theory.facts.is_empty() {
+            theory.facts = application.facts(program, theory.facts)?;
+        }
         if let Some(selection) = theory.cleanup_selection {
             theory.cleanup_selection = Some(apply_cleanup_selection(
                 program,
@@ -137,7 +140,7 @@ fn apply_cleanup_selection(
         target,
         lifetime_binding_declaration,
         binding_declaration,
-        mut arguments,
+        has_arguments,
     ) = {
         let original = program
             .expression_table
@@ -147,18 +150,30 @@ fn apply_cleanup_selection(
             original.target.clone(),
             original.lifetime_binding_declaration,
             original.binding_declaration,
-            program
+            !program
                 .expression_table
                 .static_machine_application_arguments(selection.application)
-                .to_vec(),
+                .is_empty(),
         )
     };
-    application.static_arguments(program, &mut arguments)?;
-    let selected = program.expression_table.retain_static_machine_application(
-        registration_operation,
-        target,
-        &arguments,
-    );
+    let selected = if has_arguments {
+        let mut arguments = program
+            .expression_table
+            .static_machine_application_arguments(selection.application)
+            .to_vec();
+        application.static_arguments(program, &mut arguments)?;
+        program.expression_table.retain_static_machine_application(
+            registration_operation,
+            target,
+            &arguments,
+        )
+    } else {
+        program.expression_table.retain_static_machine_application(
+            registration_operation,
+            target,
+            &[],
+        )
+    };
     let lifetimes = program
         .expression_table
         .static_machine_application_lifetimes(selection.application);

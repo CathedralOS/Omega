@@ -13,7 +13,6 @@ pub(crate) fn prepare_for_conformance(
         && conformance.lifetime_parameters.is_empty()
         && let Some(root) = AppliedTraitScope::from_conformance(program, conformance)
     {
-        requests.reserve(conformance.rows.len());
         for row in &conformance.rows {
             let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
                 continue;
@@ -23,12 +22,14 @@ pub(crate) fn prepare_for_conformance(
                 && required.type_parameters.is_empty()
                 && !receiver.keeps_declared_signatures(program)
                 && program.require_receiving_trait_operands(&receiver).is_ok()
+                && program
+                    .closed_requirement_in_scope(&receiver, required.symbol)
+                    .is_none()
             {
                 requests.push((
                     receiver.environment(),
                     receiver.argument_owner,
                     required.symbol,
-                    required.name.clone(),
                 ));
             }
         }
@@ -50,6 +51,9 @@ pub(crate) fn prepare(
         if !required.type_parameters.is_empty()
             || receiver.keeps_declared_signatures(program)
             || program.require_receiving_trait_operands(&receiver).is_err()
+            || program
+                .closed_requirement_in_scope(&receiver, required.symbol)
+                .is_some()
         {
             return;
         }
@@ -57,10 +61,9 @@ pub(crate) fn prepare(
             receiver.environment(),
             receiver.argument_owner,
             required.symbol,
-            required.name.clone(),
         ));
     };
-    let mut conformance_roots = Vec::new();
+    let mut roots = Vec::new();
     for (position, conformance) in program.conformances().iter().enumerate() {
         if position < original_conformances
             && demanded.is_some_and(|d| {
@@ -92,11 +95,10 @@ pub(crate) fn prepare(
             if let Some(bound) = root.bound_scope(program, parameter.symbol)
                 && bound.declaration.refines.is_some()
             {
-                conformance_roots.push(bound);
+                roots.push(bound);
             }
         }
     }
-    let mut roots = Vec::new();
     for (position, machine) in program.machines().iter().enumerate() {
         if position < original_machines && demanded.is_some_and(|d| !d.contains(machine.symbol)) {
             continue;
@@ -125,7 +127,6 @@ pub(crate) fn prepare(
             }
         }
     }
-    roots.extend(conformance_roots);
     for receipt in program.machine_specializations.iter() {
         for (_, bound) in program.refined_record_arguments(receipt)? {
             roots.push(bound);
@@ -138,13 +139,11 @@ pub(crate) fn prepare(
                     if scope.refines_requirement(program, required)
                         && required.type_parameters.is_empty()
                         && program.require_receiving_trait_operands(scope).is_ok()
+                        && program
+                            .closed_requirement_in_scope(scope, required.symbol)
+                            .is_none()
                     {
-                        requests.push((
-                            scope.environment(),
-                            scope.argument_owner,
-                            required.symbol,
-                            required.name.clone(),
-                        ));
+                        requests.push((scope.environment(), scope.argument_owner, required.symbol));
                     }
                 }
                 Ok(())
@@ -162,13 +161,12 @@ fn instantiate_requests(
         crate::source_state::trait_definition::TraitApplicationEnvironment,
         symbols::SymbolHandle,
         symbols::SymbolHandle,
-        crate::source_state::name::Identifier,
     )>,
 ) -> Result<(), &'static str> {
     if requests.is_empty() {
         return Ok(());
     }
-    for (environment, supplying_owner, required, name) in requests {
+    for (environment, supplying_owner, required) in requests {
         let receiver = environment
             .scope(program)
             .ok_or("conformance lost its declaring receiver")?;
@@ -178,6 +176,12 @@ fn instantiate_requests(
         {
             continue;
         }
+        let name = program
+            .trait_machine_signature(required)
+            .map(|(_, signature)| signature.name.clone())
+            .unwrap_or_else(|| {
+                crate::source_state::name::Identifier::generated(program.symbols.name(required))
+            });
         let operands = program.materialize_trait_application_arguments(&environment)?;
         let application =
             program

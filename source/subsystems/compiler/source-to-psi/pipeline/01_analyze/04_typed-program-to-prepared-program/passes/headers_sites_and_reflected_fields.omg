@@ -1276,3 +1276,83 @@ public machine plan_record_field_expansion(
         }
     }
 }
+
+public data HeaderPrefilterResult [copy] {
+    enqueued_count: u64;
+    skipped_closed_count: u64;
+    skipped_ineligible_count: u64;
+}
+
+// 1:1 port of Stage 04 `conformance_headers.rs` pre-enqueue closed-requirement
+// filtering: checks `closed_requirement_in_scope` before allocating
+// `TraitApplicationEnvironment` or cloning requirement names.
+public machine filter_open_header_requests_before_alloc(
+    conf_symbol: u32,
+    conf_rows: @[ConformanceRowDecl],
+    closed_req_mask: u64,
+    requests_out: @mutable [HeaderRequest]
+) -> HeaderPrefilterResult
+    requires conf_rows.length <= 4096u64
+    requires requests_out.length <= 1048576u64
+{
+    scan(conf_symbol, conf_rows, closed_req_mask, requests_out, 0u64, 0u64, 0u64, 0u64)
+
+    machine scan(
+        conf_symbol: u32,
+        conf_rows: @[ConformanceRowDecl],
+        closed_req_mask: u64,
+        requests_out: @mutable [HeaderRequest],
+        idx: u64,
+        enqueued: u64,
+        skipped_closed: u64,
+        skipped_ineligible: u64
+    ) -> HeaderPrefilterResult
+        requires conf_rows.length <= 4096u64
+        requires requests_out.length <= 1048576u64
+        requires idx <= conf_rows.length
+        requires enqueued <= requests_out.length
+        requires enqueued <= idx
+        requires skipped_closed <= idx
+        requires skipped_ineligible <= idx
+        terminates by conf_rows.length - idx
+    {
+        transition idx < conf_rows.length {
+            false -> HeaderPrefilterResult {
+                    enqueued_count: enqueued,
+                    skipped_closed_count: skipped_closed,
+                    skipped_ineligible_count: skipped_ineligible
+                },
+            true -> {
+                let row: ConformanceRowDecl = conf_rows[idx];
+                let basic_ok: bool = !row.requirement_has_type_params && !row.keeps_declared_signatures && row.operands_ok;
+                transition basic_ok {
+                    false -> scan(conf_symbol, conf_rows, closed_req_mask, requests_out, idx + 1u64, enqueued, skipped_closed, skipped_ineligible + 1u64),
+                    true -> {
+                        transition bit_set(closed_req_mask, row.requirement) {
+                            true -> scan(conf_symbol, conf_rows, closed_req_mask, requests_out, idx + 1u64, enqueued, skipped_closed + 1u64, skipped_ineligible),
+                            false -> {
+                                transition enqueued < requests_out.length {
+                                    true -> {
+                                        requests_out[enqueued] = HeaderRequest { supplying_owner: conf_symbol, requirement: row.requirement };
+                                        scan(
+                                            conf_symbol,
+                                            conf_rows,
+                                            closed_req_mask,
+                                            requests_out,
+                                            idx + 1u64,
+                                            enqueued + 1u64,
+                                            skipped_closed,
+                                            skipped_ineligible
+                                        )
+                                    },
+                                    false ->
+                                        scan(conf_symbol, conf_rows, closed_req_mask, requests_out, idx + 1u64, enqueued, skipped_closed, skipped_ineligible)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
