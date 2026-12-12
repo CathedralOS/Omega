@@ -10,7 +10,7 @@
 //! ```text
 //! export OMEGA_CHECKED_SCALAR_PSI="$PWD/target/scalar.psi"
 //! timeout 60 target/release/omega --emit-psi "$OMEGA_CHECKED_SCALAR_PSI" source-rust/subsystems/compiler/psi-to-native/tests/fixtures/physical_publication/positive/scalar_return/main.omg < /dev/null
-//! timeout 300 mbx test -p native-compiler --lib physical_publication_tests::scalar -- --include-ignored --nocapture < /dev/null
+//! timeout 300 mbx test -p native-compiler --lib physical_publication_tests::scalar -- --nocapture < /dev/null
 //! ```
 
 use super::*;
@@ -350,13 +350,13 @@ fn scalar_return_preserves_the_materialized_value_and_abi_register() {
     let artifact = constant_artifact(false);
     let literal = Literal::from_psi(&artifact.semantic_module().machines[0]);
     check_all_targets(&artifact, &literal);
+
+    if let Some(path) = std::env::var_os("OMEGA_CHECKED_SCALAR_PSI") {
+        checked_scalar_return(path);
+    }
 }
 
-#[test]
-#[ignore = "requires the freshly compiled scalar_return fixture"]
-fn checked_scalar_return() {
-    let path = std::env::var_os("OMEGA_CHECKED_SCALAR_PSI")
-        .expect("provide the checked scalar_return fixture");
+fn checked_scalar_return(path: std::ffi::OsString) {
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
     assert!(artifact.publication_metadata().is_some());
     let module = artifact.semantic_module();
