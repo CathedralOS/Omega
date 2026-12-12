@@ -8,6 +8,7 @@ use reflected_fields_rewrite.omg as rfr;
 use conformance_specialization.omg as cspec;
 use domains_and_math_defs.omg as dmd;
 use default_arguments.omg as darg;
+use installed_interrupts.omg as irq;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -1873,4 +1874,198 @@ public machine test_default_arguments_member_binding_plan()
         @mutable actions[..]
     );
     require_true(outside.status == |darg|::DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE);
+}
+
+public machine test_installed_interrupts_validation_and_target_selection()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. Registrar shape validation accepts valid sealed install and refuses invalid shapes.
+    let valid_shape: |irq|::RegistrarShapeInput = |irq|::RegistrarShapeInput {
+        has_request: true,
+        has_boundary_decl: true,
+        is_sealed_install: true,
+        has_receiver: true,
+        registrar_symbol: 10u32,
+        registrar_trait: 10u32,
+        has_static_member: true,
+        method_has_member: false,
+        method_lifetime_count: 0u32,
+        has_trait_signature: true,
+        method_owner_is_boundary: true
+    };
+    require_true(|irq|::validate_registrar_shape(valid_shape) == |irq|::IRQ_STATUS_OK);
+
+    mutable no_req: |irq|::RegistrarShapeInput = valid_shape;
+    no_req.has_request = false;
+    require_true(|irq|::validate_registrar_shape(no_req) == |irq|::IRQ_STATUS_NO_REQUEST);
+
+    mutable wrong_trait: |irq|::RegistrarShapeInput = valid_shape;
+    wrong_trait.registrar_symbol = 11u32;
+    require_true(|irq|::validate_registrar_shape(wrong_trait) == |irq|::IRQ_ERR_OTHER_RECEIVING_TRAIT);
+
+    mutable has_lt: |irq|::RegistrarShapeInput = valid_shape;
+    has_lt.method_lifetime_count = 1u32;
+    require_true(|irq|::validate_registrar_shape(has_lt) == |irq|::IRQ_ERR_INCOMPLETE_REQUIREMENT);
+
+    mutable non_boundary: |irq|::RegistrarShapeInput = valid_shape;
+    non_boundary.method_owner_is_boundary = false;
+    require_true(|irq|::validate_registrar_shape(non_boundary) == |irq|::IRQ_ERR_NOT_BOUNDARY_REQUIREMENT);
+
+    // 2. Existing prepared consistency checks scope, slot, app validity, and method args.
+    let prev_args: [u32; 2] = [100u32, 200u32];
+    let cur_args: [u32; 2] = [100u32, 200u32];
+    let diff_args: [u32; 2] = [100u32, 201u32];
+    let ok_prep: |irq|::PreparedConsistencyInput = |irq|::PreparedConsistencyInput {
+        caller_sym: 5u32,
+        timer_slot: 7u32,
+        target_sym: 12u32,
+        prev_supplying_owner: 5u32,
+        prev_timer_slot: 7u32,
+        prev_scope_same_app: true,
+        prev_app_valid: true,
+        prev_app_owner: 5u32,
+        prev_app_reg_op: 12u32
+    };
+    require_true(|irq|::validate_existing_prepared(ok_prep, @prev_args[..], @cur_args[..]) == |irq|::IRQ_STATUS_OK);
+    require_true(|irq|::validate_existing_prepared(ok_prep, @prev_args[..], @diff_args[..]) == |irq|::IRQ_ERR_OTHER_SOURCE_APP);
+
+    mutable bad_slot: |irq|::PreparedConsistencyInput = ok_prep;
+    bad_slot.prev_timer_slot = 8u32;
+    require_true(|irq|::validate_existing_prepared(bad_slot, @prev_args[..], @cur_args[..]) == |irq|::IRQ_ERR_LOST_SCOPE_OR_SLOT);
+
+    // 3. Target selection: closed, direct, open-caller defer, open refusal, and stability.
+    let sel_closed: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: false,
+        prev_target: 0u32,
+        target_sym: 12u32,
+        header_has_binders: true,
+        keeps_declared_signatures: false,
+        method_arg_count: 1u64,
+        has_closed: true,
+        closed_target: 44u32,
+        caller_is_open: false
+    });
+    require_true(sel_closed.status == |irq|::IRQ_STATUS_OK && sel_closed.selected_target == 44u32);
+
+    let sel_direct: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: false,
+        prev_target: 0u32,
+        target_sym: 12u32,
+        header_has_binders: false,
+        keeps_declared_signatures: true,
+        method_arg_count: 0u64,
+        has_closed: false,
+        closed_target: 0u32,
+        caller_is_open: false
+    });
+    require_true(sel_direct.status == |irq|::IRQ_STATUS_OK && sel_direct.selected_target == 12u32);
+
+    let sel_defer: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: false,
+        prev_target: 0u32,
+        target_sym: 12u32,
+        header_has_binders: true,
+        keeps_declared_signatures: false,
+        method_arg_count: 1u64,
+        has_closed: false,
+        closed_target: 0u32,
+        caller_is_open: true
+    });
+    require_true(sel_defer.status == |irq|::IRQ_STATUS_DEFER_OPEN_CALLER);
+
+    let sel_changed: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: true,
+        prev_target: 43u32,
+        target_sym: 12u32,
+        header_has_binders: true,
+        keeps_declared_signatures: false,
+        method_arg_count: 1u64,
+        has_closed: true,
+        closed_target: 44u32,
+        caller_is_open: false
+    });
+    require_true(sel_changed.status == |irq|::IRQ_ERR_CHANGED_TARGET);
+}
+
+public machine test_installed_interrupts_late_static_selection_collection()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // Node 0: registrar root (occ 1, sym 2), args [1], member 2
+    // Node 1: nested arg (occ 2, sym 3)
+    // Node 2: static member (occ 3, sym 4)
+    // Node 3: timer_slot root (occ 4, sym 5)
+    let nodes: [|irq|::StaticArgNode; 4] = [
+        |irq|::StaticArgNode {
+            has_authored_selection: true,
+            authored_occurrence: 1u32,
+            symbol: 2u32,
+            arg_start: 0u32,
+            arg_len: 1u32,
+            has_member: true,
+            member_node: 2u32
+        },
+        |irq|::StaticArgNode {
+            has_authored_selection: true,
+            authored_occurrence: 2u32,
+            symbol: 3u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            has_member: false,
+            member_node: 0u32
+        },
+        |irq|::StaticArgNode {
+            has_authored_selection: true,
+            authored_occurrence: 3u32,
+            symbol: 4u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            has_member: false,
+            member_node: 0u32
+        },
+        |irq|::StaticArgNode {
+            has_authored_selection: true,
+            authored_occurrence: 4u32,
+            symbol: 5u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            has_member: false,
+            member_node: 0u32
+        }
+    ];
+    let arg_children: [u32; 1] = [1u32];
+    mutable work_stack: [u32; 8];
+    mutable pairs: [|irq|::LateSelectionPair; 8];
+    let col: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections(
+        @nodes[..],
+        @arg_children[..],
+        true,
+        0u32,
+        1u32,
+        0u32,
+        3u32,
+        @mutable work_stack[..],
+        @mutable pairs[..]
+    );
+    require_true(col.status == |irq|::IRQ_STATUS_OK && col.count == 5u64);
+    require_true(pairs[0u64].occurrence == 0u32 && pairs[0u64].symbol == 1u32);
+    require_true(pairs[1u64].occurrence == 1u32 && pairs[1u64].symbol == 2u32);
+    require_true(pairs[2u64].occurrence == 2u32 && pairs[2u64].symbol == 3u32);
+    require_true(pairs[3u64].occurrence == 3u32 && pairs[3u64].symbol == 4u32);
+    require_true(pairs[4u64].occurrence == 4u32 && pairs[4u64].symbol == 5u32);
+
+    // Filter: sym 3 invalid; occ 2 not late-checked-static-arg -> only occ 0, 1, 3, 4 survive (sym 3 fails too).
+    let sym_valid: [bool; 6] = [false, true, true, false, true, true];
+    let row_kind: [u8; 5] = [
+        |irq|::SEL_ROW_LATE_CHECKED_STATIC_ARG,
+        |irq|::SEL_ROW_LATE_CHECKED_STATIC_ARG,
+        |irq|::SEL_ROW_OTHER,
+        |irq|::SEL_ROW_LATE_CHECKED_STATIC_ARG,
+        |irq|::SEL_ROW_OTHER
+    ];
+    mutable finalized: [|irq|::LateSelectionPair; 8];
+    let fcnt: u64 = |irq|::filter_finalizable_late_selections(@pairs[..], col.count, @sym_valid[..], @row_kind[..], @mutable finalized[..]);
+    require_true(fcnt == 3u64);
+    require_true(finalized[0u64].occurrence == 0u32 && finalized[1u64].occurrence == 1u32 && finalized[2u64].occurrence == 3u32);
 }
