@@ -42,6 +42,9 @@ impl HardwareFlags {
         body_requires: Vec<ExpressionHandle>,
         primitives: &mut Vec<ExpressionHandle>,
     ) {
+        if self.snapshots.is_empty() || self.restores {
+            return;
+        }
         let needs_flags = !self.arithmetic_updates.is_empty()
             || !body_requires.is_empty()
             || blocks.iter().any(|block| {
@@ -52,7 +55,7 @@ impl HardwareFlags {
                         syntax_trees::statement::AssemblyExit::ZeroFlag(..)
                     )
             });
-        if self.snapshots.is_empty() || self.restores || !needs_flags {
+        if !needs_flags {
             return;
         }
         let Self {
@@ -89,7 +92,7 @@ impl HardwareFlags {
                 }
             }
         }
-        let prefix = generated_statements::initialize_flags(syntax_trees);
+        let prefix = generated_statements::initialize_flags(syntax_trees).to_vec();
         blocks[0].requires.drain(..body_requires.len());
         blocks.insert(
             0,
@@ -101,30 +104,31 @@ impl HardwareFlags {
             },
         );
         for snapshot in flag_snapshots {
-            let StatementNode::Assignment(mut assignment) =
-                syntax_trees.statements.statement(snapshot).clone()
-            else {
-                unreachable!()
+            let (target, value) = match syntax_trees.statements.statement(snapshot) {
+                StatementNode::Assignment(assignment) => (assignment.target, assignment.value),
+                _ => unreachable!(),
             };
             let generated_start = syntax_trees.expressions.expression_count();
-            let raw = generated_statements::observe_environment(syntax_trees, assignment.value);
-            let mut observation = vec![raw];
-            observation.extend(generated_statements::snapshot(syntax_trees));
-            assignment.value = generated_statements::name(syntax_trees, "asm#flags_snapshot");
-            syntax_trees
-                .statements
-                .replace_statement(snapshot, StatementNode::Assignment(assignment));
+            let raw = generated_statements::observe_environment(syntax_trees, value);
+            let [snap_image, snap_flags, snap_mask] = generated_statements::snapshot(syntax_trees);
+            let snapshot_value = generated_statements::name(syntax_trees, "asm#flags_snapshot");
+            syntax_trees.statements.replace_statement(
+                snapshot,
+                StatementNode::Assignment(syntax_trees::statement::TableAssignment {
+                    target,
+                    value: snapshot_value,
+                }),
+            );
             let flag = generated_statements::observed_zero_flag(syntax_trees);
             collect_generated_primitives(syntax_trees, generated_start, primitives);
+            let observation = [raw, snap_image, snap_flags, snap_mask, flag];
             for block in blocks.iter_mut() {
                 if let Some(index) = block
                     .instructions
                     .iter()
                     .position(|candidate| *candidate == snapshot)
                 {
-                    observation.push(flag);
                     block.instructions.splice(index..index, observation);
-
                     break;
                 }
             }

@@ -136,6 +136,7 @@ pub(crate) fn bind(
     Vec<StatementHandle>,
 ) {
     let mut registers = [ExpressionHandle::invalid(); ASM_SCRATCH_SLOT_COUNT];
+    let mut register_members = [HandleSpan::empty(); ASM_SCRATCH_SLOT_COUNT];
     let mut bindings = Vec::new();
     let names: Vec<_> = trees
         .expressions
@@ -148,8 +149,10 @@ pub(crate) fn bind(
             else {
                 return None;
             };
-            let members = path_application.is_none().then_some(path.to_owned())?;
-            let [identifier] = trees.expressions.identifier_path_members(members) else {
+            if path_application.is_some() {
+                return None;
+            }
+            let [identifier] = trees.expressions.identifier_path_members(*path) else {
                 return None;
             };
             NAMES
@@ -159,9 +162,17 @@ pub(crate) fn bind(
         })
         .collect();
     for (handle, index) in names {
-        let hidden = format!("asm#scratch#{scope}#{}", NAMES[index]);
         if !registers[index].is_valid() {
-            registers[index] = name(trees, &hidden);
+            let hidden = format!("asm#scratch#{scope}#{}", NAMES[index]);
+            let member = trees
+                .expressions
+                .append_identifier_path_member(Identifier::generated(&hidden));
+            let members = HandleSpan::from_parts(member, 1);
+            register_members[index] = members;
+            registers[index] = trees.expressions.insert(ExpressionNode::Name {
+                members,
+                application: None,
+            });
             let type_reference = if [15, 16, 19, 20].contains(&index) {
                 wide_type(trees)
             } else if index == ASM_ZERO_FLAG_SLOT {
@@ -185,18 +196,11 @@ pub(crate) fn bind(
                     })),
             );
         }
-        let ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } = trees.expressions.expression(registers[index]).clone()
-        else {
-            unreachable!()
-        };
         trees.expressions.replace_expression(
             handle,
             ExpressionNode::Name {
-                members: path,
-                application: path_application,
+                members: register_members[index],
+                application: None,
             },
         );
     }
@@ -253,12 +257,12 @@ pub(crate) fn preserve_sub_operands(
     trees: &mut SyntaxTrees,
     destination: ExpressionHandle,
     source: ExpressionHandle,
-) -> Vec<StatementHandle> {
+) -> [StatementHandle; 2] {
     let destination = trees.expressions.expression(destination).clone();
     let destination = trees.expressions.insert(destination);
     let source = trees.expressions.expression(source).clone();
     let source = trees.expressions.insert(source);
-    vec![
+    [
         write(trees, "asm#sub_left", destination),
         write(trees, "asm#sub_right", source),
     ]
@@ -356,11 +360,11 @@ pub(crate) fn arithmetic_flags(
     }
     write(trees, "asm#flags", value)
 }
-pub(crate) fn initialize_flags(trees: &mut SyntaxTrees) -> Vec<StatementHandle> {
+pub(crate) fn initialize_flags(trees: &mut SyntaxTrees) -> [StatementHandle; 2] {
     let zero = wide_literal(trees, 0);
     let flags = write(trees, "asm#flags", zero);
     let zero = wide_literal(trees, 0);
-    vec![flags, write(trees, "asm#flags_mask", zero)]
+    [flags, write(trees, "asm#flags_mask", zero)]
 }
 pub(crate) fn replace_arithmetic_flags(trees: &mut SyntaxTrees) -> StatementHandle {
     let mask = wide_literal(trees, 0x8d5);
@@ -372,23 +376,12 @@ pub(crate) fn observe_environment(
 ) -> StatementHandle {
     write(trees, "asm#flags_environment", raw)
 }
-pub(crate) fn snapshot(trees: &mut SyntaxTrees) -> Vec<StatementHandle> {
+pub(crate) fn snapshot(trees: &mut SyntaxTrees) -> [StatementHandle; 3] {
     let all = trees.expressions.insert(ExpressionNode::Integer(
         IntegerLiteral::from_parts(false, IntegerRadix::Hexadecimal, "ffffffffffffffff")
             .expect("compiler-owned flag mask"),
     ));
-    let target_type = wide_type(trees);
-    let all = trees
-        .expressions
-        .insert(ExpressionNode::Cast(TableCastExpression {
-            value: all,
-            target_type,
-            target_label: HandleSpan::empty(),
-            domain: ArithmeticDomain::Exact,
-            semantic_domain: HandleSpan::empty(),
-            semantic_domain_arguments: HandleSpan::empty(),
-            form: Default::default(),
-        }));
+    let all = wide_cast(trees, all);
     let replacement = name(trees, "asm#flags_mask");
     let mask = binary(trees, all, BinaryOperator::BitwiseXor, replacement);
     let environment = name(trees, "asm#flags_environment");
@@ -401,7 +394,7 @@ pub(crate) fn snapshot(trees: &mut SyntaxTrees) -> Vec<StatementHandle> {
     let flags = binary(trees, snapshot, BinaryOperator::BitwiseAnd, mask);
     let flags = write(trees, "asm#flags", flags);
     let mask = replace_arithmetic_flags(trees);
-    vec![image, flags, mask]
+    [image, flags, mask]
 }
 pub(crate) fn observed_zero_flag(trees: &mut SyntaxTrees) -> StatementHandle {
     let flags = name(trees, "asm#flags");

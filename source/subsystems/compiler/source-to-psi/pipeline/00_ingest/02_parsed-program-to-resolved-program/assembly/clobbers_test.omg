@@ -1,5 +1,6 @@
 use clobbers.omg as cs;
 use control_flow_and_exits.omg as cf;
+use flags_and_scratch.omg as fs;
 use instruction_contracts.omg as ic;
 
 public data Stage02AssemblyBufs [copy] {
@@ -365,5 +366,50 @@ public machine test_assembly_flags_policy_and_inline_place_fast_path(
 
     let ok: bool = p_ok == |cf|::ASM_CFG_OK && p_arm == |cf|::ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE && p_popfq == |cf|::ASM_CFG_ERR_SCRATCH_WITH_POPFQ
         && body_ens_ok == |cf|::ASM_CFG_OK && body_ens_bad == |cf|::ASM_CFG_ERR_BODY_ENSURES_EXIT && fast_ok && !fast_labeled;
+    require_true(ok);
+}
+
+public machine test_assembly_scratch_typing_and_flag_materialization_gate(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    let wide_15: u8 = |fs|::classify_scratch_slot_type(15u32, 14u32);
+    let wide_20: u8 = |fs|::classify_scratch_slot_type(20u32, 14u32);
+    let zf_slot: u8 = |fs|::classify_scratch_slot_type(14u32, 14u32);
+    let gpr_slot: u8 = |fs|::classify_scratch_slot_type(0u32, 14u32);
+
+    let no_snap: bool = |fs|::should_materialize_hardware_flags(false, false, true, true, true);
+    let restores: bool = |fs|::should_materialize_hardware_flags(true, true, true, true, true);
+    let unused: bool = |fs|::should_materialize_hardware_flags(true, false, false, false, false);
+    let needed: bool = |fs|::should_materialize_hardware_flags(true, false, false, false, true);
+
+    let ok: bool = wide_15 == |fs|::SCRATCH_TYPE_U64 && wide_20 == |fs|::SCRATCH_TYPE_U64 && zf_slot == |fs|::SCRATCH_TYPE_BOOL && gpr_slot == |fs|::SCRATCH_TYPE_U32
+        && !no_snap && !restores && !unused && needed;
+    require_true(ok);
+}
+
+public machine test_assembly_arithmetic_flag_synthesis_and_snapshot_masking(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    // Subtract 5 - 5 = 0: ZF=1 (64), PF=1 (4), CF=0, AF=0, SF=0, OF=0 -> 68.
+    let sub_zero: u64 = |fs|::synthesize_arithmetic_flags(|fs|::FLAG_PRODUCER_SUBTRACT, 5u32, 5u32, 0u32);
+    // Add 0xffffffff + 1 = 0: CF=1 (1), PF=1 (4), AF=1 (16), ZF=1 (64), SF=0, OF=0 -> 85.
+    let add_wrap: u64 = |fs|::synthesize_arithmetic_flags(|fs|::FLAG_PRODUCER_ADD, 0xffffffffu32, 1u32, 0u32);
+    // BitwiseAnd 0x80000000 & 0x80000000 = 0x80000000: SF=1 (128), PF=1 (4), CF=0, OF=0 -> 132.
+    let and_sign: u64 = |fs|::synthesize_arithmetic_flags(|fs|::FLAG_PRODUCER_BITWISE_AND, 0x80000000u32, 0x80000000u32, 0x80000000u32);
+
+    // Snapshot preserves non-arithmetic environment bits (e.g. bit 9 IF = 0x200) while replacing arithmetic bits via 0x8d5.
+    let snap_zf: |fs|::FlagSnapshotOutcome = |fs|::merge_observed_flags_snapshot(0x202u64, sub_zero, |fs|::ARITHMETIC_FLAGS_MASK);
+    let snap_nz: |fs|::FlagSnapshotOutcome = |fs|::merge_observed_flags_snapshot(0x202u64, and_sign, |fs|::ARITHMETIC_FLAGS_MASK);
+
+    let ok: bool = sub_zero == 68u64 && add_wrap == 85u64 && and_sign == 132u64 && snap_zf.snapshot_image == (0x202u64 | 68u64) && snap_zf.retained_flags == 68u64
+        && snap_zf.observed_zf && snap_nz.retained_flags == 132u64 && !snap_nz.observed_zf;
     require_true(ok);
 }

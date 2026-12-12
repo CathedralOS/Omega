@@ -1,0 +1,98 @@
+// Port of Stage 02 inline-assembly scratch slot typing, hardware-flag materialization gating,
+// and arithmetic flag synthesis / snapshot masking from Rust:
+//   - declarations/assembly/generated_statements.rs
+//   - declarations/assembly/flags.rs
+
+public const SCRATCH_TYPE_U32: u8 = 0u8;
+public const SCRATCH_TYPE_U64: u8 = 1u8;
+public const SCRATCH_TYPE_BOOL: u8 = 2u8;
+
+public const FLAG_PRODUCER_SUBTRACT: u8 = 0u8;
+public const FLAG_PRODUCER_ADD: u8 = 1u8;
+public const FLAG_PRODUCER_BITWISE_AND: u8 = 2u8;
+
+public const ARITHMETIC_FLAGS_MASK: u64 = 0x8d5u64;
+public const ZERO_FLAG_BIT: u64 = 64u64;
+
+public machine classify_scratch_slot_type(
+    slot_index: u32,
+    zero_flag_slot: u32
+) -> u8 {
+    match slot_index == 15u32 || slot_index == 16u32 || slot_index == 19u32 || slot_index == 20u32 {
+        true -> SCRATCH_TYPE_U64,
+        false ->
+            match slot_index == zero_flag_slot {
+                true -> SCRATCH_TYPE_BOOL,
+                false -> SCRATCH_TYPE_U32
+            }
+    }
+}
+
+public machine should_materialize_hardware_flags(
+    has_snapshots: bool,
+    restores_flags: bool,
+    has_arithmetic_updates: bool,
+    has_body_requires: bool,
+    any_block_needs_flags: bool
+) -> bool {
+    match !has_snapshots || restores_flags {
+        true -> false,
+        false -> has_arithmetic_updates || has_body_requires || any_block_needs_flags
+    }
+}
+
+public machine synthesize_arithmetic_flags(
+    producer: u8,
+    left: u32,
+    right: u32,
+    result: u32
+) -> u64 {
+    let left64: u64 = left as u64;
+    let right64: u64 = right as u64;
+    let cf: u64 = match producer {
+        0u8 -> (((left64 + 4294967296u64) - right64) >> 32u64) ^ 1u64,
+        1u8 -> (left64 + right64) >> 32u64,
+        _ -> 0u64
+    };
+    let of: u64 = match producer {
+        0u8 -> {
+            let overflow: u32 = ((left ^ right) & (left ^ result)) & 0x80000000u32;
+            (overflow >> 20u32) as u64
+        },
+        1u8 -> {
+            let overflow: u32 = ((left ^ result) & (right ^ result)) & 0x80000000u32;
+            (overflow >> 20u32) as u64
+        },
+        _ -> 0u64
+    };
+    let af: u64 = (((left ^ right) ^ result) & 16u32) as u64;
+    let sf: u64 = ((result & 0x80000000u32) >> 24u32) as u64;
+    let zf: u64 = match result == 0u32 {
+        true -> ZERO_FLAG_BIT,
+        false -> 0u64
+    };
+    let folded: u32 = (result ^ (result >> 4u32)) & 15u32;
+    let pf: u64 = (((0x9669u32 >> folded) & 1u32) << 2u32) as u64;
+    cf | pf | af | zf | sf | of
+}
+
+public data FlagSnapshotOutcome [copy] {
+    snapshot_image: u64;
+    retained_flags: u64;
+    observed_zf: bool;
+}
+
+public machine merge_observed_flags_snapshot(
+    environment_flags: u64,
+    tracked_flags: u64,
+    replacement_mask: u64
+) -> FlagSnapshotOutcome {
+    let keep_mask: u64 = 0xffffffffffffffffu64 ^ replacement_mask;
+    let image: u64 = (environment_flags & keep_mask) | tracked_flags;
+    let retained: u64 = image & ARITHMETIC_FLAGS_MASK;
+    FlagSnapshotOutcome {
+        snapshot_image: image,
+        retained_flags: retained,
+        observed_zf: (retained & ZERO_FLAG_BIT) != 0u64
+    }
+}
