@@ -1,0 +1,146 @@
+use work_algebra.omg as wa;
+use lengths_and_summaries.omg as ls;
+
+public trait SourceComplexityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_work_algebra_channels_and_report_review()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `work.rs::tests::crash_skips_caller_tail`.
+    let crash_ch: |wa|::WorkChannels = |wa|::channels_stopped(12u64);
+    let call_out: |wa|::ChannelsOutcome = |wa|::channels_choice(|wa|::channels_charge(2u64), crash_ch);
+    require_true(call_out.status == |wa|::STATUS_OK);
+    let seq_out: |wa|::ChannelsOutcome = |wa|::channels_then(call_out.channels, |wa|::channels_charge(9u64));
+    require_true(seq_out.status == |wa|::STATUS_OK);
+    let tot: |wa|::BoundOutcome = |wa|::channels_total(seq_out.channels);
+    require_true(tot.status == |wa|::STATUS_OK && tot.bound.has_maximum && tot.bound.maximum == 12u64);
+
+    // 2. Mirrors `work.rs::tests::scalar_transfers_cannot_grow_expressions_indefinitely`.
+    let full_input: |wa|::WorkBound = |wa|::bound_input(|wa|::MAX_EXPRESSION_BYTES, 7u64, false, 0u64);
+    let st_ok: |wa|::StepsOutcome = |wa|::bound_storage_steps(full_input);
+    require_true(st_ok.status == |wa|::STATUS_OK && st_ok.steps == 128u64);
+    let reduced_over: |wa|::WorkBound = |wa|::bound_reduced(full_input);
+    let st_err: |wa|::StepsOutcome = |wa|::bound_storage_steps(reduced_over);
+    require_true(st_err.status == |wa|::STATUS_LIMIT);
+
+    // 3. Mirrors `work.rs::tests::overflow_never_saturates`.
+    let huge: |wa|::WorkBound = |wa|::bound_units(18446744073709551615u64);
+    require_true(|wa|::bound_times(huge, |wa|::bound_units(2u64)).status == |wa|::STATUS_OVERFLOW);
+    require_true(|wa|::bound_plus(huge, |wa|::bound_units(1u64)).status == |wa|::STATUS_OVERFLOW);
+
+    // 4. Loop finish (`count * back + exit`): 5 iterations of 3 units + 4 exit units = 19 units.
+    let loop_body: |wa|::WorkChannels = |wa|::WorkChannels {
+        normal: |wa|::opt_some(|wa|::bound_units(4u64)),
+        stopped: |wa|::opt_none(),
+        back: |wa|::opt_some(|wa|::bound_units(3u64))
+    };
+    let finished: |wa|::ChannelsOutcome = |wa|::channels_finish(loop_body, |wa|::bound_units(5u64));
+    require_true(finished.status == |wa|::STATUS_OK);
+    let loop_tot: |wa|::BoundOutcome = |wa|::channels_total(finished.channels);
+    require_true(loop_tot.status == |wa|::STATUS_OK && loop_tot.bound.has_maximum && loop_tot.bound.maximum == 19u64);
+
+    // 5. Triangular pairs `choose(n, 2)` and overflow check.
+    let p10: |wa|::PairsOutcome = |wa|::choose_two_pairs(10u64);
+    require_true(p10.status == |wa|::STATUS_OK && p10.pairs == 45u64);
+    let p_huge: |wa|::PairsOutcome = |wa|::choose_two_pairs(18446744073709551615u64);
+    require_true(p_huge.status == |wa|::STATUS_OVERFLOW);
+
+    // 6. Report review precedence & budget comparison.
+    let num10: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 10u64 };
+    let num20: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 20u64 };
+    let sym: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_SYMBOLIC, maximum: 0u64 };
+    let inc: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_INCOMPLETE, maximum: 0u64 };
+    require_true(|wa|::review_against(num20, num10, true) == |wa|::REVIEW_CEILING_INCREASED);
+    require_true(|wa|::review_against(num10, num20, true) == |wa|::REVIEW_CEILING_DECREASED);
+    require_true(|wa|::review_against(num10, sym, true) == |wa|::REVIEW_COVERAGE_CHANGED);
+    require_true(|wa|::review_against(num10, inc, true) == |wa|::REVIEW_INCOMPLETE);
+    require_true(|wa|::review_against(num10, num10, false) == |wa|::REVIEW_EVIDENCE_CHANGED);
+    require_true(|wa|::review_against(num10, num10, true) == |wa|::REVIEW_UNCHANGED);
+    require_true(|wa|::compare_budget(10u64, 10u64) == |wa|::BUDGET_COVERED);
+    require_true(|wa|::compare_budget(11u64, 10u64) == |wa|::BUDGET_ABOVE_NOT_ESTABLISHED);
+}
+
+public machine test_lengths_fuel_and_summary_table()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `views.rs::tests::a_branch_pays_only_for_lengths_on_its_path`.
+    mutable entries: [|ls|::SlotLengthEntry; 8];
+    let fuel0: |wa|::FuelState = |wa|::FuelState { remaining: 4u64 };
+    // Insert slot 500_000 -> cost 1 + 0 = 1, remaining 3.
+    let s1: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], 0u64, 500000u64, true, 2u64, fuel0);
+    require_true(s1.status == |wa|::STATUS_OK && s1.count == 1u64 && s1.fuel.remaining == 3u64);
+    // Insert slot 1 before 500_000 -> cost 1 + 1 = 2, remaining 1.
+    let s2: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], s1.count, 1u64, true, 0u64, s1.fuel);
+    require_true(s2.status == |wa|::STATUS_OK && s2.count == 2u64 && s2.fuel.remaining == 1u64);
+    let g1: |ls|::LengthLookup = |ls|::lengths_argument(@entries[..], s2.count, 1u64, true, |ls|::ACCESS_SHARED_BORROW);
+    let g1_mut: |ls|::LengthLookup = |ls|::lengths_argument(@entries[..], s2.count, 1u64, true, |ls|::ACCESS_MUTABLE_BORROW);
+    require_true(g1.found && g1.length == 0u64 && !g1_mut.found);
+
+    // Header check passes when unchanged and fails when slot 500_000 mutates.
+    let header_ok: [|ls|::SlotLengthEntry; 1] = [|ls|::SlotLengthEntry { slot_id: 500000u64, length: 2u64 }];
+    require_true(|ls|::lengths_check_header(@entries[..], s2.count, @header_ok[..], 1u64) == |wa|::STATUS_OK);
+    let header_bad: [|ls|::SlotLengthEntry; 1] = [|ls|::SlotLengthEntry { slot_id: 500000u64, length: 9u64 }];
+    require_true(|ls|::lengths_check_header(@entries[..], s2.count, @header_bad[..], 1u64) == |wa|::STATUS_UNSUPPORTED);
+
+    // Remove slot 1 shifts 1 element (cost 1 -> remaining 0), then removing slot 500_000 shifts 0 elements (cost 0 -> OK).
+    let s3: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], s2.count, 1u64, false, 0u64, s2.fuel);
+    require_true(s3.status == |wa|::STATUS_OK && s3.count == 1u64 && s3.fuel.remaining == 0u64);
+    let s4: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], s3.count, 500000u64, false, 0u64, s3.fuel);
+    require_true(s4.status == |wa|::STATUS_OK && s4.count == 0u64);
+
+    // 2. Direct-mapped summary table (`summaries.rs`): remember, hit, wide/long skip, collision eviction.
+    mutable table: [|ls|::SummaryRecord; 16];
+    let ctx_a: |ls|::SummaryContext = |ls|::SummaryContext {
+        machine_id: 3u64,
+        depth: 1u64,
+        has_enclosing: false,
+        enclosing_serial: 0u64
+    };
+    let ctx_collide: |ls|::SummaryContext = |ls|::SummaryContext {
+        machine_id: 19u64, // 19 % 16 == 3 % 16 == 3
+        depth: 1u64,
+        has_enclosing: false,
+        enclosing_serial: 0u64
+    };
+    let arg_ok: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_input(32u64, 99u64, true, 100u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let arg_too_long: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_input(200u64, 88u64, false, 0u64), // ceil(200/16) = 13 > 8 steps
+    has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: true, length: 64u64 }];
+    let saved_ch: |wa|::WorkChannels = |wa|::channels_charge(42u64);
+
+    // Long symbolic input (> 8 storage steps) is skipped without failing.
+    require_true(!|ls|::summary_remember(@mutable table[..], ctx_a, @arg_too_long[..], 1u64, @lens[..], 1u64, saved_ch, false));
+    // Bounded input is remembered and retrieved on exact match.
+    require_true(|ls|::summary_remember(@mutable table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64, saved_ch, true));
+    let hit: |ls|::SummaryLookup = |ls|::summary_get(@table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64);
+    require_true(hit.hit && hit.traversed && hit.channels.normal.present && hit.channels.normal.bound.offset == 42u64);
+
+    // Collision on slot 3 evicts ctx_a cleanly.
+    require_true(|ls|::summary_remember(@mutable table[..], ctx_collide, @arg_ok[..], 1u64, @lens[..], 1u64, |wa|::channels_charge(7u64), false));
+    require_true(!|ls|::summary_get(@table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64).hit);
+    let hit_b: |ls|::SummaryLookup = |ls|::summary_get(@table[..], ctx_collide, @arg_ok[..], 1u64, @lens[..], 1u64);
+    require_true(hit_b.hit && !hit_b.traversed && hit_b.channels.normal.bound.offset == 7u64);
+}
