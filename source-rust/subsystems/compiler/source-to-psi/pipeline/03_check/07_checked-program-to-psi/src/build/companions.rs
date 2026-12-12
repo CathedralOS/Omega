@@ -120,7 +120,7 @@ pub(crate) fn produce(
                 .map(move |(operation, operands)| ((machine, *operation), Some(operands)))
         })
         .collect();
-    if operands.len() > 1 {
+    if operands.len() > 1 && !operands.is_sorted_by_key(|(site, _)| *site) {
         operands.sort_unstable_by_key(|(site, _)| *site);
     }
     for machine in &module.machines {
@@ -144,10 +144,17 @@ pub(crate) fn produce(
             };
             match protocol {
                 BoundaryOperation::Selection(name) => {
-                    let designated = operands
-                        .binary_search_by_key(&(site.machine, site.operation), |(site, _)| *site)
-                        .ok()
-                        .and_then(|i| operands[i].1.take())
+                    let designated = (!operands.is_empty())
+                        .then(|| {
+                            operands
+                                .binary_search_by_key(
+                                    &(site.machine, site.operation),
+                                    |(site, _)| *site,
+                                )
+                                .ok()
+                                .and_then(|i| operands[i].1.take())
+                        })
+                        .flatten()
                         .ok_or_else(|| {
                             refused("a Build selection call carries no designated operands")
                         })?;
@@ -485,7 +492,9 @@ fn binding(
             .filter(|boundary| boundary.owning_service == Some(service))
             .map(|boundary| boundary.id)
             .collect::<Vec<_>>();
-        boundaries.sort_unstable();
+        if boundaries.len() > 1 && !boundaries.is_sorted() {
+            boundaries.sort_unstable();
+        }
         Ok(crate::TerminalBuildProviderRequirement {
             declaration,
             application,
@@ -916,11 +925,13 @@ impl NativeLocatorShapes {
             .iter()
             .map(|row| (row.id, LocatorShapeState::Unread))
             .collect::<Vec<_>>();
-        if !rows.is_sorted_by_key(|(id, _)| *id) {
-            rows.sort_unstable_by_key(|(id, _)| *id);
-        }
-        if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(refused("native locator type rows repeat an identity"));
+        if rows.len() > 1 {
+            if !rows.is_sorted_by_key(|(id, _)| *id) {
+                rows.sort_unstable_by_key(|(id, _)| *id);
+            }
+            if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(refused("native locator type rows repeat an identity"));
+            }
         }
         Ok(Self { rows })
     }
