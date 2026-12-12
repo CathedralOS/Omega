@@ -1,0 +1,10 @@
+machine value() -> u8 {
+    85
+}
+
+machine main() -> u8 {
+    transition {
+        value() == 85 -> { value() % 43 },
+        _ -> 7
+    }
+}

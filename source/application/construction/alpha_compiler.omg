@@ -25,17 +25,26 @@ machine compile_tail_expr(
         },
         _ -> {
             st.tail_expr = true;
+            st.direct_arm = true;
             compile_expr(st);
+            st.direct_arm = false;
             st.tail_expr = false;
         }
     };
 }
 
 machine call_is_tail(
-    st: @|acor|::CompilerState
+    st: @mutable |acor|::CompilerState
 ) -> u64 {
-    transition st.tail_expr && st.op_sp == 0 && (st.tok_kind == |acor|::TK_COMMA || st.tok_kind == |acor|::TK_RBRACE) {
-        true -> 1,
+    // A bare call in a direct transition arm is a transfer. A larger
+    // expression beginning with a call needs parentheses or a block.
+    transition {
+        !st.tail_expr || st.op_sp != 0 -> 0,
+        st.tok_kind == |acor|::TK_COMMA || st.tok_kind == |acor|::TK_RBRACE -> 1,
+        st.direct_arm -> {
+            |acor|::set_err(st, |acor|::ERR_PARSING);
+            0
+        },
         _ -> 0
     }
 }
@@ -1244,7 +1253,7 @@ machine expr_pop_frame4(
 {
     transition k == |acor|::OPK_SLICE_END {
         true -> expr_slice_end(st, base, idx, a, b, c, fuel),
-        _ -> expr_pop_frame5(st, base, idx, k, a, b, c, fuel)
+        _ -> expr_pop_frame5(st, base, idx, k, a, b, fuel)
     }
 }
 
@@ -1297,7 +1306,6 @@ machine expr_pop_frame5(
     k: u64,
     a: u64,
     b: u64,
-    c: u64,
     fuel: u64
 )
     requires idx < |acor|::MAX_OPS, fuel > 0, fuel <= EXPR_FUEL
@@ -1393,6 +1401,22 @@ machine expr_call_finish(
 
 // --- Explicit block stack for zero-recursion statement compilation ---
 
+// Each frame saves the local scope and the patches to resume after an arm.
+// Only the contiguous GUARD_ARM..LAST_ARM group transfers control in tail
+// position. Match arms rejoin, with a destination slot for an initializer.
+const MACHINE_BODY: u64 = 0;
+const MATCH_TRUE: u64 = 1;
+const MATCH_FALSE: u64 = 2;
+const MATCH_ELSE: u64 = 3;
+const LET_TRUE: u64 = 4;
+const LET_FALSE: u64 = 5;
+const LET_ELSE: u64 = 6;
+const GUARD_ARM: u64 = 7;
+const BOOL_ARM: u64 = 8;
+const FALSE_ARM: u64 = 9;
+const INT_ARM: u64 = 10;
+const LAST_ARM: u64 = 11;
+
 machine blk_push(
     st: @mutable |acor|::CompilerState,
     k: u64,
@@ -1427,7 +1451,7 @@ machine compile_machine_body(
 ) {
     |acor|::expect(st, |acor|::TK_LBRACE);
     st.blk_sp = 0;
-    blk_push(st, 0, 0, 0);
+    blk_push(st, MACHINE_BODY, 0, 0);
     compile_stmts_loop(st, EXPR_FUEL);
 }
 
@@ -1515,41 +1539,41 @@ machine compile_blk_pop(
     let p2: u64 = st.blk_p2[idx];
     st.v_count = st.blk_v[idx];
     st.blk_sp = idx;
-    match k == 1 {
+    match k == MATCH_TRUE || k == MATCH_FALSE || k == LET_TRUE || k == LET_FALSE {
         true -> {
-            // End of match true-arm: jump over else, patch p_else, enter else-arm.
+            // A statement continues at the join, unlike a transition.
             let pend: u64 = |acor|::emit_jmp(st, 0);
-            match st.tok_kind == |acor|::TK_COMMA {
-                true -> {
-                    |acor|::next_tok(st);
-                },
-                _ -> {
-                }
-            };
+            |acor|::expect(st, |acor|::TK_COMMA);
             |acor|::patch_here(st, p1);
-            |acor|::next_tok(st);
-            |acor|::expect(st, |acor|::TK_ARROW);
-            |acor|::expect(st, |acor|::TK_LBRACE);
-            blk_push(st, 2, 0, pend);
+            expect_fallback(st, k == MATCH_FALSE || k == LET_FALSE);
+            match k == LET_TRUE || k == LET_FALSE {
+                true -> {
+                    blk_push(st, LET_ELSE, p2, pend);
+                },
+                _ -> {
+                    blk_push(st, MATCH_ELSE, 0, pend);
+                }
+            };
+            compile_arm_body(st, false);
         },
         _ -> {
         }
     };
-    match k == 2 {
+    match k == MATCH_ELSE || k == LET_ELSE {
         true -> {
-            // End of match else-arm: close match `}`, optional `;`, patch p_end.
-            match st.tok_kind == |acor|::TK_COMMA {
+            close_arms(st);
+            |acor|::patch_here(st, p2);
+            match k == LET_ELSE {
                 true -> {
-                    |acor|::next_tok(st);
+                    |acor|::emit_slot_addr(st, 1, p1);
+                    |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                 },
                 _ -> {
                 }
             };
-            |acor|::expect(st, |acor|::TK_RBRACE);
-            |acor|::patch_here(st, p2);
-            match st.tok_kind == |acor|::TK_SEMI {
+            match k == LET_ELSE || st.tok_kind == |acor|::TK_SEMI {
                 true -> {
-                    |acor|::next_tok(st);
+                    |acor|::expect(st, |acor|::TK_SEMI);
                 },
                 _ -> {
                 }
@@ -1558,7 +1582,7 @@ machine compile_blk_pop(
         _ -> {
         }
     };
-    match k >= 3 {
+    match k >= GUARD_ARM && k <= LAST_ARM {
         true -> {
             finish_transition_arm(st, k, p1);
         },
@@ -1579,14 +1603,7 @@ machine compile_stmt_dispatch(
 {
     match |acor|::tok_is5(st, 109, 97, 116, 99, 104) {
         true -> {
-            |acor|::next_tok(st);
-            compile_expr(st);
-            let p_else: u64 = |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0);
-            |acor|::expect(st, |acor|::TK_LBRACE);
-            |acor|::next_tok(st);
-            |acor|::expect(st, |acor|::TK_ARROW);
-            |acor|::expect(st, |acor|::TK_LBRACE);
-            blk_push(st, 1, p_else, 0);
+            compile_match(st, false, 0);
         },
         _ -> {
             match |acor|::tok_is3(st, 108, 101, 116) || |acor|::tok_is7(st, 109, 117, 116, 97, 98, 108, 101) {
@@ -1620,6 +1637,60 @@ machine compile_stmt_dispatch(
     }
 }
 
+// A match used as an initializer carries the destination slot across
+// both branches. Store the selected value once at the join.
+machine compile_match(
+    st: @mutable |acor|::CompilerState,
+    init: bool,
+    dest: u64
+) {
+    |acor|::next_tok(st);
+    compile_expr(st);
+    |acor|::expect(st, |acor|::TK_LBRACE);
+    let reversed: bool = |acor|::tok_is5(st, 102, 97, 108, 115, 101);
+    let kind: u64 = match init {
+        true -> LET_TRUE,
+        _ -> MATCH_TRUE
+    };
+    let reverse_kind: u64 = match init {
+        true -> LET_FALSE,
+        _ -> MATCH_FALSE
+    };
+    let p_else: u64 = compile_arm_test(st, BOOL_ARM);
+    |acor|::expect(st, |acor|::TK_ARROW);
+    match reversed {
+        true -> {
+            blk_push(st, reverse_kind, p_else, dest);
+        },
+        _ -> {
+            blk_push(st, kind, p_else, dest);
+        }
+    };
+    compile_arm_body(st, false);
+}
+
+machine compile_arm_body(
+    st: @mutable |acor|::CompilerState,
+    tail: bool
+) {
+    match st.tok_kind == |acor|::TK_LBRACE {
+        true -> {
+            |acor|::next_tok(st);
+        },
+        _ -> {
+            match tail {
+                true -> {
+                    compile_tail_expr(st);
+                },
+                _ -> {
+                    compile_expr(st);
+                }
+            };
+            st.arm_done = true;
+        }
+    };
+}
+
 machine compile_let(
     st: @mutable |acor|::CompilerState
 ) {
@@ -1642,14 +1713,22 @@ machine compile_let(
     match st.tok_kind == |acor|::TK_EQ {
         true -> {
             |acor|::next_tok(st);
-            compile_expr(st);
-            |acor|::emit_slot_addr(st, 1, off);
-            |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
+            match |acor|::tok_is5(st, 109, 97, 116, 99, 104) {
+                true -> {
+                    compile_match(st, true, off);
+                },
+                _ -> {
+                    compile_expr(st);
+                    |acor|::emit_slot_addr(st, 1, off);
+                    |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
+                    |acor|::expect(st, |acor|::TK_SEMI);
+                }
+            };
         },
         _ -> {
+            |acor|::expect(st, |acor|::TK_SEMI);
         }
     };
-    |acor|::expect(st, |acor|::TK_SEMI);
 }
 
 machine set_block_tail(
@@ -1658,15 +1737,8 @@ machine set_block_tail(
 )
     requires idx < |acor|::MAX_BLKS
 {
-    st.tail_expr = st.blk_k[idx] >= 3;
+    st.tail_expr = st.blk_k[idx] >= GUARD_ARM && st.blk_k[idx] <= LAST_ARM;
 }
-
-// Transition arms terminate the machine. Use the statement stack to resume
-// at the next arm after a block, including a block with a nested transition.
-const GUARD_ARM: u64 = 3;
-const BOOL_ARM: u64 = 4;
-const INT_ARM: u64 = 5;
-const LAST_ARM: u64 = 6;
 
 machine compile_transition(
     st: @mutable |acor|::CompilerState
@@ -1712,20 +1784,19 @@ machine compile_arm(
             k = LAST_ARM;
         },
         _ -> {
+            match kind == BOOL_ARM && |acor|::tok_is5(st, 102, 97, 108, 115, 101) {
+                true -> {
+                    k = FALSE_ARM;
+                },
+                _ -> {
+                }
+            };
             skip = compile_arm_test(st, kind);
         }
     };
     |acor|::expect(st, |acor|::TK_ARROW);
     blk_push(st, k, skip, 0);
-    match st.tok_kind == |acor|::TK_LBRACE {
-        true -> {
-            |acor|::next_tok(st);
-        },
-        _ -> {
-            compile_tail_expr(st);
-            st.arm_done = true;
-        }
-    };
+    compile_arm_body(st, true);
 }
 
 machine compile_arm_test(
@@ -1766,6 +1837,39 @@ machine finish_transition_arm(
     kind: u64,
     skip: u64
 ) {
+    match kind == LAST_ARM {
+        true -> {
+            // The enclosing arm or machine emits the final return.
+            close_arms(st);
+        },
+        _ -> {
+            emit_machine_return(st);
+            |acor|::expect(st, |acor|::TK_COMMA);
+            |acor|::patch_here(st, skip);
+            match kind == BOOL_ARM || kind == FALSE_ARM {
+                true -> {
+                    expect_fallback(st, kind == FALSE_ARM);
+                    blk_push(st, LAST_ARM, 0, 0);
+                    compile_arm_body(st, true);
+                },
+                _ -> {
+                    compile_arm(st, kind);
+                }
+            };
+        }
+    };
+}
+
+machine emit_machine_return(
+    st: @mutable |acor|::CompilerState
+) {
+    match st.cur_ret_u8 == 1 && st.last_expr_bool == 1 {
+        true -> {
+            |acor|::set_err(st, |acor|::ERR_TYPING);
+        },
+        _ -> {
+        }
+    };
     match st.cur_has_ret == 0 {
         true -> {
             |acor|::emit_imm(st, 0, 0);
@@ -1774,6 +1878,11 @@ machine finish_transition_arm(
         }
     };
     |acor|::emit_u8(st, |acor|::OP_RET);
+}
+
+machine close_arms(
+    st: @mutable |acor|::CompilerState
+) {
     match st.tok_kind == |acor|::TK_COMMA {
         true -> {
             |acor|::next_tok(st);
@@ -1781,13 +1890,21 @@ machine finish_transition_arm(
         _ -> {
         }
     };
-    match kind == LAST_ARM {
+    |acor|::expect(st, |acor|::TK_RBRACE);
+}
+
+machine expect_fallback(
+    st: @mutable |acor|::CompilerState,
+    first_false: bool
+) {
+    let wildcard: bool = st.tok_kind == |acor|::TK_IDENT && st.tok_len == 1 && |acor|::pkt_at(st, st.tok_start) == 95;
+    match wildcard || (first_false && |acor|::tok_is4(st, 116, 114, 117, 101)) || (!first_false && |acor|::tok_is5(st, 102, 97, 108, 115, 101)) {
         true -> {
-            |acor|::expect(st, |acor|::TK_RBRACE);
+            |acor|::next_tok(st);
+            |acor|::expect(st, |acor|::TK_ARROW);
         },
         _ -> {
-            |acor|::patch_here(st, skip);
-            compile_arm(st, kind);
+            |acor|::set_err(st, |acor|::ERR_PARSING);
         }
     };
 }
@@ -2079,6 +2196,7 @@ machine compile_unit(
     st.cur_scope = |acor|::TOP_SCOPE;
     |acor|::emit_imm(st, |acor|::REG_FP, 536870912);
     |acor|::emit_imm(st, |acor|::REG_SP, 1342177280);
+    |acor|::emit_imm(st, |acor|::REG_WORD, 8);
     let entry_patch: u64 = |acor|::emit_call(st, 0);
     |acor|::emit_r1(st, |acor|::OP_HALT, 0);
     match st.u_count == 0 {
@@ -2540,23 +2658,9 @@ machine parse_machine_decl(
     st.last_expr_bool = 0;
     st.pending_nested = 0;
     st.blk_sp = 0;
-    blk_push(st, 0, 0, 0);
+    blk_push(st, MACHINE_BODY, 0, 0);
     compile_stmts_loop(st, EXPR_FUEL);
-    match st.cur_ret_u8 == 1 && st.last_expr_bool == 1 {
-        true -> {
-            |acor|::set_err(st, |acor|::ERR_TYPING);
-        },
-        _ -> {
-        }
-    };
-    match st.cur_has_ret == 0 {
-        true -> {
-            |acor|::emit_imm(st, 0, 0);
-        },
-        _ -> {
-        }
-    };
-    |acor|::emit_u8(st, |acor|::OP_RET);
+    emit_machine_return(st);
     match st.pending_nested == 1 {
         true -> {
             compile_nested_machines(st, fn_idx, EXPR_FUEL);
@@ -2705,21 +2809,7 @@ machine parse_nested_machine_decl(
     st.last_expr_bool = 0;
     st.pending_nested = 0;
     compile_machine_body(st);
-    match st.cur_ret_u8 == 1 && st.last_expr_bool == 1 {
-        true -> {
-            |acor|::set_err(st, |acor|::ERR_TYPING);
-        },
-        _ -> {
-        }
-    };
-    match st.cur_has_ret == 0 {
-        true -> {
-            |acor|::emit_imm(st, 0, 0);
-        },
-        _ -> {
-        }
-    };
-    |acor|::emit_u8(st, |acor|::OP_RET);
+    emit_machine_return(st);
 }
 
 machine set_machine_defined(

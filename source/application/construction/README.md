@@ -4,8 +4,8 @@ The hosted construction application (`source/application/construction/`) reads a
 closed set of Omega sources from stdin, validates package ownership, dependency
 edges, exact package-relative paths, authored Build source selections, and
 `alpha_bootstrap` Console/ProcessExit provider admission before any effects,
-then compiles the entry unit into a deterministic executable Alpha bytecode
-tape written to stdout.
+then compiles the ordinary source units together into a deterministic executable
+Alpha bytecode tape written to stdout.
 
 `build.omg` binds `entry_start` to all six hosted targets (`linux_x86_64`,
 `linux_arm64`, `macos_x86_64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`) as well as
@@ -60,15 +60,18 @@ and one selection per requester before any output or compilation effects:
   the corresponding `alpha_bootstrap::ProgramEntry` binding, service grant, and
   `AlphaConsole`/`NativeProcessExit` provider selection exits `247` with zero
   stdout bytes.
-- A valid closed source set compiles the entry unit to a deterministic Alpha
+- A valid closed source set compiles the ordinary units to a deterministic Alpha
   bytecode tape written to stdout and exits `0`.
-- The reader streams up to 4 MiB of buffer data and retains up to 192 KiB
-  after dropping bundled source bodies. Exceeding either limit exits `252`
-  with zero stdout bytes.
+- The reader streams up to 4 MiB of buffer data and retains up to 224 KiB
+  after dropping bundled source bodies. This arena includes the paths, names,
+  ordinary source units and retained Build files. Each ordinary source unit
+  can contain up to 192 KiB. Exceeding a limit exits `252` with zero stdout
+  bytes.
 
 ## Construct the actual compiler
 
-The current limits are 64 packages, 256 direct dependencies, 512 Product units,
+The current limits are 64 packages, 256 direct dependencies, 512 Product units
+(including up to 64 ordinary source units),
 512 Build files, a 384 KiB Alpha tape buffer, and 256 bytes per package name
 or alias. The packet reader decodes its four-byte words directly so the
 compiler can rebuild from its complete ordinary package within the retained
