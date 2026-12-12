@@ -245,6 +245,47 @@ fn field_argument<'value>(
     Ok(value)
 }
 
+#[derive(Clone, Copy)]
+enum ArgumentTypeShape {
+    Constrained(TypeReferenceHandle),
+    Reference(TypeReferenceHandle),
+    Slice(TypeReferenceHandle),
+    FixedArray(TypeReferenceHandle),
+    Named(SymbolHandle),
+    Generic,
+    Other,
+}
+
+fn argument_type_shape(typed: &TypedTrees, reference: TypeReferenceHandle) -> ArgumentTypeShape {
+    match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            ArgumentTypeShape::Constrained(*base_type)
+        }
+        TypeReferenceNode::Reference { referee, .. } => ArgumentTypeShape::Reference(*referee),
+        TypeReferenceNode::Slice { element_type } => ArgumentTypeShape::Slice(*element_type),
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            ArgumentTypeShape::FixedArray(*element_type)
+        }
+        TypeReferenceNode::Named { symbol, .. } => ArgumentTypeShape::Named(*symbol),
+        TypeReferenceNode::Generic { .. } => ArgumentTypeShape::Generic,
+        _ => ArgumentTypeShape::Other,
+    }
+}
+
+fn format_decimal_u64(mut value: u64, buf: &mut [u8; 20]) -> &str {
+    if value == 0 {
+        buf[19] = b'0';
+        return std::str::from_utf8(&buf[19..]).expect("ASCII digits");
+    }
+    let mut pos = 20;
+    while value > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    std::str::from_utf8(&buf[pos..]).expect("ASCII digits")
+}
+
 fn validate_input_declarations(
     program: &mut TypedTrees,
     destination: TypeReferenceHandle,
@@ -256,15 +297,11 @@ fn validate_input_declarations(
     {
         return Err("invocation value has no retained formal type".into());
     }
-    match program
-        .type_reference_table
-        .type_reference(destination)
-        .clone()
-    {
-        TypeReferenceNode::Constrained { base_type, .. } => {
+    match argument_type_shape(program, destination) {
+        ArgumentTypeShape::Constrained(base_type) => {
             validate_input_declarations(program, base_type, value)
         }
-        TypeReferenceNode::Reference { referee, .. } => {
+        ArgumentTypeShape::Reference(referee) => {
             if program.is_borrowed_byte_slice(destination) {
                 if !matches!(value, BuildTimeValue::Text(_)) {
                     return Err("a byte view requires actual immutable bytes".into());
@@ -274,8 +311,7 @@ fn validate_input_declarations(
                 validate_input_declarations(program, referee, value)
             }
         }
-        TypeReferenceNode::Slice { element_type }
-        | TypeReferenceNode::FixedArray { element_type, .. } => {
+        ArgumentTypeShape::Slice(element_type) | ArgumentTypeShape::FixedArray(element_type) => {
             let BuildTimeValue::Array(elements) = value else {
                 return Err("a typed sequence requires its complete actual elements".into());
             };
@@ -284,12 +320,10 @@ fn validate_input_declarations(
             }
             Ok(())
         }
-        TypeReferenceNode::Named { symbol, .. }
-            if program.symbols.builtin_type_atom(symbol).is_some() =>
-        {
+        ArgumentTypeShape::Named(symbol) if program.symbols.builtin_type_atom(symbol).is_some() => {
             Ok(())
         }
-        TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
+        ArgumentTypeShape::Named(_) | ArgumentTypeShape::Generic => {
             let data = data_argument(program, destination, value)?;
             for field in &data.declared {
                 validate_input_declarations(
@@ -300,7 +334,9 @@ fn validate_input_declarations(
             }
             Ok(())
         }
-        _ => Err("invocation input has no supported closed declaration".into()),
+        ArgumentTypeShape::Other => {
+            Err("invocation input has no supported closed declaration".into())
+        }
     }
 }
 
@@ -309,15 +345,11 @@ pub(super) fn canonical_input_value(
     destination: TypeReferenceHandle,
     value: &BuildTimeValue,
 ) -> Result<BuildTimeValue, String> {
-    match program
-        .type_reference_table
-        .type_reference(destination)
-        .clone()
-    {
-        TypeReferenceNode::Constrained { base_type, .. } => {
+    match argument_type_shape(program, destination) {
+        ArgumentTypeShape::Constrained(base_type) => {
             canonical_input_value(program, base_type, value)
         }
-        TypeReferenceNode::FixedArray { element_type, .. } => {
+        ArgumentTypeShape::FixedArray(element_type) => {
             let BuildTimeValue::Array(data) = value else {
                 return Err("expected fixed array".into());
             };
@@ -331,41 +363,49 @@ pub(super) fn canonical_input_value(
             }
             Ok(BuildTimeValue::Array(elements))
         }
-        TypeReferenceNode::Named { symbol, .. }
-            if program.symbols.builtin_type_atom(symbol).is_some() =>
-        {
+        ArgumentTypeShape::Named(symbol) if program.symbols.builtin_type_atom(symbol).is_some() => {
             Ok(value.clone())
         }
         _ => {
             let definition = program
                 .closed_data_definition(destination)
-                .cloned()
                 .ok_or("invocation value has no exact closed data application")?;
-            let (case_symbol, declared, supplied): (
-                Option<SymbolHandle>,
-                Vec<DataField>,
-                &[(String, BuildTimeValue)],
-            ) = match value {
+            match value {
                 BuildTimeValue::Struct { type_name, fields } => {
                     if type_name != definition.name.as_str()
                         && *type_name != program.normalized_type_identity_text(destination)
                     {
                         return Err("invocation record names another declaration".into());
                     }
-                    (
-                        None,
-                        program
-                            .data_members(&definition)
-                            .iter()
-                            .filter_map(DataMember::as_field)
-                            .cloned()
-                            .collect(),
-                        fields.as_slice(),
-                    )
+                    let members = program.data_members(definition);
+                    let declared_len = members
+                        .iter()
+                        .filter(|member| matches!(member, DataMember::Field(_)))
+                        .count();
+                    if declared_len != fields.len() {
+                        return Err(
+                            "invocation value differs from its complete field roster".into()
+                        );
+                    }
+                    let mut canonical = Vec::with_capacity(declared_len);
+                    for field in members.iter().filter_map(DataMember::as_field) {
+                        canonical.push((
+                            field.member_identity().spelling(),
+                            canonical_input_value(
+                                program,
+                                field.type_reference,
+                                field_argument(field, fields)?,
+                            )?,
+                        ));
+                    }
+                    Ok(BuildTimeValue::Struct {
+                        type_name: definition.name.as_str().to_owned(),
+                        fields: canonical,
+                    })
                 }
                 BuildTimeValue::Case { variant, payload } => {
                     let mut cases = program
-                        .data_members(&definition)
+                        .data_members(definition)
                         .iter()
                         .filter_map(DataMember::as_variant)
                         .filter(|case| selects_member(variant, &case.member_identity()));
@@ -378,46 +418,29 @@ pub(super) fn canonical_input_value(
                     if cases.next().is_some() {
                         return Err("invocation case is ambiguous".into());
                     }
-                    (
-                        Some(selected.symbol),
-                        program.data_payload_fields(selected).to_vec(),
-                        payload.as_slice(),
-                    )
+                    let declared = program.data_payload_fields(selected);
+                    if declared.len() != payload.len() {
+                        return Err(
+                            "invocation value differs from its complete field roster".into()
+                        );
+                    }
+                    let mut canonical = Vec::with_capacity(declared.len());
+                    for field in declared {
+                        canonical.push((
+                            field.member_identity().spelling(),
+                            canonical_input_value(
+                                program,
+                                field.type_reference,
+                                field_argument(field, payload)?,
+                            )?,
+                        ));
+                    }
+                    Ok(BuildTimeValue::Case {
+                        variant: selected.member_identity().spelling(),
+                        payload: canonical,
+                    })
                 }
-                _ => return Err("invocation value differs from its declared data type".into()),
-            };
-            if declared.len() != supplied.len() {
-                return Err("invocation value differs from its complete field roster".into());
-            }
-            let mut fields = Vec::with_capacity(declared.len());
-            for field in &declared {
-                fields.push((
-                    field.member_identity().spelling(),
-                    canonical_input_value(
-                        program,
-                        field.type_reference,
-                        field_argument(field, supplied)?,
-                    )?,
-                ));
-            }
-            if let Some(symbol) = case_symbol {
-                let variant = program
-                    .data_members(&definition)
-                    .iter()
-                    .filter_map(DataMember::as_variant)
-                    .find(|case| case.symbol == symbol)
-                    .ok_or("lost case identity")?
-                    .member_identity()
-                    .spelling();
-                Ok(BuildTimeValue::Case {
-                    variant,
-                    payload: fields,
-                })
-            } else {
-                Ok(BuildTimeValue::Struct {
-                    type_name: definition.name.as_str().to_owned(),
-                    fields,
-                })
+                _ => Err("invocation value differs from its declared data type".into()),
             }
         }
     }
@@ -620,12 +643,8 @@ fn materialize_argument(
             actual
         });
     }
-    let node = match program
-        .type_reference_table
-        .type_reference(destination)
-        .clone()
-    {
-        TypeReferenceNode::Constrained { base_type, .. } => {
+    let node = match argument_type_shape(program, destination) {
+        ArgumentTypeShape::Constrained(base_type) => {
             return materialize_argument(
                 program,
                 state,
@@ -635,7 +654,7 @@ fn materialize_argument(
                 layout_schema,
             );
         }
-        TypeReferenceNode::Reference { referee, .. }
+        ArgumentTypeShape::Reference(referee)
             if matches!(
                 program.type_reference_table.type_reference(referee),
                 TypeReferenceNode::Slice { .. }
@@ -646,7 +665,7 @@ fn materialize_argument(
             // storage and lose the declared enclosing lifetime application.
             return materialize_input(program, state, input_values, destination, value);
         }
-        TypeReferenceNode::Slice { element_type } => {
+        ArgumentTypeShape::Slice(element_type) => {
             let BuildTimeValue::Array(elements) = value else {
                 return Err("a typed sequence requires its complete actual elements".into());
             };
@@ -667,7 +686,7 @@ fn materialize_argument(
                 program.expression_table.insert_expression_handles(elements),
             )
         }
-        TypeReferenceNode::FixedArray { element_type, .. } => {
+        ArgumentTypeShape::FixedArray(element_type) => {
             let BuildTimeValue::Array(elements) = value else {
                 return Err("expected an array value".into());
             };
@@ -698,71 +717,103 @@ fn materialize_argument(
                 program.expression_table.insert_expression_handles(elements),
             )
         }
-        TypeReferenceNode::Named { symbol, .. }
-            if program.symbols.builtin_type_atom(symbol).is_some() =>
-        {
-            let primitive = program
-                .symbols
-                .builtin_type_atom(symbol)
-                .and_then(|atom| match atom {
+        ArgumentTypeShape::Named(symbol) => {
+            if let Some(atom) = program.symbols.builtin_type_atom(symbol) {
+                let primitive = match atom {
                     symbols::BuiltinTypeAtom::Bool => Some(PrimitiveType::Bool),
                     atom => PrimitiveType::from_builtin_atom(atom),
-                })
+                }
                 .ok_or("invocation primitive has no supported value representation")?;
-            match (primitive, value) {
-                (PrimitiveType::Bool, BuildTimeValue::Bool(value)) => {
-                    ExpressionNode::Boolean(*value)
-                }
-                (primitive, BuildTimeValue::Int(value)) if primitive.accepts_integer_literal() => {
-                    let digits = if primitive.is_signed_integer() {
-                        value.unsigned_abs().to_string()
-                    } else {
-                        (*value as u64).to_string()
-                    };
-                    ExpressionNode::Integer(
-                        IntegerLiteral::from_parts(
-                            primitive.is_signed_integer() && *value < 0,
-                            IntegerRadix::Decimal,
-                            &digits,
+                match (primitive, value) {
+                    (PrimitiveType::Bool, BuildTimeValue::Bool(value)) => {
+                        ExpressionNode::Boolean(*value)
+                    }
+                    (primitive, BuildTimeValue::Int(value))
+                        if primitive.accepts_integer_literal() =>
+                    {
+                        let mut digit_buf = [0u8; 20];
+                        let magnitude = if primitive.is_signed_integer() {
+                            value.unsigned_abs()
+                        } else {
+                            *value as u64
+                        };
+                        let digits = format_decimal_u64(magnitude, &mut digit_buf);
+                        ExpressionNode::Integer(
+                            IntegerLiteral::from_parts(
+                                primitive.is_signed_integer() && *value < 0,
+                                IntegerRadix::Decimal,
+                                digits,
+                            )
+                            .map_err(str::to_owned)?,
                         )
-                        .map_err(str::to_owned)?,
-                    )
+                    }
+                    _ => {
+                        return Err(
+                            "invocation value differs from the exact primitive formal".into()
+                        );
+                    }
                 }
-                _ => return Err("invocation value differs from the exact primitive formal".into()),
+            } else {
+                materialize_data_argument(
+                    program,
+                    state,
+                    input_values,
+                    destination,
+                    value,
+                    layout_schema,
+                )?
             }
         }
-        TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
-            let data = data_argument(program, destination, value)?;
-            let mut fields = Vec::with_capacity(data.declared.len());
-            for field in data.declared {
-                let value = field_argument(&field, data.supplied)?;
-                fields.push(TableStructLiteralField {
-                    name: field.name,
-                    field_symbol: field.symbol,
-                    value: materialize_argument(
-                        program,
-                        state,
-                        input_values,
-                        field.type_reference,
-                        value,
-                        layout_schema,
-                    )?,
-                });
-            }
-            ExpressionNode::StructLiteral(TableStructLiteral {
-                package: None,
-                zero_omitted_fields: false,
-                application_type: destination,
-                type_name: data.definition.name,
-                type_symbol: data.definition.symbol,
-                case_name: data.case_name,
-                case_symbol: data.case_symbol,
-                fields: program.expression_table.insert_struct_fields(fields),
-            })
+        ArgumentTypeShape::Generic => materialize_data_argument(
+            program,
+            state,
+            input_values,
+            destination,
+            value,
+            layout_schema,
+        )?,
+        ArgumentTypeShape::Reference(_) | ArgumentTypeShape::Other => {
+            return Err("invocation argument has no supported closed source construction".into());
         }
-        _ => return Err("invocation argument has no supported closed source construction".into()),
     };
     Ok(program.expression_table.insert(node))
+}
+
+fn materialize_data_argument(
+    program: &mut TypedTrees,
+    state: &mut State,
+    input_values: &mut Vec<BuildTimeValue>,
+    destination: TypeReferenceHandle,
+    value: &BuildTimeValue,
+    layout_schema: bool,
+) -> Result<ExpressionNode, String> {
+    let data = data_argument(program, destination, value)?;
+    let mut fields = Vec::with_capacity(data.declared.len());
+    for field in data.declared {
+        let value = field_argument(&field, data.supplied)?;
+        fields.push(TableStructLiteralField {
+            name: field.name,
+            field_symbol: field.symbol,
+            value: materialize_argument(
+                program,
+                state,
+                input_values,
+                field.type_reference,
+                value,
+                layout_schema,
+            )?,
+        });
+    }
+    Ok(ExpressionNode::StructLiteral(TableStructLiteral {
+        package: None,
+        zero_omitted_fields: false,
+        application_type: destination,
+        type_name: data.definition.name,
+        type_symbol: data.definition.symbol,
+        case_name: data.case_name,
+        case_symbol: data.case_symbol,
+        fields: program.expression_table.insert_struct_fields(fields),
+    }))
 }
 
 pub(super) fn name_path(

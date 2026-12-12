@@ -1,0 +1,437 @@
+// Pure Omega port of compile-time call argument binding, member/case selection,
+// owned-literal detection, aggregate array run sharing, and zero-alloc decimal formatting.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/arguments.rs`
+
+public const BIND_DIRECT_LITERAL: u8 = 0u8;
+public const BIND_OWNED_SCHEMA: u8 = 1u8;
+public const BIND_SEQUENCE_INPUT: u8 = 2u8;
+public const BIND_LOCAL_BORROW: u8 = 3u8;
+
+public const FIELD_OK: u8 = 0u8;
+public const FIELD_ERR_ERASED: u8 = 1u8;
+public const FIELD_ERR_MISSING: u8 = 2u8;
+public const FIELD_ERR_DUPLICATE: u8 = 3u8;
+
+public const CASE_OK: u8 = 0u8;
+public const CASE_ERR_NOT_DECLARED: u8 = 1u8;
+public const CASE_ERR_AMBIGUOUS: u8 = 2u8;
+
+public const VAL_INT_OR_BOOL: u8 = 0u8;
+public const VAL_STRUCT_OR_CASE: u8 = 1u8;
+public const VAL_ARRAY: u8 = 2u8;
+public const VAL_NON_LITERAL: u8 = 3u8;
+
+public data MemberIdentity [copy] {
+    name_id: u32;
+    has_ordinal: bool;
+    ordinal: u32;
+}
+
+public data FieldMatchOutcome [copy] {
+    status: u8;
+    supplied_index: u64;
+}
+
+public data CaseMatchOutcome [copy] {
+    status: u8;
+    case_index: u64;
+}
+
+public data ValueNode [copy] {
+    kind: u8;
+    child_start: u32;
+    child_count: u32;
+}
+
+public data ArrayRunPlan [copy] {
+    start: u64;
+    len: u64;
+    shared_constructor: bool;
+}
+
+public data RunPlanOutcome [copy] {
+    ok: bool;
+    run_count: u64;
+}
+
+// Mirrors `materialize` argument binding dispatch.
+public machine classify_argument_binding_mode(
+    is_ref: bool,
+    ref_is_slice: bool,
+    shared_schema: bool,
+    layout_schema: bool,
+    position: u64
+) -> u8 {
+    let sequence_input: bool = is_ref && ref_is_slice;
+    let owned_schema: bool = shared_schema && layout_schema && position == 0u64 && !is_ref;
+    match owned_schema {
+        true -> BIND_OWNED_SCHEMA,
+        _ ->
+            match sequence_input {
+                true -> BIND_SEQUENCE_INPUT,
+                _ ->
+                    match is_ref {
+                        true -> BIND_LOCAL_BORROW,
+                        _ -> BIND_DIRECT_LITERAL
+                    }
+            }
+    }
+}
+
+// Mirrors `selects_member`: ordinal-qualified spellings require full identity match;
+// bare names match `member.name_id`.
+public machine selects_member(
+    supplied: MemberIdentity,
+    member: MemberIdentity
+) -> bool {
+    match supplied.has_ordinal {
+        true -> supplied.name_id == member.name_id && member.has_ordinal && supplied.ordinal == member.ordinal,
+        _ -> supplied.name_id == member.name_id
+    }
+}
+
+// Mirrors `field_argument`: refuses erased fields, missing fields, and repeated fields.
+public machine find_field_argument(
+    field_is_erased: bool,
+    field_ident: MemberIdentity,
+    supplied_idents: @[MemberIdentity]
+) -> FieldMatchOutcome {
+    match field_is_erased {
+        true -> FieldMatchOutcome { status: FIELD_ERR_ERASED, supplied_index: 0u64 },
+        _ -> scan_supplied(field_ident, supplied_idents, 0u64, false, 0u64)
+    }
+
+    machine scan_supplied(
+        field_ident: MemberIdentity,
+        supplied_idents: @[MemberIdentity],
+        idx: u64,
+        found: bool,
+        found_idx: u64
+    ) -> FieldMatchOutcome
+        requires idx <= supplied_idents.length
+        terminates by supplied_idents.length - idx
+    {
+        match idx >= supplied_idents.length {
+            true ->
+                match found {
+                    true -> FieldMatchOutcome { status: FIELD_OK, supplied_index: found_idx },
+                    _ -> FieldMatchOutcome { status: FIELD_ERR_MISSING, supplied_index: 0u64 }
+                },
+            _ ->
+                match selects_member(supplied_idents[idx], field_ident) {
+                    true ->
+                        match found {
+                            true -> FieldMatchOutcome { status: FIELD_ERR_DUPLICATE, supplied_index: 0u64 },
+                            _ -> scan_supplied(field_ident, supplied_idents, idx + 1u64, true, idx)
+                        },
+                    _ -> scan_supplied(field_ident, supplied_idents, idx + 1u64, found, found_idx)
+                }
+        }
+    }
+}
+
+// Mirrors `data_argument` / `canonical_input_value` unique case lookup.
+public machine select_case_member(
+    cases: @[MemberIdentity],
+    supplied_variant: MemberIdentity
+) -> CaseMatchOutcome {
+    scan_cases(cases, supplied_variant, 0u64, false, 0u64)
+
+    machine scan_cases(
+        cases: @[MemberIdentity],
+        supplied_variant: MemberIdentity,
+        idx: u64,
+        found: bool,
+        found_idx: u64
+    ) -> CaseMatchOutcome
+        requires idx <= cases.length
+        terminates by cases.length - idx
+    {
+        match idx >= cases.length {
+            true ->
+                match found {
+                    true -> CaseMatchOutcome { status: CASE_OK, case_index: found_idx },
+                    _ -> CaseMatchOutcome { status: CASE_ERR_NOT_DECLARED, case_index: 0u64 }
+                },
+            _ ->
+                match selects_member(supplied_variant, cases[idx]) {
+                    true ->
+                        match found {
+                            true -> CaseMatchOutcome { status: CASE_ERR_AMBIGUOUS, case_index: 0u64 },
+                            _ -> scan_cases(cases, supplied_variant, idx + 1u64, true, idx)
+                        },
+                    _ -> scan_cases(cases, supplied_variant, idx + 1u64, found, found_idx)
+                }
+        }
+    }
+}
+
+// Mirrors `is_owned_literal` iteratively with cycle-safe visited tracking and zero heap allocation.
+public machine is_owned_literal_tree(
+    nodes: @[ValueNode],
+    children: @[u32],
+    root: u32
+) -> bool {
+    let cap: u64 = match nodes.length <= 64u64 {
+        true -> nodes.length,
+        _ -> 64u64
+    };
+    let r_idx: u64 = root as u64;
+    match r_idx >= cap {
+        true -> false,
+        _ -> {
+            mutable stack: [u32; 64];
+            mutable visited: [u8; 64];
+            zero_u8(@mutable visited[..], 0u64);
+            stack[0u64] = root;
+            walk(nodes, cap, children, @mutable stack[..], 1u64, @mutable visited[..], cap)
+        }
+    }
+
+    machine zero_u8(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires buf.length == 64u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        match idx >= 64u64 {
+            true -> {
+            },
+            _ -> {
+                buf[idx] = 0u8;
+                zero_u8(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_children(
+        children: @[u32],
+        start: u64,
+        count: u64,
+        idx: u64,
+        stack: @mutable [u32],
+        sp: u64
+    ) -> u64
+        requires start <= children.length && count <= children.length - start && idx <= count && stack.length == 64u64 && sp <= 64u64
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> sp,
+            _ ->
+                match sp >= 64u64 {
+                    true -> 65u64,
+                    _ -> {
+                        stack[sp] = children[start + idx];
+                        push_children(children, start, count, idx + 1u64, stack, sp + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine walk(
+        nodes: @[ValueNode],
+        cap: u64,
+        children: @[u32],
+        stack: @mutable [u32],
+        sp: u64,
+        visited: @mutable [u8],
+        rem_unvisited: u64
+    ) -> bool
+        requires cap <= nodes.length && cap <= 64u64 && stack.length == 64u64 && sp <= 64u64 && visited.length == 64u64 && rem_unvisited <= 64u64
+        terminates by 65u64 * rem_unvisited + sp
+    {
+        match sp == 0u64 {
+            true -> true,
+            _ -> {
+                let top: u64 = sp - 1u64;
+                let nid: u64 = stack[top] as u64;
+                match nid >= cap {
+                    true -> false,
+                    _ -> {
+                        let node: ValueNode = nodes[nid];
+                        match node.kind == VAL_INT_OR_BOOL {
+                            true -> walk(nodes, cap, children, stack, top, visited, rem_unvisited),
+                            _ ->
+                                match node.kind == VAL_STRUCT_OR_CASE || node.kind == VAL_ARRAY {
+                                    false -> false,
+                                    _ ->
+                                        match visited[nid] != 0u8 {
+                                            true -> walk(nodes, cap, children, stack, top, visited, rem_unvisited),
+                                            _ ->
+                                                match rem_unvisited == 0u64 {
+                                                    true -> false,
+                                                    _ -> {
+                                                        visited[nid] = 1u8;
+                                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                                        let start: u64 = node.child_start as u64;
+                                                        let count: u64 = node.child_count as u64;
+                                                        match start <= children.length && count <= children.length - start {
+                                                            false -> false,
+                                                            _ -> {
+                                                                let next_sp: u64 = push_children(children, start, count, 0u64, stack, top);
+                                                                match next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
+                                                                    true -> walk(nodes, cap, children, stack, next_sp, visited, next_rem),
+                                                                    _ -> false
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_array_elements` equal-run chunking and shared-constructor eligibility.
+public machine plan_array_element_runs(
+    elem_keys: @[u64],
+    elem_shareable: @[bool],
+    out_runs: @mutable [ArrayRunPlan]
+) -> RunPlanOutcome
+    requires elem_keys.length == elem_shareable.length
+{
+    plan_loop(elem_keys, elem_shareable, 0u64, out_runs, 0u64)
+
+    machine extend_run(
+        elem_keys: @[u64],
+        key: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= elem_keys.length
+        ensures result >= idx && result <= elem_keys.length
+        terminates by elem_keys.length - idx
+    {
+        match idx >= elem_keys.length {
+            true -> idx,
+            _ ->
+                match elem_keys[idx] == key {
+                    true -> extend_run(elem_keys, key, idx + 1u64),
+                    _ -> idx
+                }
+        }
+    }
+
+    machine plan_loop(
+        elem_keys: @[u64],
+        elem_shareable: @[bool],
+        idx: u64,
+        out_runs: @mutable [ArrayRunPlan],
+        run_count: u64
+    ) -> RunPlanOutcome
+        requires elem_keys.length == elem_shareable.length && idx <= elem_keys.length && run_count <= out_runs.length
+        terminates by elem_keys.length - idx
+    {
+        match idx >= elem_keys.length {
+            true -> RunPlanOutcome { ok: true, run_count: run_count },
+            _ ->
+                match run_count >= out_runs.length {
+                    true -> RunPlanOutcome { ok: false, run_count: run_count },
+                    _ -> {
+                        let end_idx: u64 = extend_run(elem_keys, elem_keys[idx], idx + 1u64);
+                        let run_len: u64 = end_idx - idx;
+                        out_runs[run_count] = ArrayRunPlan {
+                            start: idx,
+                            len: run_len,
+                            shared_constructor: run_len > 1u64 && elem_shareable[idx]
+                        };
+                        match elem_keys.length - end_idx < elem_keys.length - idx {
+                            true -> plan_loop(elem_keys, elem_shareable, end_idx, out_runs, run_count + 1u64),
+                            _ -> RunPlanOutcome { ok: false, run_count: run_count }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors zero-alloc decimal digit formatting into a 20-byte buffer.
+public machine format_u64_decimal_digits(
+    value: u64,
+    out_digits: @mutable [u8]
+) -> u64
+    requires out_digits.length >= 20u64
+    ensures result >= 1u64 && result <= 20u64
+{
+    match value == 0u64 {
+        true -> {
+            out_digits[0u64] = 48u8;
+            1u64
+        },
+        _ -> {
+            mutable rev: [u8; 20];
+            zero_rev(@mutable rev[..], 0u64);
+            let len: u64 = write_rev(value, @mutable rev[..], 0u64);
+            match len >= 1u64 && len <= 20u64 {
+                true -> {
+                    copy_rev(@rev[..], out_digits, len, 0u64);
+                    len
+                },
+                _ -> {
+                    out_digits[0u64] = 48u8;
+                    1u64
+                }
+            }
+        }
+    }
+
+    machine zero_rev(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires buf.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        match idx >= 20u64 {
+            true -> {
+            },
+            _ -> {
+                buf[idx] = 0u8;
+                zero_rev(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine write_rev(
+        rem: u64,
+        rev: @mutable [u8],
+        len: u64
+    ) -> u64
+        requires rev.length == 20u64 && len <= 20u64
+        ensures result <= 20u64
+        terminates by rem
+    {
+        match rem == 0u64 || len >= 20u64 {
+            true -> len,
+            _ -> {
+                let digit: u64 = rem % 10u64;
+                rev[len] = (48u64 + digit) as u8;
+                write_rev(rem / 10u64, rev, len + 1u64)
+            }
+        }
+    }
+
+    machine copy_rev(
+        rev: @[u8],
+        dst: @mutable [u8],
+        len: u64,
+        idx: u64
+    )
+        requires rev.length == 20u64 && len <= 20u64 && len <= dst.length && idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {
+            },
+            _ -> {
+                dst[idx] = rev[len - 1u64 - idx];
+                copy_rev(rev, dst, len, idx + 1u64)
+            }
+        }
+    }
+}
