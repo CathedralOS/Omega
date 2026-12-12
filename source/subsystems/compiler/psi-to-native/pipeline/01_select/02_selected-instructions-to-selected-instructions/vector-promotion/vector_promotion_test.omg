@@ -254,3 +254,26 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     let blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items, 5u64, true, true, @uses, 0u64, 90u32, 10u32);
     require_true(!blocked.changed && blocked.instruction_count == 5u64);
 }
+
+public machine test_vec_param_csr_span_and_fast_exit_gates()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    require_true(|vp|::can_skip_chunk_liveness(0u64, 0u64));
+    require_true(|vp|::can_skip_chunk_liveness(1u64, 0u64));
+    require_true(!|vp|::can_skip_chunk_liveness(1u64, 1u64));
+    require_true(!|vp|::can_skip_chunk_liveness(2u64, 0u64));
+
+    require_true(|vp|::can_skip_vec_edge_resolution(0u64));
+    require_true(!|vp|::can_skip_vec_edge_resolution(4u64));
+
+    let offsets: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
+    let b0: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 0u64);
+    let b1: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 1u64);
+    let b2: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 2u64);
+    let oob: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 3u64);
+    require_true(b0.param_count == 0u64);
+    require_true(b1.start_index == 0u64 && b1.param_count == 2u64);
+    require_true(b2.start_index == 2u64 && b2.param_count == 1u64);
+    require_true(oob.param_count == 0u64);
+}

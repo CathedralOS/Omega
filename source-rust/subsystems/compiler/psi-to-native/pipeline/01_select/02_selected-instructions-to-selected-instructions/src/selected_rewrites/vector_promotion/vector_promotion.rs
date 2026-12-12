@@ -1710,122 +1710,154 @@ fn promote_function(
         }
     }
 
-    let (chunks, chunk_live_in) =
-        compute_chunk_liveness(function, &slot_sizes, &slot_analysis, packed_keys, &cfg);
+    let (chunks, chunk_live_in) = if n == 0 || (n == 1 && cfg.succs(0).is_empty()) {
+        (Vec::new(), ChunkBitset::empty())
+    } else {
+        compute_chunk_liveness(function, &slot_sizes, &slot_analysis, packed_keys, &cfg)
+    };
 
     let mut new_vregs = Vec::new();
-    let mut block_vec_params: Vec<Vec<VecBlockParam>> = vec![Vec::new(); n];
+    let mut block_vec_param_offsets: Vec<usize> = Vec::new();
+    let mut block_vec_params: Vec<VecBlockParam> = Vec::new();
     if !chunks.is_empty() && packed_keys.copy_128_reg.is_some() {
         let max_vec_params = match environment.physical().model().architecture {
             target::Architecture::Aarch64 => 16usize,
             target::Architecture::X86_64 => 8usize,
             target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0usize,
         };
-        for b in 0..n {
-            if !cfg.reachable[b]
-                || b == entry_idx
-                || has_linear_pred[b]
-                || cfg.incoming_edges(b).is_empty()
-                || cfg.in_call_cycle[b]
-            {
-                continue;
-            }
-            if !matches!(function.blocks[b].origin, SelectedBlockOrigin::Source(_)) {
-                continue;
-            }
-            let source_block = function.blocks[b].source_block();
-            let mut base_len: Option<usize> = None;
-            let mut edges_ok = true;
-            for &(p, edge_ord) in cfg.incoming_edges(b) {
-                let succs = terminator_successors(&function.blocks[p].terminator);
-                let Some(edge) = succs.get(edge_ord) else {
-                    edges_ok = false;
-                    break;
-                };
-                let structural_ok = edge.structural_case.is_none()
-                    && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
-                        || edge.structural_bindings.iter().all(|sb| {
-                            matches!(
-                                sb.transport,
-                                selected_instructions::SelectedStructuralTransport::Unused
-                            )
-                        }));
-                if !cfg.reachable[p]
-                    || edge.psi_edge.is_none()
-                    || matches!(edge.role, SelectedSuccessorRole::CaseDispatchContinuation)
-                    || !structural_ok
+        if max_vec_params > 0 {
+            let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; n];
+            for r in &function.virtual_registers {
+                if let VirtualRegisterOrigin::BlockParameter {
+                    block,
+                    parameter_index,
+                    ..
+                } = r.origin
+                    && let Some(b_pos) = function.block_index(block)
                 {
-                    edges_ok = false;
-                    break;
+                    let slot_max = &mut max_existing_param_by_block[b_pos];
+                    *slot_max =
+                        Some(slot_max.map_or(parameter_index, |prev| prev.max(parameter_index)));
                 }
-                if let Some(prev_len) = base_len {
-                    if prev_len != edge.bindings.len() {
+            }
+
+            block_vec_param_offsets.reserve(n + 1);
+            block_vec_param_offsets.push(0);
+            for b in 0..n {
+                if !cfg.reachable[b]
+                    || b == entry_idx
+                    || has_linear_pred[b]
+                    || cfg.incoming_edges(b).is_empty()
+                    || cfg.in_call_cycle[b]
+                {
+                    block_vec_param_offsets.push(block_vec_params.len());
+                    continue;
+                }
+                if !matches!(function.blocks[b].origin, SelectedBlockOrigin::Source(_)) {
+                    block_vec_param_offsets.push(block_vec_params.len());
+                    continue;
+                }
+                let source_block = function.blocks[b].source_block();
+                let mut base_len: Option<usize> = None;
+                let mut edges_ok = true;
+                for &(p, edge_ord) in cfg.incoming_edges(b) {
+                    let succs = terminator_successors(&function.blocks[p].terminator);
+                    let Some(edge) = succs.get(edge_ord) else {
+                        edges_ok = false;
+                        break;
+                    };
+                    let structural_ok = edge.structural_case.is_none()
+                        && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
+                            || edge.structural_bindings.iter().all(|sb| {
+                                matches!(
+                                    sb.transport,
+                                    selected_instructions::SelectedStructuralTransport::Unused
+                                )
+                            }));
+                    if !cfg.reachable[p]
+                        || edge.psi_edge.is_none()
+                        || matches!(edge.role, SelectedSuccessorRole::CaseDispatchContinuation)
+                        || !structural_ok
+                    {
                         edges_ok = false;
                         break;
                     }
-                } else {
-                    base_len = Some(edge.bindings.len());
+                    if let Some(prev_len) = base_len {
+                        if prev_len != edge.bindings.len() {
+                            edges_ok = false;
+                            break;
+                        }
+                    } else {
+                        base_len = Some(edge.bindings.len());
+                    }
                 }
-            }
-            let Some(base_len) = base_len.filter(|_| edges_ok) else {
-                continue;
-            };
-            let existing_params_ok = function.virtual_registers.iter().all(|r| {
-                !matches!(
-                    r.origin,
-                    VirtualRegisterOrigin::BlockParameter {
-                        block,
-                        parameter_index,
-                        ..
-                    } if block == function.blocks[b].id && parameter_index >= base_len
-                )
-            });
-            if !existing_params_ok {
-                continue;
-            }
-
-            let written_on_entry = slot_analysis.structural_edge_written_slots.get(&b);
-            let mut param_idx = base_len;
-            for (ci, &(slot, offset)) in chunks.iter().enumerate() {
-                if block_vec_params[b].len() >= max_vec_params {
-                    break;
-                }
-                if !chunk_live_in.contains(b, ci)
-                    || written_on_entry.is_some_and(|set| set.contains(&slot))
-                {
+                let Some(base_len) = base_len.filter(|_| edges_ok) else {
+                    block_vec_param_offsets.push(block_vec_params.len());
+                    continue;
+                };
+                let existing_params_ok =
+                    max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
+                if !existing_params_ok {
+                    block_vec_param_offsets.push(block_vec_params.len());
                     continue;
                 }
-                let param_vreg = VirtualRegisterId(next_vreg_id);
-                next_vreg_id = next_vreg_id.saturating_add(1);
-                let param_source_value = alloc_value_id(&mut next_value_id);
-                let position =
-                    u32::try_from(param_idx).map_err(|_| StructuralRewriteError::custody())?;
-                new_vregs.push(VirtualRegister {
-                    id: param_vreg,
-                    scalar_type: packed_vector_scalar_type(),
-                    class: vec128_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        source_value: param_source_value,
-                        block: function.blocks[b].id,
+
+                let written_on_entry = slot_analysis.structural_edge_written_slots.get(&b);
+                let block_param_start = block_vec_params.len();
+                let mut param_idx = base_len;
+                for (ci, &(slot, offset)) in chunks.iter().enumerate() {
+                    if block_vec_params.len() - block_param_start >= max_vec_params {
+                        break;
+                    }
+                    if !chunk_live_in.contains(b, ci)
+                        || written_on_entry.is_some_and(|set| set.contains(&slot))
+                    {
+                        continue;
+                    }
+                    let param_vreg = VirtualRegisterId(next_vreg_id);
+                    next_vreg_id = next_vreg_id.saturating_add(1);
+                    let param_source_value = alloc_value_id(&mut next_value_id);
+                    let position =
+                        u32::try_from(param_idx).map_err(|_| StructuralRewriteError::custody())?;
+                    new_vregs.push(VirtualRegister {
+                        id: param_vreg,
+                        scalar_type: packed_vector_scalar_type(),
+                        class: vec128_class,
+                        origin: VirtualRegisterOrigin::BlockParameter {
+                            source_value: param_source_value,
+                            block: function.blocks[b].id,
+                            parameter_index: param_idx,
+                        },
+                        definition_site: Some(ValueDefinitionSite::BlockParameter {
+                            block: source_block,
+                            position,
+                        }),
+                        entry_fixed_view: None,
+                    });
+                    block_vec_params.push(VecBlockParam {
+                        slot,
+                        offset,
+                        param_vreg,
+                        param_source_value,
                         parameter_index: param_idx,
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: source_block,
-                        position,
-                    }),
-                    entry_fixed_view: None,
-                });
-                block_vec_params[b].push(VecBlockParam {
-                    slot,
-                    offset,
-                    param_vreg,
-                    param_source_value,
-                    parameter_index: param_idx,
-                });
-                param_idx += 1;
+                    });
+                    param_idx += 1;
+                }
+                block_vec_param_offsets.push(block_vec_params.len());
+            }
+            if block_vec_params.is_empty() {
+                block_vec_param_offsets.clear();
             }
         }
     }
+
+    let vec_params_for_block = |b_idx: usize| -> &[VecBlockParam] {
+        if block_vec_params.is_empty() {
+            &[]
+        } else {
+            &block_vec_params[block_vec_param_offsets[b_idx]..block_vec_param_offsets[b_idx + 1]]
+        }
+    };
 
     let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
     let mut mem_delete: InstSet = InstSet::new();
@@ -1905,9 +1937,12 @@ fn promote_function(
     let mut last_use: selected_instructions::scratch::StampMap<usize> =
         selected_instructions::scratch::StampMap::new();
     let mut fixed_view_vregs = selected_instructions::scratch::StampSet::new();
+    let mut fixed_view_vregs_initialized = false;
     let mut block_param_set = selected_instructions::scratch::StampSet::new();
     let mut used_arg_chunk: selected_instructions::scratch::StampMap<(LocalStorageSlotId, u32)> =
         selected_instructions::scratch::StampMap::new();
+    let mut resolved_edge_spans: Vec<(usize, usize, usize)> = Vec::new();
+    let mut resolved_edge_pairs: Vec<(usize, VirtualRegisterId)> = Vec::new();
     for &block_idx in &cfg.rpo {
         let mut ctx = BlockCtx::new(
             environment,
@@ -1941,7 +1976,7 @@ fn promote_function(
                         .insert(vreg, PtrOrigin::Local { slot, offset });
                 }
             }
-            for vp in &block_vec_params[block_idx] {
+            for vp in vec_params_for_block(block_idx) {
                 if let Some(bytes) = ctx.slot_bytes.get_mut(&vp.slot) {
                     for i in 0..16usize {
                         bytes[(vp.offset as usize) + i] = SymByte::VecLaneByte {
@@ -1971,35 +2006,41 @@ fn promote_function(
         } else {
             let mut epilogue: Vec<SelectedInstruction> = Vec::new();
             // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor,
-            //    caching per `(slot, offset)` so multi-edge terminators share one resolved value.
-            let mut resolved_chunks: FlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
-                FlatMap::new();
-            let mut resolved_edges: Vec<(usize, Vec<(&VecBlockParam, VirtualRegisterId)>)> =
-                Vec::new();
-            for &(edge_ord, succ_idx) in cfg.succs(block_idx) {
-                if block_vec_params[succ_idx].is_empty() {
-                    continue;
-                }
-                let mut pairs = Vec::with_capacity(block_vec_params[succ_idx].len());
-                for vp in &block_vec_params[succ_idx] {
-                    let arg_vreg = if let Some(&cached) = resolved_chunks.get(&(vp.slot, vp.offset))
+            //    reusing per `(slot, offset)` so multi-edge terminators share one resolved value.
+            resolved_edge_spans.clear();
+            resolved_edge_pairs.clear();
+            if !block_vec_params.is_empty() {
+                let mut resolved_chunks: FlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+                    FlatMap::new();
+                for &(edge_ord, succ_idx) in cfg.succs(block_idx) {
+                    let param_start = block_vec_param_offsets[succ_idx];
+                    let param_end = block_vec_param_offsets[succ_idx + 1];
+                    if param_start == param_end {
+                        continue;
+                    }
+                    let pair_start = resolved_edge_pairs.len();
+                    for (offset, vp) in block_vec_params[param_start..param_end].iter().enumerate()
                     {
-                        cached
-                    } else {
-                        let (_, resolved) = ctx.resolve_packed_local_slice(
-                            &mut epilogue,
-                            vp.slot,
-                            vp.offset,
-                            16,
-                            false,
-                            None,
-                        )?;
-                        resolved_chunks.insert((vp.slot, vp.offset), resolved);
-                        resolved
-                    };
-                    pairs.push((vp, arg_vreg));
+                        let arg_vreg = if let Some(&existing_vreg) =
+                            resolved_chunks.get(&(vp.slot, vp.offset))
+                        {
+                            existing_vreg
+                        } else {
+                            let (_, resolved) = ctx.resolve_packed_local_slice(
+                                &mut epilogue,
+                                vp.slot,
+                                vp.offset,
+                                16,
+                                false,
+                                None,
+                            )?;
+                            resolved_chunks.insert((vp.slot, vp.offset), resolved);
+                            resolved
+                        };
+                        resolved_edge_pairs.push((param_start + offset, arg_vreg));
+                    }
+                    resolved_edge_spans.push((edge_ord, pair_start, resolved_edge_pairs.len()));
                 }
-                resolved_edges.push((edge_ord, pairs));
             }
 
             // 2. Flush only pending writes that may be observed in memory by an unpromoted successor
@@ -2028,7 +2069,7 @@ fn promote_function(
                         if let Ok(ci) = chunks.binary_search(&(slot, c_off)) {
                             for &(_, succ_idx) in cfg.succs(block_idx) {
                                 if chunk_live_in.contains(succ_idx, ci)
-                                    && !block_vec_params[succ_idx]
+                                    && !vec_params_for_block(succ_idx)
                                         .iter()
                                         .any(|vp| vp.slot == slot && vp.offset == c_off)
                                 {
@@ -2094,21 +2135,23 @@ fn promote_function(
 
             // 3. Attach edge bindings, inserting `PackedCopy128Reg` when `early_clobber` or
             //    `SameHomeComponents` interference could arise.
-            if !resolved_edges.is_empty() {
+            if !resolved_edge_spans.is_empty() {
                 def_info.clear();
                 last_use.clear();
-                fixed_view_vregs.clear();
-                for r in &function.virtual_registers {
-                    if r.entry_fixed_view.is_some() {
-                        fixed_view_vregs.insert(r.id.0);
-                    }
-                }
-                for inst in function.blocks.iter().flat_map(block_instructions) {
-                    for op in &inst.operands {
-                        if op.fixed_view.is_some() {
-                            fixed_view_vregs.insert(op.virtual_register.0);
+                if !fixed_view_vregs_initialized {
+                    for r in &function.virtual_registers {
+                        if r.entry_fixed_view.is_some() {
+                            fixed_view_vregs.insert(r.id.0);
                         }
                     }
+                    for inst in function.blocks.iter().flat_map(block_instructions) {
+                        for op in &inst.operands {
+                            if op.fixed_view.is_some() {
+                                fixed_view_vregs.insert(op.virtual_register.0);
+                            }
+                        }
+                    }
+                    fixed_view_vregs_initialized = true;
                 }
                 for (inst_idx, inst) in out.iter().enumerate() {
                     for op in &inst.operands {
@@ -2130,8 +2173,9 @@ fn promote_function(
                     }
                 }
                 let copy_key = packed_keys.copy_128_reg;
+                let current_block_params = vec_params_for_block(block_idx);
                 block_param_set.clear();
-                for p in &block_vec_params[block_idx] {
+                for p in current_block_params {
                     block_param_set.insert(p.param_vreg.0);
                 }
 
@@ -2143,8 +2187,9 @@ fn promote_function(
                     (LocalStorageSlotId, u32),
                     Vec<VirtualRegisterId>,
                 > = FlatMap::new();
-                for (_, pairs) in &resolved_edges {
-                    for &(vp, _) in pairs {
+                for &(_, pair_start, pair_end) in &resolved_edge_spans {
+                    for &(vp_index, _) in &resolved_edge_pairs[pair_start..pair_end] {
+                        let vp = &block_vec_params[vp_index];
                         chunk_succ_params
                             .entry((vp.slot, vp.offset))
                             .or_default()
@@ -2155,14 +2200,15 @@ fn promote_function(
                     FlatMap::new();
                 used_arg_chunk.clear();
 
-                for (edge_ord, pairs) in resolved_edges {
-                    let mut final_bindings = Vec::with_capacity(pairs.len());
-                    for (vp, raw_arg_vreg) in pairs {
+                for &(edge_ord, pair_start, pair_end) in &resolved_edge_spans {
+                    let mut final_bindings = Vec::with_capacity(pair_end - pair_start);
+                    for &(vp_index, raw_arg_vreg) in &resolved_edge_pairs[pair_start..pair_end] {
+                        let vp = &block_vec_params[vp_index];
                         let chunk_key = (vp.slot, vp.offset);
                         let arg_vreg = if let Some(&chosen) = chunk_final_arg.get(&chunk_key) {
                             chosen
                         } else {
-                            let matching_param_in_b = block_vec_params[block_idx]
+                            let matching_param_in_b = current_block_params
                                 .iter()
                                 .find(|p| p.slot == vp.slot && p.offset == vp.offset)
                                 .map(|p| p.param_vreg);

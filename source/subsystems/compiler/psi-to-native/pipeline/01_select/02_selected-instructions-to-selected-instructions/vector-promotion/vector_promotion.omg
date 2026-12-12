@@ -447,3 +447,46 @@ public machine compute_chunk_liveness(
         }
     }
 }
+
+public data VecBlockParamSpan [copy] {
+    start_index: u64;
+    param_count: u64;
+}
+
+/// Mirrors the single-block acyclic fast exit skipping `compute_chunk_liveness`
+/// in `vector_promotion::promote_function`.
+public machine can_skip_chunk_liveness(
+    block_count: u64,
+    entry_successor_count: u64
+) -> bool {
+    block_count == 0u64 || (block_count == 1u64 && entry_successor_count == 0u64)
+}
+
+/// Mirrors the flat CSR lookup `vec_params_for_block` in `vector_promotion::promote_function`.
+public machine lookup_vec_param_csr_span(
+    block_vec_param_offsets: @[u64],
+    block_index: u64
+) -> VecBlockParamSpan {
+    match block_index < block_vec_param_offsets.length && block_index + 1u64 < block_vec_param_offsets.length {
+        false -> VecBlockParamSpan { start_index: 0u64, param_count: 0u64 },
+        true -> {
+            let start_index: u64 = block_vec_param_offsets[block_index];
+            let end_index: u64 = block_vec_param_offsets[block_index + 1u64];
+            match start_index <= end_index {
+                true -> VecBlockParamSpan {
+                        start_index: start_index,
+                        param_count: end_index - start_index
+                    },
+                false -> VecBlockParamSpan { start_index: 0u64, param_count: 0u64 }
+            }
+        }
+    }
+}
+
+/// Mirrors the fast exit skipping successor vector edge resolution when no block
+/// carries promoted `VECTOR128` block parameters.
+public machine can_skip_vec_edge_resolution(
+    total_promoted_vec_param_count: u64
+) -> bool {
+    total_promoted_vec_param_count == 0u64
+}
