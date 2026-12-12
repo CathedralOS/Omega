@@ -36,10 +36,10 @@ pub struct TerminalCallbackLayouts<'module, Extents> {
     target: TargetProfile,
     extents: Extents,
     closed: Vec<ClosedRecord>,
+    closed_by_record: Vec<(StructuralTypeId, usize)>,
 }
 
 struct ClosedRecord {
-    record: StructuralTypeId,
     geometry: CallbackDataGeometry,
     children: Vec<InlineChild>,
     slots: Vec<CallbackSlotGeometry>,
@@ -65,6 +65,7 @@ where
             target,
             extents,
             closed: Vec::new(),
+            closed_by_record: Vec::new(),
         }
     }
 
@@ -102,8 +103,11 @@ where
     }
 
     fn close_record(&mut self, record: StructuralTypeId) -> Result<usize, String> {
-        if let Some(index) = self.closed.iter().position(|row| row.record == record) {
-            return Ok(index);
+        if let Ok(lookup_index) = self
+            .closed_by_record
+            .binary_search_by_key(&record, |&(closed_record, _)| closed_record)
+        {
+            return Ok(self.closed_by_record[lookup_index].1);
         }
         let native = self
             .module
@@ -152,11 +156,30 @@ where
         }
         let mut children = Vec::new();
         let mut occupied = Vec::new();
-        for field in fields {
-            let nominal = nominal_fields
-                .iter()
-                .find(|nominal| nominal.field == field.declaration.id)
-                .ok_or("callback field lost its exact nominal declaration association")?;
+        let mut nominal_field_order: Option<Vec<(StructuralFieldId, usize)>> = None;
+        for (field_index, field) in fields.into_iter().enumerate() {
+            let nominal = if let Some(candidate) = nominal_fields
+                .get(field_index)
+                .filter(|nominal| nominal.field == field.declaration.id)
+            {
+                candidate
+            } else {
+                let order = nominal_field_order.get_or_insert_with(|| {
+                    let mut rows: Vec<(StructuralFieldId, usize)> = nominal_fields
+                        .iter()
+                        .enumerate()
+                        .map(|(nominal_index, nominal)| (nominal.field, nominal_index))
+                        .collect();
+                    if !rows.is_sorted_by_key(|&(field_id, _)| field_id) {
+                        rows.sort_unstable_by_key(|&(field_id, _)| field_id);
+                    }
+                    rows
+                });
+                let lookup_index = order
+                    .binary_search_by_key(&field.declaration.id, |&(field_id, _)| field_id)
+                    .map_err(|_| "callback field lost its exact nominal declaration association")?;
+                &nominal_fields[order[lookup_index].1]
+            };
             let identity = self
                 .module
                 .identities
@@ -225,6 +248,8 @@ where
         if let Some(authored) = authored {
             let pointer = self.target.native_target();
             let mut occupied_slot_ranges: Vec<(u64, u64)> = Vec::new();
+            let mut seen_slot_ids = Vec::new();
+            let mut seen_requirements = Vec::new();
             for demand in &authored.realization.report.private_callback_demands {
                 if demand.layout_subject_identity != authored.policy_identity
                     || demand.slot_application.layout_identity != authored.policy_identity
@@ -249,24 +274,46 @@ where
                     return Err("callback slot overlaps semantic field storage".into());
                 }
                 if ranges.iter().any(|&(start, end)| {
-                    occupied_slot_ranges
-                        .iter()
-                        .any(|&(prior_start, prior_end)| prior_start < end && start < prior_end)
+                    disjoint_bit_ranges_overlap(&occupied_slot_ranges, start, end)
                 }) {
                     return Err("canonical callback private slots overlap".into());
                 }
                 let slot = callback_layout_slot_id(authored.slot_layout, &demand.slot_identity);
                 let requirement = callback_requirement_id(&demand.callback_requirement_identity);
-                if slots.iter().any(|prior| {
-                    prior.slot == slot
-                        || (prior.requirement == requirement
-                            && prior.requirement_identity != demand.callback_requirement_identity)
-                }) {
-                    return Err(
-                        "canonical callback nominal slot or requirement identity collides".into(),
-                    );
+                let slot_insert_index = match seen_slot_ids.binary_search(&slot) {
+                    Ok(_) => {
+                        return Err(
+                            "canonical callback nominal slot or requirement identity collides"
+                                .into(),
+                        );
+                    }
+                    Err(insert_index) => insert_index,
+                };
+                let requirement_insert_index = match seen_requirements
+                    .binary_search_by_key(&requirement, |&(seen_requirement, _)| seen_requirement)
+                {
+                    Ok(existing_index) => {
+                        let prior_slot_index: usize = seen_requirements[existing_index].1;
+                        if slots[prior_slot_index].requirement_identity
+                            != demand.callback_requirement_identity
+                        {
+                            return Err(
+                                "canonical callback nominal slot or requirement identity collides"
+                                    .into(),
+                            );
+                        }
+                        None
+                    }
+                    Err(insert_index) => Some(insert_index),
+                };
+                for &(start, end) in &ranges {
+                    insert_sorted_bit_range(&mut occupied_slot_ranges, start, end);
                 }
-                occupied_slot_ranges.extend_from_slice(&ranges);
+                seen_slot_ids.insert(slot_insert_index, slot);
+                let next_slot_index = slots.len();
+                if let Some(insert_index) = requirement_insert_index {
+                    seen_requirements.insert(insert_index, (requirement, next_slot_index));
+                }
                 slots.push(CallbackSlotGeometry {
                     identity: demand.slot_identity.clone(),
                     policy: demand.layout_subject_identity.clone(),
@@ -285,11 +332,16 @@ where
         }
         let index = self.closed.len();
         self.closed.push(ClosedRecord {
-            record,
             geometry,
             children,
             slots,
         });
+        if let Err(insert_index) = self
+            .closed_by_record
+            .binary_search_by_key(&record, |&(closed_record, _)| closed_record)
+        {
+            self.closed_by_record.insert(insert_index, (record, index));
+        }
         Ok(index)
     }
 
@@ -500,9 +552,53 @@ fn push_occupied_field_bits(
     Ok(())
 }
 
+fn disjoint_bit_ranges_overlap(sorted_ranges: &[(u64, u64)], start: u64, end: u64) -> bool {
+    let insert_index = sorted_ranges.partition_point(|&(prior_start, _)| prior_start < start);
+    let overlaps_prev = insert_index > 0
+        && sorted_ranges[insert_index - 1].0 < end
+        && start < sorted_ranges[insert_index - 1].1;
+    let overlaps_next = insert_index < sorted_ranges.len()
+        && sorted_ranges[insert_index].0 < end
+        && start < sorted_ranges[insert_index].1;
+    overlaps_prev || overlaps_next
+}
+
+fn insert_sorted_bit_range(sorted_ranges: &mut Vec<(u64, u64)>, start: u64, end: u64) {
+    if sorted_ranges
+        .last()
+        .is_none_or(|&(last_start, _)| last_start <= start)
+    {
+        sorted_ranges.push((start, end));
+        return;
+    }
+    let insert_index = sorted_ranges.partition_point(|&(prior_start, _)| prior_start < start);
+    sorted_ranges.insert(insert_index, (start, end));
+}
+
 #[cfg(test)]
 mod tests {
-    use super::OccupiedBits;
+    use super::{OccupiedBits, disjoint_bit_ranges_overlap, insert_sorted_bit_range};
+
+    #[test]
+    fn sorted_disjoint_bit_ranges_detect_all_overlap_shapes() {
+        let mut ranges = Vec::new();
+        insert_sorted_bit_range(&mut ranges, 64, 128);
+        insert_sorted_bit_range(&mut ranges, 192, 256);
+        insert_sorted_bit_range(&mut ranges, 0, 32);
+        assert_eq!(ranges, vec![(0, 32), (64, 128), (192, 256)]);
+
+        // Adjacent non-overlapping gaps are accepted.
+        assert!(!disjoint_bit_ranges_overlap(&ranges, 32, 64));
+        assert!(!disjoint_bit_ranges_overlap(&ranges, 128, 192));
+        assert!(!disjoint_bit_ranges_overlap(&ranges, 256, 320));
+
+        // Partial overlaps with predecessor, successor, exact match, and enclosing.
+        assert!(disjoint_bit_ranges_overlap(&ranges, 31, 64));
+        assert!(disjoint_bit_ranges_overlap(&ranges, 32, 65));
+        assert!(disjoint_bit_ranges_overlap(&ranges, 64, 128));
+        assert!(disjoint_bit_ranges_overlap(&ranges, 80, 96));
+        assert!(disjoint_bit_ranges_overlap(&ranges, 48, 200));
+    }
 
     #[test]
     fn repeated_storage_preserves_padding_and_half_open_edges() {
