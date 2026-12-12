@@ -470,17 +470,47 @@ fn candidate(
     (packs.len() < end - start).then_some(Candidate { start, end, packs })
 }
 
+fn block_has_adjacent_slp_stores(block: &selected_instructions::SelectedBlock) -> bool {
+    block.instructions.windows(2).any(|window| {
+        let first = &window[0];
+        let second = &window[1];
+        let Some((true, offset, size)) = first.kind.pointer_access() else {
+            return false;
+        };
+        if !matches!(first.kind, Kind::Store { .. })
+            || !matches!(second.kind, Kind::Store { .. })
+            || !matches!(size, 2 | 4 | 8)
+            || !encodable_offset(offset)
+            || first.operands.len() != 2
+            || second.operands.len() != 2
+            || first.operands[0].virtual_register != second.operands[0].virtual_register
+        {
+            return false;
+        }
+        let Some(next_offset) = offset.checked_add(size as u32) else {
+            return false;
+        };
+        second.kind.pointer_access() == Some((true, next_offset, size))
+    })
+}
+
 pub(crate) fn vectorize(
     function: &mut SelectedFunction,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    if !function.blocks.iter().any(|b| {
-        b.instructions.windows(2).any(|r| {
-            matches!(r[0].kind, Kind::Store { .. })
-                && matches!(r[1].kind, Kind::Store { .. })
-                && matches!(r[0].kind.pointer_access(), Some((true, _, 2 | 4 | 8)))
-        })
+    if constraints.keys.packed_load_128.is_none()
+        || constraints.keys.packed_store_128.is_none()
+        || function.memory_accesses.len() < 6
+    {
+        return Ok(());
+    }
+    if !function.blocks.iter().any(|block| {
+        !function
+            .boundary_settlements
+            .iter()
+            .any(|settlement| settlement.block == block.id)
+            && block_has_adjacent_slp_stores(block)
     }) {
         return Ok(());
     }
@@ -544,6 +574,7 @@ pub(crate) fn vectorize(
             .boundary_settlements
             .iter()
             .any(|s| s.block == function.blocks[block].id)
+            || !block_has_adjacent_slp_stores(&function.blocks[block])
         {
             continue;
         }

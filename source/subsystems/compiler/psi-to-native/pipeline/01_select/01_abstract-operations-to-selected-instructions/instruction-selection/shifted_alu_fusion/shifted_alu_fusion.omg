@@ -468,6 +468,47 @@ machine compact_insts_loop(
     }
 }
 
+machine block_has_shift_before_alu_loop(
+    insts: @[SelectedInstRow],
+    len: u64,
+    instruction_index: u64,
+    seen_shift: bool
+) -> bool
+    requires len <= insts.length && instruction_index <= len
+    terminates by len - instruction_index
+{
+    transition instruction_index < len {
+        true -> {
+            let row: SelectedInstRow = insts[instruction_index];
+            let alu: AluClassification = classify_alu_kind(row.kind);
+            match seen_shift && alu.op != ALU_NONE {
+                true -> true,
+                false -> {
+                    let shift: ShiftClassification = classify_shift_kind(row.kind, row.shift_amount);
+                    let next_seen_shift: bool = seen_shift || shift.dir != SHIFT_NONE;
+                    block_has_shift_before_alu_loop(insts, len, instruction_index + 1u64, next_seen_shift)
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+// Mirrors shifted_alu_fusion.rs::block_has_shift_before_alu fast pre-scan:
+// returns true only when a block has at least two instructions with an
+// immediate 64-bit shift followed later in the same block by an eligible ALU op.
+public machine block_has_shift_before_alu(
+    insts: @[SelectedInstRow],
+    len: u64
+) -> bool
+    requires len <= insts.length
+{
+    match len < 2u64 {
+        true -> false,
+        false -> block_has_shift_before_alu_loop(insts, len, 0u64, false)
+    }
+}
+
 public machine fuse_shifted_alu_block(
     has_multiply_add_i64: bool,
     insts: @mutable [SelectedInstRow],
@@ -483,7 +524,7 @@ public machine fuse_shifted_alu_block(
 ) -> FusionSummary
     requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length
 {
-    match !has_multiply_add_i64 || len < 2u64 {
+    match !has_multiply_add_i64 || !block_has_shift_before_alu(insts, len) {
         true -> {
             zero_bool_loop(deleted, false, 0u64);
             build_settlement_prefix_loop(deleted, len, 0u64, 0u64, settlement_prefix);
