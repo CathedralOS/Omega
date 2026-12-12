@@ -76,13 +76,37 @@ pub(crate) fn rewrite_row_bindings(
     if total == 0 {
         return expression;
     }
-    let mut fields = Vec::with_capacity(total);
-    for group in bindings {
-        for field in &group.fields {
-            fields.push((group.subject, field));
+    let mut captures = Vec::new();
+    if total <= 8 {
+        let Some(first) = bindings
+            .iter()
+            .find_map(|group| group.fields.first().map(|field| (group.subject, field)))
+        else {
+            return expression;
+        };
+        let mut inline_fields = [first; 8];
+        let mut count = 0usize;
+        for group in bindings {
+            for field in &group.fields {
+                inline_fields[count] = (group.subject, field);
+                count += 1;
+            }
         }
+        rewrite_expression(
+            syntax_trees,
+            expression,
+            &inline_fields[..count],
+            &mut captures,
+        )
+    } else {
+        let mut fields = Vec::with_capacity(total);
+        for group in bindings {
+            for field in &group.fields {
+                fields.push((group.subject, field));
+            }
+        }
+        rewrite_expression(syntax_trees, expression, &fields, &mut captures)
     }
-    rewrite_expression(syntax_trees, expression, &fields, &mut Vec::new())
 }
 
 fn rewrite_expression(
@@ -95,7 +119,7 @@ fn rewrite_expression(
         return expression;
     }
 
-    enum RewritePlan {
+    enum RewritePlan<'fields> {
         Identity,
         Match(syntax_trees::expression::TableMatchExpression),
         Block(TableBlockExpression),
@@ -116,7 +140,7 @@ fn rewrite_expression(
             receiver: ExpressionHandle,
         },
         Borrow(TableBorrowExpression),
-        Name(HandleSpan<Identifier>),
+        Name(BoundField<'fields>),
         Range(TableRangeExpression),
         StructLiteral(HandleSpan<syntax_trees::expression::TableStructLiteralField>),
         Unary(TableUnaryExpression),
@@ -150,12 +174,14 @@ fn rewrite_expression(
             members: path,
             application: path_application,
         } => {
-            if path_application.is_some()
-                || single_destructured_field_name(syntax_trees, *path, fields).is_none()
-            {
+            if path_application.is_some() {
                 RewritePlan::Identity
+            } else if let Some(matched) =
+                single_destructured_field_name(syntax_trees, *path, fields)
+            {
+                RewritePlan::Name(matched)
             } else {
-                RewritePlan::Name(*path)
+                RewritePlan::Identity
             }
         }
         ExpressionNode::Match(dispatch) => RewritePlan::Match(*dispatch),
@@ -221,46 +247,75 @@ fn rewrite_expression(
                         }
                         MatchPattern::Wildcard => {}
                         MatchPattern::Destructure(pattern) => {
-                            let mut members = syntax_trees
-                                .expressions
-                                .match_fields(pattern.fields)
-                                .to_vec();
-                            let whole = bare_binding(syntax_trees, pattern.subject_binding);
-                            if !visible.is_empty() {
-                                let shadows_any = visible.iter().any(|(_, outer)| {
-                                    let name = outer.binding.as_str(syntax_trees);
-                                    whole.as_ref().is_some_and(|inner| inner.as_str(syntax_trees) == name)
-                                        || members.iter().any(|inner| matches!(&inner.action, MatchFieldAction::Bind(binding) if binding.as_str(syntax_trees) == name))
-                                        || syntax_trees.statements.outcome_proof_selectors(pattern.proof_selectors).iter().any(|selector| selector.binding.as_str(syntax_trees) == name)
-                                });
-                                if shadows_any {
-                                    visible.to_mut().retain(|(_, outer)| {
+                            let has_equal = {
+                                let members = syntax_trees.expressions.match_fields(pattern.fields);
+                                if !visible.is_empty() {
+                                    let whole = bare_binding(syntax_trees, pattern.subject_binding);
+                                    let whole_name =
+                                        whole.as_ref().map(|inner| inner.as_str(syntax_trees));
+                                    let selectors = syntax_trees
+                                        .statements
+                                        .outcome_proof_selectors(pattern.proof_selectors);
+                                    let shadows_any = visible.iter().any(|(_, outer)| {
                                         let name = outer.binding.as_str(syntax_trees);
-                                        !whole.as_ref().is_some_and(|inner| inner.as_str(syntax_trees) == name)
-                                            && !members.iter().any(|inner| matches!(&inner.action, MatchFieldAction::Bind(binding) if binding.as_str(syntax_trees) == name))
-                                            && !syntax_trees.statements.outcome_proof_selectors(pattern.proof_selectors).iter().any(|selector| selector.binding.as_str(syntax_trees) == name)
+                                        whole_name == Some(name)
+                                            || members.iter().any(|inner| {
+                                                matches!(
+                                                    &inner.action,
+                                                    MatchFieldAction::Bind(binding)
+                                                        if binding.as_str(syntax_trees) == name
+                                                )
+                                            })
+                                            || selectors.iter().any(|selector| {
+                                                selector.binding.as_str(syntax_trees) == name
+                                            })
                                     });
-                                }
-                            }
-                            let mut members_changed = false;
-                            for member in &mut members {
-                                if let MatchFieldAction::Equal(expected) = &mut member.action {
-                                    let rewritten = rewrite_expression(
-                                        syntax_trees,
-                                        *expected,
-                                        fields,
-                                        captures,
-                                    );
-                                    if rewritten != *expected {
-                                        *expected = rewritten;
-                                        members_changed = true;
+                                    if shadows_any {
+                                        visible.to_mut().retain(|(_, outer)| {
+                                            let name = outer.binding.as_str(syntax_trees);
+                                            whole_name != Some(name)
+                                                && !members.iter().any(|inner| {
+                                                    matches!(
+                                                        &inner.action,
+                                                        MatchFieldAction::Bind(binding)
+                                                            if binding.as_str(syntax_trees) == name
+                                                    )
+                                                })
+                                                && !selectors.iter().any(|selector| {
+                                                    selector.binding.as_str(syntax_trees) == name
+                                                })
+                                        });
                                     }
                                 }
-                            }
-                            if members_changed {
-                                pattern.fields =
-                                    syntax_trees.expressions.insert_match_fields(members);
-                                patterns_changed = true;
+                                members.iter().any(|member| {
+                                    matches!(member.action, MatchFieldAction::Equal(_))
+                                })
+                            };
+                            if has_equal {
+                                let mut members = syntax_trees
+                                    .expressions
+                                    .match_fields(pattern.fields)
+                                    .to_vec();
+                                let mut members_changed = false;
+                                for member in &mut members {
+                                    if let MatchFieldAction::Equal(expected) = &mut member.action {
+                                        let rewritten = rewrite_expression(
+                                            syntax_trees,
+                                            *expected,
+                                            fields,
+                                            captures,
+                                        );
+                                        if rewritten != *expected {
+                                            *expected = rewritten;
+                                            members_changed = true;
+                                        }
+                                    }
+                                }
+                                if members_changed {
+                                    pattern.fields =
+                                        syntax_trees.expressions.insert_match_fields(members);
+                                    patterns_changed = true;
+                                }
                             }
                         }
                     }
@@ -397,11 +452,7 @@ fn rewrite_expression(
                 access: inner.access,
             })
         }
-        RewritePlan::Name(path) => {
-            let Some((subject, bound)) = single_destructured_field_name(syntax_trees, path, fields)
-            else {
-                unreachable!("unmatched Name returns early")
-            };
+        RewritePlan::Name((subject, bound)) => {
             match (bound.member.clone(), bound.component) {
                 (Some(member), language_core::PatternComponent::Fields) => {
                     ExpressionNode::Member(TableMemberExpression {
@@ -810,12 +861,15 @@ fn single_destructured_field_name<'fields>(
     path: HandleSpan<Identifier>,
     fields: &[BoundField<'fields>],
 ) -> Option<BoundField<'fields>> {
-    let members = syntax_trees.expressions.identifier_path_members(path);
-    let [member] = members else {
+    if fields.is_empty() || path.len() != 1 {
+        return None;
+    }
+    let [member] = syntax_trees.expressions.identifier_path_members(path) else {
         return None;
     };
+    let member_name = member.as_str(syntax_trees);
     fields
         .iter()
         .copied()
-        .find(|(_, field)| field.binding.as_str(syntax_trees) == member.as_str(syntax_trees))
+        .find(|(_, field)| field.binding.as_str(syntax_trees) == member_name)
 }

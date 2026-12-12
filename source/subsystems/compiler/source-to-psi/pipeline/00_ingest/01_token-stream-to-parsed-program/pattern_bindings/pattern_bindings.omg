@@ -1,0 +1,223 @@
+// Stage 01 destructure binding lookup, innermost capture remapping, and shadowing filter.
+// Mirrors `01_tokens-to-syntax-trees/src/patterns/bindings.rs`.
+
+public const REWRITE_IDENTITY: u8 = 0u8;
+public const REWRITE_MEMBER_PROJECTION: u8 = 1u8;
+public const REWRITE_SAVED_SUBJECT: u8 = 2u8;
+
+public data BoundFieldDescriptor [copy] {
+    subject_expression: u32;
+    binding_name_hash: u64;
+    has_member: bool;
+    is_fields_component: bool;
+    member_id: u32;
+    position: u32;
+}
+
+public data CaptureCopyEntry [copy] {
+    source_capture: u32;
+    copied_capture: u32;
+}
+
+public data CaptureLookupResult [copy] {
+    found: bool;
+    copied_capture: u32;
+}
+
+public data FieldRewriteResult [copy] {
+    kind: u8;
+    subject_expression: u32;
+    member_id: u32;
+    position: u32;
+}
+
+public data ShadowFilterResult [copy] {
+    any_shadowed: bool;
+    remaining_count: u64;
+}
+
+machine lookup_copied_capture_loop(
+    captures: @[CaptureCopyEntry],
+    remaining_count: u64,
+    target_capture: u32
+) -> CaptureLookupResult
+    requires remaining_count <= captures.length
+    terminates by remaining_count
+{
+    transition remaining_count > 0u64 {
+        false -> CaptureLookupResult { found: false, copied_capture: 0u32 },
+        true -> {
+            let check_index: u64 = remaining_count - 1u64;
+            let entry: CaptureCopyEntry = captures[check_index];
+            match entry.source_capture == target_capture {
+                true -> CaptureLookupResult { found: true, copied_capture: entry.copied_capture },
+                false -> lookup_copied_capture_loop(captures, check_index, target_capture)
+            }
+        }
+    }
+}
+
+// Mirrors `captures.iter().rev().find_map(...)`: innermost capture copy wins.
+public machine lookup_copied_capture(
+    captures: @[CaptureCopyEntry],
+    capture_count: u64,
+    target_capture: u32
+) -> CaptureLookupResult
+    requires capture_count <= captures.length
+{
+    lookup_copied_capture_loop(captures, capture_count, target_capture)
+}
+
+machine find_destructured_field_loop(
+    fields: @[BoundFieldDescriptor],
+    field_count: u64,
+    scan_index: u64,
+    member_name_hash: u64
+) -> FieldRewriteResult
+    requires scan_index <= field_count, field_count <= fields.length
+    terminates by (field_count - scan_index)
+{
+    transition scan_index < field_count {
+        false -> FieldRewriteResult {
+                kind: REWRITE_IDENTITY,
+                subject_expression: 0u32,
+                member_id: 0u32,
+                position: 0u32
+            },
+        true -> {
+            let field: BoundFieldDescriptor = fields[scan_index];
+            match field.binding_name_hash == member_name_hash {
+                false -> find_destructured_field_loop(fields, field_count, scan_index + 1u64, member_name_hash),
+                true ->
+                    match field.has_member && field.is_fields_component {
+                        true ->
+                            FieldRewriteResult {
+                                kind: REWRITE_MEMBER_PROJECTION,
+                                subject_expression: field.subject_expression,
+                                member_id: field.member_id,
+                                position: field.position
+                            },
+                        false ->
+                            FieldRewriteResult {
+                                kind: REWRITE_SAVED_SUBJECT,
+                                subject_expression: field.subject_expression,
+                                member_id: 0u32,
+                                position: 0u32
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `single_destructured_field_name` + `RewritePlan::Name` in one single lookup pass.
+public machine resolve_name_rewrite(
+    has_application: bool,
+    path_length: u64,
+    member_name_hash: u64,
+    fields: @[BoundFieldDescriptor],
+    field_count: u64
+) -> FieldRewriteResult
+    requires field_count <= fields.length
+{
+    match has_application || field_count == 0u64 || path_length != 1u64 {
+        true -> FieldRewriteResult {
+                kind: REWRITE_IDENTITY,
+                subject_expression: 0u32,
+                member_id: 0u32,
+                position: 0u32
+            },
+        false -> find_destructured_field_loop(fields, field_count, 0u64, member_name_hash)
+    }
+}
+
+machine contains_hash_loop(
+    hashes: @[u64],
+    hash_count: u64,
+    scan_index: u64,
+    target_hash: u64
+) -> bool
+    requires scan_index <= hash_count, hash_count <= hashes.length
+    terminates by (hash_count - scan_index)
+{
+    transition scan_index < hash_count {
+        false -> false,
+        true ->
+            match hashes[scan_index] == target_hash {
+                true -> true,
+                false -> contains_hash_loop(hashes, hash_count, scan_index + 1u64, target_hash)
+            }
+    }
+}
+
+machine any_binding_shadowed_loop(
+    outer_fields: @[BoundFieldDescriptor],
+    outer_count: u64,
+    scan_index: u64,
+    shadow_hashes: @[u64],
+    shadow_count: u64
+) -> bool
+    requires scan_index <= outer_count, outer_count <= outer_fields.length, shadow_count <= shadow_hashes.length
+    terminates by (outer_count - scan_index)
+{
+    transition scan_index < outer_count {
+        false -> false,
+        true ->
+            match contains_hash_loop(shadow_hashes, shadow_count, 0u64, outer_fields[scan_index].binding_name_hash) {
+                true -> true,
+                false -> any_binding_shadowed_loop(outer_fields, outer_count, scan_index + 1u64, shadow_hashes, shadow_count)
+            }
+    }
+}
+
+machine copy_unshadowed_loop(
+    outer_fields: @[BoundFieldDescriptor],
+    outer_count: u64,
+    scan_index: u64,
+    shadow_hashes: @[u64],
+    shadow_count: u64,
+    output_fields: @mutable [BoundFieldDescriptor],
+    written_count: u64
+) -> u64
+    requires scan_index <= outer_count, outer_count <= outer_fields.length, shadow_count <= shadow_hashes.length, written_count <= scan_index, outer_count <= output_fields.length
+    ensures result <= output_fields.length
+    terminates by (outer_count - scan_index)
+{
+    transition scan_index < outer_count {
+        false -> written_count,
+        true -> {
+            let entry: BoundFieldDescriptor = outer_fields[scan_index];
+            match contains_hash_loop(shadow_hashes, shadow_count, 0u64, entry.binding_name_hash) {
+                true -> copy_unshadowed_loop(outer_fields, outer_count, scan_index + 1u64, shadow_hashes, shadow_count, output_fields, written_count),
+                false -> {
+                    output_fields[written_count] = entry;
+                    copy_unshadowed_loop(outer_fields, outer_count, scan_index + 1u64, shadow_hashes, shadow_count, output_fields, written_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors copy-on-write shadowing filter: checks if any outer binding is shadowed before writing `output_fields`.
+public machine filter_shadowed_bindings(
+    outer_fields: @[BoundFieldDescriptor],
+    outer_count: u64,
+    shadow_hashes: @[u64],
+    shadow_count: u64,
+    output_fields: @mutable [BoundFieldDescriptor]
+) -> ShadowFilterResult
+    requires outer_count <= outer_fields.length, shadow_count <= shadow_hashes.length, outer_count <= output_fields.length
+    ensures result.remaining_count <= output_fields.length
+{
+    match outer_count == 0u64 || shadow_count == 0u64 {
+        true -> ShadowFilterResult { any_shadowed: false, remaining_count: outer_count },
+        false ->
+            match any_binding_shadowed_loop(outer_fields, outer_count, 0u64, shadow_hashes, shadow_count) {
+                false -> ShadowFilterResult { any_shadowed: false, remaining_count: outer_count },
+                true -> {
+                    let remaining: u64 = copy_unshadowed_loop(outer_fields, outer_count, 0u64, shadow_hashes, shadow_count, output_fields, 0u64);
+                    ShadowFilterResult { any_shadowed: true, remaining_count: remaining }
+                }
+            }
+    }
+}

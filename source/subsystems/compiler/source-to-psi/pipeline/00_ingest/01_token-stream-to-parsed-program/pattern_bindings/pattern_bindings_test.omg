@@ -1,0 +1,130 @@
+use pattern_bindings.omg as pb;
+
+public data Trap {}
+
+public trait Stage01PatternBindingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_capture_remapping_and_single_pass_name_rewrite()
+    satisfies Stage01PatternBindingsTests::run
+    crashes? Trap
+{
+    // Innermost copy of capture 3 (copied_capture = 30) shadows outer copy (copied_capture = 20).
+    let captures: [|pb|::CaptureCopyEntry; 3] = [
+        |pb|::CaptureCopyEntry { source_capture: 3u32, copied_capture: 20u32 },
+        |pb|::CaptureCopyEntry { source_capture: 4u32, copied_capture: 25u32 },
+        |pb|::CaptureCopyEntry { source_capture: 3u32, copied_capture: 30u32 }
+    ];
+    let hit_inner: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 3u32);
+    assert_true(hit_inner.found && hit_inner.copied_capture == 30u32);
+
+    let hit_other: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 4u32);
+    assert_true(hit_other.found && hit_other.copied_capture == 25u32);
+
+    let miss: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 9u32);
+    assert_true(!miss.found);
+
+    let fields: [|pb|::BoundFieldDescriptor; 2] = [
+        |pb|::BoundFieldDescriptor {
+            subject_expression: 100u32,
+            binding_name_hash: 111u64,
+            has_member: true,
+            is_fields_component: true,
+            member_id: 7u32,
+            position: 0u32
+        },
+        |pb|::BoundFieldDescriptor {
+            subject_expression: 200u32,
+            binding_name_hash: 222u64,
+            has_member: false,
+            is_fields_component: false,
+            member_id: 0u32,
+            position: 0u32
+        }
+    ];
+
+    let member_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(false, 1u64, 111u64, @fields[..], 2u64);
+    assert_true(member_rewrite.kind == |pb|::REWRITE_MEMBER_PROJECTION);
+    assert_true(member_rewrite.subject_expression == 100u32 && member_rewrite.member_id == 7u32);
+
+    let whole_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(false, 1u64, 222u64, @fields[..], 2u64);
+    assert_true(whole_rewrite.kind == |pb|::REWRITE_SAVED_SUBJECT);
+    assert_true(whole_rewrite.subject_expression == 200u32);
+
+    // Qualified paths (`a::b`) and applied names (`foo::<T>`) stay identity.
+    let qualified_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(false, 2u64, 111u64, @fields[..], 2u64);
+    assert_true(qualified_skip.kind == |pb|::REWRITE_IDENTITY);
+
+    let applied_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(true, 1u64, 111u64, @fields[..], 2u64);
+    assert_true(applied_skip.kind == |pb|::REWRITE_IDENTITY);
+}
+
+public machine test_copy_on_write_shadow_filtering()
+    satisfies Stage01PatternBindingsTests::run
+    crashes? Trap
+{
+    let outer_fields: [|pb|::BoundFieldDescriptor; 3] = [
+        |pb|::BoundFieldDescriptor {
+            subject_expression: 10u32,
+            binding_name_hash: 1u64,
+            has_member: true,
+            is_fields_component: true,
+            member_id: 1u32,
+            position: 0u32
+        },
+        |pb|::BoundFieldDescriptor {
+            subject_expression: 10u32,
+            binding_name_hash: 2u64,
+            has_member: true,
+            is_fields_component: true,
+            member_id: 2u32,
+            position: 1u32
+        },
+        |pb|::BoundFieldDescriptor {
+            subject_expression: 10u32,
+            binding_name_hash: 3u64,
+            has_member: true,
+            is_fields_component: true,
+            member_id: 3u32,
+            position: 2u32
+        }
+    ];
+    let sentinel: |pb|::BoundFieldDescriptor = |pb|::BoundFieldDescriptor {
+        subject_expression: 999u32,
+        binding_name_hash: 999u64,
+        has_member: false,
+        is_fields_component: false,
+        member_id: 0u32,
+        position: 0u32
+    };
+    mutable output_fields: [|pb|::BoundFieldDescriptor; 3] = [sentinel, sentinel, sentinel];
+
+    // Disjoint shadow set keeps `any_shadowed == false` without touching `output_fields`.
+    let disjoint_shadows: [u64; 2] = [40u64, 50u64];
+    let no_shadow: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(@outer_fields[..], 3u64, @disjoint_shadows[..], 2u64, @mutable output_fields[..]);
+    assert_true(!no_shadow.any_shadowed && no_shadow.remaining_count == 3u64);
+    assert_true(output_fields[0u64].subject_expression == 999u32);
+
+    // Shadowing binding hash 2 compacts remaining bindings to [1, 3].
+    let active_shadows: [u64; 1] = [2u64];
+    let filtered: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(@outer_fields[..], 3u64, @active_shadows[..], 1u64, @mutable output_fields[..]);
+    assert_true(filtered.any_shadowed && filtered.remaining_count == 2u64);
+    assert_true(output_fields[0u64].binding_name_hash == 1u64);
+    assert_true(output_fields[1u64].binding_name_hash == 3u64);
+}
