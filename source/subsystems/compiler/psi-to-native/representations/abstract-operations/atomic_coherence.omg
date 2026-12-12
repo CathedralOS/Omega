@@ -290,31 +290,32 @@ machine push_preds_loop(
     pred_count: u64,
     idx: u64,
     ws: @mutable AtomicWorkspace,
-    sp: u64
+    q_tail: u64
 ) -> u64
     requires
-    blocks.length <= 16u64 && idx <= pred_count && sp <= 32u64
+    blocks.length <= 16u64 && idx <= pred_count && q_tail <= 32u64
     ensures result <= 32u64
     terminates by pred_count - idx
 {
     transition idx < pred_count {
         true -> {
-            match pred_start <= preds.length && idx < preds.length - pred_start && sp < 32u64 {
+            match pred_start <= preds.length && idx < preds.length - pred_start && q_tail < 32u64 {
                 true -> {
                     let p: u64 = preds[pred_start + idx];
-                    match p < blocks.length {
+                    match p < blocks.length && !ws.visited_block[p] {
                         true -> {
-                            ws.pending_block[sp] = p;
-                            ws.pending_end[sp] = blocks[p].op_count;
-                            push_preds_loop(blocks, preds, pred_start, pred_count, idx + 1u64, ws, sp + 1u64)
+                            ws.visited_block[p] = true;
+                            ws.pending_block[q_tail] = p;
+                            ws.pending_end[q_tail] = blocks[p].op_count;
+                            push_preds_loop(blocks, preds, pred_start, pred_count, idx + 1u64, ws, q_tail + 1u64)
                         },
-                        _ -> push_preds_loop(blocks, preds, pred_start, pred_count, idx + 1u64, ws, sp)
+                        _ -> push_preds_loop(blocks, preds, pred_start, pred_count, idx + 1u64, ws, q_tail)
                     }
                 },
-                _ -> sp
+                _ -> q_tail
             }
         },
-        _ -> sp
+        _ -> q_tail
     }
 }
 
@@ -325,81 +326,74 @@ machine reaching_writes_loop(
     entry_block: u64,
     location_id: u32,
     ws: @mutable AtomicWorkspace,
-    sp: u64,
-    reached_len: u64,
-    budget: u64
+    q_head: u64,
+    q_tail: u64,
+    reached_len: u64
 ) -> u64
     requires
-    blocks.length <= 16u64 && sp <= 32u64 && reached_len <= 32u64
+    blocks.length <= 16u64 && q_head <= q_tail && q_tail <= 32u64 && reached_len <= 32u64
     ensures result <= 32u64
-    terminates by budget
+    terminates by 32u64 - q_head
 {
-    transition budget > 0u64 && sp > 0u64 {
+    transition q_head < q_tail {
         true -> {
-            let next_sp: u64 = sp - 1u64;
-            let b: u64 = ws.pending_block[next_sp];
-            let end_pos: u64 = ws.pending_end[next_sp];
+            let b: u64 = ws.pending_block[q_head];
+            let end_pos: u64 = ws.pending_end[q_head];
+            let next_head: u64 = q_head + 1u64;
             match b < blocks.length {
                 true -> {
                     let span: BlockSpan = blocks[b];
-                    let is_full_block: bool = end_pos == span.op_count;
-                    match is_full_block && ws.visited_block[b] {
-                        true -> reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_sp, reached_len, budget - 1u64),
-                        _ -> {
-                            match is_full_block {
+                    match span.op_start <= ops.length && end_pos <= ops.length - span.op_start {
+                        true -> {
+                            let b_u32: u32 = b as u32;
+                            let hit: BlockScanHit = scan_block_backward(ops, span.op_start, b_u32, location_id, end_pos);
+                            match hit.stopped {
                                 true -> {
-                                    ws.visited_block[b] = true;
+                                    let next_r: u64 = insert_unique_write_fixed(@mutable ws.reached, reached_len, hit.write);
+                                    reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, next_r)
                                 },
                                 _ -> {
-                                }
-                            };
-                            match span.op_start <= ops.length && end_pos <= ops.length - span.op_start {
-                                true -> {
-                                    let b_u32: u32 = b as u32;
-                                    let hit: BlockScanHit = scan_block_backward(ops, span.op_start, b_u32, location_id, end_pos);
-                                    match hit.stopped {
-                                        true -> {
-                                            let next_r: u64 = insert_unique_write_fixed(@mutable ws.reached, reached_len, hit.write);
-                                            reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_sp, next_r, budget - 1u64)
-                                        },
+                                    let after_entry: u64 = match b == entry_block {
+                                        true ->
+                                            insert_unique_write_fixed(
+                                                @mutable ws.reached,
+                                                reached_len,
+                                                ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
+                                            ),
                                         _ -> {
-                                            let after_entry: u64 = match b == entry_block {
+                                            match span.pred_count == 0u64 {
                                                 true ->
                                                     insert_unique_write_fixed(
                                                         @mutable ws.reached,
                                                         reached_len,
-                                                        ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
+                                                        ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                                                     ),
-                                                _ -> {
-                                                    match span.pred_count == 0u64 {
-                                                        true ->
-                                                            insert_unique_write_fixed(
-                                                                @mutable ws.reached,
-                                                                reached_len,
-                                                                ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
-                                                            ),
-                                                        _ -> reached_len
-                                                    }
-                                                }
-                                            };
-                                            let pushed_sp: u64 = push_preds_loop(blocks, preds, span.pred_start, span.pred_count, 0u64, ws, next_sp);
-                                            reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, pushed_sp, after_entry, budget - 1u64)
+                                                _ -> reached_len
+                                            }
                                         }
+                                    };
+                                    let pushed_tail: u64 = match span.pred_count == 0u64 {
+                                        true -> q_tail,
+                                        false -> push_preds_loop(blocks, preds, span.pred_start, span.pred_count, 0u64, ws, q_tail)
+                                    };
+                                    match next_head <= pushed_tail {
+                                        true -> reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, pushed_tail, after_entry),
+                                        false -> after_entry
                                     }
-                                },
-                                _ -> {
-                                    let next_r: u64 = insert_unique_write_fixed(
-                                        @mutable ws.reached,
-                                        reached_len,
-                                        ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
-                                    );
-                                    reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_sp, next_r, budget - 1u64)
                                 }
                             }
+                        },
+                        _ -> {
+                            let next_r: u64 = insert_unique_write_fixed(
+                                @mutable ws.reached,
+                                reached_len,
+                                ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
+                            );
+                            reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, next_r)
                         }
                     }
                 },
-                _ -> reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_sp, reached_len, budget - 1u64)
+                _ -> reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, reached_len)
             }
         },
         _ -> reached_len
@@ -423,9 +417,16 @@ public machine compute_reaching_writes(
     ensures result <= MAX_REACHED
 {
     _ = clear_visited_loop(@mutable ws.visited_block, blocks.length, 0u64);
+    match block_idx < blocks.length && op_index == blocks[block_idx].op_count {
+        true -> {
+            ws.visited_block[block_idx] = true;
+        },
+        false -> {
+        }
+    };
     ws.pending_block[0u64] = block_idx;
     ws.pending_end[0u64] = op_index;
-    let count: u64 = reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, 1u64, 0u64, 128u64);
+    let count: u64 = reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, 0u64, 1u64, 0u64);
     match count > 1u64 {
         true -> sort_writes_loop(@mutable ws.reached, count, 1u64),
         _ -> count
