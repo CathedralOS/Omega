@@ -1,0 +1,78 @@
+use local_types.omg as lt;
+
+public trait Stage03LocalTypesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_local_types_tail_append_insert_and_publish()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap
+{
+    mutable rows: [|lt|::LocalTypeRow; 6];
+    let s10: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 10u32, generation: 1u32 };
+    let s20: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 20u32, generation: 1u32 };
+    let s15: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 15u32, generation: 1u32 };
+    let s30: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 30u32, generation: 1u32 };
+    let invalid: |lt|::SymbolKey = |lt|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
+
+    // Ascending tail-append fast path + out-of-order insertion + invalid no-op.
+    let d1: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], 0u64, s10);
+    let d2: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d1.next_count, s20);
+    let d3: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d2.next_count, s15);
+    let d_inv: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d3.next_count, invalid);
+    let d_dup_tail: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d_inv.next_count, s20);
+    let d_dup_mid: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d_inv.next_count, s15);
+    expect_true(d1.status == |lt|::LT_OK && d1.next_count == 1u64);
+    expect_true(d2.status == |lt|::LT_OK && d2.next_count == 2u64);
+    expect_true(d3.status == |lt|::LT_OK && d3.next_count == 3u64);
+    expect_true(d_inv.status == |lt|::LT_OK && d_inv.next_count == 3u64);
+    expect_true(d_dup_tail.status == |lt|::LT_ERR_REPEATED_BINDER);
+    expect_true(d_dup_mid.status == |lt|::LT_ERR_REPEATED_BINDER);
+
+    // Order is strictly [10, 15, 20].
+    expect_true(rows[0].symbol.arena_index == 10u32);
+    expect_true(rows[1].symbol.arena_index == 15u32);
+    expect_true(rows[2].symbol.arena_index == 20u32);
+
+    // Single-publication insert + lookup + repeated/undeclared refusals.
+    let p1: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 400u32);
+    let p_dup: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 401u32);
+    let p_miss: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s30, 500u32);
+    let hit: |lt|::LookupTypeResult = |lt|::lookup_local_type(@rows[..], 3u64, s15);
+    let unpub: |lt|::LookupTypeResult = |lt|::lookup_local_type(@rows[..], 3u64, s10);
+    expect_true(p1 == |lt|::LT_OK && p_dup == |lt|::LT_ERR_REPEATED_BINDER && p_miss == |lt|::LT_ERR_UNDECLARED_BINDER);
+    expect_true(hit.found && hit.type_ref == 400u32);
+    expect_true(!unpub.found);
+}
+
+public machine test_expression_meaning_site_sorted_fast_path()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap
+{
+    let ordered: [|lt|::MeaningSite; 3] = [
+        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 },
+        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
+        |lt|::MeaningSite { expr_arena_index: 9u32, is_local: false, meaning_kind: 3u8 }
+    ];
+    let unordered: [|lt|::MeaningSite; 2] = [
+        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
+        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 }
+    ];
+    expect_true(|lt|::sites_already_sorted(@ordered[..], 3u64));
+    expect_true(!|lt|::sites_already_sorted(@unordered[..], 2u64));
+}

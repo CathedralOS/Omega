@@ -1,0 +1,8 @@
+use local_types_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_local_types" };
+    _ = builder.tests.group::<|local_types_test|::Stage03LocalTypesTests::run>();
+}

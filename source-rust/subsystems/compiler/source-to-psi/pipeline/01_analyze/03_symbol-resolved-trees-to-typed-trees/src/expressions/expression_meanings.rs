@@ -37,9 +37,7 @@ pub(crate) fn prepare_in_cohort(
     let frontier = cohort.typed_expressions;
     let type_frontier = cohort.typed_type_references;
     let mut cast_sites = Vec::new();
-    let mut operator_sites = Vec::new();
-    let mut range_sites = Vec::new();
-    let mut member_sites = Vec::new();
+    let mut sites = Vec::new();
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
         if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
             if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
@@ -47,7 +45,7 @@ pub(crate) fn prepare_in_cohort(
                 if unary.operator == crate::source_state::expression::UnaryOperator::LogicalNot)
             || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
         {
-            operator_sites.push(handle);
+            sites.push((handle, Meaning::Operator));
         }
         match node {
             crate::source_state::expression::ExpressionNode::Cast(cast)
@@ -58,37 +56,23 @@ pub(crate) fn prepare_in_cohort(
             crate::source_state::expression::ExpressionNode::Indexed(indexed)
                 if program.expression_table.range_node(indexed.index).is_some() =>
             {
-                range_sites.push(handle);
+                sites.push((handle, Meaning::Range));
             }
             crate::source_state::expression::ExpressionNode::Member(member)
                 if member.selection
                     == crate::source_state::expression::MemberSelection::Unresolved =>
             {
-                member_sites.push((handle, member.clone()));
+                sites.push((handle, Meaning::Member(member.clone())));
             }
             _ => {}
         }
     }
     let casts =
         crate::types::domain_cast_accounting::PreparedCasts::from_sites(program, cast_sites)?;
-    let mut sites = casts
-        .sites()
-        .map(|(handle, position)| (handle, Meaning::Cast(position)))
-        .collect::<Vec<_>>();
     sites.extend(
-        operator_sites
-            .into_iter()
-            .map(|handle| (handle, Meaning::Operator)),
-    );
-    sites.extend(
-        range_sites
-            .into_iter()
-            .map(|handle| (handle, Meaning::Range)),
-    );
-    sites.extend(
-        member_sites
-            .into_iter()
-            .map(|(handle, member)| (handle, Meaning::Member(member))),
+        casts
+            .sites()
+            .map(|(handle, position)| (handle, Meaning::Cast(position))),
     );
     for (ordinal, machine) in program.machines().iter().enumerate() {
         if !cohort.owns_machine(ordinal, machine.symbol) {
@@ -132,8 +116,14 @@ pub(crate) fn prepare_in_cohort(
             _ => None,
         })
         .collect::<Vec<_>>();
-    type_values.sort_unstable_by_key(|expression| expression.arena_index());
-    type_values.dedup();
+    if type_values.len() > 1
+        && !type_values
+            .windows(2)
+            .all(|pair| pair[0].arena_index() < pair[1].arena_index())
+    {
+        type_values.sort_unstable_by_key(|expression| expression.arena_index());
+        type_values.dedup();
+    }
     let proof_fact_frontier = cohort.typed_proof_facts;
     let has_memberships =
         crate::contracts::proof_facts::has_pending_memberships_from(program, proof_fact_frontier);
@@ -145,9 +135,15 @@ pub(crate) fn prepare_in_cohort(
     // run is one operation, positioned at its first entry, just as before.
     // Complete a local after its initializer and before names that read it;
     // no earlier query can depend on that newly published binding.
-    sites.sort_unstable_by_key(|(handle, meaning)| {
-        (handle.arena_index(), matches!(meaning, Meaning::Local(..)))
-    });
+    if sites.len() > 1
+        && !sites.is_sorted_by_key(|(handle, meaning)| {
+            (handle.arena_index(), matches!(meaning, Meaning::Local(..)))
+        })
+    {
+        sites.sort_unstable_by_key(|(handle, meaning)| {
+            (handle.arena_index(), matches!(meaning, Meaning::Local(..)))
+        });
+    }
     // A refinement's self membership selects its parent on the declaration's
     // known carrier. A cast may already need that selection while typing its
     // operand. Memberships on expressions must wait for their operand types.
@@ -176,8 +172,15 @@ pub(crate) fn prepare_in_cohort(
         }
     }
     if !subjects.is_empty() {
-        subjects.sort_unstable_by_key(|h| (h.arena_index(), h.generation()));
-        subjects.dedup();
+        if subjects.len() > 1
+            && !subjects.windows(2).all(|pair| {
+                (pair[0].arena_index(), pair[0].generation())
+                    < (pair[1].arena_index(), pair[1].generation())
+            })
+        {
+            subjects.sort_unstable_by_key(|h| (h.arena_index(), h.generation()));
+            subjects.dedup();
+        }
         let has_subject = |fact: arena::Handle<crate::source_state::domain::ProofFact>| {
             subjects
                 .binary_search_by_key(&(fact.arena_index(), fact.generation()), |h| {
