@@ -402,16 +402,28 @@ fn adapt<'a>(
         refs
     };
     let declaration = |place: PlaceId| -> Option<&terminal_psi::StructuralPlaceDeclaration> {
+        let direct_index = place.get() as usize;
         if places_sorted {
             let slice = function.structural_places.as_slice();
-            let pos = slice.binary_search_by_key(&place, |row| row.id).ok()?;
+            let pos = if slice.get(direct_index).is_some_and(|row| row.id == place) {
+                direct_index
+            } else {
+                slice.binary_search_by_key(&place, |row| row.id).ok()?
+            };
             let prev_dup = pos > 0 && slice[pos - 1].id == place;
             let next_dup = pos + 1 < slice.len() && slice[pos + 1].id == place;
             (!prev_dup && !next_dup).then_some(&slice[pos])
         } else {
-            let pos = sorted_places
-                .binary_search_by_key(&place, |row| row.id)
-                .ok()?;
+            let pos = if sorted_places
+                .get(direct_index)
+                .is_some_and(|row| row.id == place)
+            {
+                direct_index
+            } else {
+                sorted_places
+                    .binary_search_by_key(&place, |row| row.id)
+                    .ok()?
+            };
             let prev_dup = pos > 0 && sorted_places[pos - 1].id == place;
             let next_dup = pos + 1 < sorted_places.len() && sorted_places[pos + 1].id == place;
             (!prev_dup && !next_dup).then_some(sorted_places[pos])
@@ -534,7 +546,9 @@ fn adapt<'a>(
             });
         }
     }
-    graph.places.sort_unstable_by_key(|row| row.place);
+    if graph.places.len() > 1 && !graph.places.is_sorted_by_key(|row| row.place) {
+        graph.places.sort_unstable_by_key(|row| row.place);
+    }
     let mut adapter = UnitFlowAdapter {
         types,
         type_index,

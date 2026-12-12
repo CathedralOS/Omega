@@ -13,16 +13,41 @@ struct IncomingEdge<'function> {
     edge: &'function OptimizationEdge,
 }
 
+trait DenseKey: Copy + Ord {
+    fn raw(self) -> u64;
+}
+
+impl DenseKey for ValueId {
+    #[inline]
+    fn raw(self) -> u64 {
+        self.get()
+    }
+}
+
+impl DenseKey for BlockId {
+    #[inline]
+    fn raw(self) -> u64 {
+        self.get()
+    }
+}
+
 fn build_first_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
-    rows.sort_by_key(|row| row.0);
+    if rows.len() <= 1 || rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        return rows;
+    }
+    if !rows.is_sorted_by_key(|row| row.0) {
+        rows.sort_by_key(|row| row.0);
+    }
     rows.dedup_by(|later, earlier| later.0 == earlier.0);
     rows
 }
 
 fn build_last_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
-    rows.sort_by_key(|row| row.0);
-    if rows.len() <= 1 {
+    if rows.len() <= 1 || rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         return rows;
+    }
+    if !rows.is_sorted_by_key(|row| row.0) {
+        rows.sort_by_key(|row| row.0);
     }
     let mut write = 0usize;
     for read in 1..rows.len() {
@@ -39,7 +64,14 @@ fn build_last_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
     rows
 }
 
-fn lookup<K: Copy + Ord, V>(rows: &[(K, V)], key: K) -> Option<&V> {
+#[inline]
+fn lookup<K: DenseKey, V>(rows: &[(K, V)], key: K) -> Option<&V> {
+    let direct_index = key.raw() as usize;
+    if let Some((candidate, value)) = rows.get(direct_index)
+        && *candidate == key
+    {
+        return Some(value);
+    }
     rows.binary_search_by_key(&key, |(candidate, _)| *candidate)
         .ok()
         .map(|position| &rows[position].1)
@@ -127,7 +159,9 @@ impl<'function> ScalarExpressions<'function> {
             .iter()
             .map(|formal| formal.value)
             .collect();
-        formals.sort_unstable();
+        if formals.len() > 1 && !formals.is_sorted() {
+            formals.sort_unstable();
+        }
         let mut definitions = Vec::new();
         let mut booleans = Vec::new();
         let mut integers = Vec::new();
@@ -179,7 +213,9 @@ impl<'function> ScalarExpressions<'function> {
                 }
             }
         }
-        incoming.sort_by_key(|row| row.0);
+        if incoming.len() > 1 && !incoming.is_sorted_by_key(|row| row.0) {
+            incoming.sort_by_key(|row| row.0);
+        }
         Self {
             entry: function.entry,
             formals,
@@ -220,7 +256,8 @@ impl<'function> ScalarExpressions<'function> {
     }
 
     pub(super) fn is_formal(&self, value: ValueId) -> bool {
-        self.formals.binary_search(&value).is_ok()
+        let direct_index = value.get() as usize;
+        self.formals.get(direct_index) == Some(&value) || self.formals.binary_search(&value).is_ok()
     }
 
     pub(super) fn native_address(

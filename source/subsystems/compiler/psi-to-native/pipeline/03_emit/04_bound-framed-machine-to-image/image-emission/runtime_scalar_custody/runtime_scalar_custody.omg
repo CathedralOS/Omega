@@ -1,0 +1,188 @@
+// 1:1 port of image-emission/src/object_artifact/replay/boundary/runtime_scalar_custody.rs
+// and runtime_scalar_custody/process_exit.rs:
+// - `single_i32_register_argument_matches`
+// - `settlement_carries_only_runtime_scalars`
+// - `selected_byte_output_shape_is_exact` and `selected_byte_output_bytes_are_exact`
+// - `process_exit_shape_is_exact` and `process_exit_bytes_are_exact`
+
+public const TARGET_LINUX_X64: u32 = 0u32;
+public const TARGET_MACOS_X64: u32 = 1u32;
+public const TARGET_LINUX_ARM64: u32 = 2u32;
+public const TARGET_MACOS_ARM64: u32 = 3u32;
+public const TARGET_OTHER: u32 = 4u32;
+
+public const ARG_SOURCE_SELECTED_BOUNDARY: u32 = 0u32;
+public const ARG_SOURCE_SELECTED_PROCESS_EXIT: u32 = 1u32;
+public const ARG_SOURCE_OTHER: u32 = 2u32;
+
+public const EXECUTION_ADMITTED_PROVIDER: u32 = 0u32;
+public const EXECUTION_BUILTIN_WRITE_BYTE_I32: u32 = 1u32;
+public const EXECUTION_BUILTIN_EXIT_PROCESS_I32: u32 = 2u32;
+public const EXECUTION_OTHER: u32 = 3u32;
+
+public const REALIZATION_HOSTED_WRITE_BYTE_I32: u32 = 0u32;
+public const REALIZATION_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
+public const REALIZATION_OTHER: u32 = 2u32;
+
+public const LOCATION_REGISTER: u32 = 0u32;
+public const LOCATION_OTHER: u32 = 1u32;
+
+const MAX_U32: u64 = 4294967295u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data RuntimeScalarArgument [copy] {
+    parameter_index: u32;
+    source_kind: u32;
+    scalar_is_signed_i32: bool;
+    scratch_byte_offset: u64;
+    shape_is_integer_4_4: bool;
+    location_count: u32;
+    location_kind: u32;
+    register_id: u32;
+    value_byte_offset: u32;
+    location_byte_size: u32;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data RuntimeScalarSettlement [copy] {
+    code_offset: u64;
+    byte_count: u64;
+    execution_kind: u32;
+    realization_kind: u32;
+    native_result_is_unit: bool;
+    scalar_argument_count: u32;
+    argument_count: u32;
+    byte_sequence_argument_count: u32;
+    completion_claim_source_count: u32;
+    completion_receipt_count: u32;
+    completion_provider_custody_count: u32;
+    runtime_scalar_argument_count: u32;
+    first_runtime_argument: RuntimeScalarArgument;
+}
+
+public data DecodedByteOutput [copy] {
+    valid: bool;
+    register_id: u32;
+    scratch_byte_offset: u32;
+}
+
+public data DecodedProcessExit [copy] {
+    valid: bool;
+    register_id: u32;
+}
+
+public machine single_i32_register_argument_matches(
+    settlement: RuntimeScalarSettlement,
+    check_expected_register: bool,
+    expected_register_id: u32
+) -> bool {
+    let argument: RuntimeScalarArgument = settlement.first_runtime_argument;
+    let register_ok: bool = match check_expected_register {
+        true -> argument.register_id == expected_register_id,
+        _ -> true
+    };
+    settlement.runtime_scalar_argument_count == 1u32 && argument.parameter_index == 0u32 && argument.code_offset == settlement.code_offset && argument.byte_count == settlement.byte_count
+        && argument.shape_is_integer_4_4 && argument.location_count == 1u32 && argument.location_kind == LOCATION_REGISTER && argument.value_byte_offset == 0u32
+        && argument.location_byte_size == 4u32 && register_ok
+}
+
+public machine settlement_carries_only_runtime_scalars(
+    settlement: RuntimeScalarSettlement
+) -> bool {
+    settlement.native_result_is_unit && settlement.scalar_argument_count == 0u32 && settlement.argument_count == 0u32 && settlement.byte_sequence_argument_count == 0u32
+        && settlement.completion_claim_source_count == 0u32 && settlement.completion_receipt_count == 0u32 && settlement.completion_provider_custody_count == 0u32
+}
+
+machine span_within_function(
+    code_offset: u64,
+    byte_count: u64,
+    function_byte_len: u64
+) -> bool {
+    code_offset <= MAX_U64 - byte_count && (code_offset + byte_count) <= function_byte_len
+}
+
+public machine selected_byte_output_shape_is_exact(
+    target_kind: u32,
+    settlement: RuntimeScalarSettlement,
+    aarch64_expected_byte_count_valid: bool,
+    aarch64_expected_byte_count: u64
+) -> bool {
+    let argument: RuntimeScalarArgument = settlement.first_runtime_argument;
+    let base_ok: bool = single_i32_register_argument_matches(settlement, false, 0u32) && argument.source_kind == ARG_SOURCE_SELECTED_BOUNDARY
+        && argument.scalar_is_signed_i32 && (settlement.execution_kind == EXECUTION_ADMITTED_PROVIDER || settlement.execution_kind == EXECUTION_BUILTIN_WRITE_BYTE_I32)
+        && settlement.realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32 && settlement_carries_only_runtime_scalars(settlement);
+    match base_ok {
+        false -> false,
+        _ -> {
+            match target_kind == TARGET_LINUX_X64 {
+                true -> settlement.byte_count == 40u64,
+                _ -> {
+                    match target_kind == TARGET_MACOS_X64 {
+                        true -> settlement.byte_count == 42u64,
+                        _ -> {
+                            match target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_MACOS_ARM64 {
+                                true ->
+                                    argument.scratch_byte_offset <= MAX_U32 && aarch64_expected_byte_count_valid && settlement.byte_count == aarch64_expected_byte_count,
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine selected_byte_output_bytes_are_exact(
+    target_kind: u32,
+    settlement: RuntimeScalarSettlement,
+    function_byte_len: u64,
+    aarch64_expected_byte_count_valid: bool,
+    aarch64_expected_byte_count: u64,
+    decoded: DecodedByteOutput
+) -> bool {
+    let argument: RuntimeScalarArgument = settlement.first_runtime_argument;
+    let span_ok: bool = span_within_function(settlement.code_offset, settlement.byte_count, function_byte_len);
+    let shape_ok: bool = selected_byte_output_shape_is_exact(target_kind, settlement, aarch64_expected_byte_count_valid, aarch64_expected_byte_count);
+    span_ok && shape_ok && decoded.valid && argument.scratch_byte_offset == (decoded.scratch_byte_offset as u64) && single_i32_register_argument_matches(
+        settlement,
+        true,
+        decoded.register_id
+    )
+}
+
+public machine process_exit_shape_is_exact(
+    target_kind: u32,
+    settlement: RuntimeScalarSettlement
+) -> bool {
+    let argument: RuntimeScalarArgument = settlement.first_runtime_argument;
+    let base_ok: bool = single_i32_register_argument_matches(settlement, false, 0u32) && argument.source_kind == ARG_SOURCE_SELECTED_PROCESS_EXIT
+        && argument.scalar_is_signed_i32 && settlement.execution_kind == EXECUTION_BUILTIN_EXIT_PROCESS_I32 && settlement.realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32
+        && settlement_carries_only_runtime_scalars(settlement);
+    match base_ok {
+        false -> false,
+        _ -> {
+            match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_MACOS_X64 {
+                true -> settlement.byte_count == 12u64,
+                _ -> {
+                    match target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_MACOS_ARM64 {
+                        true -> settlement.byte_count == 16u64,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine process_exit_bytes_are_exact(
+    target_kind: u32,
+    settlement: RuntimeScalarSettlement,
+    function_byte_len: u64,
+    decoded: DecodedProcessExit
+) -> bool {
+    let shape_ok: bool = process_exit_shape_is_exact(target_kind, settlement);
+    let span_ok: bool = span_within_function(settlement.code_offset, settlement.byte_count, function_byte_len);
+    shape_ok && span_ok && decoded.valid && single_i32_register_argument_matches(settlement, true, decoded.register_id)
+}
