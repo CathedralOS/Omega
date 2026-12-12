@@ -199,3 +199,53 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     require_true(b3.len == 2u64 && b3.start < 4u64 && pred_blocks[b3.start] == 1u64 && pred_blocks[b3.start + 1u64] == 2u64);
     require_true(oob.len == 0u64);
 }
+
+public machine test_deferred_index_head_cycle_detection()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+{
+    // 4 blocks: B0 (entry, non-deferred), B1 (head, deferred, preds=[0, 2]), B2 (deferred, preds=[1]), B3 (deferred, preds=[0]).
+    let deferred_blocks: [u64; 3] = [1u64, 2u64, 3u64];
+    let deferred_pred_offsets: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
+    let deferred_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 0u64];
+    mutable deferred_index: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // B1 <-> B2 forms a deferred cycle returning to B1.
+    require_true(|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        1u64,
+        @deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+    // B3 only has non-deferred predecessor B0 -> no cycle.
+    require_true(!|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        3u64,
+        @deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+    // Non-deferred B0 -> false immediately.
+    require_true(!|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        0u64,
+        @deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+}

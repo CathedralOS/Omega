@@ -499,3 +499,133 @@ public machine calls_and_entry_unchanged(
         }
     }
 }
+
+machine copy_u32_prefix(
+    source_values: @[u32],
+    dest_values: @mutable [u32],
+    count: u64,
+    slot_index: u64
+)
+    requires count <= source_values.length && count <= dest_values.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> {
+        },
+        true -> {
+            dest_values[slot_index] = source_values[slot_index];
+            copy_u32_prefix(source_values, dest_values, count, slot_index + 1u64)
+        }
+    }
+}
+
+machine sort_u32_prefix(
+    values: @mutable [u32],
+    count: u64
+)
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> outer_pass(values, count, 1u64)
+    }
+
+    machine outer_pass(
+        values: @mutable [u32],
+        count: u64,
+        item_index: u64
+    )
+        requires count <= values.length && item_index >= 1u64 && item_index <= count
+        terminates by count - item_index
+    {
+        transition item_index < count {
+            false -> {
+            },
+            true -> {
+                let key_value: u32 = values[item_index];
+                insert_sorted(values, item_index, key_value);
+                outer_pass(values, count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_sorted(
+        values: @mutable [u32],
+        slot_index: u64,
+        key_value: u32
+    )
+        requires slot_index < values.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            false -> {
+                values[0u64] = key_value;
+            },
+            true -> {
+                let prev_value: u32 = values[slot_index - 1u64];
+                match prev_value > key_value {
+                    true -> {
+                        values[slot_index] = prev_value;
+                        insert_sorted(values, slot_index - 1u64, key_value)
+                    },
+                    false -> {
+                        values[slot_index] = key_value;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_equal_u32(
+    left_values: @[u32],
+    right_values: @[u32],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count <= left_values.length && count <= right_values.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true ->
+            match left_values[slot_index] != right_values[slot_index] {
+                true -> false,
+                false -> prefix_equal_u32(left_values, right_values, count, slot_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of the sorted-multiset `calls_and_entry_unchanged` check in
+// `structural_rewrites/checks.rs`: lockstep fast path first, then sort copies and compare.
+public machine calls_and_entry_unchanged_sorted(
+    before_entry: u32,
+    after_entry: u32,
+    before_calls: @[u32],
+    after_calls: @[u32],
+    before_scratch: @mutable [u32],
+    after_scratch: @mutable [u32]
+) -> bool {
+    transition before_entry != after_entry || before_calls.length != after_calls.length {
+        true -> false,
+        false -> {
+            transition slices_equal_u32(before_calls, after_calls, 0u64) {
+                true -> true,
+                false -> {
+                    let call_count: u64 = before_calls.length;
+                    transition call_count <= before_scratch.length && call_count <= after_scratch.length {
+                        false -> false,
+                        true -> {
+                            copy_u32_prefix(before_calls, before_scratch, call_count, 0u64);
+                            copy_u32_prefix(after_calls, after_scratch, call_count, 0u64);
+                            sort_u32_prefix(before_scratch, call_count);
+                            sort_u32_prefix(after_scratch, call_count);
+                            prefix_equal_u32(before_scratch, after_scratch, call_count, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

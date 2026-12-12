@@ -346,6 +346,22 @@ impl ReachabilityScratch {
     }
 }
 
+fn cmp_call_target(left: &SelectedCallTarget, right: &SelectedCallTarget) -> std::cmp::Ordering {
+    match (*left, *right) {
+        (SelectedCallTarget::Machine(a), SelectedCallTarget::Machine(b)) => a.cmp(&b),
+        (SelectedCallTarget::Machine(_), SelectedCallTarget::Callable { .. }) => {
+            std::cmp::Ordering::Less
+        }
+        (SelectedCallTarget::Callable { .. }, SelectedCallTarget::Machine(_)) => {
+            std::cmp::Ordering::Greater
+        }
+        (
+            SelectedCallTarget::Callable { contract: a },
+            SelectedCallTarget::Callable { contract: b },
+        ) => a.cmp(&b),
+    }
+}
+
 /// Inlining copies callee bodies, so a caller may afterwards call what its
 /// callees called, but never a machine its input calls could not reach.
 fn calls_stay_within_reach(
@@ -381,10 +397,14 @@ fn calls_stay_within_reach(
                         scratch.pending.push(callee);
                     }
                 }
-                None if !scratch.other_targets.contains(target) => {
-                    scratch.other_targets.push(*target);
+                None => {
+                    if let Err(insert_index) = scratch
+                        .other_targets
+                        .binary_search_by(|candidate| cmp_call_target(candidate, target))
+                    {
+                        scratch.other_targets.insert(insert_index, *target);
+                    }
                 }
-                None => {}
             }
         }
     }
@@ -394,7 +414,12 @@ fn calls_stay_within_reach(
             _ => None,
         };
         callee.map_or_else(
-            || scratch.other_targets.contains(&target),
+            || {
+                scratch
+                    .other_targets
+                    .binary_search_by(|candidate| cmp_call_target(candidate, &target))
+                    .is_ok()
+            },
             |callee| scratch.reached_stamp[callee] == stamp,
         )
     })
@@ -409,14 +434,14 @@ fn calls_and_entry_unchanged(before: &SelectedFunction, after: &SelectedFunction
     if call_targets(before).eq(call_targets(after)) {
         return true;
     }
-    let mut remaining: Vec<_> = call_targets(after).collect();
-    for target in call_targets(before) {
-        let Some(pos) = remaining.iter().position(|candidate| *candidate == target) else {
-            return false;
-        };
-        remaining.swap_remove(pos);
+    let mut before_targets: Vec<SelectedCallTarget> = call_targets(before).collect();
+    let mut after_targets: Vec<SelectedCallTarget> = call_targets(after).collect();
+    if before_targets.len() != after_targets.len() {
+        return false;
     }
-    remaining.is_empty()
+    before_targets.sort_unstable_by(cmp_call_target);
+    after_targets.sort_unstable_by(cmp_call_target);
+    before_targets == after_targets
 }
 
 /// Why a kept structural rewrite run failed its explicit validation.

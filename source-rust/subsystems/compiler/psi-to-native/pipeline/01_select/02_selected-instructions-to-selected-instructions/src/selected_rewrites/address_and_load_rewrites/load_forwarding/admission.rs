@@ -421,24 +421,24 @@ pub(crate) fn admit<'source>(
     }
     let value = resolved[block_index].ok_or(StoredLoadForwardingError::UnsupportedPair)?;
     let head_looped = {
-        let mut deferred_block = vec![false; function.blocks.len()];
+        let mut deferred_index = vec![usize::MAX; function.blocks.len()];
         work.scan(deferred.len())?;
-        for (block, _) in &deferred {
-            deferred_block[*block] = true;
+        for (entry_index, (block, _)) in deferred.iter().enumerate() {
+            deferred_index[*block] = entry_index;
         }
-        work.scan(deferred.len())?;
         let mut seen = vec![false; function.blocks.len()];
-        let mut stack: Vec<usize> = deferred
-            .iter()
-            .find(|(block, _)| *block == block_index)
-            .map(|(_, predecessors)| {
+        let mut stack: Vec<usize> = match deferred_index[block_index] {
+            usize::MAX => Vec::new(),
+            entry_index => {
+                let predecessors = &deferred[entry_index].1;
+                work.scan(predecessors.len())?;
                 predecessors
                     .iter()
                     .copied()
-                    .filter(|predecessor| deferred_block[*predecessor])
+                    .filter(|predecessor| deferred_index[*predecessor] != usize::MAX)
                     .collect()
-            })
-            .unwrap_or_default();
+            }
+        };
         let mut loops = false;
         while let Some(block) = stack.pop() {
             work.scan(1)?;
@@ -450,14 +450,15 @@ pub(crate) fn admit<'source>(
                 continue;
             }
             seen[block] = true;
-            work.scan(deferred.len())?;
-            if let Some((_, predecessors)) = deferred.iter().find(|(entry, _)| *entry == block) {
+            let entry_index = deferred_index[block];
+            if entry_index != usize::MAX {
+                let predecessors = &deferred[entry_index].1;
                 work.scan(predecessors.len())?;
                 stack.extend(
                     predecessors
                         .iter()
                         .copied()
-                        .filter(|predecessor| deferred_block[*predecessor]),
+                        .filter(|predecessor| deferred_index[*predecessor] != usize::MAX),
                 );
             }
         }

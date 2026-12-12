@@ -270,6 +270,29 @@ public machine test_call_reachability_and_promotion_invariants(
     bufs.used[1u64] = false;
     bufs.used[2u64] = false;
     require_true(!|sv|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
+
+    // Sorted-multiset check mirrors `checks.rs::calls_and_entry_unchanged`:
+    mutable before_scratch: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable after_scratch: [u32; 3] = [0u32, 0u32, 0u32];
+    // Wrong multiplicity [2, 2, 1] rejects:
+    require_true(!|sv|::calls_and_entry_unchanged_sorted(
+        0u32,
+        0u32,
+        @bufs.before_calls[..],
+        @bufs.after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
+    // Reordered multiset [2, 1, 1] matches via sorted comparison:
+    bufs.after_calls[1u64] = 1u32;
+    require_true(|sv|::calls_and_entry_unchanged_sorted(
+        0u32,
+        0u32,
+        @bufs.before_calls[..],
+        @bufs.after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
 }
 
 public machine test_progress_measure_ranks_and_block_resets(
