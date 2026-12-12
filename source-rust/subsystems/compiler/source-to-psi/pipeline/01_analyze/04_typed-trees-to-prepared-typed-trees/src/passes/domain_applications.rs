@@ -67,16 +67,18 @@ fn apply(
     identity: SemanticDomainId,
     arguments: &[types::TypeReferenceHandle],
 ) -> Result<domain::DomainDefinition, &'static str> {
-    let mut theory = program
-        .domain_definition(declaration)
-        .ok_or("applied domain lost its declaration")?
-        .clone();
-    if !domain::has_direct_index_telescope(program, &theory) {
-        return Err("domain index declaration is not its direct parameter telescope");
-    }
-    if program.domain_type_parameters(&theory).len() != arguments.len() {
-        return Err("applied domain has an incomplete declaration telescope");
-    }
+    let mut theory = {
+        let domain = program
+            .domain_definition(declaration)
+            .ok_or("applied domain lost its declaration")?;
+        if !domain::has_direct_index_telescope(program, domain) {
+            return Err("domain index declaration is not its direct parameter telescope");
+        }
+        if program.domain_type_parameters(domain).len() != arguments.len() {
+            return Err("applied domain has an incomplete declaration telescope");
+        }
+        domain.clone()
+    };
 
     // The declaration application has its original subject and expression
     // occurrences. An identity substitution must preserve their source selections.
@@ -129,36 +131,55 @@ fn apply_cleanup_selection(
     selection: domain::CleanupSelection,
     declaration: SymbolHandle,
 ) -> Result<domain::CleanupSelection, &'static str> {
-    let original = program
-        .expression_table
-        .static_machine_application(selection.application)
-        .clone();
-    let mut arguments = program
-        .expression_table
-        .static_machine_application_arguments(selection.application)
-        .to_vec();
+    let (
+        registration_operation,
+        target,
+        lifetime_binding_declaration,
+        binding_declaration,
+        mut arguments,
+    ) = {
+        let original = program
+            .expression_table
+            .static_machine_application(selection.application);
+        (
+            original.registration_operation,
+            original.target.clone(),
+            original.lifetime_binding_declaration,
+            original.binding_declaration,
+            program
+                .expression_table
+                .static_machine_application_arguments(selection.application)
+                .to_vec(),
+        )
+    };
     application.static_arguments(program, &mut arguments)?;
     let selected = program.expression_table.retain_static_machine_application(
-        original.registration_operation,
-        original.target,
+        registration_operation,
+        target,
         &arguments,
     );
     let lifetimes = program
         .expression_table
-        .static_machine_application_lifetimes(selection.application)
-        .to_vec();
-    program
-        .expression_table
-        .set_static_machine_application_lifetimes(
-            selected,
-            original.lifetime_binding_declaration,
-            &lifetimes,
-        );
+        .static_machine_application_lifetimes(selection.application);
+    if !lifetimes.is_empty() {
+        let lifetimes = lifetimes.to_vec();
+        program
+            .expression_table
+            .set_static_machine_application_lifetimes(
+                selected,
+                lifetime_binding_declaration,
+                &lifetimes,
+            );
+    } else if lifetime_binding_declaration.is_valid() {
+        program
+            .expression_table
+            .set_static_machine_application_lifetimes(selected, lifetime_binding_declaration, &[]);
+    }
     let selected_row = program
         .expression_table
         .static_machine_application_mut(selected);
     selected_row.lexical_owner = declaration;
-    selected_row.binding_declaration = original.binding_declaration;
+    selected_row.binding_declaration = binding_declaration;
     Ok(domain::CleanupSelection {
         application: selected,
         authorization: selection.authorization,

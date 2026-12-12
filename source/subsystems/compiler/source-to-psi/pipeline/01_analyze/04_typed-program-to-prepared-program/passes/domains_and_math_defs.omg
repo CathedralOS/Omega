@@ -1,0 +1,254 @@
+// 1:1 port of Stage 04 `passes/domain_applications.rs` and
+// `passes/specialization/mathematical_definitions.rs`:
+// - Domain application preflight and `own_binders` identity-substitution detection
+// - Generic mathematical definition binder validation and generated-instance cache
+//   with one-shot deferred formula consumption
+
+public const DOM_APPLY_IDENTITY_FAST_PATH: u8 = 0u8;
+public const DOM_APPLY_SUBSTITUTE: u8 = 1u8;
+public const DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE: u8 = 2u8;
+public const DOM_APPLY_ERR_INCOMPLETE_TELESCOPE: u8 = 3u8;
+
+public const MATH_BIND_OK: u8 = 0u8;
+public const MATH_BIND_ERR_ARITY: u8 = 1u8;
+public const MATH_BIND_ERR_NON_TYPE_BINDER: u8 = 2u8;
+public const MATH_BIND_ERR_INVALID_NAMED_TYPE: u8 = 3u8;
+public const MATH_BIND_ERR_BOUNDS_FAILED: u8 = 4u8;
+
+public data DomainArgBinding [copy] {
+    is_named_type: bool;
+    named_symbol: u32;
+}
+
+public data MathBinderArgSpec [copy] {
+    binder_is_type: bool;
+    arg_is_type: bool;
+    has_evidence_projection: bool;
+    named_symbol_valid: bool;
+    named_symbol: u32;
+    meets_bounds: bool;
+}
+
+public data GeneratedMathDefEntry [copy] {
+    template_symbol: u32;
+    arg0_symbol: u32;
+    arg1_symbol: u32;
+    arg_count: u8;
+    instance_symbol: u32;
+    has_deferred_formula: bool;
+    formula_expr: u32;
+}
+
+public data GeneratedMathDefLookup [copy] {
+    found: bool;
+    instance_symbol: u32;
+    took_formula: bool;
+    formula_expr: u32;
+}
+
+machine all_own_binders(
+    param_symbols: @[u32],
+    args: @[DomainArgBinding],
+    cursor: u64
+) -> bool
+    requires param_symbols.length <= 4096u64
+    requires param_symbols.length == args.length
+    requires cursor <= param_symbols.length
+    terminates by param_symbols.length - cursor
+{
+    transition cursor == param_symbols.length {
+        true -> true,
+        false -> {
+            let a: DomainArgBinding = args[cursor];
+            transition a.is_named_type && a.named_symbol == param_symbols[cursor] {
+                false -> false,
+                true -> all_own_binders(param_symbols, args, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `domain_applications::apply` preflight before cloning `DomainDefinition`
+// and `own_binders` identity-substitution fast path.
+public machine classify_domain_application_apply(
+    has_direct_index_telescope: bool,
+    param_symbols: @[u32],
+    args: @[DomainArgBinding]
+) -> u8
+    requires param_symbols.length <= 4096u64
+    requires args.length <= 4096u64
+{
+    transition has_direct_index_telescope {
+        false -> DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE,
+        true -> {
+            transition param_symbols.length == args.length {
+                false -> DOM_APPLY_ERR_INCOMPLETE_TELESCOPE,
+                true ->
+                    match all_own_binders(param_symbols, args, 0u64) {
+                        true -> DOM_APPLY_IDENTITY_FAST_PATH,
+                        false -> DOM_APPLY_SUBSTITUTE
+                    }
+            }
+        }
+    }
+}
+
+machine validate_math_binders_loop(
+    specs: @[MathBinderArgSpec],
+    cursor: u64
+) -> u8
+    requires specs.length <= 4096u64
+    requires cursor <= specs.length
+    terminates by specs.length - cursor
+{
+    transition cursor == specs.length {
+        true -> MATH_BIND_OK,
+        false -> {
+            let s: MathBinderArgSpec = specs[cursor];
+            transition !s.binder_is_type || !s.arg_is_type || s.has_evidence_projection {
+                true -> MATH_BIND_ERR_NON_TYPE_BINDER,
+                false -> {
+                    transition s.named_symbol_valid {
+                        false -> MATH_BIND_ERR_INVALID_NAMED_TYPE,
+                        true -> {
+                            transition s.meets_bounds {
+                                false -> MATH_BIND_ERR_BOUNDS_FAILED,
+                                true -> validate_math_binders_loop(specs, cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `mathematical_definitions::select_parts` binder validation.
+public machine validate_math_binder_arguments(
+    expected_binder_count: u64,
+    specs: @[MathBinderArgSpec]
+) -> u8
+    requires specs.length <= 4096u64
+{
+    transition specs.length == expected_binder_count {
+        false -> MATH_BIND_ERR_ARITY,
+        true -> validate_math_binders_loop(specs, 0u64)
+    }
+}
+
+machine lookup_generated_math_loop(
+    cache: @mutable [GeneratedMathDefEntry],
+    cache_len: u64,
+    template_symbol: u32,
+    arg0_symbol: u32,
+    arg1_symbol: u32,
+    arg_count: u8,
+    cursor: u64
+) -> GeneratedMathDefLookup
+    requires cache.length <= 4096u64
+    requires cache_len <= cache.length
+    requires cursor <= cache_len
+    terminates by cache_len - cursor
+{
+    transition cursor == cache_len {
+        true -> GeneratedMathDefLookup {
+                found: false,
+                instance_symbol: 0u32,
+                took_formula: false,
+                formula_expr: 0u32
+            },
+        false -> {
+            let entry: GeneratedMathDefEntry = cache[cursor];
+            let key_eq: bool = entry.template_symbol == template_symbol && entry.arg_count == arg_count && entry.arg0_symbol == arg0_symbol && entry.arg1_symbol == arg1_symbol;
+            transition key_eq {
+                false -> lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, cursor + 1u64),
+                true -> {
+                    // Consume any deferred formula once (`formula.take()`).
+                    let took: bool = entry.has_deferred_formula;
+                    let expr: u32 = match took {
+                        true -> entry.formula_expr,
+                        false -> 0u32
+                    };
+                    cache[cursor] = GeneratedMathDefEntry {
+                        template_symbol: entry.template_symbol,
+                        arg0_symbol: entry.arg0_symbol,
+                        arg1_symbol: entry.arg1_symbol,
+                        arg_count: entry.arg_count,
+                        instance_symbol: entry.instance_symbol,
+                        has_deferred_formula: false,
+                        formula_expr: 0u32
+                    };
+                    GeneratedMathDefLookup {
+                        found: true,
+                        instance_symbol: entry.instance_symbol,
+                        took_formula: took,
+                        formula_expr: expr
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `GeneratedDefinitions` cache hit + one-shot `formula.take()`.
+public machine lookup_generated_math_def(
+    cache: @mutable [GeneratedMathDefEntry],
+    cache_len: u64,
+    template_symbol: u32,
+    arg0_symbol: u32,
+    arg1_symbol: u32,
+    arg_count: u8
+) -> GeneratedMathDefLookup
+    requires cache.length <= 4096u64
+    requires cache_len <= cache.length
+{
+    lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, 0u64)
+}
+
+machine defer_formula_loop(
+    cache: @mutable [GeneratedMathDefEntry],
+    cache_len: u64,
+    instance_symbol: u32,
+    formula_expr: u32,
+    cursor: u64
+) -> bool
+    requires cache.length <= 4096u64
+    requires cache_len <= cache.length
+    requires cursor <= cache_len
+    terminates by cache_len - cursor
+{
+    transition cursor == cache_len {
+        true -> false,
+        false -> {
+            let entry: GeneratedMathDefEntry = cache[cursor];
+            transition entry.instance_symbol == instance_symbol {
+                false -> defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, cursor + 1u64),
+                true -> {
+                    cache[cursor] = GeneratedMathDefEntry {
+                        template_symbol: entry.template_symbol,
+                        arg0_symbol: entry.arg0_symbol,
+                        arg1_symbol: entry.arg1_symbol,
+                        arg_count: entry.arg_count,
+                        instance_symbol: entry.instance_symbol,
+                        has_deferred_formula: true,
+                        formula_expr: formula_expr
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `GeneratedDefinitions::defer(instance, formula)`.
+public machine defer_generated_math_formula(
+    cache: @mutable [GeneratedMathDefEntry],
+    cache_len: u64,
+    instance_symbol: u32,
+    formula_expr: u32
+) -> bool
+    requires cache.length <= 4096u64
+    requires cache_len <= cache.length
+{
+    defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, 0u64)
+}

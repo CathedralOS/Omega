@@ -6,6 +6,7 @@ use headers_sites_and_reflected_fields.omg as hsrf;
 use active_cases.omg as ac;
 use reflected_fields_rewrite.omg as rfr;
 use conformance_specialization.omg as cspec;
+use domains_and_math_defs.omg as dmd;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -1498,4 +1499,75 @@ public machine test_capture_group_lookup_and_named_conformance_routing()
         has_valid_requirement_app: false
     };
     require_true(|cspec|::route_named_conformance_call(unowned) == |cspec|::NAMED_ROUTE_ERR_UNOWNED_BODY);
+}
+
+public machine test_domain_application_telescope_and_identity_fast_path()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let params: [u32; 2] = [10u32, 20u32];
+    let own_args: [|dmd|::DomainArgBinding; 2] = [
+        |dmd|::DomainArgBinding { is_named_type: true, named_symbol: 10u32 },
+        |dmd|::DomainArgBinding { is_named_type: true, named_symbol: 20u32 }
+    ];
+    let sub_args: [|dmd|::DomainArgBinding; 2] = [
+        |dmd|::DomainArgBinding { is_named_type: true, named_symbol: 10u32 },
+        |dmd|::DomainArgBinding { is_named_type: true, named_symbol: 99u32 }
+    ];
+    let short_args: [|dmd|::DomainArgBinding; 1] = [|dmd|::DomainArgBinding { is_named_type: true, named_symbol: 10u32 }];
+    require_true(|dmd|::classify_domain_application_apply(true, @params[..], @own_args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
+    require_true(|dmd|::classify_domain_application_apply(true, @params[..], @sub_args[..]) == |dmd|::DOM_APPLY_SUBSTITUTE);
+    require_true(|dmd|::classify_domain_application_apply(false, @params[..], @own_args[..]) == |dmd|::DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE);
+    require_true(|dmd|::classify_domain_application_apply(true, @params[..], @short_args[..]) == |dmd|::DOM_APPLY_ERR_INCOMPLETE_TELESCOPE);
+}
+
+public machine test_math_definition_binder_validation_and_deferred_formula_cache()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. Binder validation accepts closed named type args meeting bounds and rejects others.
+    let valid_specs: [|dmd|::MathBinderArgSpec; 2] = [
+        |dmd|::MathBinderArgSpec {
+            binder_is_type: true,
+            arg_is_type: true,
+            has_evidence_projection: false,
+            named_symbol_valid: true,
+            named_symbol: 100u32,
+            meets_bounds: true
+        },
+        |dmd|::MathBinderArgSpec {
+            binder_is_type: true,
+            arg_is_type: true,
+            has_evidence_projection: false,
+            named_symbol_valid: true,
+            named_symbol: 200u32,
+            meets_bounds: true
+        }
+    ];
+    require_true(|dmd|::validate_math_binder_arguments(2u64, @valid_specs[..]) == |dmd|::MATH_BIND_OK);
+    require_true(|dmd|::validate_math_binder_arguments(1u64, @valid_specs[..]) == |dmd|::MATH_BIND_ERR_ARITY);
+
+    let bad_bounds: [|dmd|::MathBinderArgSpec; 1] = [|dmd|::MathBinderArgSpec { binder_is_type: true, arg_is_type: true, has_evidence_projection: false, named_symbol_valid: true, named_symbol: 100u32, meets_bounds: false }];
+    require_true(|dmd|::validate_math_binder_arguments(1u64, @bad_bounds[..]) == |dmd|::MATH_BIND_ERR_BOUNDS_FAILED);
+
+    // 2. GeneratedDefinitions cache defers formula once and consumes it on first hit only.
+    mutable cache: [|dmd|::GeneratedMathDefEntry; 2];
+    cache[0] = |dmd|::GeneratedMathDefEntry {
+        template_symbol: 50u32,
+        arg0_symbol: 100u32,
+        arg1_symbol: 200u32,
+        arg_count: 2u8,
+        instance_symbol: 500u32,
+        has_deferred_formula: false,
+        formula_expr: 0u32
+    };
+    let deferred: bool = |dmd|::defer_generated_math_formula(@mutable cache[..], 1u64, 500u32, 777u32);
+    require_true(deferred);
+
+    let hit1: |dmd|::GeneratedMathDefLookup = |dmd|::lookup_generated_math_def(@mutable cache[..], 1u64, 50u32, 100u32, 200u32, 2u8);
+    require_true(hit1.found && hit1.instance_symbol == 500u32 && hit1.took_formula && hit1.formula_expr == 777u32);
+
+    // Second hit returns the same instance without re-emitting the already-consumed formula.
+    let hit2: |dmd|::GeneratedMathDefLookup = |dmd|::lookup_generated_math_def(@mutable cache[..], 1u64, 50u32, 100u32, 200u32, 2u8);
+    require_true(hit2.found && hit2.instance_symbol == 500u32 && !hit2.took_formula);
 }
