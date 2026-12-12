@@ -109,6 +109,124 @@ public machine add_v(
     |psi|::push_val(ir, |psi|::Val { kind: kind, type_id: ty, def_inst: nxt, src_tok: 0 }, 0)
 }
 
+machine process_exit_has_no_continuation(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_UNIT);
+    let status: u64 = add_c(ir, |psi|::TY_I32, 37);
+    let exit: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROCESS_EXIT,
+            type_id: |psi|::TY_NEVER,
+            dst: 0,
+            arg0: status,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    // A Never expression ends with the structural unreachable instruction.
+    let terminal: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_UNREACHABLE,
+            type_id: |psi|::TY_NEVER,
+            dst: 0,
+            arg0: 0,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+    module.entry_machine_id = 1;
+    require_true(exit == 2 && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let direct: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(direct.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && direct.exit_code == 37);
+    // reset_program starts an incomplete program. Only a finished one can be serialized.
+    prog.ok = true;
+    mutable wire: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, module, @mutable wire));
+    require_true(|psi_wire|::decode_psi_module(@mutable wire, |pw_cod|::PSI_MAX_BYTES, module));
+    let restored: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(restored.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && restored.exit_code == 37);
+
+    // Without a live exit, an unreachable terminator must still fault.
+    |pw_cod|::reset_psi_module(module);
+    module.entry_machine_id = 1;
+    ir.inst_flags[2] = |psi|::INST_ERASED;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let trap: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(trap.outcome == |pw_cod|::PSI_OUTCOME_FAULTED);
+
+    // Unreachable source can contain a second exit. Its status must never
+    // replace the first status or cause the second literal to execute.
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_UNIT);
+    let first: u64 = add_c(ir, |psi|::TY_I32, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PROCESS_EXIT, type_id: |psi|::TY_NEVER, dst: 0, arg0: first, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let second: u64 = add_c(ir, |psi|::TY_I32, 12);
+    let last: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROCESS_EXIT,
+            type_id: |psi|::TY_NEVER,
+            dst: 0,
+            arg0: second,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    module.entry_machine_id = 1;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let first_exit: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(first_exit.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && first_exit.exit_code == 0 && module.op_count == 1);
+}
+
+machine process_exit_preserves_prior_output(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_UNIT);
+    let before: u64 = add_c(ir, |psi|::TY_U8, 65);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IO_CALL, type_id: |psi|::TY_UNIT, arg0: before, imm: |psi|::IO_CONSOLE_WRITE,.. }, 0);
+    let status: u64 = add_c(ir, |psi|::TY_I32, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PROCESS_EXIT, type_id: |psi|::TY_NEVER, arg0: status,.. }, 0);
+    let after: u64 = add_c(ir, |psi|::TY_U8, 66);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IO_CALL, type_id: |psi|::TY_UNIT, arg0: after, imm: |psi|::IO_CONSOLE_WRITE,.. }, 0);
+    let terminal: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_UNREACHABLE, type_id: |psi|::TY_NEVER,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+    module.entry_machine_id = 1;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    require_true(run_host_io_check(module, state, |phost|::HOST_CAP_STDOUT, 65));
+    require_true(run_host_io_check(module, state, 0, 65));
+
+    // Publication must still reject unproved synchronization in the suffix.
+    |pw_cod|::reset_psi_module(module);
+    module.entry_machine_id = 1;
+    ir.insts[5].op = |psi|::OP_SIGNAL_WAIT;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    require_true(module.err_code == |pw_cod|::PSI_ERR_UNCHECKED && module.machine_count == 0);
+}
+
 machine signed_integer_float_conversion(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
