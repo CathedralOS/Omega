@@ -3241,7 +3241,10 @@ public machine cli_publish_loaded_psi(
         // Keep the execution module available for bodies outside the artifact codec.
         match ok && do_emit && publication.canonical.ok {
             true -> {
-                let supported: bool = |pub_canon|::canonical_stage03_append_checked(@mutable publication.canonical, src, prog, prov, ir, cs);
+                // Progress evidence includes the open-slot policy. Seal with the
+                // exact table used by the checker. Stage 03 still resolves every
+                // boundary demand and finish_check_encode checks the entry closure.
+                let supported: bool = |pub_canon|::canonical_stage03_append_checked(@mutable publication.canonical, src, prog, check_prov, ir, cs);
                 publication.canonical.ok = supported;
             },
             _ -> {
