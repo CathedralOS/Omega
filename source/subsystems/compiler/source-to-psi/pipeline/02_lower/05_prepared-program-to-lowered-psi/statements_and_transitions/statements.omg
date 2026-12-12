@@ -40,7 +40,7 @@ machine peel_unary_ref(
 ) -> u64
     requires cur < nodes.length
     ensures result < nodes.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 {
         true -> cur,
@@ -66,7 +66,7 @@ machine push_rev_args(
     requires remaining <= arg_handles.length - start
     requires sp <= work.length
     ensures result <= work.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> sp,
@@ -74,9 +74,14 @@ machine push_rev_args(
             match sp < work.length {
                 false -> sp,
                 true -> {
-                    let pos: u64 = start + (remaining - 1u64);
-                    work[sp] = arg_handles[pos];
-                    push_rev_args(arg_handles, start, remaining - 1u64, work, sp + 1u64)
+                    let arg_index: u64 = start + (remaining - 1u64);
+                    match arg_index < arg_handles.length {
+                        true -> {
+                            work[sp] = arg_handles[arg_index];
+                            push_rev_args(arg_handles, start, remaining - 1u64, work, sp + 1u64)
+                        },
+                        false -> sp
+                    }
                 }
             }
     }
@@ -88,57 +93,58 @@ machine walk_const_checks_loop(
     work: @mutable [u64],
     sp: u64,
     out_exprs: @mutable [u64],
-    out_len: u64
+    out_len: u64,
+    remaining_steps: u64
 ) -> u64
     requires work.length <= 64u64
     requires sp <= work.length
     requires out_len <= out_exprs.length
     ensures result <= out_exprs.length
-    terminates?
+    terminates by remaining_steps
 {
-    match sp == 0u64 {
+    match sp == 0u64 || remaining_steps == 0u64 {
         true -> out_len,
         false -> {
             let top: u64 = sp - 1u64;
             let cur: u64 = work[top];
             match cur < nodes.length {
-                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len),
+                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len, remaining_steps - 1u64),
                 true -> {
                     let n: TypeRefNode = nodes[cur];
                     match n.kind {
                         1u64 ->
                             match n.args_start <= arg_handles.length && n.args_len <= arg_handles.length - n.args_start {
-                                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len),
+                                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len, remaining_steps - 1u64),
                                 true -> {
                                     let next_sp: u64 = push_rev_args(arg_handles, n.args_start, n.args_len, work, top);
-                                    walk_const_checks_loop(nodes, arg_handles, work, next_sp, out_exprs, out_len)
+                                    walk_const_checks_loop(nodes, arg_handles, work, next_sp, out_exprs, out_len, remaining_steps - 1u64)
                                 }
                             },
                         2u64 -> {
                             work[top] = n.child;
-                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                         },
                         3u64 -> {
                             work[top] = n.child;
-                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                         },
                         4u64 -> {
                             work[top] = n.child;
-                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                         },
                         5u64 -> {
                             work[top] = n.child;
-                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                         },
                         6u64 ->
                             match !n.is_closed_or_trivial && out_len < out_exprs.length {
                                 true -> {
                                     out_exprs[out_len] = n.expr_id;
-                                    walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len + 1u64)
+                                    walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len + 1u64, remaining_steps - 1u64)
                                 },
-                                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len)
+                                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len, remaining_steps - 1u64)
                             },
-                        _ -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len)
+                        _ -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len, remaining_steps - 1u64)
                     }
                 }
             }
@@ -160,7 +166,6 @@ public machine collect_type_const_checks(
 ) -> ConstCheckResult
     requires work.length <= 64u64
     ensures result.out_len <= out_exprs.length
-    terminates?
 {
     match is_mathematical || !is_relevant || type_is_inferred || names_indexed_data || root >= nodes.length {
         true -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
@@ -182,7 +187,7 @@ public machine collect_type_const_checks(
                         false -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
                         true -> {
                             let sp0: u64 = push_rev_args(arg_handles, node.args_start, node.args_len, work, 0u64);
-                            let cnt: u64 = walk_const_checks_loop(nodes, arg_handles, work, sp0, out_exprs, 0u64);
+                            let cnt: u64 = walk_const_checks_loop(nodes, arg_handles, work, sp0, out_exprs, 0u64, 1024u64);
                             ConstCheckResult { used_work_stack: true, out_len: cnt }
                         }
                     },

@@ -163,7 +163,7 @@ machine all_leading_levels_loop(
     idx: u64
 ) -> bool
     requires idx <= count && count <= binder_kinds.length
-    terminates?
+    terminates by count - idx
 {
     match idx >= count {
         true -> true,
@@ -182,9 +182,7 @@ public machine resolve_wrapped_identity_arg(
     supplied_arg_count: u64,
     arg_has_const_or_evidence: bool,
     arg_type_ref_valid: bool
-) -> WrappedIdentityResult
-    terminates?
-{
+) -> WrappedIdentityResult {
     match target_binder_pos >= binder_kinds.length {
         true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },
         false ->

@@ -236,7 +236,7 @@ machine find_existing_loop(
     is_open_template: bool
 ) -> u64
     requires table.len <= 16u64 && idx <= table.len
-    terminates?
+    terminates by table.len - idx
 {
     match idx >= table.len {
         true -> 0u64,
@@ -259,7 +259,6 @@ public machine resolve_machine_reading(
     input: MachineLookupInput
 ) -> MachineLookupResult
     requires table.len <= 16u64
-    terminates?
 {
     let fast_closed_id: u64 = match !input.rigid && !input.mathematical && input.symbol > 0u64 && input.symbol < 32u64 {
         true -> table.closed_by_sym[input.symbol],

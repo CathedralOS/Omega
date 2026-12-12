@@ -3,8 +3,7 @@ use applied_operations.omg as ao;
 
 public trait Stage05ClauseTermsHelpersAndAppliedTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_untyped_array_index_and_formation_retention()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
     crashes? Trap
-    terminates?
 {
     let idx_ok: |hlp|::IndexTypeSpec = |hlp|::IndexTypeSpec {
         is_scalar: true,
@@ -96,7 +94,6 @@ public machine test_untyped_array_index_and_formation_retention()
 public machine test_within_clause_call_planning()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
     crashes? Trap
-    terminates?
 {
     mutable guards: [bool; 4];
     guards[0] = true;
@@ -137,7 +134,6 @@ public machine test_within_clause_call_planning()
 public machine test_vouched_realized_member_and_bool_comparison()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
     crashes? Trap
-    terminates?
 {
     let pure_env: |ao|::RequirementEnvelopeSpec = |ao|::RequirementEnvelopeSpec {
         reach_closed_empty: true,
@@ -200,7 +196,6 @@ public machine test_vouched_realized_member_and_bool_comparison()
 public machine test_callback_result_relation_planning()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
     crashes? Trap
-    terminates?
 {
     // Machine parameter with 2 formals, 1 enclosing const binder, and a result -> expects 4 total, 3 actuals.
     let mp_in: |ao|::CallbackRelationInput = |ao|::CallbackRelationInput {
