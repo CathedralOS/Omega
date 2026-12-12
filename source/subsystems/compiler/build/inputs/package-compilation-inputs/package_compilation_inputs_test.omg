@@ -1,0 +1,431 @@
+use package_inputs_core.omg as pc;
+
+public trait PackageCompilationInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+data PoolWrite [copy] {
+    span: |pc|::NameSpan;
+    next_offset: u64;
+}
+
+machine push_str(
+    pool: @mutable [u8],
+    offset: u64,
+    src: @[u8]
+) -> PoolWrite
+    requires offset <= pool.length
+    ensures result.next_offset <= pool.length
+{
+    let n: u64 = src.length;
+    transition n <= pool.length - offset {
+        false -> PoolWrite {
+                span: |pc|::NameSpan { offset: offset, len: 0u64 },
+                next_offset: offset
+            },
+        true -> {
+            copy(pool, offset, src, n, 0u64);
+            PoolWrite {
+                span: |pc|::NameSpan { offset: offset, len: n },
+                next_offset: offset + n
+            }
+        }
+    }
+    machine copy(
+        pool: @mutable [u8],
+        offset: u64,
+        src: @[u8],
+        n: u64,
+        idx: u64
+    )
+        requires offset <= pool.length
+        requires n <= src.length
+        requires n <= pool.length - offset
+        requires idx <= n
+        terminates by n - idx
+    {
+        transition idx == n {
+            true -> {
+            },
+            _ -> {
+                pool[offset + idx] = src[idx];
+                copy(pool, offset, src, n, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    out[0u64] = seed;
+    out[31u64] = seed;
+    out
+}
+
+machine digests_equal(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    walk(a, b, 0u64)
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx == 32u64 {
+            true -> true,
+            _ -> {
+                transition a[idx] != b[idx] {
+                    true -> false,
+                    _ -> walk(a, b, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
+    satisfies PackageCompilationInputsTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let w_root_dir: PoolWrite = push_str(@mutable pool[..], 0u64, "/ws/root");
+    let w_child_dir: PoolWrite = push_str(@mutable pool[..], w_root_dir.next_offset, "/ws/root/nested/child");
+    let w_root_name: PoolWrite = push_str(@mutable pool[..], w_child_dir.next_offset, "root");
+    let w_child_name: PoolWrite = push_str(@mutable pool[..], w_root_name.next_offset, "child");
+    let w_shared: PoolWrite = push_str(@mutable pool[..], w_child_name.next_offset, "shared");
+    let w_nested_file: PoolWrite = push_str(@mutable pool[..], w_shared.next_offset, "/ws/root/nested/child/src/lib.omg");
+    let w_root_file: PoolWrite = push_str(@mutable pool[..], w_nested_file.next_offset, "/ws/root/main.omg");
+    let w_outside_file: PoolWrite = push_str(@mutable pool[..], w_root_file.next_offset, "/other/file.omg");
+
+    let d1: [u8; 32] = make_digest(1u8);
+    let d2: [u8; 32] = make_digest(2u8);
+    let z: [u8; 32] = make_digest(0u8);
+
+    // Root (id=1) has 1 product dep ("shared" -> id=2) and 1 build dep ("shared" -> id=2).
+    let edges: [|pc|::PackageEdgeRecord; 2] = [
+        |pc|::PackageEdgeRecord {
+            alias: w_shared.span,
+            target_id: 2u64,
+            target_digest: d2,
+            max_reach: 7u64
+        },
+        |pc|::PackageEdgeRecord {
+            alias: w_shared.span,
+            target_id: 2u64,
+            target_digest: d2,
+            max_reach: 7u64
+        }
+    ];
+    let pkgs: [|pc|::PackageSourceRecord; 2] = [
+        |pc|::PackageSourceRecord {
+            package_id: 1u64,
+            package_digest: d1,
+            source_root: w_root_dir.span,
+            canonical_name: w_root_name.span,
+            build_entries_digest: z,
+            lineage_digest: z,
+            resolution_digest: z,
+            captured_source_digest: z,
+            captured_build_digest: z,
+            product_dep_start: 0u64,
+            product_dep_len: 1u64,
+            build_dep_start: 1u64,
+            build_dep_len: 1u64
+        },
+        |pc|::PackageSourceRecord {
+            package_id: 2u64,
+            package_digest: d2,
+            source_root: w_child_dir.span,
+            canonical_name: w_child_name.span,
+            build_entries_digest: z,
+            lineage_digest: z,
+            resolution_digest: z,
+            captured_source_digest: z,
+            captured_build_digest: z,
+            product_dep_start: 0u64,
+            product_dep_len: 0u64,
+            build_dep_start: 0u64,
+            build_dep_len: 0u64
+        }
+    ];
+
+    // 1. Source-consumption graph hash is deterministic and sensitive to edges.
+    let h1: [u8; 32] = |pc|::hash_source_consumption_graph("pkg-graph-v1", @pool[..], @pkgs[..], 2u64, @edges[..]);
+    let h2: [u8; 32] = |pc|::hash_source_consumption_graph("pkg-graph-v1", @pool[..], @pkgs[..], 2u64, @edges[..]);
+    require_true(digests_equal(@h1, @h2));
+
+    let edges_alt: [|pc|::PackageEdgeRecord; 2] = [
+        |pc|::PackageEdgeRecord {
+            alias: w_child_name.span,
+            target_id: 2u64,
+            target_digest: d2,
+            max_reach: 7u64
+        },
+        |pc|::PackageEdgeRecord {
+            alias: w_shared.span,
+            target_id: 2u64,
+            target_digest: d2,
+            max_reach: 7u64
+        }
+    ];
+    let h3: [u8; 32] = |pc|::hash_source_consumption_graph("pkg-graph-v1", @pool[..], @pkgs[..], 2u64, @edges_alt[..]);
+    require_true(!digests_equal(@h1, @h3));
+
+    // 2. `require_same_shared_product_sources` accepts identical graphs and rejects
+    //    shared package disagreement or distinct owners sharing a source root.
+    require_true(|pc|::require_same_shared_product_sources(@pool[..], @pkgs[..], 2u64, @edges[..], @pkgs[..], 2u64, @edges[..]) == |pc|::PKG_OK);
+    require_true(|pc|::require_same_shared_product_sources(@pool[..], @pkgs[..], 2u64, @edges[..], @pkgs[..], 2u64, @edges_alt[..]) == |pc|::PKG_ERR_SHARED_SOURCE_DISAGREEMENT);
+
+    let pkgs_conflict_owner: [|pc|::PackageSourceRecord; 1] = [|pc|::PackageSourceRecord { package_id: 99u64, package_digest: make_digest(9u8), source_root: w_child_dir.span, canonical_name: w_child_name.span, build_entries_digest: z, lineage_digest: z, resolution_digest: z, captured_source_digest: z, captured_build_digest: z, product_dep_start: 0u64, product_dep_len: 0u64, build_dep_start: 0u64, build_dep_len: 0u64 }];
+    require_true(|pc|::require_same_shared_product_sources(@pool[..], @pkgs[..], 2u64, @edges[..], @pkgs_conflict_owner[..], 1u64, @edges[..]) == |pc|::PKG_ERR_SHARED_ROOT_DIFFERENT_OWNER);
+
+    // 3. `validate_dependency_acquisitions` mirrors `acquisition_tests` in `package.rs`.
+    let acqs_ok: [|pc|::AcquisitionRecord; 2] = [
+        |pc|::AcquisitionRecord {
+            is_dependency_request: true,
+            purpose: |pc|::PURPOSE_BUILD,
+            request_ordinal: 0u64,
+            has_alias: true,
+            alias: w_shared.span,
+            max_reach: 7u64,
+            package_id: 2u64
+        },
+        |pc|::AcquisitionRecord {
+            is_dependency_request: true,
+            purpose: |pc|::PURPOSE_PRODUCT,
+            request_ordinal: 0u64,
+            has_alias: true,
+            alias: w_shared.span,
+            max_reach: 7u64,
+            package_id: 2u64
+        }
+    ];
+    require_true(|pc|::validate_dependency_acquisitions(@pool[..], 1u64, @pkgs[..], 2u64, @edges[..], @acqs_ok[..], 2u64) == |pc|::PKG_OK);
+    // Missing second acquisition -> incomplete graph
+    require_true(|pc|::validate_dependency_acquisitions(@pool[..], 1u64, @pkgs[..], 2u64, @edges[..], @acqs_ok[..], 1u64) == |pc|::PKG_ERR_ACQ_INCOMPLETE_GRAPH);
+
+    let acqs_bad_ord: [|pc|::AcquisitionRecord; 2] = [
+        acqs_ok[0u64],
+        |pc|::AcquisitionRecord {
+            is_dependency_request: true,
+            purpose: |pc|::PURPOSE_PRODUCT,
+            request_ordinal: 1u64,
+            has_alias: true,
+            alias: w_shared.span,
+            max_reach: 7u64,
+            package_id: 2u64
+        }
+    ];
+    require_true(|pc|::validate_dependency_acquisitions(@pool[..], 1u64, @pkgs[..], 2u64, @edges[..], @acqs_bad_ord[..], 2u64) == |pc|::PKG_ERR_ACQ_WRONG_ORDER);
+
+    let acqs_bad_pkg: [|pc|::AcquisitionRecord; 2] = [
+        |pc|::AcquisitionRecord {
+            is_dependency_request: true,
+            purpose: |pc|::PURPOSE_BUILD,
+            request_ordinal: 0u64,
+            has_alias: true,
+            alias: w_shared.span,
+            max_reach: 7u64,
+            package_id: 1u64
+        },
+        acqs_ok[1u64]
+    ];
+    require_true(|pc|::validate_dependency_acquisitions(@pool[..], 1u64, @pkgs[..], 2u64, @edges[..], @acqs_bad_pkg[..], 2u64) == |pc|::PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH);
+
+    // 4. `package_for_source` picks deepest matching root by component count.
+    let o_nested: |pc|::OwnerLookupResult = |pc|::package_for_source(@pool[..], @pkgs[..], 2u64, w_nested_file.span);
+    require_true(o_nested.found && o_nested.package_id == 2u64 && o_nested.component_depth == 4u64);
+    let o_root: |pc|::OwnerLookupResult = |pc|::package_for_source(@pool[..], @pkgs[..], 2u64, w_root_file.span);
+    require_true(o_root.found && o_root.package_id == 1u64 && o_root.component_depth == 2u64);
+    let o_out: |pc|::OwnerLookupResult = |pc|::package_for_source(@pool[..], @pkgs[..], 2u64, w_outside_file.span);
+    require_true(!o_out.found);
+}
+
+public machine test_execution_context_bindings_and_components()
+    satisfies PackageCompilationInputsTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 64];
+    let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "a");
+    let z: [u8; 32] = make_digest(0u8);
+
+    // Packages 1 (root), 2 (child, depends on 3), 3 (grandchild).
+    let edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: w_a.span, target_id: 3u64, target_digest: z, max_reach: 1u64 }];
+    let pkgs: [|pc|::PackageSourceRecord; 3] = [
+        |pc|::PackageSourceRecord {
+            package_id: 1u64,
+            package_digest: z,
+            source_root: w_a.span,
+            canonical_name: w_a.span,
+            build_entries_digest: z,
+            lineage_digest: z,
+            resolution_digest: z,
+            captured_source_digest: z,
+            captured_build_digest: z,
+            product_dep_start: 0u64,
+            product_dep_len: 0u64,
+            build_dep_start: 0u64,
+            build_dep_len: 0u64
+        },
+        |pc|::PackageSourceRecord {
+            package_id: 2u64,
+            package_digest: z,
+            source_root: w_a.span,
+            canonical_name: w_a.span,
+            build_entries_digest: z,
+            lineage_digest: z,
+            resolution_digest: z,
+            captured_source_digest: z,
+            captured_build_digest: z,
+            product_dep_start: 0u64,
+            product_dep_len: 1u64,
+            build_dep_start: 0u64,
+            build_dep_len: 0u64
+        },
+        |pc|::PackageSourceRecord {
+            package_id: 3u64,
+            package_digest: z,
+            source_root: w_a.span,
+            canonical_name: w_a.span,
+            build_entries_digest: z,
+            lineage_digest: z,
+            resolution_digest: z,
+            captured_source_digest: z,
+            captured_build_digest: z,
+            product_dep_start: 0u64,
+            product_dep_len: 0u64,
+            build_dep_start: 0u64,
+            build_dep_len: 0u64
+        }
+    ];
+
+    // 1. Execution context checks
+    let handoffs: [|pc|::HandoffExecRow; 2] = [
+        |pc|::HandoffExecRow {
+            purpose: |pc|::PURPOSE_PRODUCT,
+            target_profile: 10u16,
+            has_exec_profile: true,
+            exec_profile: 20u16
+        },
+        |pc|::HandoffExecRow {
+            purpose: |pc|::PURPOSE_BUILD,
+            target_profile: 20u16,
+            has_exec_profile: true,
+            exec_profile: 20u16
+        }
+    ];
+    require_true(|pc|::validate_execution_context(|pc|::PURPOSE_PRODUCT, true, 10u16, true, 20u16, @handoffs[..], 2u64) == |pc|::PKG_OK);
+    require_true(|pc|::validate_execution_context(|pc|::PURPOSE_BUILD, true, 10u16, true, 20u16, @handoffs[..], 2u64) == |pc|::PKG_ERR_BUILD_EXEC_PROFILE_MISMATCH);
+    require_true(|pc|::validate_execution_context(|pc|::PURPOSE_PRODUCT, true, 10u16, true, 21u16, @handoffs[..], 2u64) == |pc|::PKG_ERR_HANDOFF_EXEC_PROFILE_MISMATCH);
+    require_true(|pc|::validate_execution_context(|pc|::PURPOSE_PRODUCT, true, 11u16, true, 20u16, @handoffs[..], 2u64) == |pc|::PKG_ERR_HANDOFF_TARGET_MISMATCH);
+
+    // 2. Semantic bindings: sorted attach, foreign package refusal, duplicate role refusal, provider review equivalence.
+    let binds_ok: [|pc|::SemanticBindingEntry; 2] = [
+        |pc|::SemanticBindingEntry {
+            role: 20u64,
+            package_id: 2u64,
+            binding_digest: 100u64,
+            terminal_permission_count: 0u64
+        },
+        |pc|::SemanticBindingEntry {
+            role: 10u64,
+            package_id: 1u64,
+            binding_digest: 200u64,
+            terminal_permission_count: 0u64
+        }
+    ];
+    mutable out_binds: [|pc|::SemanticBindingEntry; 4];
+    let br: |pc|::AttachOutcome = |pc|::attach_accepted_semantic_bindings(@pkgs[..], 3u64, @binds_ok[..], 2u64, @mutable out_binds[..]);
+    require_true(br.status == |pc|::PKG_OK && br.len == 2u64 && out_binds[0u64].role == 10u64 && out_binds[1u64].role == 20u64);
+    require_true(|pc|::same_provider_review_inputs(true, true, @out_binds[..], 2u64, @out_binds[..], 2u64));
+
+    let binds_perm: [|pc|::SemanticBindingEntry; 1] = [|pc|::SemanticBindingEntry { role: 10u64, package_id: 1u64, binding_digest: 200u64, terminal_permission_count: 1u64 }];
+    require_true(!|pc|::same_provider_review_inputs(true, true, @out_binds[..], 2u64, @binds_perm[..], 1u64));
+
+    let binds_foreign: [|pc|::SemanticBindingEntry; 1] = [|pc|::SemanticBindingEntry { role: 10u64, package_id: 99u64, binding_digest: 1u64, terminal_permission_count: 0u64 }];
+    require_true(|pc|::attach_accepted_semantic_bindings(@pkgs[..], 3u64, @binds_foreign[..], 1u64, @mutable out_binds[..]).status == |pc|::PKG_ERR_FOREIGN_SEMANTIC_BINDING);
+
+    let binds_dup: [|pc|::SemanticBindingEntry; 2] = [binds_ok[0u64], binds_ok[0u64]];
+    require_true(|pc|::attach_accepted_semantic_bindings(@pkgs[..], 3u64, @binds_dup[..], 2u64, @mutable out_binds[..]).status == |pc|::PKG_ERR_DUPLICATE_SEMANTIC_BINDING_ROLE);
+
+    // 3. Independent component descriptions: root, foreign package, foreign supplier, duplicate, and valid sorted attach.
+    let suppliers: [u64; 2] = [3u64, 1u64];
+    let comps_ok: [|pc|::ComponentDescEntry; 2] = [
+        |pc|::ComponentDescEntry {
+            package_id: 3u64,
+            supplier_start: 0u64,
+            supplier_len: 0u64,
+            desc_digest: 33u64
+        },
+        |pc|::ComponentDescEntry {
+            package_id: 2u64,
+            supplier_start: 0u64,
+            supplier_len: 1u64,
+            desc_digest: 22u64
+        }
+    ];
+    mutable out_comps: [|pc|::ComponentDescEntry; 4];
+    let cr: |pc|::AttachOutcome = |pc|::attach_independent_component_descriptions(
+        1u64,
+        @pkgs[..],
+        3u64,
+        @edges[..],
+        @suppliers[..],
+        @comps_ok[..],
+        2u64,
+        @mutable out_comps[..]
+    );
+    require_true(cr.status == |pc|::PKG_OK && cr.len == 2u64 && out_comps[0u64].package_id == 2u64 && out_comps[1u64].package_id == 3u64);
+
+    let comp_root: [|pc|::ComponentDescEntry; 1] = [|pc|::ComponentDescEntry { package_id: 1u64, supplier_start: 0u64, supplier_len: 0u64, desc_digest: 11u64 }];
+    require_true(|pc|::attach_independent_component_descriptions(
+        1u64,
+        @pkgs[..],
+        3u64,
+        @edges[..],
+        @suppliers[..],
+        @comp_root[..],
+        1u64,
+        @mutable out_comps[..]
+    ).status == |pc|::PKG_ERR_ROOT_COMPONENT_DESC);
+
+    let comp_bad_sup: [|pc|::ComponentDescEntry; 1] = [|pc|::ComponentDescEntry { package_id: 2u64, supplier_start: 1u64, supplier_len: 1u64, desc_digest: 22u64 }];
+    require_true(|pc|::attach_independent_component_descriptions(
+        1u64,
+        @pkgs[..],
+        3u64,
+        @edges[..],
+        @suppliers[..],
+        @comp_bad_sup[..],
+        1u64,
+        @mutable out_comps[..]
+    ).status == |pc|::PKG_ERR_FOREIGN_COMPONENT_SUPPLIER);
+
+    let comp_dup: [|pc|::ComponentDescEntry; 2] = [comps_ok[0u64], comps_ok[0u64]];
+    require_true(|pc|::attach_independent_component_descriptions(1u64, @pkgs[..], 3u64, @edges[..], @suppliers[..], @comp_dup[..], 2u64, @mutable out_comps[..]).status == |pc|::PKG_ERR_DUPLICATE_COMPONENT_DESC);
+}
