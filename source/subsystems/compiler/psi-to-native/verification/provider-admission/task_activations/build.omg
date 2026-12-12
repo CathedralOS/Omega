@@ -1,0 +1,8 @@
+use task_activations_test.omg as tatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_task_activations" };
+    _ = builder.tests.group::<|tatest|::TaskActivationsTests::run>();
+}

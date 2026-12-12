@@ -1,0 +1,222 @@
+use task_activations.omg as ta;
+
+public trait TaskActivationsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine make_valid_input(
+) -> |ta|::ValidateActivationsInput
+    reaches none
+{
+    mutable inp: |ta|::ValidateActivationsInput;
+    inp.reach_target = 1;
+    inp.profile_target = 1;
+
+    // Runtime plan matching owner=10, pkg=20, req=30 with 1 covering row
+    inp.plans[0].trait_name = 10;
+    inp.plans[0].trait_pkg = 20;
+    inp.plans[0].report_fingerprint = 777;
+    inp.plans[0].method_count = 1;
+    inp.plans[0].methods[0] = |ta|::ProviderMethodRow {
+        requirement_owner: 10,
+        requirement_owner_pkg: 20,
+        requirement_identity: 30,
+        covering_row_count: 1
+    };
+    inp.plan_count = 1;
+
+    // Demand 0: TaskRuntime Fixed, 3 args (1B align 1, 8B align 8, 2B align 2 -> padded to 24B align 8), suspending with 2 crossings
+    mutable d0: |ta|::TaskActivationDemand;
+    d0.origin = |ta|::ORIGIN_TASK_RUNTIME;
+    d0.storage = |ta|::STORAGE_FIXED;
+    d0.runtime = |ta|::TaskRuntimeSelection {
+        requirement_in_scope: true,
+        requirement_owner_path: 10,
+        requirement_owner_pkg: 20,
+        authored_requirement_identity: 30
+    };
+    d0.root_frame = 1;
+    d0.contract_fingerprint = 100;
+    d0.entry_fingerprint = 200;
+    d0.arg_count = 3;
+    d0.args[0] = |ta|::ArgumentShape { bytes: 1, alignment: 1 };
+    d0.args[1] = |ta|::ArgumentShape { bytes: 8, alignment: 8 };
+    d0.args[2] = |ta|::ArgumentShape { bytes: 2, alignment: 2 };
+    d0.may_suspend = true;
+    d0.crossing_count = 2;
+    d0.crossings[0].identity = 10;
+    d0.crossings[0].carry_count = 2;
+    d0.crossings[0].carries[0] = |ta|::LiveCarryRow {
+        place: 1,
+        value_type: 11,
+        claim_count: 2,
+        claims: [5, 6, 0, 0]
+    };
+    d0.crossings[0].carries[1] = |ta|::LiveCarryRow {
+        place: 2,
+        value_type: 12,
+        claim_count: 1,
+        claims: [7, 0, 0, 0]
+    };
+    d0.crossings[1].identity = 20;
+    d0.crossings[1].carry_count = 1;
+    d0.crossings[1].carries[0] = |ta|::LiveCarryRow {
+        place: 1,
+        value_type: 11,
+        claim_count: 0,
+        claims: [0, 0, 0, 0]
+    };
+
+    // Demand 1: Caller Split (allowed for Caller origin!)
+    mutable d1: |ta|::TaskActivationDemand;
+    d1.origin = |ta|::ORIGIN_CALLER;
+    d1.storage = |ta|::STORAGE_SPLIT;
+    d1.caller_boundary_reached = true;
+    d1.caller_entry_id = 42;
+    d1.prepared_worker_entry_id = 42;
+    d1.has_prepared_worker = true;
+    d1.root_frame = 2;
+    d1.contract_fingerprint = 101;
+    d1.entry_fingerprint = 201;
+    d1.may_suspend = false;
+
+    // Demand 2: Unreached Caller (skipped even with invalid fields)
+    mutable d2: |ta|::TaskActivationDemand;
+    d2.origin = |ta|::ORIGIN_CALLER;
+    d2.caller_boundary_reached = false;
+
+    inp.demands[0] = d0;
+    inp.demands[1] = d1;
+    inp.demands[2] = d2;
+    inp.demand_count = 3;
+    inp
+}
+
+public machine test_argument_packing_and_crossings()
+    satisfies TaskActivationsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Argument packing offsets & trailing alignment
+    let inp: |ta|::ValidateActivationsInput = make_valid_input();
+    let lay: |ta|::TaskArgumentLayout = |ta|::pack_task_argument_layout(@inp.demands[0].args, 3);
+    require_true(lay.status == |ta|::TA_OK && lay.alignment == 8 && lay.bytes == 24);
+    require_true(lay.fields[0].offset == 0 && lay.fields[1].offset == 8 && lay.fields[2].offset == 16);
+    require_true(|ta|::verify_canonical_argument_layout(@lay) == |ta|::TA_OK);
+
+    // Tampered field offset fails in-place canonical check
+    mutable bad_lay: |ta|::TaskArgumentLayout = lay;
+    bad_lay.fields[1].offset = 4;
+    require_true(|ta|::verify_canonical_argument_layout(@bad_lay) == |ta|::TA_ERR_LAYOUT_NOT_CANONICAL);
+
+    // Non-power-of-two & over-bound alignment refused
+    mutable bad_args: [|ta|::ArgumentShape; 8];
+    bad_args[0] = |ta|::ArgumentShape { bytes: 4, alignment: 3 };
+    require_true(|ta|::pack_task_argument_layout(@bad_args, 1).status == |ta|::TA_ERR_ALIGN_NOT_POW2);
+    bad_args[0] = |ta|::ArgumentShape { bytes: 4, alignment: 131072 };
+    require_true(|ta|::pack_task_argument_layout(@bad_args, 1).status == |ta|::TA_ERR_ALIGN_EXCEEDS_BOUND);
+
+    // 2. Crossing identities & ordering & duplicate live place / claim checks
+    require_true(|ta|::validate_crossing_identities(@inp.demands[0].crossings, 2) == |ta|::TA_OK);
+    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings, 2) == |ta|::TA_OK);
+
+    mutable bad_cr: [|ta|::SuspensionCrossingRow; 8] = inp.demands[0].crossings;
+    bad_cr[0].carries[0].claims[1] = 0;
+    require_true(|ta|::validate_crossing_identities(@bad_cr, 2) == |ta|::TA_ERR_ZERO_CARRY_CLAIM);
+
+    bad_cr = inp.demands[0].crossings;
+    bad_cr[0].carries[0].claims[1] = 5;
+    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
+
+    bad_cr = inp.demands[0].crossings;
+    bad_cr[0].carries[1].place = 1;
+    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
+
+    bad_cr = inp.demands[0].crossings;
+    bad_cr[1].identity = 10;
+    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_DUPLICATE_CROSSING);
+
+    bad_cr[1].identity = 5;
+    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_CROSSING_ORDER);
+
+    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings, 0) == |ta|::TA_ERR_SUSPEND_NO_CROSSINGS);
+    require_true(|ta|::validate_crossings(false, @inp.demands[0].crossings, 1) == |ta|::TA_ERR_NONSUSPEND_HAS_CROSSINGS);
+}
+
+public machine test_validate_task_activations()
+    satisfies TaskActivationsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty demands fast path (even with mismatched targets!)
+    mutable empty: |ta|::ValidateActivationsInput;
+    empty.reach_target = 1;
+    empty.profile_target = 2;
+    require_true(|ta|::validate_task_activations(@empty) == |ta|::TA_OK);
+
+    // 2. Valid full batch
+    let valid: |ta|::ValidateActivationsInput = make_valid_input();
+    require_true(|ta|::validate_task_activations(@valid) == |ta|::TA_OK);
+
+    // 3. Target mismatch
+    mutable bad_t: |ta|::ValidateActivationsInput = make_valid_input();
+    bad_t.profile_target = 9;
+    require_true(|ta|::validate_task_activations(@bad_t) == |ta|::TA_ERR_TARGET_MISMATCH);
+
+    // 4. Split storage refused on TaskRuntime
+    mutable split_rt: |ta|::ValidateActivationsInput = make_valid_input();
+    split_rt.demands[0].storage = |ta|::STORAGE_SPLIT;
+    require_true(|ta|::validate_task_activations(@split_rt) == |ta|::TA_ERR_SPLIT_TASK_RUNTIME_UNSUPPORTED);
+
+    // 5. Caller prepared worker mismatch
+    mutable bad_caller: |ta|::ValidateActivationsInput = make_valid_input();
+    bad_caller.demands[1].prepared_worker_entry_id = 99;
+    require_true(|ta|::validate_task_activations(@bad_caller) == |ta|::TA_ERR_CALLER_PREPARED_MISMATCH);
+
+    // 6. Runtime provider refusals: out of scope, multiple plans, multiple methods, covering rows != 1, zero fp
+    mutable oos: |ta|::ValidateActivationsInput = make_valid_input();
+    oos.demands[0].runtime.requirement_in_scope = false;
+    require_true(|ta|::validate_task_activations(@oos) == |ta|::TA_ERR_RUNTIME_NO_PLAN);
+
+    mutable dup_p: |ta|::ValidateActivationsInput = make_valid_input();
+    dup_p.plans[1] = dup_p.plans[0];
+    dup_p.plan_count = 2;
+    require_true(|ta|::validate_task_activations(@dup_p) == |ta|::TA_ERR_RUNTIME_MULTIPLE_PLANS);
+
+    mutable dup_m: |ta|::ValidateActivationsInput = make_valid_input();
+    dup_m.plans[0].methods[1] = dup_m.plans[0].methods[0];
+    dup_m.plans[0].method_count = 2;
+    require_true(|ta|::validate_task_activations(@dup_m) == |ta|::TA_ERR_RUNTIME_MULTIPLE_METHODS);
+
+    mutable bad_cov: |ta|::ValidateActivationsInput = make_valid_input();
+    bad_cov.plans[0].methods[0].covering_row_count = 2;
+    require_true(|ta|::validate_task_activations(@bad_cov) == |ta|::TA_ERR_RUNTIME_COVERING_ROWS);
+
+    mutable zero_fp: |ta|::ValidateActivationsInput = make_valid_input();
+    zero_fp.plans[0].report_fingerprint = 0;
+    require_true(|ta|::validate_task_activations(@zero_fp) == |ta|::TA_ERR_RUNTIME_ZERO_FINGERPRINT);
+}
