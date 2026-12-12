@@ -1,0 +1,360 @@
+/*
+source-to-psi/driver/stage_source_and_native_bindings/stage_source_and_completions.omg:
+1:1 Omega port of Product stage source demand selection and deduplicated
+authored completion retention from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/stage_source.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/authored_completion.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+
+public const COMPLETION_OK: u8 = 0u8;
+public const COMPLETION_NOT_FOUND: u8 = 1u8;
+public const COMPLETION_CHARGES_INVALID: u8 = 2u8;
+public const COMPLETION_SKIPPED_INCOMPLETE: u8 = 3u8;
+
+public const MAX_DEMAND_FILES: u64 = 16u64;
+public const MAX_COMPLETIONS: u64 = 8u64;
+
+public data SelectedSourceFileDescriptor [copy] {
+    source_id: u64;
+    dependency_scope: u8;
+    origin: u8;
+    has_package_identity: bool;
+    package_identity_id: u64;
+    is_build_prelude: bool;
+    owned_by_entry_contract: bool;
+}
+
+public data SourceIdSet [copy] {
+    count: u64;
+    source_ids: [u64; 16];
+}
+
+public data CompletionEntry [copy] {
+    input_fingerprint: u64;
+    completed_source_id: u64;
+    has_complete_usage: bool;
+    charges_valid: bool;
+}
+
+public data AuthoredCompletionTable [copy] {
+    count: u64;
+    entries: [CompletionEntry; 8];
+}
+
+public data CompletionFindResult [copy] {
+    status: u8;
+    completed_source_id: u64;
+}
+
+machine source_id_set_contains(
+    set: @SourceIdSet,
+    remaining: u64,
+    source_id: u64
+) -> bool
+    reaches none
+    requires remaining <= MAX_DEMAND_FILES
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let item_index: u64 = remaining - 1u64;
+            match set.source_ids[item_index] == source_id {
+                true -> true,
+                false -> source_id_set_contains(set, item_index, source_id)
+            }
+        }
+    }
+}
+
+machine push_unique_source_id(
+    set: @mutable SourceIdSet,
+    source_id: u64
+)
+    reaches none
+{
+    let bounded_count: u64 = match set.count <= MAX_DEMAND_FILES {
+        true -> set.count,
+        false -> MAX_DEMAND_FILES
+    };
+    match !source_id_set_contains(set, bounded_count, source_id) && set.count < MAX_DEMAND_FILES {
+        true -> {
+            let write_index: u64 = set.count;
+            set.source_ids[write_index] = source_id;
+            set.count = write_index + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors `StageSource::resolve` subject-file collection.
+public machine collect_product_subject_files(
+    initial_roots: @[u64],
+    selected_files: @[SelectedSourceFileDescriptor],
+    has_product_subject: bool,
+    product_subject_id: u64,
+    output: @mutable SourceIdSet
+)
+    reaches none
+{
+    output.count = 0u64;
+    seed_roots(initial_roots, 0u64, output);
+    scan_selected(selected_files, 0u64, has_product_subject, product_subject_id, output)
+
+    machine seed_roots(
+        initial_roots: @[u64],
+        root_index: u64,
+        output: @mutable SourceIdSet
+    )
+        reaches none
+        requires root_index <= initial_roots.length
+        terminates by initial_roots.length - root_index
+    {
+        match root_index == initial_roots.length {
+            true -> {
+            },
+            false -> {
+                push_unique_source_id(output, initial_roots[root_index]);
+                seed_roots(initial_roots, root_index + 1u64, output)
+            }
+        }
+    }
+
+    machine scan_selected(
+        selected_files: @[SelectedSourceFileDescriptor],
+        file_index: u64,
+        has_product_subject: bool,
+        product_subject_id: u64,
+        output: @mutable SourceIdSet
+    )
+        reaches none
+        requires file_index <= selected_files.length
+        terminates by selected_files.length - file_index
+    {
+        match file_index == selected_files.length {
+            true -> {
+            },
+            false -> {
+                let file: SelectedSourceFileDescriptor = selected_files[file_index];
+                let package_matches: bool = match has_product_subject {
+                    true -> file.has_package_identity && file.package_identity_id == product_subject_id,
+                    false -> !file.has_package_identity
+                };
+                match file.dependency_scope == SCOPE_PRODUCT && file.origin == ORIGIN_USER && package_matches {
+                    true -> {
+                        push_unique_source_id(output, file.source_id);
+                    },
+                    false -> {
+                    }
+                };
+                scan_selected(selected_files, file_index + 1u64, has_product_subject, product_subject_id, output)
+            }
+        }
+    }
+}
+
+// Mirrors `StageSource::resolve` extra-file collection (policy occurrences,
+// Build prelude when policy is non-empty, entry-contract files, described bindings).
+public machine collect_product_extra_files(
+    has_policy_activity: bool,
+    policy_source_ids: @[u64],
+    described_binding_source_ids: @[u64],
+    selected_files: @[SelectedSourceFileDescriptor],
+    output: @mutable SourceIdSet
+)
+    reaches none
+{
+    output.count = 0u64;
+    match has_policy_activity {
+        true -> {
+            add_ids(policy_source_ids, 0u64, output);
+            add_build_prelude(selected_files, 0u64, output);
+        },
+        false -> {
+        }
+    };
+    add_entry_contract_files(selected_files, 0u64, output);
+    add_ids(described_binding_source_ids, 0u64, output)
+
+    machine add_ids(
+        ids: @[u64],
+        id_index: u64,
+        output: @mutable SourceIdSet
+    )
+        reaches none
+        requires id_index <= ids.length
+        terminates by ids.length - id_index
+    {
+        match id_index == ids.length {
+            true -> {
+            },
+            false -> {
+                push_unique_source_id(output, ids[id_index]);
+                add_ids(ids, id_index + 1u64, output)
+            }
+        }
+    }
+
+    machine add_build_prelude(
+        selected_files: @[SelectedSourceFileDescriptor],
+        file_index: u64,
+        output: @mutable SourceIdSet
+    )
+        reaches none
+        requires file_index <= selected_files.length
+        terminates by selected_files.length - file_index
+    {
+        match file_index == selected_files.length {
+            true -> {
+            },
+            false -> {
+                let file: SelectedSourceFileDescriptor = selected_files[file_index];
+                match file.dependency_scope == SCOPE_BUILD && file.origin == ORIGIN_TOOLCHAIN && file.is_build_prelude {
+                    true -> {
+                        push_unique_source_id(output, file.source_id);
+                    },
+                    false -> {
+                    }
+                };
+                add_build_prelude(selected_files, file_index + 1u64, output)
+            }
+        }
+    }
+
+    machine add_entry_contract_files(
+        selected_files: @[SelectedSourceFileDescriptor],
+        file_index: u64,
+        output: @mutable SourceIdSet
+    )
+        reaches none
+        requires file_index <= selected_files.length
+        terminates by selected_files.length - file_index
+    {
+        match file_index == selected_files.length {
+            true -> {
+            },
+            false -> {
+                let file: SelectedSourceFileDescriptor = selected_files[file_index];
+                match file.owned_by_entry_contract {
+                    true -> {
+                        push_unique_source_id(output, file.source_id);
+                    },
+                    false -> {
+                    }
+                };
+                add_entry_contract_files(selected_files, file_index + 1u64, output)
+            }
+        }
+    }
+}
+
+// Mirrors `AuthoredCompletions::find`.
+public machine find_authored_completion(
+    table: @AuthoredCompletionTable,
+    input_fingerprint: u64
+) -> CompletionFindResult
+    reaches none
+{
+    let bounded_count: u64 = match table.count <= MAX_COMPLETIONS {
+        true -> table.count,
+        false -> MAX_COMPLETIONS
+    };
+    scan(table, 0u64, bounded_count, input_fingerprint)
+
+    machine scan(
+        table: @AuthoredCompletionTable,
+        entry_index: u64,
+        total_count: u64,
+        input_fingerprint: u64
+    ) -> CompletionFindResult
+        reaches none
+        requires entry_index <= total_count && total_count <= MAX_COMPLETIONS
+        terminates by total_count - entry_index
+    {
+        match entry_index == total_count {
+            true -> CompletionFindResult { status: COMPLETION_NOT_FOUND, completed_source_id: 0u64 },
+            false -> {
+                let entry: CompletionEntry = table.entries[entry_index];
+                match entry.input_fingerprint == input_fingerprint {
+                    false -> scan(table, entry_index + 1u64, total_count, input_fingerprint),
+                    true ->
+                        match !entry.charges_valid {
+                            true -> CompletionFindResult {
+                                    status: COMPLETION_CHARGES_INVALID,
+                                    completed_source_id: 0u64
+                                },
+                            false -> CompletionFindResult {
+                                    status: COMPLETION_OK,
+                                    completed_source_id: entry.completed_source_id
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AuthoredCompletions::retain` with duplicate suppression.
+public machine retain_authored_completion(
+    table: @mutable AuthoredCompletionTable,
+    entry: CompletionEntry
+) -> u8
+    reaches none
+{
+    match !entry.has_complete_usage {
+        true -> COMPLETION_SKIPPED_INCOMPLETE,
+        false ->
+            match !entry.charges_valid {
+                true -> COMPLETION_CHARGES_INVALID,
+                false -> {
+                    let bounded_count: u64 = match table.count <= MAX_COMPLETIONS {
+                        true -> table.count,
+                        false -> MAX_COMPLETIONS
+                    };
+                    match has_fingerprint(table, bounded_count, entry.input_fingerprint) {
+                        true -> COMPLETION_OK,
+                        false ->
+                            match table.count < MAX_COMPLETIONS {
+                                true -> {
+                                    let write_index: u64 = table.count;
+                                    table.entries[write_index] = entry;
+                                    table.count = write_index + 1u64;
+                                    COMPLETION_OK
+                                },
+                                false -> COMPLETION_OK
+                            }
+                    }
+                }
+            }
+    }
+
+    machine has_fingerprint(
+        table: @AuthoredCompletionTable,
+        remaining: u64,
+        input_fingerprint: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_COMPLETIONS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry_index: u64 = remaining - 1u64;
+                match table.entries[entry_index].input_fingerprint == input_fingerprint {
+                    true -> true,
+                    false -> has_fingerprint(table, entry_index, input_fingerprint)
+                }
+            }
+        }
+    }
+}

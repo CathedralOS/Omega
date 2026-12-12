@@ -59,13 +59,8 @@ impl<'a> StageSource<'a> {
         }
         for target in self.product.targets {
             if let Some(contract) = &target.entry_contract {
-                for file in self
-                    .parsed
-                    .files
-                    .selected_files()
-                    .filter(|file| contract.owns(file))
-                {
-                    if !extra_files.contains(&file.source_id) {
+                for file in self.parsed.files.selected_files() {
+                    if !extra_files.contains(&file.source_id) && contract.owns(file) {
                         extra_files.push(file.source_id);
                     }
                 }
@@ -166,18 +161,19 @@ impl<'a> StageSource<'a> {
             source_provenance::DependencyScope::Product,
             primary,
         )?;
-        let mut target_profiles: Vec<String> = self
+        let mut target_names: Vec<&str> = self
             .product
             .targets
             .iter()
-            .map(|profile| profile.name.to_owned())
+            .map(|profile| profile.name)
             .collect();
-        if target_profiles.len() > 1 {
-            if !target_profiles.is_sorted() {
-                target_profiles.sort_unstable();
+        if target_names.len() > 1 {
+            if !target_names.is_sorted() {
+                target_names.sort_unstable();
             }
-            target_profiles.dedup();
+            target_names.dedup();
         }
+        let target_profiles: Vec<String> = target_names.into_iter().map(str::to_owned).collect();
         request.core_scope = super::PrecheckedCoreScope {
             optimizations: self.product.optimizations.clone(),
             target_profiles,

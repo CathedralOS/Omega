@@ -1,0 +1,78 @@
+/*
+source-to-psi/driver/stage_source_and_native_bindings/native_bindings.omg:
+1:1 Omega port of native Build supply attachment across local and dependency
+packages from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_bindings.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const NATIVE_ATTACH_OK: u8 = 0u8;
+public const NATIVE_ATTACH_MISSING_EVALUATION: u8 = 1u8;
+public const NATIVE_ATTACH_CAPACITY_EXCEEDED: u8 = 2u8;
+
+public const MAX_NATIVE_SUPPLIES: u64 = 16u64;
+
+public data NativeBuildSupplyRow [copy] {
+    selection_id: u64;
+    evaluation_id: u64;
+}
+
+public data NativeBuildSupplyTable [copy] {
+    status: u8;
+    count: u64;
+    rows: [NativeBuildSupplyRow; 16];
+}
+
+// Mirrors `native_bindings::attach`.
+public machine attach_native_bindings(
+    selection_ids: @[u64],
+    has_evaluation: bool,
+    evaluation_id: u64,
+    output: @mutable NativeBuildSupplyTable
+) -> u8
+    reaches none
+{
+    match selection_ids.length == 0u64 {
+        true -> NATIVE_ATTACH_OK,
+        false ->
+            match !has_evaluation {
+                true -> {
+                    output.status = NATIVE_ATTACH_MISSING_EVALUATION;
+                    NATIVE_ATTACH_MISSING_EVALUATION
+                },
+                false -> append_rows(selection_ids, 0u64, evaluation_id, output)
+            }
+    }
+
+    machine append_rows(
+        selection_ids: @[u64],
+        selection_index: u64,
+        evaluation_id: u64,
+        output: @mutable NativeBuildSupplyTable
+    ) -> u8
+        reaches none
+        requires selection_index <= selection_ids.length
+        terminates by selection_ids.length - selection_index
+    {
+        match selection_index == selection_ids.length {
+            true -> NATIVE_ATTACH_OK,
+            false ->
+                match output.count >= MAX_NATIVE_SUPPLIES {
+                    true -> {
+                        output.status = NATIVE_ATTACH_CAPACITY_EXCEEDED;
+                        NATIVE_ATTACH_CAPACITY_EXCEEDED
+                    },
+                    false -> {
+                        let write_index: u64 = output.count;
+                        output.rows[write_index] = NativeBuildSupplyRow {
+                            selection_id: selection_ids[selection_index],
+                            evaluation_id: evaluation_id
+                        };
+                        output.count = write_index + 1u64;
+                        append_rows(selection_ids, selection_index + 1u64, evaluation_id, output)
+                    }
+                }
+        }
+    }
+}
