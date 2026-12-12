@@ -75,10 +75,10 @@ pub(in crate::planning::package_review) fn identities(
         .services
         .iter()
         .map(|service| {
-            let (_, schema, owner) = surfaces
-                .binary_search_by_key(&service.identity, |&(app, _, _)| app)
-                .map(|slot| surfaces[slot])
-                .map_err(|_| unavailable("the exported service's complete receiver schema"))?;
+            let (_, schema, owner) =
+                lookup_sorted_by_key(&surfaces, &service.identity, |&(app, _, _)| app)
+                    .map(|slot| surfaces[slot])
+                    .map_err(|_| unavailable("the exported service's complete receiver schema"))?;
             let application = module
                 .identities
                 .text(service.identity)
@@ -117,7 +117,7 @@ enum DeclarationLookup<T> {
 /// Looks up `key` in a key-sorted slice using a single binary search plus an
 /// O(1) adjacent uniqueness check.
 fn lookup_declaration_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> DeclarationLookup<T> {
-    let start = entries.partition_point(|entry| entry.0.as_str() < key);
+    let start = first_sorted_index_by(entries, |entry| entry.0.as_str() < key);
     let Some((found_key, value)) = entries.get(start) else {
         return DeclarationLookup::Missing;
     };
@@ -131,6 +131,59 @@ fn lookup_declaration_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Dec
         return DeclarationLookup::Duplicate;
     }
     DeclarationLookup::Unique(*value)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -160,8 +213,7 @@ pub(in crate::planning::package_review) fn reviewed_service(
     identities: &[ReviewedService],
     service: ServiceId,
 ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
-    let index = identities
-        .binary_search_by_key(&service, |row| row.id)
+    let index = lookup_sorted_by_key(identities, &service, |row| row.id)
         .map_err(|_| unavailable("a service without its original applied declaration"))?;
     Ok(identities[index].identity.clone())
 }

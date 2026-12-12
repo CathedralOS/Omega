@@ -194,15 +194,17 @@ impl PolicySource<'_> {
             if !self.owns(declaration.symbol, package)? {
                 continue;
             }
-            let first =
-                bodies.partition_point(|(original, _)| key(*original) < key(declaration.symbol));
-            let end =
-                bodies.partition_point(|(original, _)| key(*original) <= key(declaration.symbol));
+            let target_key = key(declaration.symbol);
+            let first = first_sorted_index_by(&bodies, |(original, _)| key(*original) < target_key);
+            let end = first
+                + first_sorted_index_by(&bodies[first..], |(original, _)| {
+                    key(*original) <= target_key
+                });
             let private_body =
                 !exposes_machine_interface(declaration) && declaration.supplies_checked_body();
             if private_body
                 && !bodies[first..end].iter().any(|&(_, machine)| {
-                    provider_bodies.binary_search(&machine).is_err()
+                    !contains_sorted(provider_bodies, &machine)
                         && inventory
                             .module
                             .unoptimized_machine_behavior(machine)
@@ -284,7 +286,7 @@ impl PolicySource<'_> {
         }
         reviewed_bodies.sort_unstable();
         validate_body_effect_inventory(inventory.module, |id| {
-            reviewed_bodies.binary_search(&id).is_ok()
+            contains_sorted(&reviewed_bodies, &id)
         })?;
         rows.sort_by(|a, b| a.identity.cmp(&b.identity));
         Ok(rows)
@@ -942,21 +944,17 @@ pub(in crate::planning::package_review) fn body_effects(
     let mut instruction_reach: Vec<ServiceId> = Vec::new();
     let mut pending: Vec<_> = instruction_services(original).collect();
     while let Some(service) = pending.pop() {
-        let lookup = match instruction_reach.last() {
-            Some(&last) => match last.cmp(&service) {
-                std::cmp::Ordering::Less => Err(instruction_reach.len()),
-                std::cmp::Ordering::Equal => Ok(instruction_reach.len() - 1),
-                std::cmp::Ordering::Greater => instruction_reach.binary_search(&service),
-            },
-            None => Err(0),
-        };
-        let Err(position) = lookup else {
+        let Err(position) = lookup_sorted_tail_first(&instruction_reach, &service) else {
             continue;
         };
         let declaration = module
             .service(service)
             .ok_or_else(|| unavailable("an instruction's exact service declaration"))?;
-        instruction_reach.insert(position, service);
+        if position == instruction_reach.len() {
+            instruction_reach.push(service);
+        } else {
+            instruction_reach.insert(position, service);
+        }
         pending.extend_from_slice(&declaration.parents);
     }
     let calls_parameterized_helper = body
@@ -1395,6 +1393,77 @@ pub(in crate::planning::package_review) fn published_source_crash_routes(
         ));
     }
     Ok(reviewed)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    let Some(first) = slice.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Greater => {
+            last_index > 1 && slice[1..last_index].binary_search(target).is_ok()
+        }
+    }
+}
+
+fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match last.cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match slice[0].cmp(target) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search(target) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

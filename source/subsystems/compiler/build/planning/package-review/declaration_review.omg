@@ -252,7 +252,28 @@ public machine unique_declaration_by_key(
     rows: @[ServiceDeclRow],
     key_id: u64
 ) -> UniqueJoinResult {
-    let start: u64 = lower_bound(rows, key_id, 0u64, rows.length);
+    let start: u64 = match rows.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match rows[0u64].key_id < key_id {
+                false -> 0u64,
+                true -> {
+                    let last_index: u64 = rows.length - 1u64;
+                    match last_index == 0u64 {
+                        true -> 1u64,
+                        false ->
+                            match rows[last_index].key_id < key_id {
+                                true -> rows.length,
+                                false ->
+                                    match last_index == 1u64 || rows[last_index - 1u64].key_id < key_id {
+                                        true -> last_index,
+                                        false -> lower_bound(rows, key_id, 1u64, last_index - 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+    };
     match start < rows.length {
         true ->
             match rows[start].key_id == key_id {
@@ -321,7 +342,40 @@ public machine reviewed_service_lookup(
     rows: @[ReviewedServiceRow],
     service_id: u32
 ) -> ReviewedServiceLookup {
-    search(rows, service_id, 0u64, rows.length)
+    match rows.length == 0u64 {
+        true -> ReviewedServiceLookup { found: false, slot: 0u64 },
+        false -> {
+            let first_id: u32 = rows[0u64].service_id;
+            match first_id == service_id {
+                true -> ReviewedServiceLookup { found: true, slot: 0u64 },
+                false ->
+                    match service_id < first_id {
+                        true -> ReviewedServiceLookup { found: false, slot: 0u64 },
+                        false -> {
+                            let last_index: u64 = rows.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> ReviewedServiceLookup { found: false, slot: 1u64 },
+                                false -> {
+                                    let last_id: u32 = rows[last_index].service_id;
+                                    match last_id == service_id {
+                                        true -> ReviewedServiceLookup { found: true, slot: last_index },
+                                        false ->
+                                            match last_id < service_id {
+                                                true -> ReviewedServiceLookup { found: false, slot: rows.length },
+                                                false ->
+                                                    match last_index > 1u64 {
+                                                        true -> search(rows, service_id, 1u64, last_index - 1u64),
+                                                        false -> ReviewedServiceLookup { found: false, slot: 1u64 }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine search(
         rs: @[ReviewedServiceRow],

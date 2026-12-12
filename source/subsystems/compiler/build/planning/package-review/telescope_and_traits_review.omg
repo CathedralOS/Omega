@@ -530,6 +530,46 @@ public data ProjectQualificationsOutcome [copy] {
     count: u64;
 }
 
+machine lookup_u32_sorted_fast(
+    sorted: @[u32],
+    target: u32
+) -> u64 {
+    match sorted.length == 0u64 {
+        true -> sorted.length,
+        false -> {
+            let first: u32 = sorted[0u64];
+            match first == target {
+                true -> 0u64,
+                false ->
+                    match target < first {
+                        true -> sorted.length,
+                        false -> {
+                            let last_index: u64 = sorted.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> sorted.length,
+                                false -> {
+                                    let last: u32 = sorted[last_index];
+                                    match last == target {
+                                        true -> last_index,
+                                        false ->
+                                            match last < target {
+                                                true -> sorted.length,
+                                                false ->
+                                                    match last_index > 1u64 {
+                                                        true -> search_u32_sorted(sorted, target, 1u64, last_index - 1u64),
+                                                        false -> sorted.length
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine search_u32_sorted(
     sorted: @[u32],
     target: u32,
@@ -689,7 +729,7 @@ public machine project_parameter_qualifications(
         transition idx < ins.length {
             true -> {
                 let q: ParameterQualificationInput = ins[idx];
-                let slot: u64 = search_u32_sorted(spos, q.position, 0u64, spos.length);
+                let slot: u64 = lookup_u32_sorted_fast(spos, q.position);
                 match slot < spos.length && slot <= 4294967295u64 {
                     true ->
                         match out_len < dst.length {
