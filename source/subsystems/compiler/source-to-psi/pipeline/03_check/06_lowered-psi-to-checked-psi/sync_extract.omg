@@ -58,25 +58,15 @@ machine cell_in_non_zero(
 ) -> bool
     requires i <= 64
     reaches none
-    terminates?
+    terminates by 64u64 - i
 {
     transition i >= out.non_zero_write_count || i >= 64 {
         true -> false,
-        false -> check_nz(out, cell, i)
-    }
-    machine check_nz(
-        out: @FlatSyncSummary,
-        cell: u64,
-        i: u64
-    ) -> bool
-        requires i < 64
-        reaches none
-        terminates?
-    {
-        transition out.non_zero_written_cells[i] == cell {
-            true -> true,
-            false -> cell_in_non_zero(out, cell, i + 1)
-        }
+        false ->
+            match out.non_zero_written_cells[i] == cell {
+                true -> true,
+                false -> cell_in_non_zero(out, cell, i + 1)
+            }
     }
 }
 
@@ -85,7 +75,6 @@ machine record_non_zero_cell(
     cell: u64
 )
     reaches none
-    terminates?
 {
     let k: u64 = out.non_zero_write_count;
     transition k < 64 && !cell_in_non_zero(out, cell, 0) {
@@ -105,7 +94,6 @@ machine record_must_write(
     eff: |sm|::WriteEffect
 )
     reaches none
-    terminates?
 {
     let k: u64 = out.must_write_count;
     transition k < 64 {
@@ -125,7 +113,6 @@ machine record_wait(
     pred: |sm|::ValuePredicate
 )
     reaches none
-    terminates?
 {
     let k: u64 = out.wait_count;
     transition k < 64 {
@@ -146,7 +133,6 @@ public machine extract_terminal_machine_sync(
     out: @mutable FlatSyncSummary
 ) -> bool
     reaches none
-    terminates?
 {
     transition ir.block_count == 0 || ir.block_count > 127 || ir.inst_count > 1023 {
         true -> false,
@@ -160,7 +146,6 @@ public machine extract_terminal_machine_sync(
     ) -> bool
         requires ir.block_count > 0, ir.block_count <= 127, ir.inst_count <= 1023
         reaches none
-        terminates?
     {
         mutable sc: ExtractScratch;
         out.wait_count = 0;
@@ -184,7 +169,6 @@ public machine extract_terminal_machine_sync(
     ) -> bool
         requires out.masked_cfg.node_count <= 256, out.masked_cfg.edge_count <= 512
         reaches none
-        terminates?
     {
         clear_rearmed_consumed_edges(out, sc, 0);
         out.has_masked_cycle = !|sm|::masked_subgraph_is_acyclic(@out.masked_cfg);
@@ -199,12 +183,15 @@ public machine extract_terminal_machine_sync(
     )
         requires ir.inst_count <= 1023, i <= 1024
         reaches none
-        terminates?
+        terminates by 1024u64 - i
     {
         transition i > ir.inst_count {
             true -> {
             },
-            false -> scan_inst_one(ir, sc, out, i)
+            false -> {
+                scan_inst_one(ir, sc, out, i);
+                scan_insts(ir, sc, out, i + 1)
+            }
         }
     }
 
@@ -216,7 +203,6 @@ public machine extract_terminal_machine_sync(
     )
         requires ir.inst_count <= 1023, i <= 1023
         reaches none
-        terminates?
     {
         let inst: |psi|::Inst = ir.insts[i];
         let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
@@ -343,7 +329,6 @@ public machine extract_terminal_machine_sync(
             _ -> {
             }
         };
-        scan_insts(ir, sc, out, i + 1)
     }
 
     machine record_cmp_pred(
@@ -354,7 +339,6 @@ public machine extract_terminal_machine_sync(
         is_eq: bool
     )
         reaches none
-        terminates?
     {
         match dst < 1024 && lhs < 1024 && rhs < 1024 {
             true -> {
@@ -404,43 +388,32 @@ public machine extract_terminal_machine_sync(
     ) -> bool
         requires ir.inst_count <= 1023, idx <= 1024, end_idx <= 1024
         reaches none
-        terminates?
+        terminates by 1024u64 - idx
     {
         transition idx >= end_idx || idx > ir.inst_count {
             true -> saw,
-            false -> check_sti_one(ir, idx, end_idx, saw)
+            false -> {
+                let inst: |psi|::Inst = ir.insts[idx];
+                let next_saw: bool = match inst.op {
+                    141 ->
+                        match inst.arg0 == |psi|::ASM_OP_STI {
+                            true -> true,
+                            false ->
+                                match inst.arg0 == |psi|::ASM_OP_CLI {
+                                    true -> false,
+                                    false -> saw
+                                }
+                        },
+                    147 ->
+                        match inst.arg0 != 0 {
+                            true -> true,
+                            false -> false
+                        },
+                    _ -> saw
+                };
+                block_saw_sti(ir, idx + 1, end_idx, next_saw)
+            }
         }
-    }
-
-    machine check_sti_one(
-        ir: @|psi|::TerminalMachine,
-        idx: u64,
-        end_idx: u64,
-        saw: bool
-    ) -> bool
-        requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
-        reaches none
-        terminates?
-    {
-        let inst: |psi|::Inst = ir.insts[idx];
-        let next_saw: bool = match inst.op {
-            141 ->
-                match inst.arg0 == |psi|::ASM_OP_STI {
-                    true -> true,
-                    false ->
-                        match inst.arg0 == |psi|::ASM_OP_CLI {
-                            true -> false,
-                            false -> saw
-                        }
-                },
-            147 ->
-                match inst.arg0 != 0 {
-                    true -> true,
-                    false -> false
-                },
-            _ -> saw
-        };
-        block_saw_sti(ir, idx + 1, end_idx, next_saw)
     }
 
     machine add_cfg_edge(
@@ -453,7 +426,6 @@ public machine extract_terminal_machine_sync(
         consumed_cell: u64
     )
         reaches none
-        terminates?
     {
         let k: u64 = out.masked_cfg.edge_count;
         transition k < 512 {
@@ -484,12 +456,15 @@ public machine extract_terminal_machine_sync(
     )
         requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 128
         reaches none
-        terminates?
+        terminates by 128u64 - b
     {
         transition b > ir.block_count {
             true -> {
             },
-            false -> scan_block_one(ir, sc, participant, out, b)
+            false -> {
+                scan_block_one(ir, sc, participant, out, b);
+                scan_blocks(ir, sc, participant, out, b + 1)
+            }
         }
     }
 
@@ -502,7 +477,6 @@ public machine extract_terminal_machine_sync(
     )
         requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 127
         reaches none
-        terminates?
     {
         out.masked_cfg.reachable[b] = true;
         let blk: |psi|::Block = ir.blocks[b];
@@ -560,7 +534,6 @@ public machine extract_terminal_machine_sync(
             _ -> {
             }
         };
-        scan_blocks(ir, sc, participant, out, b + 1)
     }
 
     // Strict Must-write extraction along the unconditional non-crashing entry
@@ -575,59 +548,27 @@ public machine extract_terminal_machine_sync(
     )
         requires ir.block_count <= 127, ir.inst_count <= 1023, steps <= 128
         reaches none
-        terminates?
+        terminates by 128u64 - steps
     {
         transition b == 0 || b > ir.block_count || steps >= ir.block_count {
             true -> {
             },
-            false -> extract_block_must_writes(ir, sc, participant, out, b, steps)
-        }
-    }
-
-    machine extract_block_must_writes(
-        ir: @|psi|::TerminalMachine,
-        sc: @ExtractScratch,
-        participant: u64,
-        out: @mutable FlatSyncSummary,
-        b: u64,
-        steps: u64
-    )
-        requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 127, steps < 128
-        reaches none
-        terminates?
-    {
-        let blk: |psi|::Block = ir.blocks[b];
-        let start_i: u64 = match blk.first_inst <= 1023 {
-            true -> blk.first_inst,
-            false -> 1024
-        };
-        let end_i: u64 = match blk.first_inst <= 1023 && blk.inst_count <= 1024 - blk.first_inst {
-            true -> blk.first_inst + blk.inst_count,
-            false -> 1024
-        };
-        let crashed: bool = scan_must_insts(ir, sc, participant, out, start_i, end_i);
-        transition crashed {
-            true -> {
-            },
-            false -> advance_must_block(ir, sc, participant, out, blk.term_inst, steps)
-        }
-    }
-
-    machine advance_must_block(
-        ir: @|psi|::TerminalMachine,
-        sc: @ExtractScratch,
-        participant: u64,
-        out: @mutable FlatSyncSummary,
-        term_inst: u64,
-        steps: u64
-    )
-        requires ir.block_count <= 127, ir.inst_count <= 1023, steps < 128
-        reaches none
-        terminates?
-    {
-        transition term_inst > 0 && term_inst <= ir.inst_count && ir.insts[term_inst].op == |psi|::OP_JUMP {
-            true -> extract_entry_must_writes(ir, sc, participant, out, ir.insts[term_inst].arg0, steps + 1),
             false -> {
+                let blk: |psi|::Block = ir.blocks[b];
+                let start_i: u64 = match blk.first_inst <= 1023 {
+                    true -> blk.first_inst,
+                    false -> 1024
+                };
+                let end_i: u64 = match blk.first_inst <= 1023 && blk.inst_count <= 1024 - blk.first_inst {
+                    true -> blk.first_inst + blk.inst_count,
+                    false -> 1024
+                };
+                let crashed: bool = scan_must_insts(ir, sc, participant, out, start_i, end_i);
+                match !crashed && blk.term_inst > 0 && blk.term_inst <= ir.inst_count && ir.insts[blk.term_inst].op == |psi|::OP_JUMP {
+                    true -> extract_entry_must_writes(ir, sc, participant, out, ir.insts[blk.term_inst].arg0, steps + 1),
+                    false -> {
+                    }
+                }
             }
         }
     }
@@ -642,45 +583,30 @@ public machine extract_terminal_machine_sync(
     ) -> bool
         requires ir.inst_count <= 1023, idx <= 1024, end_idx <= 1024
         reaches none
-        terminates?
+        terminates by 1024u64 - idx
     {
         transition idx >= end_idx || idx > ir.inst_count {
             true -> false,
-            false -> scan_must_inst_one(ir, sc, participant, out, idx, end_idx)
+            false -> {
+                let inst: |psi|::Inst = ir.insts[idx];
+                match inst.op == |psi|::OP_CRASH {
+                    true -> true,
+                    false -> {
+                        scan_must_record_one(sc, participant, out, inst);
+                        scan_must_insts(ir, sc, participant, out, idx + 1, end_idx)
+                    }
+                }
+            }
         }
     }
 
-    machine scan_must_inst_one(
-        ir: @|psi|::TerminalMachine,
+    machine scan_must_record_one(
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
-        idx: u64,
-        end_idx: u64
-    ) -> bool
-        requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
-        reaches none
-        terminates?
-    {
-        let inst: |psi|::Inst = ir.insts[idx];
-        transition inst.op == |psi|::OP_CRASH {
-            true -> true,
-            false -> scan_must_record_and_next(ir, sc, participant, out, idx, end_idx, inst)
-        }
-    }
-
-    machine scan_must_record_and_next(
-        ir: @|psi|::TerminalMachine,
-        sc: @ExtractScratch,
-        participant: u64,
-        out: @mutable FlatSyncSummary,
-        idx: u64,
-        end_idx: u64,
         inst: |psi|::Inst
-    ) -> bool
-        requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
+    )
         reaches none
-        terminates?
     {
         match inst.op {
             72 -> {
@@ -735,7 +661,6 @@ public machine extract_terminal_machine_sync(
             _ -> {
             }
         };
-        scan_must_insts(ir, sc, participant, out, idx + 1, end_idx)
     }
 
     machine clear_rearmed_consumed_edges(
@@ -745,33 +670,23 @@ public machine extract_terminal_machine_sync(
     )
         requires out.masked_cfg.edge_count <= 512, ei <= 512
         reaches none
-        terminates?
+        terminates by 512u64 - ei
     {
         transition ei >= out.masked_cfg.edge_count {
             true -> {
             },
-            false -> clear_one_edge(out, sc, ei)
-        }
-    }
-
-    machine clear_one_edge(
-        out: @mutable FlatSyncSummary,
-        sc: @ExtractScratch,
-        ei: u64
-    )
-        requires out.masked_cfg.edge_count <= 512, ei < 512
-        reaches none
-        terminates?
-    {
-        let cell: u64 = sc.edge_consumed_cell[ei];
-        match cell > 0 && cell_in_non_zero(out, cell, 0) {
-            true -> {
-                out.masked_cfg.edges[ei].consumed_wake_edge = false;
-            },
-            _ -> {
+            false -> {
+                let cell: u64 = sc.edge_consumed_cell[ei];
+                match cell > 0 && cell_in_non_zero(out, cell, 0) {
+                    true -> {
+                        out.masked_cfg.edges[ei].consumed_wake_edge = false;
+                    },
+                    _ -> {
+                    }
+                };
+                clear_rearmed_consumed_edges(out, sc, ei + 1)
             }
-        };
-        clear_rearmed_consumed_edges(out, sc, ei + 1)
+        }
     }
 }
 
@@ -783,7 +698,6 @@ public machine verify_interrupt_work_pair(
     handler_ir: @|psi|::TerminalMachine
 ) -> bool
     reaches none
-    terminates?
 {
     mutable work_sum: FlatSyncSummary;
     mutable handler_sum: FlatSyncSummary;
@@ -800,7 +714,6 @@ public machine verify_interrupt_work_pair(
     ) -> bool
         requires work_sum.wait_count <= 64, handler_sum.must_write_count <= 64
         reaches none
-        terminates?
     {
         mutable ws: |sm|::WaitSystem;
         ws.participant_count = 1;
@@ -819,26 +732,16 @@ public machine verify_interrupt_work_pair(
     )
         requires work_sum.wait_count <= 64, i <= 64
         reaches none
-        terminates?
+        terminates by 64u64 - i
     {
         transition i >= work_sum.wait_count {
             true -> {
             },
-            false -> copy_wait_one(work_sum, ws, i)
+            false -> {
+                ws.waits[i] = work_sum.waits[i];
+                copy_waits(work_sum, ws, i + 1)
+            }
         }
-    }
-
-    machine copy_wait_one(
-        work_sum: @FlatSyncSummary,
-        ws: @mutable |sm|::WaitSystem,
-        i: u64
-    )
-        requires work_sum.wait_count <= 64, i < 64
-        reaches none
-        terminates?
-    {
-        ws.waits[i] = work_sum.waits[i];
-        copy_waits(work_sum, ws, i + 1)
     }
 
     machine copy_writes(
@@ -848,25 +751,15 @@ public machine verify_interrupt_work_pair(
     )
         requires handler_sum.must_write_count <= 64, i <= 64
         reaches none
-        terminates?
+        terminates by 64u64 - i
     {
         transition i >= handler_sum.must_write_count {
             true -> {
             },
-            false -> copy_write_one(handler_sum, ws, i)
+            false -> {
+                ws.initial_writes[i] = handler_sum.must_writes[i];
+                copy_writes(handler_sum, ws, i + 1)
+            }
         }
-    }
-
-    machine copy_write_one(
-        handler_sum: @FlatSyncSummary,
-        ws: @mutable |sm|::WaitSystem,
-        i: u64
-    )
-        requires handler_sum.must_write_count <= 64, i < 64
-        reaches none
-        terminates?
-    {
-        ws.initial_writes[i] = handler_sum.must_writes[i];
-        copy_writes(handler_sum, ws, i + 1)
     }
 }
