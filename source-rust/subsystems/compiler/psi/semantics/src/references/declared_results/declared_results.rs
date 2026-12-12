@@ -467,7 +467,7 @@ impl DeclaredReferenceResult<'_> {
             let mut groups = self
                 .groups
                 .iter()
-                .filter(|group| group.results.binary_search(&leaf.path).is_ok());
+                .filter(|group| contains_result_path(&group.results, &leaf.path));
             let group = groups
                 .next()
                 .ok_or("selected lifetime groups omit a public result leaf")?;
@@ -649,6 +649,32 @@ fn public_result(contract: &MachineContract) -> BoundaryMachineResult {
     }
 }
 
+fn contains_result_path(
+    results: &[Vec<StructuralPathSegment>],
+    target: &[StructuralPathSegment],
+) -> bool {
+    let Some(first) = results.first() else {
+        return false;
+    };
+    match target.cmp(first.as_slice()) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = results.len() - 1;
+    match target.cmp(results[last_index].as_slice()) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    results[1..last_index]
+        .binary_search_by(|known| known.as_slice().cmp(target))
+        .is_ok()
+}
+
 impl ReferenceResultShape for DeclaredReferenceResult<'_> {
     fn result(&self) -> Cow<'_, BoundaryMachineResult> {
         Cow::Owned(public_result(self.contract))
@@ -663,12 +689,7 @@ impl ReferenceResultShape for DeclaredReferenceResult<'_> {
     {
         self.groups
             .iter()
-            .filter(move |group| {
-                group
-                    .results
-                    .binary_search_by(|known| known.as_slice().cmp(path))
-                    .is_ok()
-            })
+            .filter(move |group| contains_result_path(&group.results, path))
             .flat_map(move |group| {
                 group
                     .inputs
