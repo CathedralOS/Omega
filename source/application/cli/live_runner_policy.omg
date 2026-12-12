@@ -627,7 +627,50 @@ public machine load_build_policies_leaf(
         _ -> {
         }
     };
-    root_ok
+    transition root_ok && !check_write_plans(pool, prog_src, prog, pol, active_target, 0) {
+        true -> {
+            pol.ok = false;
+            pol.err_code = 39;
+            pol.err_msg_kind = 15;
+            false
+        },
+        _ -> root_ok
+    }
+
+    machine check_write_plans(
+        pool: @|pl_pool|::ProjectPool,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        policy: @|lr_hlp|::BuildPolicyState,
+        target: u8,
+        binding: u64
+    ) -> bool
+        requires binding <= 32
+        terminates?
+    {
+        transition {
+            binding >= policy.nat_ffi_count -> true,
+            binding < 32 -> {
+                let accepted: bool = match policy.nat_ffi_sym[binding] == |sa_cor|::NAT_BIND_WRITE_SYSCALL {
+                    true -> {
+                        let package: u64 = |bchk|::write_policy_package(src, prog, policy.nat_ffi_req_did[binding], target) as u64;
+                        package > 0 && package < pool.pkg_count && package < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[package] != 0 && |sa_cor|::span_eq(
+                            @pool.buf[..],
+                            pool.pkg_name_start[package],
+                            pool.pkg_name_len[package],
+                            "system"
+                        )
+                    },
+                    _ -> true
+                };
+                transition accepted {
+                    true -> check_write_plans(pool, src, prog, policy, target, binding + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
 
     machine load_dep_pkg_policies(
         pool: @|pl_pool|::ProjectPool,
@@ -2239,7 +2282,12 @@ public machine os_handle_build_loaded(
         false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
     };
     let missing_table_issuer: bool = main_id > 0 && pol.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
-    let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer {
+    let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
+            pol,
+            prog,
+            @mutable out,
+            0
+        )) {
         true -> |native|::finish_program(eff_target, main_id, @mutable out),
         _ -> 0
     };
@@ -2264,6 +2312,22 @@ public machine os_handle_build_loaded(
         _ -> {
             |lr_hlp|::report_err_compiler_fail("build", path, "emit", ts, prog, @ir, @cs);
             1
+        }
+    }
+    machine bind_linux_syscalls(
+        policy: @|lr_hlp|::BuildPolicyState,
+        program: @|pops|::ProgramArena,
+        output: @mutable |obuf|::OutputBuffer,
+        binding: u64
+    ) -> bool
+        requires binding <= 32
+        terminates by 32 - binding
+    {
+        transition {
+            binding >= policy.nat_ffi_count -> true,
+            binding < 32 && (policy.nat_ffi_sym[binding] != |sa_cor|::NAT_BIND_WRITE_SYSCALL || |emit|::bind_linux_write(output, program, policy.nat_ffi_req_did[binding], 0)) ->
+                bind_linux_syscalls(policy, program, output, binding + 1),
+            _ -> false
         }
     }
     // Only reached field calls require issuer evidence. Resolve the retained
