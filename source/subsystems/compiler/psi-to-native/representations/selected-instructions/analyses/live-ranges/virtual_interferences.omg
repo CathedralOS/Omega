@@ -335,19 +335,31 @@ machine insert_u32_asc(
 
 machine sort_u32_slice(
     arr: @mutable [u32],
-    idx: u64
+    element_index: u64
 )
-    requires idx <= arr.length
-    terminates by arr.length - idx
+    requires element_index <= arr.length
+    terminates by arr.length - element_index
 {
-    transition idx < arr.length {
+    transition element_index < arr.length {
         true -> {
-            let key: u32 = arr[idx];
-            insert_u32_asc(arr, idx, key);
-            sort_u32_slice(arr, idx + 1u64)
+            transition element_index > 0u64 {
+                true -> {
+                    let prev_index: u64 = element_index - 1u64;
+                    let prev: u32 = arr[prev_index];
+                    let key: u32 = arr[element_index];
+                    match key < prev {
+                        true -> {
+                            arr[element_index] = prev;
+                            insert_u32_asc(arr, prev_index, key);
+                            sort_u32_slice(arr, element_index + 1u64)
+                        },
+                        _ -> sort_u32_slice(arr, element_index + 1u64)
+                    }
+                },
+                _ -> sort_u32_slice(arr, element_index + 1u64)
+            }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -367,7 +379,12 @@ machine compact_run_dedup(
             let cur: u32 = higher_ids[read_idx];
             match !has_last || cur != last_val {
                 true -> {
-                    higher_ids[write_idx] = cur;
+                    match write_idx != read_idx {
+                        true -> {
+                            higher_ids[write_idx] = cur;
+                        },
+                        _ -> {}
+                    };
                     compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx + 1u64, true, cur)
                 },
                 _ -> compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx, true, last_val)
@@ -394,15 +411,32 @@ machine dedup_runs_in_place_loop(
             let end: u64 = run_ends[run];
             transition prev_end < end && end <= edge_count {
                 true -> {
-                    let sub: @mutable [u32] = @mutable higher_ids[prev_end..end];
-                    sort_u32_slice(sub, 0u64);
-                    let next_write: u64 = compact_run_dedup(higher_ids, prev_end, end, write_idx, false, 0u32);
-                    transition next_write <= end {
+                    let already_strict: bool = is_strictly_increasing_u32(@higher_ids[prev_end..end], 0u64);
+                    match already_strict && write_idx == prev_end {
                         true -> {
-                            run_ends[run] = next_write;
-                            dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, next_write)
+                            run_ends[run] = end;
+                            dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, end)
                         },
-                        _ -> write_idx
+                        _ -> {
+                            match already_strict {
+                                true -> {},
+                                _ -> {
+                                    let sub: @mutable [u32] = @mutable higher_ids[prev_end..end];
+                                    match sub.length > 1u64 {
+                                        true -> sort_u32_slice(sub, 1u64),
+                                        _ -> {}
+                                    };
+                                }
+                            };
+                            let next_write: u64 = compact_run_dedup(higher_ids, prev_end, end, write_idx, false, 0u32);
+                            transition next_write <= end {
+                                true -> {
+                                    run_ends[run] = next_write;
+                                    dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, next_write)
+                                },
+                                _ -> write_idx
+                            }
+                        }
                     }
                 },
                 _ -> write_idx
