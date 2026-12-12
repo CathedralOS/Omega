@@ -30,7 +30,7 @@ impl TerminalServiceSchema {
         let mut rows = Vec::with_capacity(existing.len() + incoming.len());
         rows.extend(existing.iter().map(|row| (true, row)));
         rows.extend(incoming.iter().map(|row| (false, row)));
-        if !rows.is_sorted_by_key(|(_, row)| (row.declaration, row.application)) {
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(_, row)| (row.declaration, row.application)) {
             rows.sort_unstable_by_key(|(_, row)| (row.declaration, row.application));
         }
         let mut joined = Vec::with_capacity(rows.len());
@@ -132,8 +132,21 @@ impl TerminalProviderExport {
         }
         let mut provided = Vec::with_capacity(self.members.len());
         let candidates = &module.interfaces.provider_candidates;
+        let mut candidate_cursor = 0usize;
         for member in &self.members {
-            let start = candidates.partition_point(|row| row.boundary < member.boundary);
+            let start = if candidate_cursor >= candidates.len()
+                || member.boundary > candidates[candidates.len() - 1].boundary
+            {
+                candidates.len()
+            } else if member.boundary <= candidates[candidate_cursor].boundary {
+                candidate_cursor
+            } else {
+                candidate_cursor
+                    + 1
+                    + candidates[candidate_cursor + 1..]
+                        .partition_point(|row| row.boundary < member.boundary)
+            };
+            candidate_cursor = start;
             let mut matched = candidates[start..]
                 .iter()
                 .take_while(|row| row.boundary == member.boundary)
@@ -167,12 +180,14 @@ impl TerminalProviderExport {
             }
             provided.push((requirement, member.boundary));
         }
-        if !provided.is_sorted() {
+        if provided.len() > 1 && !provided.is_sorted() {
             provided.sort_unstable();
         }
         let mut required = schema.surface.methods.iter().collect::<Vec<_>>();
-        if !required
-            .is_sorted_by_key(|method| schema.surface.identity_text(method.requirement_identity))
+        if required.len() > 1
+            && !required.is_sorted_by_key(|method| {
+                schema.surface.identity_text(method.requirement_identity)
+            })
         {
             required.sort_unstable_by_key(|method| {
                 schema.surface.identity_text(method.requirement_identity)

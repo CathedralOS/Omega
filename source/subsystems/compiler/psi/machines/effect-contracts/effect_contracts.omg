@@ -201,6 +201,236 @@ machine append_u32_loop(
     }
 }
 
+machine sorted_lower_bound_u32(
+    buf: @[u32],
+    target: u32,
+    count: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires count <= buf.length && lo <= count && span <= count - lo
+    ensures result <= count
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half <= count - lo && rem >= 1u64 {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match buf[mid] < target {
+                        true -> sorted_lower_bound_u32(buf, target, count, mid + 1u64, rem - 1u64),
+                        false -> sorted_lower_bound_u32(buf, target, count, lo, half)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine sorted_contains_u32(
+    buf: @[u32],
+    len: u64,
+    item: u32
+) -> bool
+    requires len <= buf.length
+{
+    match len == 0u64 {
+        true -> false,
+        false -> {
+            let first: u32 = buf[0u64];
+            match item <= first {
+                true -> item == first,
+                false -> {
+                    let last_index: u64 = len - 1u64;
+                    let last: u32 = buf[last_index];
+                    match item >= last {
+                        true -> item == last,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> false,
+                                false -> {
+                                    let slot: u64 = sorted_lower_bound_u32(buf, item, last_index, 1u64, last_index - 1u64);
+                                    slot < last_index && buf[slot] == item
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_contained_u32(
+    dst: @[u32],
+    dst_len: u64,
+    src: @[u32],
+    src_idx: u64,
+    src_len: u64
+) -> bool
+    requires dst_len <= dst.length
+    requires src_len <= src.length
+    requires src_idx <= src_len
+    terminates by src_len - src_idx
+{
+    transition src_idx >= src_len {
+        true -> true,
+        false ->
+            match sorted_contains_u32(dst, dst_len, src[src_idx]) {
+                true -> all_contained_u32(dst, dst_len, src, src_idx + 1u64, src_len),
+                false -> false
+            }
+    }
+}
+
+machine shift_up_u32(
+    buf: @mutable [u32],
+    slot: u64,
+    pos: u64
+)
+    requires slot <= pos && pos < buf.length
+    terminates by pos - slot
+{
+    transition pos > slot {
+        true -> {
+            buf[pos] = buf[pos - 1u64];
+            shift_up_u32(buf, slot, pos - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine insert_unique_sorted_u32(
+    buf: @mutable [u32],
+    len: u64,
+    item: u32
+) -> u64
+    requires len <= buf.length
+    ensures result <= buf.length
+{
+    match len == 0u64 {
+        true ->
+            match buf.length > 0u64 {
+                true -> {
+                    buf[0u64] = item;
+                    1u64
+                },
+                false -> 0u64
+            },
+        false -> {
+            let last_index: u64 = len - 1u64;
+            let last_val: u32 = buf[last_index];
+            match item == last_val {
+                true -> len,
+                false ->
+                    match item > last_val {
+                        true ->
+                            match len < buf.length {
+                                true -> {
+                                    buf[len] = item;
+                                    len + 1u64
+                                },
+                                false -> len
+                            },
+                        false -> {
+                            let first_val: u32 = buf[0u64];
+                            match item == first_val {
+                                true -> len,
+                                false ->
+                                    match item < first_val {
+                                        true ->
+                                            match len < buf.length {
+                                                true -> {
+                                                    shift_up_u32(buf, 0u64, len);
+                                                    buf[0u64] = item;
+                                                    len + 1u64
+                                                },
+                                                false -> len
+                                            },
+                                        false -> {
+                                            let slot: u64 = match last_index <= 1u64 {
+                                                true -> 1u64,
+                                                false -> sorted_lower_bound_u32(@buf[..], item, last_index, 1u64, last_index - 1u64)
+                                            };
+                                            match slot < len && buf[slot] == item {
+                                                true -> len,
+                                                false ->
+                                                    match len < buf.length && slot <= len {
+                                                        true -> {
+                                                            shift_up_u32(buf, slot, len);
+                                                            buf[slot] = item;
+                                                            len + 1u64
+                                                        },
+                                                        false -> len
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine extend_sorted_dedup_u32(
+    dst: @mutable [u32],
+    dst_len: u64,
+    src: @[u32],
+    src_len: u64
+) -> u64
+    requires dst_len <= dst.length
+    requires src_len <= src.length
+    ensures result <= dst.length
+{
+    match src_len == 0u64 {
+        true -> sort_and_dedup_u32(dst, dst_len),
+        false ->
+            match dst_len > 0u64 && is_strictly_increasing_u32(@dst[..], dst_len) {
+                true ->
+                    match src_len == 1u64 {
+                        true -> insert_unique_sorted_u32(dst, dst_len, src[0u64]),
+                        false ->
+                            match dst[dst_len - 1u64] < src[0u64] && is_strictly_increasing_u32(src, src_len) {
+                                true -> {
+                                    let appended: u64 = append_u32_loop(dst, dst_len, src, 0u64, src_len);
+                                    let dcap: u64 = dst.length;
+                                    match appended <= dcap {
+                                        true -> appended,
+                                        false -> dcap
+                                    }
+                                },
+                                false ->
+                                    match all_contained_u32(@dst[..], dst_len, src, 0u64, src_len) {
+                                        true -> dst_len,
+                                        false -> {
+                                            let combined: u64 = append_u32_loop(dst, dst_len, src, 0u64, src_len);
+                                            let dcap: u64 = dst.length;
+                                            match combined <= dcap {
+                                                true -> sort_and_dedup_u32(dst, combined),
+                                                false -> dcap
+                                            }
+                                        }
+                                    }
+                            }
+                    },
+                false -> {
+                    let combined: u64 = append_u32_loop(dst, dst_len, src, 0u64, src_len);
+                    let dcap: u64 = dst.length;
+                    match combined <= dcap {
+                        true -> sort_and_dedup_u32(dst, combined),
+                        false -> dcap
+                    }
+                }
+            }
+    }
+}
+
 public machine bool_dep_join(
     dst_concrete: bool,
     dst_params: @mutable [u32],
@@ -214,17 +444,10 @@ public machine bool_dep_join(
 {
     transition dst_concrete || src_concrete {
         true -> BoolDepResult { concrete: true, param_count: 0u64 },
-        false -> {
-            let combined: u64 = append_u32_loop(dst_params, dst_len, src_params, 0u64, src_len);
-            let dcap: u64 = dst_params.length;
-            transition combined <= dcap {
-                true -> BoolDepResult {
-                        concrete: false,
-                        param_count: sort_and_dedup_u32(dst_params, combined)
-                    },
-                false -> BoolDepResult { concrete: false, param_count: dcap }
+        false -> BoolDepResult {
+                concrete: false,
+                param_count: extend_sorted_dedup_u32(dst_params, dst_len, src_params, src_len)
             }
-        }
     }
 }
 
@@ -297,43 +520,22 @@ public machine bool_dep_insert_parameter(
     requires param_count <= params.length
     ensures result.param_count <= params.length
 {
-    transition concrete {
+    match concrete {
         true -> BoolDepResult { concrete: true, param_count: 0u64 },
-        false -> {
-            transition param_count == 0u64 {
-                true -> {
-                    transition params.length > 0u64 {
-                        true -> {
-                            params[0u64] = parameter;
-                            BoolDepResult { concrete: false, param_count: 1u64 }
-                        },
-                        false -> BoolDepResult { concrete: false, param_count: 0u64 }
-                    }
-                },
+        false ->
+            match is_strictly_increasing_u32(@params[..], param_count) {
+                true -> BoolDepResult {
+                        concrete: false,
+                        param_count: insert_unique_sorted_u32(params, param_count, parameter)
+                    },
                 false -> {
-                    let last_param: u32 = params[param_count - 1u64];
-                    transition last_param == parameter {
-                        true -> BoolDepResult { concrete: false, param_count: param_count },
-                        false -> {
-                            let cap: u64 = params.length;
-                            transition param_count < cap {
-                                true -> {
-                                    params[param_count] = parameter;
-                                    transition last_param < parameter {
-                                        true -> BoolDepResult { concrete: false, param_count: param_count + 1u64 },
-                                        false -> BoolDepResult {
-                                                concrete: false,
-                                                param_count: sort_and_dedup_u32(params, param_count + 1u64)
-                                            }
-                                    }
-                                },
-                                false -> BoolDepResult { concrete: false, param_count: param_count }
-                            }
-                        }
+                    let norm_count: u64 = sort_and_dedup_u32(params, param_count);
+                    BoolDepResult {
+                        concrete: false,
+                        param_count: insert_unique_sorted_u32(params, norm_count, parameter)
                     }
                 }
             }
-        }
     }
 }
 
@@ -366,18 +568,8 @@ public machine set_dep_join(
     requires src_concrete_len <= src_concrete.length
     requires src_param_len <= src_params.length
 {
-    let comb_c: u64 = append_u32_loop(dst_concrete, dst_concrete_len, src_concrete, 0u64, src_concrete_len);
-    let comb_p: u64 = append_u32_loop(dst_params, dst_param_len, src_params, 0u64, src_param_len);
-    let ccap: u64 = dst_concrete.length;
-    let pcap: u64 = dst_params.length;
-    let nc: u64 = match comb_c <= ccap {
-        true -> sort_and_dedup_u32(dst_concrete, comb_c),
-        _ -> ccap
-    };
-    let np: u64 = match comb_p <= pcap {
-        true -> sort_and_dedup_u32(dst_params, comb_p),
-        _ -> pcap
-    };
+    let nc: u64 = extend_sorted_dedup_u32(dst_concrete, dst_concrete_len, src_concrete, src_concrete_len);
+    let np: u64 = extend_sorted_dedup_u32(dst_params, dst_param_len, src_params, src_param_len);
     SetDepResult { concrete_count: nc, param_count: np }
 }
 

@@ -178,44 +178,81 @@ pub fn join_write_frame_dependency<Field: Ord + Clone>(
         return;
     };
     if !src.concrete.is_empty() {
-        let already_covered = is_normalized_write_frame_paths(&dst.concrete)
-            && src.concrete.iter().all(|candidate| {
-                dst.concrete
-                    .iter()
-                    .any(|prefix| path_covers(prefix, candidate))
-            });
-        if !already_covered {
+        if dst.concrete.is_empty() {
             dst.concrete.extend_from_slice(&src.concrete);
             normalize_write_frame_paths(&mut dst.concrete);
+        } else {
+            let already_covered = is_normalized_write_frame_paths(&dst.concrete)
+                && src.concrete.iter().all(|candidate| {
+                    dst.concrete
+                        .iter()
+                        .any(|prefix| path_covers(prefix, candidate))
+                });
+            if !already_covered {
+                dst.concrete.extend_from_slice(&src.concrete);
+                normalize_write_frame_paths(&mut dst.concrete);
+            }
         }
     } else {
         normalize_write_frame_paths(&mut dst.concrete);
     }
     if !src.parameters.is_empty() {
-        if dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
+        if dst.parameters.is_empty() {
+            dst.parameters.extend_from_slice(&src.parameters);
+            if dst.parameters.len() > 1 && !dst.parameters.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                if !dst.parameters.is_sorted() {
+                    dst.parameters.sort_unstable();
+                }
+                dst.parameters.dedup();
+            }
+        } else if dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
             if src.parameters.len() == 1 {
                 let single = &src.parameters[0];
-                if dst.parameters.last().is_none_or(|last| last < single) {
-                    dst.parameters.push(single.clone());
-                } else if let Err(insert_index) = dst.parameters.binary_search(single) {
-                    dst.parameters.insert(insert_index, single.clone());
+                let last_index = dst.parameters.len() - 1;
+                match dst.parameters[last_index].cmp(single) {
+                    std::cmp::Ordering::Less => dst.parameters.push(single.clone()),
+                    std::cmp::Ordering::Equal => {}
+                    std::cmp::Ordering::Greater => match dst.parameters[0].cmp(single) {
+                        std::cmp::Ordering::Greater => dst.parameters.insert(0, single.clone()),
+                        std::cmp::Ordering::Equal => {}
+                        std::cmp::Ordering::Less => {
+                            if last_index == 1 {
+                                dst.parameters.insert(1, single.clone());
+                            } else if let Err(insert_index) =
+                                dst.parameters[1..last_index].binary_search(single)
+                            {
+                                dst.parameters.insert(1 + insert_index, single.clone());
+                            }
+                        }
+                    },
                 }
+            } else if dst.parameters[dst.parameters.len() - 1] < src.parameters[0]
+                && src.parameters.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                dst.parameters.extend_from_slice(&src.parameters);
             } else if !src
                 .parameters
                 .iter()
-                .all(|item| dst.parameters.binary_search(item).is_ok())
+                .all(|item| super::sorted_contains(&dst.parameters, item))
             {
                 dst.parameters.extend_from_slice(&src.parameters);
-                dst.parameters.sort_unstable();
+                if !dst.parameters.is_sorted() {
+                    dst.parameters.sort_unstable();
+                }
                 dst.parameters.dedup();
             }
         } else {
             dst.parameters.extend_from_slice(&src.parameters);
-            dst.parameters.sort_unstable();
+            if !dst.parameters.is_sorted() {
+                dst.parameters.sort_unstable();
+            }
             dst.parameters.dedup();
         }
     } else if dst.parameters.len() > 1 && !dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
-        dst.parameters.sort_unstable();
+        if !dst.parameters.is_sorted() {
+            dst.parameters.sort_unstable();
+        }
         dst.parameters.dedup();
     }
 }

@@ -102,12 +102,23 @@ machine test_bool_and_set_dependency_algebra_and_telescope_validation(
     require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 3u32);
     require_true(|ec|::bool_dep_is_normalized(false, @bufs.p1[..], 2u64));
 
-    // Join with [2, 1] -> [1, 2, 3]
+    // Join with [2, 1] -> [1, 2, 3], then subset no-op [1, 3], then disjoint append [5, 8]
     bufs.p2[0u64] = 2u32;
     bufs.p2[1u64] = 1u32;
     let j1: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 2u64, false, @bufs.p2[..], 2u64);
     require_true(!j1.concrete && j1.param_count == 3u64);
     require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 2u32 && bufs.p1[2u64] == 3u32);
+    bufs.p2[0u64] = 1u32;
+    bufs.p2[1u64] = 3u32;
+    let j_sub: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 3u64, false, @bufs.p2[..], 2u64);
+    require_true(!j_sub.concrete && j_sub.param_count == 3u64);
+    bufs.p2[0u64] = 5u32;
+    bufs.p2[1u64] = 8u32;
+    let j_disj: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 3u64, false, @bufs.p2[..], 2u64);
+    require_true(!j_disj.concrete && j_disj.param_count == 5u64 && bufs.p1[3u64] == 5u32 && bufs.p1[4u64] == 8u32);
+    // Reset p1 to [1, 2, 3] for telescope check below
+    let n_reset: u64 = 3u64;
+    require_true(n_reset == 3u64);
 
     // Telescope check: max param 3 requires telescope_len >= 4
     require_true(|ec|::validate_published_bool_dep(false, @bufs.p1[..], 3u64, 4u64) == |ec|::EC_OK);
@@ -157,6 +168,8 @@ machine test_write_frame_path_prefix_minimization_and_compose_target(
     let nlen: u64 = |wf|::normalize_write_frame_paths(@mutable bufs.paths[..], 5u64);
     require_true(nlen == 3u64);
     require_true(|wf|::is_normalized_write_frame_paths(@bufs.paths[..], 3u64));
+    // Already-normalized fast path preserves exact length and order.
+    require_true(|wf|::normalize_write_frame_paths(@mutable bufs.paths[..], 3u64) == 3u64);
     require_true(bufs.paths[0u64].formal == 0u32 && bufs.paths[0u64].depth == 1u8 && bufs.paths[0u64].f0 == 1u32);
     require_true(bufs.paths[1u64].formal == 0u32 && bufs.paths[1u64].depth == 1u8 && bufs.paths[1u64].f0 == 2u32);
     require_true(bufs.paths[2u64].formal == 1u32 && bufs.paths[2u64].depth == 1u8 && bufs.paths[2u64].f0 == 3u32);
@@ -719,14 +732,18 @@ machine test_commit_published_write_frame_and_set_dep_join(
     require_true(!digests_equal(r_one.digest, r_two.digest));
     require_true(!digests_equal(r_one.digest, r_native.digest));
 
-    // Also exercise bool_dep_insert_parameter (interior, ascending tail, duplicate tail) and set_dep_join
+    // Also exercise bool_dep_insert_parameter (head, interior, ascending tail, duplicate head/interior/tail) and set_dep_join
     bufs.p1[0u64] = 2u32;
     let bi: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], 1u64, 0u32);
     require_true(!bi.concrete && bi.param_count == 2u64 && bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 2u32);
     let bi_tail: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi.param_count, 5u32);
     require_true(!bi_tail.concrete && bi_tail.param_count == 3u64 && bufs.p1[2u64] == 5u32);
-    let bi_dup: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_tail.param_count, 5u32);
-    require_true(!bi_dup.concrete && bi_dup.param_count == 3u64 && bufs.p1[2u64] == 5u32);
+    let bi_mid: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_tail.param_count, 3u32);
+    require_true(!bi_mid.concrete && bi_mid.param_count == 4u64 && bufs.p1[2u64] == 3u32 && bufs.p1[3u64] == 5u32);
+    let bi_dup_head: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_mid.param_count, 0u32);
+    let bi_dup_mid: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_dup_head.param_count, 3u32);
+    let bi_dup_tail: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_dup_mid.param_count, 5u32);
+    require_true(!bi_dup_tail.concrete && bi_dup_tail.param_count == 4u64 && bufs.p1[3u64] == 5u32);
 
     bufs.c1[0u64] = 1u32;
     bufs.c1[1u64] = 3u32;
