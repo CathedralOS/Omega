@@ -11,15 +11,13 @@ public trait OperatorsTests {
     machine run(
         bufs: @mutable OperatorsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data OperatorsTestFn = machine(bufs: @mutable OperatorsTestBufs) crashes? Trap terminates?;
+public data OperatorsTestFn = machine(bufs: @mutable OperatorsTestBufs) crashes? Trap;
 
 public machine with_operators_bufs<const Test: OperatorsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OperatorsTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_operator_counts_precedences_policies_and_chaining(
 )
     satisfies OperatorsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dummy = 0u64;
 
@@ -93,9 +90,9 @@ public machine test_operator_counts_precedences_policies_and_chaining(
         log_count: u64,
         arith_count: u64
     )
-        requires log_count <= 120u64 && arith_count <= 120u64
+        requires code <= |cm|::COMPACT_KIND_COUNT && log_count <= 120u64 && arith_count <= 120u64
         crashes? Trap
-        terminates?
+        terminates by |cm|::COMPACT_KIND_COUNT - code
     {
         transition code < |cm|::COMPACT_KIND_COUNT {
             true -> {

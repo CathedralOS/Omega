@@ -189,25 +189,28 @@ pub(crate) fn check_file_aliases(
         .iter()
         .filter_map(|root| {
             if let syntax_trees::item::Item::Use(UseItem { alias, .. }) = trees.root_item(*root) {
-                Some(alias)
+                Some((alias.as_str(trees), alias.source_span()))
             } else {
                 None
             }
         })
         .collect::<Vec<_>>();
-    aliases.sort_by_key(|alias| (alias.as_str(trees), alias.source_span().span.start));
+    if !aliases.is_sorted_by_key(|&(name, span)| (name, span.span.start)) {
+        aliases.sort_unstable_by_key(|&(name, span)| (name, span.span.start));
+    }
     for pair in aliases.windows(2) {
-        let name = pair[0].as_str(trees);
-        if name == pair[1].as_str(trees) {
+        let (first_name, first_span) = pair[0];
+        let (second_name, second_span) = pair[1];
+        if first_name == second_name {
             let original_import_position =
-                source_text::SourcePosition::of(source, pair[0].source_span().span.start);
+                source_text::SourcePosition::of(source, first_span.span.start);
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
                 format!(
-                    "duplicate file import alias `{name}`, first imported at line {}, column {}",
+                    "duplicate file import alias `{first_name}`, first imported at line {}, column {}",
                     original_import_position.line, original_import_position.column
                 ),
-                pair[1].source_span(),
+                second_span,
             ));
         }
     }
