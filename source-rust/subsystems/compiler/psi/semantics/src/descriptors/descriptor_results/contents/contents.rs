@@ -818,7 +818,6 @@ impl DescriptorContentsQuery {
             && !projection.is_native_enclosing_storage()
             && !projection.is_within_region_enclosing_storage()
             && !projection.is_resident_extent_view()
-            && projection.window.is_none()
         {
             let mut query = self.clone();
             let mut selected = self.selected_type_indexed(index, root_type)??;
