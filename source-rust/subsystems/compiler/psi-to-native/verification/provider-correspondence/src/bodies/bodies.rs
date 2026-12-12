@@ -74,32 +74,98 @@ impl<'plan> CheckedBodySelection<'plan> {
     }
 }
 
+pub(crate) struct CheckedBodyIndex<'module> {
+    by_selection: Vec<(
+        (
+            &'module str,
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+        ),
+        usize,
+        &'module terminal_psi::BoundaryApplicationCandidate,
+    )>,
+}
+
+impl<'module> CheckedBodyIndex<'module> {
+    pub(crate) fn build(module: &'module terminal_psi::TerminalModule) -> Self {
+        let mut by_selection = module
+            .interfaces
+            .boundary_application_candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, candidate)| {
+                let callable = module.identities.text(candidate.selection_identity)?;
+                Some(((callable, candidate.selection_package), pos, candidate))
+            })
+            .collect::<Vec<_>>();
+        if by_selection.len() > 1 {
+            by_selection.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
+        }
+        Self { by_selection }
+    }
+
+    fn candidates(
+        &self,
+        callable: &str,
+        package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    ) -> &[(
+        (
+            &'module str,
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+        ),
+        usize,
+        &'module terminal_psi::BoundaryApplicationCandidate,
+    )] {
+        let key = (callable, package);
+        let start = self.by_selection.partition_point(|&(k, _, _)| k < key);
+        let len = self.by_selection[start..].partition_point(|&(k, _, _)| k == key);
+        &self.by_selection[start..start + len]
+    }
+}
+
 pub(crate) fn select_terminal_checked_body<'module>(
     module: &'module terminal_psi::TerminalModule,
     demand: &terminal_psi::TerminalBoundaryApplicationDemand,
     plan: &ProviderPlan,
     row: &build_providers::plans::ProviderPlanRow,
+    index: Option<&CheckedBodyIndex<'module>>,
 ) -> Result<&'module terminal_psi::CheckedMachineDeclaration, Diagnostic> {
     let selection = CheckedBodySelection::new(plan, row)?;
-    let mut candidates = module
-        .interfaces
-        .boundary_application_candidates
-        .iter()
-        .filter(|candidate| {
-            candidate.requirement == *demand.requirement()
-                && candidate.application == *demand.application()
-                && module
-                    .identities
-                    .text(candidate.selection_identity)
-                    .is_some_and(|callable| {
-                        selection.matches(
-                            callable,
-                            candidate.selection_package,
-                            candidate.target.as_deref(),
-                        )
-                    })
-        });
-    match (candidates.next(), candidates.next()) {
+    let (first, second) = if let Some(index) = index {
+        let mut candidates = index
+            .candidates(selection.callable, selection.package)
+            .iter()
+            .map(|&(_, _, candidate)| candidate)
+            .filter(|candidate| {
+                candidate.requirement == *demand.requirement()
+                    && candidate.application == *demand.application()
+                    && candidate
+                        .target
+                        .as_deref()
+                        .is_none_or(|target| target == selection.target)
+            });
+        (candidates.next(), candidates.next())
+    } else {
+        let mut candidates = module
+            .interfaces
+            .boundary_application_candidates
+            .iter()
+            .filter(|candidate| {
+                candidate.requirement == *demand.requirement()
+                    && candidate.application == *demand.application()
+                    && module
+                        .identities
+                        .text(candidate.selection_identity)
+                        .is_some_and(|callable| {
+                            selection.matches(
+                                callable,
+                                candidate.selection_package,
+                                candidate.target.as_deref(),
+                            )
+                        })
+            });
+        (candidates.next(), candidates.next())
+    };
+    match (first, second) {
         (Some(candidate), None) => Ok(&candidate.body),
         _ => Err(Diagnostic::error(
             "selected boundary body has no unique checked Terminal candidate",
@@ -108,8 +174,9 @@ pub(crate) fn select_terminal_checked_body<'module>(
     }
 }
 
-pub fn selected_external_execution(
+pub(crate) fn selected_external_execution_with_index(
     external_providers: &[terminal_psi::ExternalProviderConformance],
+    index: Option<&crate::external_providers::ExternalProviderIndex<'_>>,
     identities: &terminal_psi::TerminalIdentityTable,
     requirement: &terminal_psi::NominalDeclarationIdentity,
     plan: &ProviderPlan,
@@ -120,14 +187,26 @@ pub fn selected_external_execution(
     let requirement = identities
         .text(requirement.identity())
         .ok_or("numeric provider requirement has no nominal identity")?;
-    if let Some(candidate) = crate::external_providers::selected_sealed_native_provider(
-        external_providers,
-        identities,
-        requirement,
-        realization,
-        plan,
-        row,
-    )? {
+    let sealed = if let Some(index) = index {
+        crate::external_providers::selected_sealed_native_provider_indexed(
+            index,
+            identities,
+            requirement,
+            realization,
+            plan,
+            row,
+        )?
+    } else {
+        crate::external_providers::selected_sealed_native_provider(
+            external_providers,
+            identities,
+            requirement,
+            realization,
+            plan,
+            row,
+        )?
+    };
+    if let Some(candidate) = sealed {
         let expected =
             crate::external_providers::canonical_external_execution(candidate, &plan.target)?
                 .ok_or("sealed native provider lost its canonical execution meaning")?;
@@ -135,14 +214,25 @@ pub fn selected_external_execution(
             .map(Some)
             .map_err(str::to_owned);
     }
-    let candidate = crate::external_providers::selected_numeric_provider(
-        external_providers,
-        identities,
-        requirement,
-        realization,
-        plan,
-        row,
-    )?;
+    let candidate = if let Some(index) = index {
+        crate::external_providers::selected_numeric_provider_indexed(
+            index,
+            identities,
+            requirement,
+            realization,
+            plan,
+            row,
+        )?
+    } else {
+        crate::external_providers::selected_numeric_provider(
+            external_providers,
+            identities,
+            requirement,
+            realization,
+            plan,
+            row,
+        )?
+    };
     let Some(candidate) = candidate else {
         if retained.is_some_and(|execution| !execution.is_numeric()) {
             return Err(
@@ -161,4 +251,25 @@ pub fn selected_external_execution(
         reconcile_numeric_meaning(Some(meaning), retained)?;
     }
     Ok(Some(execution))
+}
+
+pub fn selected_external_execution(
+    external_providers: &[terminal_psi::ExternalProviderConformance],
+    identities: &terminal_psi::TerminalIdentityTable,
+    requirement: &terminal_psi::NominalDeclarationIdentity,
+    plan: &ProviderPlan,
+    row: &build_providers::plans::ProviderPlanRow,
+    retained: Option<CompilerIntrinsicExecutionIdentity>,
+    realization: Option<&str>,
+) -> Result<Option<CompilerIntrinsicExecutionIdentity>, String> {
+    selected_external_execution_with_index(
+        external_providers,
+        None,
+        identities,
+        requirement,
+        plan,
+        row,
+        retained,
+        realization,
+    )
 }
