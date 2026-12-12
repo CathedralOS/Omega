@@ -10446,6 +10446,227 @@ machine main() -> u8 {
     )
 
 
+def wildcard_match_guarded_chain_max_sub_slice_offset_split_sum_and_monotone_extent_cases():
+    pos_src = rb"""
+data Atom [copy] {
+    tag: u8;
+}
+
+data Counter [copy] {
+    n: u64;
+}
+
+machine bump_and_tag(counter: @mutable Counter) -> u8 {
+    match counter.n < 100u64 {
+        true -> {
+            counter.n = counter.n + 1u64;
+            1u8
+        },
+        _ -> 0u8
+    }
+}
+
+machine wildcard_owner(counter: @mutable Counter) -> Atom {
+    match bump_and_tag(counter) {
+        _ -> Atom { tag: 7u8 }
+    }
+}
+
+machine wildcard_ordinal(member: u8) -> u64 {
+    match member {
+        _ -> 11u64
+    }
+}
+
+machine guarded_chain_prefix(text: @[u8], base: u8) -> u64 {
+    match {
+        base == 10u8 -> 0u64,
+        text.length < 2u64 -> 99u64,
+        text[0u64] != 48u8 -> 98u64,
+        base == 16u8 && (text[1u64] == 120u8 || text[1u64] == 88u8) -> 2u64,
+        _ -> 97u64
+    }
+}
+
+machine sat_add_u64(a: u64, b: u64) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match b <= max_u64 - a {
+        true -> a + b,
+        _ -> max_u64
+    }
+}
+
+machine complement_u8(a: u8) -> u8 {
+    let max_u8: u8 = 255u8;
+    max_u8 - a
+}
+
+machine has_suffix_ok(s: @[u8]) -> bool {
+    transition s.length >= 6u64 {
+        false -> false,
+        true -> {
+            let suffix_start: u64 = s.length - 6u64;
+            s[suffix_start] == 124u8 && s[suffix_start + 1u64] == 58u8 && s[suffix_start + 5u64] == 116u8
+        }
+    }
+}
+
+machine pool_copy(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) -> u64
+    requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos
+{
+    dst_pos + src_len
+}
+
+machine nested_match_pool(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) -> u64 {
+    match src_off <= 945u64 && src_len <= 945u64 - src_off {
+        true ->
+            match dst_pos <= out.length && src_len <= out.length - dst_pos {
+                true -> pool_copy(src_off, src_len, out, dst_pos),
+                _ -> dst_pos
+            },
+        _ -> dst_pos
+    }
+}
+
+machine split_target(low: u64, span: u64) -> u64
+    requires low <= 100u64 && span <= 100u64 - low
+{
+    low + span
+}
+
+machine split_step(low: u64, span: u64) -> u64
+    requires low <= 100u64 && span <= 100u64 - low
+{
+    transition span == 0u64 {
+        true -> low,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half <= 100u64 - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid >= 100u64 {
+                        true -> low,
+                        false -> split_target(mid + 1u64, rem - half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_pair(a: @[u8], sa: u64, b: @[u8], sb: u64, len: u64) -> bool
+    requires sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb
+{
+    len > 0u64
+}
+
+machine eq_spans(a: @[u8], sa: u64, la: u64, b: @[u8], sb: u64, lb: u64) -> bool {
+    transition la == lb && sa <= a.length && la <= a.length - sa && sb <= b.length && lb <= b.length - sb {
+        true -> walk_pair(a, sa, b, sb, la),
+        _ -> false
+    }
+}
+
+machine main() -> u8 {
+    mutable c: Counter = Counter { n: 0u64 };
+    let at: Atom = wildcard_owner(@mutable c);
+    let ord: u64 = wildcard_ordinal(3u8);
+    let hex: [u8; 3] = [48u8, 120u8, 65u8];
+    let pfx: u64 = guarded_chain_prefix(@hex[..], 16u8);
+    let s64a: u64 = sat_add_u64(18446744073709551610u64, 10u64);
+    let s64b: u64 = sat_add_u64(10u64, 5u64);
+    let c8: u8 = complement_u8(200u8);
+    let suf: [u8; 7] = [65u8, 124u8, 58u8, 58u8, 78u8, 97u8, 116u8];
+    let suf_ok: bool = has_suffix_ok(@suf[..]);
+    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let pos: u64 = nested_match_pool(10u64, 4u64, @mutable out[..], 2u64);
+    let sp: u64 = split_step(10u64, 20u64);
+    let eq_ok: bool = eq_spans(@hex[..], 1u64, 2u64, @suf[..], 2u64, 2u64);
+    transition (c.n == 1u64) && (at.tag == 7u8) && (ord == 11u64) && (pfx == 2u64)
+        && (s64a == 18446744073709551615u64) && (s64b == 15u64) && (c8 == 55u8)
+        && suf_ok && (pos == 6u64) && (sp == 30u64) && eq_ok {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "wildcard-only-match-wrong-return-type-refused",
+            b"machine bad(x: u8) -> u64 { match x { _ -> true } }\nmachine main() -> u8 { let _r: u64 = bad(1u8); 42 }\n",
+            1,
+            b"true",
+        ),
+        neg_case(
+            "guarded-chain-past-negated-length-refused",
+            b"machine bad(text: @[u8]) -> bool {\n    match {\n        text.length < 2u64 -> false,\n        text[2u64] == 48u8 -> true,\n        _ -> false\n    }\n}\nmachine main() -> u8 { let b: [u8; 2] = [48u8, 49u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }\n",
+            2,
+            b"text[2u64]",
+        ),
+        neg_case(
+            "guarded-chain-weak-length-guard-refused",
+            b"machine bad(text: @[u8]) -> bool {\n    match {\n        text.length < 1u64 -> false,\n        text[1u64] == 48u8 -> true,\n        _ -> false\n    }\n}\nmachine main() -> u8 { let b: [u8; 2] = [48u8, 49u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }\n",
+            2,
+            b"text[1u64]",
+        ),
+        neg_case(
+            "non-max-u64-subtraction-refused",
+            b"machine bad(a: u64) -> u64 {\n    let almost_max: u64 = 18446744073709551614u64;\n    almost_max - a\n}\nmachine main() -> u8 { let _r: u64 = bad(1u64); 42 }\n",
+            2,
+            b"- a",
+        ),
+        neg_case(
+            "slice-sub-offset-equal-subtrahend-refused",
+            b"machine bad(s: @[u8]) -> bool {\n    transition s.length >= 6u64 {\n        false -> false,\n        true -> {\n            let start: u64 = s.length - 6u64;\n            s[start + 6u64] == 0u8\n        }\n    }\n}\nmachine main() -> u8 { let b: [u8; 6] = [0u8,0u8,0u8,0u8,0u8,0u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }\n",
+            2,
+            b"s[start + 6u64]",
+        ),
+        neg_case(
+            "slice-sub-offset-exceeds-subtrahend-refused",
+            b"machine bad(s: @[u8]) -> bool {\n    transition s.length >= 6u64 {\n        false -> false,\n        true -> {\n            let start: u64 = s.length - 6u64;\n            s[start + 7u64] == 0u8\n        }\n    }\n}\nmachine main() -> u8 { let b: [u8; 6] = [0u8,0u8,0u8,0u8,0u8,0u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ 7u64",
+        ),
+        neg_case(
+            "nested-match-sum-ceiling-too-loose-refused",
+            b"machine callee(a: u64, b: u64) -> u64 requires a <= 945u64 && b <= 945u64 - a { a + b }\nmachine bad(a: u64, b: u64, flag: bool) -> u64 {\n    match a <= 946u64 && b <= 946u64 - a {\n        true -> match flag && a <= 945u64 { true -> callee(a, b), _ -> 0u64 },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { let _r: u64 = bad(1u64, 1u64, true); 42 }\n",
+            2,
+            b"callee(a, b)",
+        ),
+        neg_case(
+            "split-sum-conservation-extra-addend-refused",
+            b"machine tgt(low: u64, span: u64) -> u64 requires low <= 100u64 && span <= 100u64 - low { low + span }\nmachine bad(low: u64, span: u64) -> u64 requires low <= 100u64 && span <= 100u64 - low {\n    transition span == 0u64 {\n        true -> low,\n        false -> {\n            let rem: u64 = span - 1u64;\n            let half: u64 = span / 2u64;\n            transition half <= rem && half <= 100u64 - low {\n                false -> low,\n                true -> {\n                    let mid: u64 = low + half;\n                    transition mid >= 99u64 { true -> low, false -> tgt(mid + 2u64, rem - half) }\n                }\n            }\n        }\n    }\n}\nmachine main() -> u8 { let _r: u64 = bad(0u64, 4u64); 42 }\n",
+            2,
+            b"tgt(mid + 2u64, rem - half)",
+        ),
+        neg_case(
+            "monotone-slice-term-reversed-order-refused",
+            b"machine walk(b: @[u8], sb: u64, len: u64) -> bool requires sb <= b.length && len <= b.length - sb { len > 0u64 }\nmachine bad(b: @[u8], sb: u64, la: u64, lb: u64) -> bool {\n    transition la >= lb && sb <= b.length && lb <= b.length - sb {\n        true -> walk(b, sb, la),\n        _ -> false\n    }\n}\nmachine main() -> u8 { let x: [u8; 4] = [0u8,0u8,0u8,0u8]; match bad(@x[..], 0u64, 1u64, 1u64) { true -> 42, _ -> 1 } }\n",
+            2,
+            b"walk(b, sb, la)",
+        ),
+        neg_case(
+            "monotone-slice-term-unrelated-len-refused",
+            b"machine walk(b: @[u8], sb: u64, len: u64) -> bool requires sb <= b.length && len <= b.length - sb { len > 0u64 }\nmachine bad(b: @[u8], sb: u64, la: u64, lb: u64) -> bool {\n    transition sb <= b.length && lb <= b.length - sb {\n        true -> walk(b, sb, la),\n        _ -> false\n    }\n}\nmachine main() -> u8 { let x: [u8; 4] = [0u8,0u8,0u8,0u8]; match bad(@x[..], 0u64, 1u64, 1u64) { true -> 42, _ -> 1 } }\n",
+            2,
+            b"walk(b, sb, la)",
+        ),
+    ]
+
+    return (
+        [("wildcard-match-guarded-chain-max-sub-slice-offset-split-sum-and-monotone-extent", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -10656,6 +10877,9 @@ if __name__ == "__main__":
     sf_pr69_pos, sf_pr69_neg = slice_field_store_result_field_const_transfer_exit_and_scaled_order_cases()
     programs.extend(sf_pr69_pos)
     refusals.extend(sf_pr69_neg)
+    wm_pr70_pos, wm_pr70_neg = wildcard_match_guarded_chain_max_sub_slice_offset_split_sum_and_monotone_extent_cases()
+    programs.extend(wm_pr70_pos)
+    refusals.extend(wm_pr70_neg)
     run_cases(__doc__, programs, refusals)
 
 

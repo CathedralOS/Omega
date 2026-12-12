@@ -2044,9 +2044,18 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine midpoint_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(self.cell_types[49152 + expr]) > 0 {
-            true -> midpoint_len_here(expr, row, self.midpoint_upper_operand(source, state_index, before,
-                row.left, row.right, guard, truth, strict, expr != index))
+            true -> sub_offset_len_add(expr, row)
             _ -> entry_minimum()
+        }
+    }
+    machine sub_offset_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((expr == index) ||
+            ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) &&
+            ((self.prove_slice_sub_offset_order(source, state_index, before, slot, row.left, row.right, guard, truth, strict) == 1) ||
+             (self.prove_slice_sub_offset_order(source, state_index, before, slot, row.right, row.left, guard, truth, strict) == 1)) {
+            true -> return 1
+            _ -> midpoint_len_here(expr, row, self.midpoint_upper_operand(source, state_index, before,
+                row.left, row.right, guard, truth, strict, expr != index))
         }
     }
     machine midpoint_len_here(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
@@ -2523,3 +2532,31 @@ machine OmegaScalarCompiler::stable_slice_length_arg(@mutable self, source: @[u8
         _ -> return self.known_slice_length(source, slice) >= 0
     }
 }
+
+// A checked exact subtraction `slot.length - k` guarantees `k <= slot.length`,
+// so `(slot.length - k) + m < slot.length` whenever `m < k` (and `<=` when `m <= k`).
+machine OmegaScalarCompiler::prove_slice_sub_offset_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    slot: i32, base_expr: i32, offset_expr: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    let sub: i32 = self.immutable_value_source(base_expr);
+    transition (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
+        true -> sub_kind(sub)
+        _ -> return 0
+    }
+    machine sub_kind(sub: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(sub, self.parser.binary_expressions[self.value_payloads[sub]])
+            _ -> return 0
+        }
+    }
+    machine check_sub(sub: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((sub == base_expr) ||
+            ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) &&
+            (self.slice_length_operand(row.left, slot) == 1) {
+            true -> return self.prove_actual_scalar_order(source, state_index, before, offset_expr, row.right, guard, truth, strict)
+            _ -> return 0
+        }
+    }
+}
+

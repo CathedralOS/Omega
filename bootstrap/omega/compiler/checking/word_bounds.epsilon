@@ -916,6 +916,43 @@ machine OmegaScalarCompiler::is_i64_max_literal(@mutable self, expression: i32) 
     }
 }
 
+// Every value of unsigned carrier width W is at most 2^W - 1, so subtracting
+// any value of that carrier from its exact maximum literal cannot underflow.
+machine OmegaScalarCompiler::is_unsigned_carrier_max(@mutable self, expression: i32, width: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition width {
+        64 -> wide_u64(origin)
+        32 -> wide_u32(origin)
+        _ -> subword(origin)
+    }
+    machine wide_u64(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 64) &&
+                (self.value_payloads[origin] == -1) && (self.wide_literal_highs[origin] == -1)
+            _ -> return 0
+        }
+    }
+    machine wide_u32(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 32) &&
+                (self.value_payloads[origin] == -1) && (self.wide_literal_highs[origin] == 0)
+            _ -> return 0
+        }
+    }
+    machine subword(origin: i32) {
+        transition (width > 0) && (width < 32) {
+            true -> subword_lit(origin)
+            _ -> return 0
+        }
+    }
+    machine subword_lit(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[origin] == omega_subword_ceiling(width)
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::is_nonneg_i64_literal(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
