@@ -132,6 +132,180 @@ public machine import_recipe_resources(
     }
 }
 
+public const MAX_RETAINED_IMPORTS: u64 = 32u64;
+public const IMPORT_ADMIT_ADDED: u8 = 0u8;
+public const IMPORT_ADMIT_DUPLICATE: u8 = 1u8;
+public const IMPORT_ADMIT_WRONG_TARGET: u8 = 2u8;
+public const IMPORT_ADMIT_CAPACITY: u8 = 3u8;
+
+public data ImportLocatorEntry [copy] {
+    target_id: u8;
+    digest_hi: u64;
+    digest_lo: u64;
+    symbol_tag: u64;
+}
+
+public data ImportDigestSlot [copy] {
+    digest_hi: u64;
+    digest_lo: u64;
+    retained_index: u64;
+}
+
+machine digest_pair_cmp(
+    a_hi: u64,
+    a_lo: u64,
+    b_hi: u64,
+    b_lo: u64
+) -> i8 {
+    match a_hi < b_hi {
+        true -> -1i8,
+        _ ->
+            match a_hi > b_hi {
+                true -> 1i8,
+                _ ->
+                    match a_lo < b_lo {
+                        true -> -1i8,
+                        _ ->
+                            match a_lo > b_lo {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+// Flat sorted `(digest, retained_index)` deduplication mirroring `plan_import_program`
+// in `entry-planning/src/imports.rs`: rejects wrong-target locators, binary-searches
+// the digest bucket via `partition_point`, preserves first-occurrence order in `retained`,
+// and inserts new entries without per-digest buckets.
+public machine retain_import_locator_by_digest(
+    expected_target_id: u8,
+    retained: @mutable [ImportLocatorEntry],
+    digest_index: @mutable [ImportDigestSlot],
+    retained_count: @mutable u64,
+    incoming: ImportLocatorEntry
+) -> u8 {
+    match incoming.target_id != expected_target_id {
+        true -> IMPORT_ADMIT_WRONG_TARGET,
+        _ -> {
+            let n: u64 = $retained_count;
+            match n > retained.length || n > digest_index.length {
+                true -> IMPORT_ADMIT_CAPACITY,
+                _ -> {
+                    let first: u64 = partition_point_digest(@digest_index[..], incoming.digest_hi, incoming.digest_lo, 0u64, n);
+                    let dup: bool = bucket_has_locator(@retained[..], @digest_index[..], n, incoming, first);
+                    match dup {
+                        true -> IMPORT_ADMIT_DUPLICATE,
+                        _ ->
+                            match n < retained.length && n < digest_index.length && first <= n {
+                                true -> {
+                                    shift_digest_right(digest_index, n, first);
+                                    retained[n] = incoming;
+                                    digest_index[first] = ImportDigestSlot {
+                                        digest_hi: incoming.digest_hi,
+                                        digest_lo: incoming.digest_lo,
+                                        retained_index: n
+                                    };
+                                    $retained_count = n + 1u64;
+                                    IMPORT_ADMIT_ADDED
+                                },
+                                _ -> IMPORT_ADMIT_CAPACITY
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine partition_point_digest(
+        slots: @[ImportDigestSlot],
+        target_hi: u64,
+        target_lo: u64,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= slots.length
+        ensures result <= high_index
+        terminates by high_index - low_index
+    {
+        transition low_index < high_index {
+            false -> low_index,
+            _ -> {
+                let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let s: ImportDigestSlot = slots[middle_index];
+                match digest_pair_cmp(s.digest_hi, s.digest_lo, target_hi, target_lo) < 0i8 {
+                    true -> {
+                        let next_low: u64 = middle_index + 1u64;
+                        match next_low <= high_index && high_index - next_low < high_index - low_index {
+                            true -> partition_point_digest(slots, target_hi, target_lo, next_low, high_index),
+                            _ -> high_index
+                        }
+                    },
+                    _ ->
+                        match middle_index - low_index < high_index - low_index {
+                            true -> partition_point_digest(slots, target_hi, target_lo, low_index, middle_index),
+                            _ -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine bucket_has_locator(
+        retained: @[ImportLocatorEntry],
+        slots: @[ImportDigestSlot],
+        n: u64,
+        incoming: ImportLocatorEntry,
+        slot_index: u64
+    ) -> bool
+        requires n <= retained.length && n <= slots.length && slot_index <= n
+        terminates by n - slot_index
+    {
+        transition slot_index < n {
+            false -> false,
+            _ -> {
+                let s: ImportDigestSlot = slots[slot_index];
+                match digest_pair_cmp(s.digest_hi, s.digest_lo, incoming.digest_hi, incoming.digest_lo) != 0i8 {
+                    true -> false,
+                    _ -> {
+                        let same: bool = match s.retained_index < n {
+                            true -> {
+                                let row: ImportLocatorEntry = retained[s.retained_index];
+                                row.target_id == incoming.target_id && row.digest_hi == incoming.digest_hi && row.digest_lo == incoming.digest_lo
+                                    && row.symbol_tag == incoming.symbol_tag
+                            },
+                            _ -> false
+                        };
+                        match same {
+                            true -> true,
+                            _ -> bucket_has_locator(retained, slots, n, incoming, slot_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_digest_right(
+        slots: @mutable [ImportDigestSlot],
+        slot_index: u64,
+        stop: u64
+    )
+        requires stop <= slot_index && slot_index < slots.length
+        terminates by slot_index - stop
+    {
+        transition slot_index > stop {
+            false -> {
+            },
+            _ -> {
+                slots[slot_index] = slots[slot_index - 1u64];
+                shift_digest_right(slots, slot_index - 1u64, stop)
+            }
+        }
+    }
+}
+
 data ReserveStep [copy] {
     status: u8;
     offset: u64;

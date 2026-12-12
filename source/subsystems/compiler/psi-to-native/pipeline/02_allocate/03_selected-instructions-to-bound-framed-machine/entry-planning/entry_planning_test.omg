@@ -208,3 +208,57 @@ public machine test_imports_handlers_and_physical_stack(
     let stk_ovf: |ai|::StackDemandResult = |ai|::plan_physical_entry_stack_bytes(18446744073709551610u64, 64u32, 0u32, 0u64, 0u64, 0u64);
     require_ok(stk_ovf.status == |ai|::PLAN_ERR_OVERFLOW);
 }
+
+public machine test_retained_import_locator_dedup_by_digest(
+    bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    let _touch: u32 = bufs.alloc.cursor;
+    mutable retained: [|ai|::ImportLocatorEntry; 8] = zero_value::<[|ai|::ImportLocatorEntry; 8]>();
+    mutable index: [|ai|::ImportDigestSlot; 8] = zero_value::<[|ai|::ImportDigestSlot; 8]>();
+    mutable count: u64 = 0u64;
+
+    let imp_hi: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
+        target_id: 1u8,
+        digest_hi: 20u64,
+        digest_lo: 1u64,
+        symbol_tag: 100u64
+    };
+    let imp_lo_a: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
+        target_id: 1u8,
+        digest_hi: 10u64,
+        digest_lo: 2u64,
+        symbol_tag: 200u64
+    };
+    let imp_lo_collision: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
+        target_id: 1u8,
+        digest_hi: 10u64,
+        digest_lo: 2u64,
+        symbol_tag: 201u64
+    };
+    let imp_wrong_target: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
+        target_id: 2u8,
+        digest_hi: 5u64,
+        digest_lo: 0u64,
+        symbol_tag: 300u64
+    };
+
+    // Wrong-target locator is rejected before mutating tables.
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_wrong_target) == |ai|::IMPORT_ADMIT_WRONG_TARGET);
+    require_ok(count == 0u64);
+
+    // Distinct locators (including digest-colliding ones) preserve first-occurrence order in `retained`.
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_hi) == |ai|::IMPORT_ADMIT_ADDED);
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_lo_a) == |ai|::IMPORT_ADMIT_ADDED);
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_lo_collision) == |ai|::IMPORT_ADMIT_ADDED);
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_lo_a) == |ai|::IMPORT_ADMIT_DUPLICATE);
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_hi) == |ai|::IMPORT_ADMIT_DUPLICATE);
+
+    require_ok(count == 3u64);
+    require_ok(retained[0u64].symbol_tag == 100u64);
+    require_ok(retained[1u64].symbol_tag == 200u64);
+    require_ok(retained[2u64].symbol_tag == 201u64);
+    require_ok(index[0u64].digest_hi == 10u64 && index[1u64].digest_hi == 10u64 && index[2u64].digest_hi == 20u64);
+}
