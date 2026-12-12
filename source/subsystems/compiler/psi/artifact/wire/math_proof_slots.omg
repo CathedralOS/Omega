@@ -108,58 +108,59 @@ public data MpSlotScratch {
     matched: [bool; 32];
 }
 
-// Flat power-of-2 chained byte-slab deduplicator (1:1 port of MathematicalTermWriter).
+// The slab can end at byte 256. Links store row index + 1 (1..32),
+// so a zero-initialized bucket or predecessor ends the chain.
 public data MpTermRowInterner {
     row_bytes: [u8; 256];
     row_bytes_len: u64;
-    row_offsets: [u32; 33];
+    row_offsets: [u16; 33];
     row_hashes: [u64; 32];
-    previous: [u32; 32];
-    buckets: [u32; 64];
+    previous: [u8; 32];
+    buckets: [u8; 64];
     count: u64;
 }
 
 machine mp_fnv1a(
     data: @[u8],
-    i: u64,
-    acc: u64
+    byte_index: u64,
+    hash: u64
 ) -> u64
-    requires i <= data.length
+    requires byte_index <= data.length
     reaches none
-    terminates by data.length - i
+    terminates by data.length - byte_index
 {
-    transition i < data.length {
+    transition byte_index < data.length {
         true -> {
-            let next: u64 = (acc ^ (data [i] as u64)) *% 1099511628211u64;
-            mp_fnv1a(data, i + 1u64, next)
+            let next_hash: u64 = (hash ^ (data [byte_index] as u64)) *% 1099511628211u64;
+            mp_fnv1a(data, byte_index + 1u64, next_hash)
         },
-        _ -> acc
+        _ -> hash
     }
 }
 
 public machine mp_interner_reset(
-    tbl: @mutable MpTermRowInterner
+    interner: @mutable MpTermRowInterner
 )
     reaches none
 {
-    tbl.row_bytes_len = 0u64;
-    tbl.row_offsets[0u64] = 0u32;
-    tbl.count = 0u64;
-    mp_interner_clear_buckets(tbl, 0u64)
+    interner.row_bytes_len = 0u64;
+    interner.row_offsets[0u64] = 0u16;
+    interner.count = 0u64;
+    mp_interner_clear_buckets(interner, 0u64)
 }
 
 machine mp_interner_clear_buckets(
-    tbl: @mutable MpTermRowInterner,
-    i: u64
+    interner: @mutable MpTermRowInterner,
+    bucket: u64
 )
-    requires i <= MP_BUCKETS
+    requires bucket <= MP_BUCKETS
     reaches none
-    terminates by MP_BUCKETS - i
+    terminates by MP_BUCKETS - bucket
 {
-    transition i < MP_BUCKETS {
+    transition bucket < MP_BUCKETS {
         true -> {
-            tbl.buckets[i] = MP_NONE;
-            mp_interner_clear_buckets(tbl, i + 1u64)
+            interner.buckets[bucket] = 0u8;
+            mp_interner_clear_buckets(interner, bucket + 1u64)
         },
         _ -> {
         }
@@ -170,16 +171,16 @@ machine mp_bytes_eq(
     slab: @[u8],
     start: u64,
     needle: @[u8],
-    i: u64
+    byte_index: u64
 ) -> bool
-    requires start <= MP_MAX_BYTES && needle.length <= MP_MAX_BYTES && start + needle.length <= slab.length && i <= needle.length
+    requires start <= MP_MAX_BYTES && needle.length <= MP_MAX_BYTES && start + needle.length <= slab.length && byte_index <= needle.length
     reaches none
-    terminates by needle.length - i
+    terminates by needle.length - byte_index
 {
-    transition i < needle.length {
+    transition byte_index < needle.length {
         true -> {
-            transition slab[start + i] == needle[i] {
-                true -> mp_bytes_eq(slab, start, needle, i + 1u64),
+            transition slab[start + byte_index] == needle[byte_index] {
+                true -> mp_bytes_eq(slab, start, needle, byte_index + 1u64),
                 _ -> false
             }
         },
@@ -188,19 +189,19 @@ machine mp_bytes_eq(
 }
 
 machine mp_copy_bytes(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     start: u64,
-    src: @[u8],
-    i: u64
+    source: @[u8],
+    byte_index: u64
 )
-    requires start <= MP_MAX_BYTES && src.length <= MP_MAX_BYTES && start + src.length <= dst.length && i <= src.length
+    requires start <= MP_MAX_BYTES && source.length <= MP_MAX_BYTES && start + source.length <= destination.length && byte_index <= source.length
     reaches none
-    terminates by src.length - i
+    terminates by source.length - byte_index
 {
-    transition i < src.length {
+    transition byte_index < source.length {
         true -> {
-            dst[start + i] = src[i];
-            mp_copy_bytes(dst, start, src, i + 1u64)
+            destination[start + byte_index] = source[byte_index];
+            mp_copy_bytes(destination, start, source, byte_index + 1u64)
         },
         _ -> {
         }
@@ -208,73 +209,74 @@ machine mp_copy_bytes(
 }
 
 machine mp_probe_chain(
-    tbl: @MpTermRowInterner,
-    cur: u32,
+    interner: @MpTermRowInterner,
+    link: u8,
     hash: u64,
     row: @[u8],
     steps: u64
-) -> u32
-    requires steps <= MP_MAX_ITEMS && tbl.row_bytes_len <= MP_MAX_BYTES && row.length <= MP_MAX_BYTES
+) -> u8
+    requires steps <= MP_MAX_ITEMS && interner.row_bytes_len <= MP_MAX_BYTES && row.length <= MP_MAX_BYTES
     reaches none
     terminates by MP_MAX_ITEMS - steps
 {
-    transition cur == MP_NONE || steps >= MP_MAX_ITEMS {
-        true -> MP_NONE,
+    transition link == 0u8 || steps >= MP_MAX_ITEMS {
+        true -> 0u8,
         _ -> {
-            let idx: u64 = cur as u64;
-            transition idx < tbl.count && idx < MP_MAX_ITEMS {
+            let row_index: u64 = (link as u64) - 1u64;
+            transition row_index < interner.count && row_index < MP_MAX_ITEMS {
                 true -> {
-                    let hit: bool = match tbl.row_hashes[idx] == hash {
+                    let hit: bool = match interner.row_hashes[row_index] == hash {
                         true -> {
-                            let s: u64 = tbl.row_offsets[idx] as u64;
-                            let e: u64 = tbl.row_offsets[idx + 1u64] as u64;
-                            match s <= e && e <= tbl.row_bytes_len && (e - s) == row.length && s <= MP_MAX_BYTES && s + row.length <= MP_MAX_BYTES {
-                                true -> mp_bytes_eq(@tbl.row_bytes[..], s, row, 0u64),
+                            let start: u64 = interner.row_offsets[row_index] as u64;
+                            let end: u64 = interner.row_offsets[row_index + 1u64] as u64;
+                            match start <= end && end <= interner.row_bytes_len && (end - start) == row.length && start <= MP_MAX_BYTES && start + row.length <= MP_MAX_BYTES {
+                                true -> mp_bytes_eq(@interner.row_bytes[..], start, row, 0u64),
                                 _ -> false
                             }
                         },
                         _ -> false
                     };
                     transition hit {
-                        true -> cur,
-                        _ -> mp_probe_chain(tbl, tbl.previous[idx], hash, row, steps + 1u64)
+                        true -> link,
+                        _ -> mp_probe_chain(interner, interner.previous[row_index], hash, row, steps + 1u64)
                     }
                 },
-                _ -> MP_NONE
+                _ -> 0u8
             }
         }
     }
 }
 
-// Interns a serialized term row into the flat byte slab; returns existing or new row index, or MP_NONE on capacity overflow.
+// Return a zero-based wire index or MP_NONE on capacity overflow.
+// Probe before checking capacity so existing rows still resolve in a full slab.
 public machine mp_intern_term_row(
-    tbl: @mutable MpTermRowInterner,
+    interner: @mutable MpTermRowInterner,
     row: @[u8]
 ) -> u32
     reaches none
 {
-    transition tbl.count > MP_MAX_ITEMS || tbl.row_bytes_len > MP_MAX_BYTES || row.length > MP_MAX_BYTES {
+    transition interner.count > MP_MAX_ITEMS || interner.row_bytes_len > MP_MAX_BYTES || row.length > MP_MAX_BYTES {
         true -> MP_NONE,
         _ -> {
             let hash: u64 = mp_fnv1a(row, 0u64, 14695981039346656037u64);
             let bucket: u64 = hash & (MP_BUCKETS - 1u64);
-            let found: u32 = mp_probe_chain(tbl, tbl.buckets[bucket], hash, row, 0u64);
-            transition found != MP_NONE {
-                true -> found,
+            let found: u8 = mp_probe_chain(interner, interner.buckets[bucket], hash, row, 0u64);
+            transition found != 0u8 {
+                true -> (found as u32) - 1u32,
                 _ -> {
-                    let n: u64 = tbl.count;
-                    let off: u64 = tbl.row_bytes_len;
-                    transition n < MP_MAX_ITEMS && off + row.length <= MP_MAX_BYTES {
+                    let row_index: u64 = interner.count;
+                    let start: u64 = interner.row_bytes_len;
+                    transition row_index < MP_MAX_ITEMS && start + row.length <= MP_MAX_BYTES {
                         true -> {
-                            mp_copy_bytes(@mutable tbl.row_bytes[..], off, row, 0u64);
-                            let new_off: u64 = off + row.length;
-                            tbl.row_bytes_len = new_off;
-                            tbl.row_offsets[n + 1u64] = new_off as u32;
-                            tbl.row_hashes[n] = hash;
-                            tbl.previous[n] = tbl.buckets[bucket];
-                            tbl.buckets[bucket] = n as u32;
-                            tbl.count = n + 1u64;
-                            n as u32
+                            mp_copy_bytes(@mutable interner.row_bytes[..], start, row, 0u64);
+                            let end: u64 = start + row.length;
+                            interner.row_bytes_len = end;
+                            interner.row_offsets[row_index + 1u64] = end as u16;
+                            interner.row_hashes[row_index] = hash;
+                            interner.previous[row_index] = interner.buckets[bucket];
+                            interner.buckets[bucket] = (row_index + 1u64) as u8;
+                            interner.count = row_index + 1u64;
+                            row_index as u32
                         },
                         _ -> MP_NONE
                     }

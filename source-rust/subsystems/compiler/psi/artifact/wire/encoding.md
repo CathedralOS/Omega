@@ -1330,8 +1330,6 @@ addition requires both operands and the result to share an integer carrier.
 | 158 | BorrowAt (bounded slice) | base address value id (u64) + element count value id (u64); affine shared or mutable slice result specifies element type and access |
 | 159 | CpuSupports | architecture byte (0 x86-64, 1 AArch64), then ISA catalog feature tag byte |
 
-PackedIntegerUnary selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed 32-bit integers. It has no immediate operand.
-
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
 signed 16-bit minimum (4), signed 16-bit greater-than mask (5), bitwise
@@ -1422,6 +1420,10 @@ Selector 133 computes bitwise AND over eight 32-bit lanes. For selector 135,
 each right-hand lane selects a left-hand lane using its low three bits. SIMD
 mask compress and expand compose these selectors with decoded shuffle and
 zero-fill controls.
+Selectors 150 through 157 interleave the low or high halves of two `u8x16`
+inputs. Each pair selects low then high, with groups of one byte (150, 151),
+two bytes (152, 153), four bytes (154, 155), or eight bytes (156, 157).
+These selectors have no immediate operand.
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1471,6 +1473,15 @@ or 256-bit lane splits of `u8x32` (66 per-128-bit-lane low-eight-byte
 zero-extension to `i16x16`, 67 per-128-bit-lane high-eight-byte zero-extension
 to `i16x16`, 68 low 128-bit lane to `u8x16`, 69 high 128-bit lane to `u8x16`),
 or 8-byte unsigned widening to `i32x8` (70).
+
+Selector 71 shifts `i32x8` logically right by a count byte from 0 through 31.
+Selector 73 shifts `i16x16` left by a count byte from 0 through 15.
+Selectors 72 and 74 reinterpret `i32x8` and `i16x16` respectively as `u8x32`.
+Selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed
+32-bit integers. Selectors 76 and 77 reinterpret `u64x2` as `u8x16` and vice
+versa. Selectors 78 and 79 extract the low and high halves of `i16x16`,
+and 80 and 81 do the same for `i32x8`. Selectors 72 and 74 through 81
+have no immediate operand.
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces
