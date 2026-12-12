@@ -855,3 +855,126 @@ public machine select_calling_application_or_default(
         }
     }
 }
+
+public data SortedAbiIndexEntry [copy] {
+    abi_identifier: u64;
+    row_index: u64;
+}
+
+public data SortedAbiInsertResult [copy] {
+    found_existing: bool;
+    existing_row_index: u64;
+    entry_count: u64;
+}
+
+machine lower_bound_abi_index(
+    entries: @[SortedAbiIndexEntry],
+    entry_count: u64,
+    abi_identifier: u64
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, abi_identifier, 0u64, entry_count)
+
+    machine search_span(
+        rows: @[SortedAbiIndexEntry],
+        limit_count: u64,
+        abi_identifier: u64,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match rows[mid_index].abi_identifier < abi_identifier {
+                                    true -> search_span(rows, limit_count, abi_identifier, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, abi_identifier, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the sorted `calling_application_by_abi` dedup/lookup index in
+// `selected_policies.rs` and `selected_by_abi` in `selected_application.rs`.
+public machine lookup_or_insert_calling_abi_index(
+    entries: @mutable [SortedAbiIndexEntry],
+    entry_count: u64,
+    abi_identifier: u64,
+    next_row_index: u64
+) -> SortedAbiInsertResult
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
+    match found_index < entry_count && entries[found_index].abi_identifier == abi_identifier {
+        true -> SortedAbiInsertResult {
+                found_existing: true,
+                existing_row_index: entries[found_index].row_index,
+                entry_count: entry_count
+            },
+        false ->
+            match entry_count < entries.length {
+                false -> SortedAbiInsertResult {
+                        found_existing: false,
+                        existing_row_index: 0u64,
+                        entry_count: entry_count
+                    },
+                true -> {
+                    shift_right(entries, entry_count, found_index);
+                    entries[found_index] = SortedAbiIndexEntry { abi_identifier: abi_identifier, row_index: next_row_index };
+                    SortedAbiInsertResult {
+                        found_existing: false,
+                        existing_row_index: 0u64,
+                        entry_count: entry_count + 1u64
+                    }
+                }
+            }
+    }
+
+    machine shift_right(
+        rows: @mutable [SortedAbiIndexEntry],
+        write_index: u64,
+        insert_index: u64
+    )
+        requires write_index < rows.length && insert_index <= write_index
+        terminates by write_index - insert_index
+    {
+        transition write_index > insert_index {
+            false -> {},
+            true -> {
+                rows[write_index] = rows[write_index - 1u64];
+                shift_right(rows, write_index - 1u64, insert_index)
+            }
+        }
+    }
+}
+
+public machine contains_calling_abi_index(
+    entries: @[SortedAbiIndexEntry],
+    entry_count: u64,
+    abi_identifier: u64
+) -> bool
+    requires entry_count <= entries.length
+{
+    let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
+    found_index < entry_count && entries[found_index].abi_identifier == abi_identifier
+}
