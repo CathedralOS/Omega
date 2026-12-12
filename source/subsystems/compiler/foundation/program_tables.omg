@@ -2236,7 +2236,9 @@ public machine width_to_bytes(
     }
 }
 
-public const MAX_STREAM_DECLS: u64 = 8192;
+// The index uses one-based u16 links. Every nonzero link is a valid
+// declaration slot. The hash table has an independent bucket count.
+public const MAX_STREAM_DECLS: u64 = 65536;
 public const STREAM_DECL_BUCKETS: u64 = 8192;
 public const STREAM_DECL_BUCKETS_MASK: u64 = STREAM_DECL_BUCKETS - 1;
 public const MAX_STREAM_FIELDS: u64 = 16384;

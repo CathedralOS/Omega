@@ -3542,17 +3542,17 @@ public machine append_direct_parents(
 // so self-tests and Gate 2 Psi pay no memory or reset cost.
 
 public data StreamDeclIndex {
-    entries: [|ptab|::StreamDeclSummary; 8192]; // Slot 0 = ZII sentinel; live 1..=count.
-    buckets: [u16; 8192]; // Hash head indexed by (name_hash & 8191); 0 = empty.
-    next_chain: [u16; 8192]; // Chained next 1-based entry index; 0 = end.
+    entries: [|ptab|::StreamDeclSummary; |ptab|::MAX_STREAM_DECLS]; // Slot 0 = ZII sentinel; live 1..=count.
+    buckets: [u16; |ptab|::STREAM_DECL_BUCKETS]; // Hash heads, zero for empty buckets.
+    next_chain: [u16; |ptab|::MAX_STREAM_DECLS]; // Chained next 1-based entry index; 0 = end.
     fields: [|ptab|::StreamFieldSummary; 16384]; // Flattened DECL_DATA field summaries.
     param_tys: [u16; 32768]; // Flattened DECL_MACHINE parameter scalar/borrow types.
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
     trait_sig_len: u64; // Always <= 65536.
-    count: u64; // Always <= 8191.
+    count: u64; // Number of occupied slots, excluding the sentinel.
     field_count: u64; // Always <= 16384.
     param_ty_count: u64; // Always <= 32768.
-    overflow_count: u64; // Declarations skipped after hitting 8191.
+    overflow_count: u64; // Entries that could not be retained. A partial index cannot be used for resolution.
     cur_file_hash: u32; // Active file path hash during streaming.
     cur_pkg_id: u16; // Active package ID during streaming.
     active: u8; // 1 if populated during streaming mode; 0 otherwise.
@@ -4115,10 +4115,10 @@ public machine stream_decl_lookup_in_tables(
         cur: u64,
         steps: u64
     ) -> u64
-        requires steps <= 64
-        terminates by 2 * (64 - steps) + 1
+        requires steps <= |ptab|::MAX_STREAM_DECLS
+        terminates by 2 * (|ptab|::MAX_STREAM_DECLS - steps) + 1
     {
-        transition cur > 0 && cur < entries.length && cur < next_chain.length && steps < 64 {
+        transition cur > 0 && cur < entries.length && cur < next_chain.length && steps < |ptab|::MAX_STREAM_DECLS {
             true -> step(entries, next_chain, pkg_id, fhash, nh, wk, rpub, cur, steps),
             _ -> 0
         }
@@ -4134,8 +4134,8 @@ public machine stream_decl_lookup_in_tables(
         cur: u64,
         steps: u64
     ) -> u64
-        requires cur < entries.length, cur < next_chain.length, steps < 64
-        terminates by 2 * (64 - steps)
+        requires cur < entries.length, cur < next_chain.length, steps < |ptab|::MAX_STREAM_DECLS
+        terminates by 2 * (|ptab|::MAX_STREAM_DECLS - steps)
     {
         let e: |ptab|::StreamDeclSummary = entries[cur];
         let hit: bool = e.name_hash == nh && e.pkg_id == pkg_id && (fhash == 0 || e.file_path_hash == fhash) && (wk == 0 || e.kind == wk) && (!rpub
@@ -4219,10 +4219,10 @@ public machine stream_decl_refresh_data(
             hops: u64,
             sidx: @mutable StreamDeclIndex
         )
-            requires hops <= 64
-            terminates by 2 * (64 - hops) + 1
+            requires hops <= |ptab|::MAX_STREAM_DECLS
+            terminates by 2 * (|ptab|::MAX_STREAM_DECLS - hops) + 1
         {
-            transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && hops < 64 {
+            transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && hops < |ptab|::MAX_STREAM_DECLS {
                 true -> chk_b(src, prog, d, nh, pkg_id, fhash, cur, hops, sidx),
                 _ -> {
                 }
@@ -4239,8 +4239,8 @@ public machine stream_decl_refresh_data(
             hops: u64,
             sidx: @mutable StreamDeclIndex
         )
-            requires cur < |ptab|::MAX_STREAM_DECLS, hops < 64
-            terminates by 2 * (64 - hops)
+            requires cur < |ptab|::MAX_STREAM_DECLS, hops < |ptab|::MAX_STREAM_DECLS
+            terminates by 2 * (|ptab|::MAX_STREAM_DECLS - hops)
         {
             let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
             let nxt: u64 = sidx.next_chain[cur] as u64;

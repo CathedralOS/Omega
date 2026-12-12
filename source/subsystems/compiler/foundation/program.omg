@@ -1853,6 +1853,18 @@ public machine stream_decl_record_batch(
             _ -> walk(src, prog, pkg_id, fhash, inc_priv, sidx, did + 1)
         }
     }
+    machine note_overflow(
+        sidx: @mutable |pops|::StreamDeclIndex
+    ) {
+        match sidx.overflow_count < 18446744073709551615u64 {
+            true -> {
+                sidx.overflow_count = sidx.overflow_count + 1;
+            },
+            _ -> {
+            }
+        };
+    }
+
     machine record_domain_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -1862,8 +1874,10 @@ public machine stream_decl_record_batch(
         sidx: @mutable |pops|::StreamDeclIndex
     ) {
         let bit: u64 = d.const_val;
-        transition bit >= 4 && bit < |ptab|::MAX_DOMAINS && sidx.count < |ptab|::MAX_STREAM_DECLS - 1 {
-            true -> do_rec_dom(src, prog, d, prog.domains[bit], pkg_id, fhash, sidx),
+        transition {
+            bit >= 4 && bit < |ptab|::MAX_DOMAINS && sidx.count < |ptab|::MAX_STREAM_DECLS - 1 ->
+                do_rec_dom(src, prog, d, prog.domains[bit], pkg_id, fhash, sidx),
+            bit >= 4 && bit < |ptab|::MAX_DOMAINS -> note_overflow(sidx),
             _ -> {
             }
         }
@@ -1965,13 +1979,7 @@ public machine stream_decl_record_batch(
             },
             sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
             _ -> {
-                match sidx.overflow_count < 1000000000 {
-                    true -> {
-                        sidx.overflow_count = sidx.overflow_count + 1;
-                    },
-                    _ -> {
-                    }
-                };
+                note_overflow(sidx);
             }
         }
     }
@@ -2156,13 +2164,7 @@ public machine stream_decl_record_batch(
             k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && sidx.field_count < 16384 ->
                 step_f(src, prog, fm, mc, fgp, gpc, sidx, k, fm + k, acc),
             k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS -> {
-                match sidx.overflow_count < 1000000000 {
-                    true -> {
-                        sidx.overflow_count = sidx.overflow_count + 1;
-                    },
-                    _ -> {
-                    }
-                };
+                note_overflow(sidx);
                 acc
             },
             _ -> acc
@@ -2680,13 +2682,7 @@ public machine stream_decl_record_batch(
             k < pc && k < 64 && fp < |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS && sidx.param_ty_count < 32768 ->
                 step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
             k < pc && k < 64 && fp < |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS -> {
-                match sidx.overflow_count < 1000000000 {
-                    true -> {
-                        sidx.overflow_count = sidx.overflow_count + 1;
-                    },
-                    _ -> {
-                    }
-                };
+                note_overflow(sidx);
                 acc
             },
             _ -> acc

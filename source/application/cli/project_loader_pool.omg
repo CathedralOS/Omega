@@ -2770,7 +2770,7 @@ public machine materialize_stream_boundaries(
     ) -> u64
         terminates?
     {
-        let head: u64 = sidx.buckets[h & 8191] as u64;
+        let head: u64 = sidx.buckets[h & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
         walk_b(sidx, h, head, 0)
         machine walk_b(
             sidx: @|pops|::StreamDeclIndex,
@@ -2780,7 +2780,7 @@ public machine materialize_stream_boundaries(
         ) -> u64
             terminates?
         {
-            transition slot > 0 && slot < 8192 && steps < 64 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
                 true -> step_b(sidx, h, slot, steps),
                 _ -> 0
             }
@@ -2791,7 +2791,7 @@ public machine materialize_stream_boundaries(
             slot: u64,
             steps: u64
         ) -> u64
-            requires slot < 8192, steps < 64
+            requires slot < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
             terminates?
         {
             let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
@@ -2864,7 +2864,7 @@ public machine materialize_stream_boundaries(
             terminates?
         {
             let slot: u64 = find_sidx_boundary(sidx, h);
-            transition slot > 0 && slot < 8192 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> do_add(src, prog, ns, nl),
                 _ -> {
                 }
@@ -3400,7 +3400,7 @@ public machine publish_batch_ret_sums_to_sidx(
     )
         terminates?
     {
-        let head: u64 = sidx.buckets[nh & 8191] as u64;
+        let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
         walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, head, 0)
         machine walk_b(
             sidx: @mutable |pops|::StreamDeclIndex,
@@ -3417,7 +3417,7 @@ public machine publish_batch_ret_sums_to_sidx(
         )
             terminates?
         {
-            transition cur > 0 && cur < 8192 && hops < 64 {
+            transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && hops < |arena|::MAX_STREAM_DECLS {
                 true -> chk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, cur, hops),
                 _ -> {
                 }
@@ -3436,7 +3436,7 @@ public machine publish_batch_ret_sums_to_sidx(
             cur: u64,
             hops: u64
         )
-            requires cur < 8192, hops < 64
+            requires cur < |arena|::MAX_STREAM_DECLS, hops < |arena|::MAX_STREAM_DECLS
             terminates?
         {
             let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
@@ -3561,8 +3561,8 @@ public machine resolve_batch_decl_sym(
             _ -> 0
         };
         transition {
-            sat_slot > 0 && sat_slot < 8192 -> intern_sat_from_slot(sidx, sat_slot, sat_ph, nh, link),
-            slot1 > 0 && slot1 < 8192 -> intern_from_slot(sidx, slot1, link),
+            sat_slot > 0 && sat_slot < |arena|::MAX_STREAM_DECLS -> intern_sat_from_slot(sidx, sat_slot, sat_ph, nh, link),
+            slot1 > 0 && slot1 < |arena|::MAX_STREAM_DECLS -> intern_from_slot(sidx, slot1, link),
             _ -> stream_sym_intern(link, fp_pkg, fp_hash, sat_ph, nh)
         }
     }
@@ -3573,7 +3573,7 @@ public machine resolve_batch_decl_sym(
         nh: u64,
         link: @mutable StreamLinkView
     ) -> u32
-        requires slot < 8192
+        requires slot < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
@@ -3584,7 +3584,7 @@ public machine resolve_batch_decl_sym(
         slot: u64,
         link: @mutable StreamLinkView
     ) -> u32
-        requires slot < 8192
+        requires slot < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[slot];

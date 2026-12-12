@@ -1080,14 +1080,22 @@ machine do_stream_scan(
                 transition |pl_stm|::retain_stream_array_constants(pool, prog, |pl_pool|::STREAM_BASE + win_len, orig_decls, 1) {
                     true -> {
                         |arena|::stream_decl_record_batch(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog, pkg_id, fhash, inc_priv, sidx);
-                        match pool.stream_indexed_decls <= 1000000000 && orig_decls <= 1000000 {
+                        transition sidx.overflow_count == 0 {
                             true -> {
-                                pool.stream_indexed_decls = pool.stream_indexed_decls + orig_decls;
+                                match pool.stream_indexed_decls <= 1000000000 && orig_decls <= 1000000 {
+                                    true -> {
+                                        pool.stream_indexed_decls = pool.stream_indexed_decls + orig_decls;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                true
                             },
                             _ -> {
+                                pool.err_file_idx = scan.file_index;
+                                |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                             }
-                        };
-                        true
+                        }
                     },
                     _ -> {
                         pool.err_file_idx = scan.file_index;

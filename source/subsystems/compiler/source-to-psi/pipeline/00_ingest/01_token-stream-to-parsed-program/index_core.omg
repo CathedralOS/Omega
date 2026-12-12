@@ -1972,7 +1972,7 @@ public machine lookup_const_extent(
     ns: u64,
     nl: u64
 ) -> ConstExtentRes {
-    let cdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_CONST, false, ns, nl);
+    let cdid: u64 = lookup_decl_qual_or_scoped(src, prog, prog.mods.active_fid, |arena|::DECL_CONST, ns, nl);
     transition {
         cdid > 0 && cdid < |arena|::MAX_DECLS -> read_c(prog, cdid),
         nl >= 3 && ns < 1000000000 && nl < 1000000000 && ns <= src.length && nl <= src.length - ns -> try_call_extent(src, prog, ns, ns + nl),
@@ -2003,7 +2003,7 @@ public machine lookup_const_extent(
         let lp: u64 = find_byte_in_span(src, s, end, 40);
         let has_call: bool = lp > s && lp < end && src[end - 1] == 41;
         let mdid: u64 = match has_call {
-            true -> |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_MACHINE, false, s, lp - s),
+            true -> lookup_decl_qual_or_scoped(src, prog, prog.mods.active_fid, |arena|::DECL_MACHINE, s, lp - s),
             _ -> 0
         };
         ConstExtentRes { ok: mdid > 0, fixed: false, val: 1 }

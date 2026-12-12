@@ -42,12 +42,12 @@ public machine run_cli_loop(
     crashes? Abort
     reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
 {
-    let status: i32 = match |vm|::VirtualMemoryHost::try_allocate(size_of::<|pops|::ProgramArena>()) {
+    let status: i32 = match |vm|::VirtualMemoryHost::try_allocate(size_of::<|lr_stm|::ProjectWorkspace>()) {
         |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
-            mutable storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena> = |run|::Run::initialize_zeroed::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move pages);
-            let slots: @mutable [|pops|::ProgramArena] = |run|::Run::as_mut_slice::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(@mutable storage);
+            mutable storage: ProjectStorage in |run|::Run::Live<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace> = |run|::Run::initialize_zeroed::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(move pages);
+            let slots: @mutable [|lr_stm|::ProjectWorkspace] = |run|::Run::as_mut_slice::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(@mutable storage);
             let result: i32 = blocks? run_lines(first_line, first_len, first_eof, slots);
-            release_program(move storage);
+            release_project(move storage);
             result
         },
         _ -> 1
@@ -59,7 +59,7 @@ machine run_lines(
     first_line: @[u8],
     first_len: u64,
     first_eof: bool,
-    slots: @mutable [|pops|::ProgramArena]
+    slots: @mutable [|lr_stm|::ProjectWorkspace]
 ) -> i32
     requires first_len <= first_line.length
     blocks?
@@ -79,7 +79,7 @@ machine process_lines(
     first_line: @[u8],
     first_len: u64,
     first_eof: bool,
-    program: @mutable |pops|::ProgramArena
+    project: @mutable |lr_stm|::ProjectWorkspace
 )
     requires first_len <= first_line.length
     blocks?
@@ -92,17 +92,17 @@ machine process_lines(
     mutable src_buf: [u8; 65536];
     mutable line_buf: [u8; 512];
 
-    blocks? |lr_stm|::process_line(first_line, first_len, @mutable src_buf, @mutable ts, program, @mutable ir, @mutable cs);
+    blocks? |lr_stm|::process_line(first_line, first_len, @mutable src_buf, @mutable ts, project, @mutable ir, @mutable cs);
     transition first_eof {
         true -> done(),
-        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, @mutable ts, program, @mutable ir, @mutable cs)
+        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, @mutable ts, project, @mutable ir, @mutable cs)
     }
 
     machine next_line(
         line_buf: @mutable [u8; 512],
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
+        project: @mutable |lr_stm|::ProjectWorkspace,
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
@@ -112,9 +112,9 @@ machine process_lines(
     {
         let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition rr {
-            |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, prog, ir, cs),
-            |console|::LineReadResult::Full { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, prog, ir, cs),
-            |console|::LineReadResult::EndOfInput { count } -> blocks? handle_eof(line_buf, count, src_buf, ts, prog, ir, cs),
+            |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, project, ir, cs),
+            |console|::LineReadResult::Full { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, project, ir, cs),
+            |console|::LineReadResult::EndOfInput { count } -> blocks? handle_eof(line_buf, count, src_buf, ts, project, ir, cs),
             _ -> done()
         }
     }
@@ -125,7 +125,7 @@ machine process_lines(
         is_eof: bool,
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
+        project: @mutable |lr_stm|::ProjectWorkspace,
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
@@ -137,10 +137,10 @@ machine process_lines(
             true -> count,
             _ -> 512
         };
-        blocks? |lr_stm|::process_line(@line_buf[..], len, src_buf, ts, prog, ir, cs);
+        blocks? |lr_stm|::process_line(@line_buf[..], len, src_buf, ts, project, ir, cs);
         transition is_eof {
             true -> done(),
-            _ -> blocks? next_line(line_buf, src_buf, ts, prog, ir, cs)
+            _ -> blocks? next_line(line_buf, src_buf, ts, project, ir, cs)
         }
     }
 
@@ -149,7 +149,7 @@ machine process_lines(
         count: u64,
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
+        project: @mutable |lr_stm|::ProjectWorkspace,
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
@@ -158,7 +158,7 @@ machine process_lines(
         reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     {
         transition count > 0 {
-            true -> blocks? handle_more(line_buf, count, true, src_buf, ts, prog, ir, cs),
+            true -> blocks? handle_more(line_buf, count, true, src_buf, ts, project, ir, cs),
             _ -> done()
         }
     }
@@ -232,10 +232,10 @@ public machine read_os_argv(
 
 // --- Direct OS Argv Leaf Command Handlers (Multi-File Project Loader) ---
 
-// The program arena spans loading, checking and execution. Keep its full capacity
+// The program arena and declaration index span loading, checking and execution. Keep both at full capacity
 // without charging every nested compiler pass for its storage on the stack.
 domain<T> T::ProjectPages;
-data ProjectStorage = |run|::Run<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>;
+data ProjectStorage = |run|::Run<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>;
 
 machine os_exec_with_file(
     av: @|cli_spec|::CliArgv,
@@ -250,26 +250,26 @@ machine os_exec_with_file(
     reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
-    match |vm|::VirtualMemoryHost::try_allocate(size_of::<|pops|::ProgramArena>()) {
+    match |vm|::VirtualMemoryHost::try_allocate(size_of::<|lr_stm|::ProjectWorkspace>()) {
         |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
-            mutable storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena> = |run|::Run::initialize_zeroed::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move pages);
-            let slots: @mutable [|pops|::ProgramArena] = |run|::Run::as_mut_slice::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(@mutable storage);
+            mutable storage: ProjectStorage in |run|::Run::Live<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace> = |run|::Run::initialize_zeroed::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(move pages);
+            let slots: @mutable [|lr_stm|::ProjectWorkspace] = |run|::Run::as_mut_slice::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(@mutable storage);
             let status: i32 = blocks? run_project(av, plan, path, out_path, slots);
-            release_program(move storage);
+            release_project(move storage);
             status
         },
         _ -> project_storage_error(path)
     }
 }
 
-machine release_program(
-    storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>
+machine release_project(
+    storage: ProjectStorage in |run|::Run::Live<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let allocation: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move storage);
+    let allocation: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(move storage);
     |vm|::VirtualMemoryHost::deallocate(move allocation);
 }
 
@@ -279,7 +279,7 @@ machine project_storage_error(
     reaches |process_authority|::StandardError
     terminates?
 {
-    |lr_hlp|::report_err_simple("cli", path, "cannot allocate the program arena");
+    |lr_hlp|::report_err_simple("cli", path, "cannot allocate project storage");
     1
 }
 
@@ -288,7 +288,7 @@ machine run_project(
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
     out_path: @[u8],
-    slots: @mutable [|pops|::ProgramArena]
+    slots: @mutable [|lr_stm|::ProjectWorkspace]
 ) -> i32
     requires true
     blocks?
@@ -304,7 +304,7 @@ machine run_project(
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");
             1
         },
-        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable slots[0]),
+        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable slots[0].program),
         _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable pool, @mutable ts, @mutable slots[0])
     }
 
@@ -359,26 +359,46 @@ machine run_project(
         out_path: @[u8],
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        project: @mutable |lr_stm|::ProjectWorkspace
     ) -> i32
         blocks?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable sidx: |pops|::StreamDeclIndex;
         let multi_tgt_req: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
         let load_tgt: u8 = match multi_tgt_req || plan.cmd == |cli_spec|::SCMD_CHECK {
             true -> |cli|::TGT_NONE,
             _ -> plan.target
         };
-        let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(path, load_tgt, false, pool, ts, prog, @mutable sidx);
+        let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(
+            path,
+            load_tgt,
+            false,
+            pool,
+            ts,
+            @mutable project.program,
+            @mutable project.declarations
+        );
         let load_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
         let use_stream_p2: bool = loaded && pool.streaming_mode && (plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
             || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
-        let admitted: bool = loaded && (plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, prog));
+        let admitted: bool = loaded && (plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, @project.program));
         let rc: i32 = match admitted && pool.len <= |loader|::POOL_CAP {
-            true -> blocks? run_loaded_project(av, plan, path, out_path, use_stream_p2, t_start, load_us, pool, @mutable sidx, ts, prog),
+            true ->
+                blocks? run_loaded_project(
+                    av,
+                    plan,
+                    path,
+                    out_path,
+                    use_stream_p2,
+                    t_start,
+                    load_us,
+                    pool,
+                    @mutable project.declarations,
+                    ts,
+                    @mutable project.program
+                ),
             _ -> {
                 match pool.streaming_mode {
                     true -> report_stream_summary(pool, true),
@@ -393,7 +413,7 @@ machine run_project(
                         false -> pool.err_stage
                     },
                     ts,
-                    prog
+                    @project.program
                 );
                 1
             }

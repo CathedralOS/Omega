@@ -5419,7 +5419,7 @@ public machine resolve_stream_const_expr(
                                 vs[vn] = prog.decls[cid].const_val;
                                 walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
                             },
-                            eid > 0 && eid < 8192 -> {
+                            eid > 0 && eid < |arena|::MAX_STREAM_DECLS -> {
                                 vs[vn] = sidx.entries[eid].const_val;
                                 walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
                             },

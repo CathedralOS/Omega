@@ -994,6 +994,26 @@ machine index_large_field_layout(
     require_true(prog.decls[1].byte_size == 4000024 && prog.decls[1].align == 8);
 }
 
+machine index_qualified_array_extent(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let selected: @[u8] = "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; const CAP: u64 = 3; data Table { bytes: [u8; |sizes|::CAP]; }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(selected, |arena|::PKG_ROOT, 0, 0, 9, 17, 30, ts, prog));
+    require_true(|index|::scan_file_in_pkg(selected, |arena|::PKG_ROOT, 0, 9, 8, 47, 85, ts, prog));
+    require_true(prog.decl_count == 3 && prog.decls[3].byte_size == 65536);
+
+    let missing: @[u8] = "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; const CAP: u64 = 3; data Table { bytes: [u8; |other|::CAP]; }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(missing, |arena|::PKG_ROOT, 0, 0, 9, 17, 30, ts, prog));
+    require_true(!|index|::scan_file_in_pkg(missing, |arena|::PKG_ROOT, 0, 9, 8, 47, 85, ts, prog));
+}
+
 machine index_checked_byte_extents(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1091,4 +1111,51 @@ machine index_stream_array_constant_spans(
     require_true(declarations.count == 1 && summary.kind == |arena|::DECL_CONST && summary.ret_ty == |psi|::TY_ARRAY && constant.ret_type_len > 0
         && summary.ret_lo == constant.ret_type_start && summary.ret_dom_hash == constant.ret_type_len && (summary.const_val >> 24) == constant.alias_type_start
         && (summary.const_val & 16777215) == constant.alias_type_len);
+}
+
+machine index_stream_declaration_capacity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "public const SAME: u64 = 17;";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    // Start near the final slot. Each file contributes the same public name
+    // to one bucket, so an early match requires walking the whole chain.
+    declarations.count = |arena|::MAX_STREAM_DECLS - 131;
+    record_files(source, prog, @mutable declarations, 1);
+    let hash: u64 = |tables|::fnv1a_span(source, prog.decls[1].name_start, prog.decls[1].name_len);
+    require_true(declarations.count == |arena|::MAX_STREAM_DECLS - 1 && declarations.overflow_count == 0);
+    require_true(|arena|::stream_decl_lookup(@declarations, 0, 1, hash, |arena|::DECL_CONST, true) == |arena|::MAX_STREAM_DECLS - 130);
+    require_true(|arena|::stream_decl_lookup(@declarations, 0, 130, hash, |arena|::DECL_CONST, true) == |arena|::MAX_STREAM_DECLS - 1);
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.overflow_count == 0);
+    |arena|::stream_decl_record_batch(source, prog, 0, 131, true, @mutable declarations);
+    require_true(declarations.overflow_count == 1 && declarations.count == |arena|::MAX_STREAM_DECLS - 1);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(declarations.overflow_count == 0 && |arena|::stream_decl_lookup(@declarations, 0, 1, hash, |arena|::DECL_CONST, true) == 0);
+
+    machine record_files(
+        source: @[u8],
+        prog: @|pops|::ProgramArena,
+        declarations: @mutable |pops|::StreamDeclIndex,
+        file: u64
+    )
+        requires file <= 131
+        terminates by 131 - file
+    {
+        transition file < 131 {
+            true -> {
+                |arena|::stream_decl_record_batch(source, prog, 0, file as u32, true, declarations);
+                record_files(source, prog, declarations, file + 1)
+            },
+            _ -> {
+            }
+        }
+    }
 }

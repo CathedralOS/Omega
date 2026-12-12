@@ -624,7 +624,7 @@ machine pol_resolve_one_excl(
             _ -> 0
         };
         transition {
-            sidx_slot > 0 && sidx_slot < 8192 -> {
+            sidx_slot > 0 && sidx_slot < |arena|::MAX_STREAM_DECLS -> {
                 let e: |ptab|::StreamDeclSummary = sidx.entries[sidx_slot];
                 |sa_cor|::pol_push_excl_target(tl, e.pkg_id, e.file_path_hash, nh, ns);
             },
