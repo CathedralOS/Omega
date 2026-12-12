@@ -1,0 +1,230 @@
+use signature_clauses_and_facts.omg as s;
+
+public data Trap {}
+
+public trait Stage01SignatureClausesAndFactsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine token(
+    kind: u32
+) -> |s|::ClauseToken {
+    |s|::ClauseToken { kind: kind, numeric_value: 0u64, is_operand: false }
+}
+
+machine int_token(
+    value: u64
+) -> |s|::ClauseToken {
+    |s|::ClauseToken {
+        kind: |s|::TOKEN_INTEGER,
+        numeric_value: value,
+        is_operand: false
+    }
+}
+
+machine operand_word(
+    kind: u32
+) -> |s|::ClauseToken {
+    |s|::ClauseToken { kind: kind, numeric_value: 0u64, is_operand: true }
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_signature_clauses_fast_path_and_full_clauses()
+    satisfies Stage01SignatureClausesAndFactsTests::run
+    crashes? Trap
+{
+    // Bare `{` fast path.
+    let bare: [|s|::ClauseToken; 1] = [token(|s|::TOKEN_LEFT_BRACE)];
+    let bare_summary: |s|::SignatureClausesSummary = |s|::parse_signature_clauses(@bare[..], 0u64);
+    assert_true(bare_summary.status == |s|::SIGNATURE_STATUS_OK);
+    assert_true(bare_summary.end_index == 0u64);
+    assert_true(bare_summary.terminates_guarantee);
+    assert_true(bare_summary.reaches_axis == |s|::REACH_AXIS_OPEN);
+    assert_true(bare_summary.crashes_axis == |s|::CRASH_AXIS_CLOSED_NONE);
+
+    // Rich signature: stack 256 bytes reaches Net + Clock invokes Log suspends? blocks crashes? Trap fact requires label fact terminates? {
+    let rich: [|s|::ClauseToken; 20] = [
+        token(|s|::TOKEN_WORD_STACK),
+        int_token(256u64),
+        token(|s|::TOKEN_WORD_BYTES),
+        token(|s|::TOKEN_WORD_REACHES),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_PLUS),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_WORD_INVOKES),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_WORD_SUSPENDS),
+        token(|s|::TOKEN_QUESTION),
+        token(|s|::TOKEN_WORD_BLOCKS),
+        token(|s|::TOKEN_WORD_CRASHES),
+        token(|s|::TOKEN_QUESTION),
+        token(|s|::TOKEN_WORD_TRAP),
+        token(|s|::TOKEN_FACT_BODY),
+        token(|s|::TOKEN_WORD_REQUIRES),
+        token(|s|::TOKEN_LABEL),
+        token(|s|::TOKEN_FACT_BODY),
+        token(|s|::TOKEN_LEFT_BRACE)
+    ];
+    let rich_summary: |s|::SignatureClausesSummary = |s|::parse_signature_clauses(@rich[..], 0u64);
+    assert_true(rich_summary.status == |s|::SIGNATURE_STATUS_OK);
+    assert_true(rich_summary.end_index == 19u64);
+    assert_true(rich_summary.admitted_same_stack_bytes == 256u64);
+    assert_true(rich_summary.service_reach_count == 2u64);
+    assert_true(!rich_summary.service_reach_is_installation_bound);
+    assert_true(rich_summary.invokes_count == 1u64);
+    assert_true(rich_summary.suspend_modality == |s|::MODALITY_MAY);
+    assert_true(rich_summary.block_modality == |s|::MODALITY_MUST);
+    assert_true(rich_summary.contract_count == 2u64);
+    assert_true(rich_summary.has_crash_routes);
+    assert_true(rich_summary.reaches_axis == |s|::REACH_AXIS_CLOSED);
+    assert_true(rich_summary.crashes_axis == |s|::CRASH_AXIS_CLOSED_ROUTES);
+
+    // Retired `effects`, retired `crashes none`, retired bare `terminates`, duplicate `terminates?`.
+    let retired_effects: [|s|::ClauseToken; 2] = [token(|s|::TOKEN_WORD_EFFECTS), token(|s|::TOKEN_SEMICOLON)];
+    assert_true(|s|::parse_signature_clauses(@retired_effects[..], 0u64).status == |s|::SIGNATURE_STATUS_ERR_RETIRED_EFFECTS);
+
+    let retired_crashes_none: [|s|::ClauseToken; 3] = [
+        token(|s|::TOKEN_WORD_CRASHES),
+        token(|s|::TOKEN_WORD_NONE),
+        token(|s|::TOKEN_SEMICOLON)
+    ];
+    assert_true(|s|::parse_signature_clauses(@retired_crashes_none[..], 0u64).status == |s|::SIGNATURE_STATUS_ERR_RETIRED_CRASHES_NONE);
+
+    let bare_terminates: [|s|::ClauseToken; 2] = [token(|s|::TOKEN_WORD_TERMINATES), token(|s|::TOKEN_SEMICOLON)];
+    assert_true(|s|::parse_signature_clauses(@bare_terminates[..], 0u64).status == |s|::SIGNATURE_STATUS_ERR_RETIRED_BARE_TERMINATES);
+
+    let dup_terminates_q: [|s|::ClauseToken; 5] = [
+        token(|s|::TOKEN_WORD_TERMINATES),
+        token(|s|::TOKEN_QUESTION),
+        token(|s|::TOKEN_WORD_TERMINATES),
+        token(|s|::TOKEN_QUESTION),
+        token(|s|::TOKEN_SEMICOLON)
+    ];
+    assert_true(|s|::parse_signature_clauses(@dup_terminates_q[..], 0u64).status == |s|::SIGNATURE_STATUS_ERR_DUPLICATE_TERMINATES_QUESTION);
+
+    // Named bodyless requires with 2 facts must fail.
+    let named_multi: [|s|::ClauseToken; 5] = [
+        token(|s|::TOKEN_WORD_REQUIRES),
+        token(|s|::TOKEN_LABEL),
+        token(|s|::TOKEN_FACT_BODY),
+        token(|s|::TOKEN_FACT_BODY),
+        token(|s|::TOKEN_SEMICOLON)
+    ];
+    assert_true(|s|::parse_signature_clauses(@named_multi[..], 0u64).status == |s|::SIGNATURE_STATUS_ERR_NAMED_MULTI_FACT);
+
+    // Operand word `blocks` inside a fact is NOT a clause boundary.
+    let operand_tokens: [|s|::ClauseToken; 2] = [
+        operand_word(|s|::TOKEN_WORD_BLOCKS),
+        token(|s|::TOKEN_SEMICOLON)
+    ];
+    assert_true(!|s|::is_signature_clause_boundary(@operand_tokens[..], 0u64));
+    assert_true(|s|::is_signature_clause_boundary(@operand_tokens[..], 1u64));
+}
+
+public machine test_domain_membership_and_satisfies()
+    satisfies Stage01SignatureClausesAndFactsTests::run
+    crashes? Trap
+{
+    // Qualified generic domain chain: `pkg::Bounded::<1, 8> & NonZero;` -> true.
+    let domain_chain: [|s|::ClauseToken; 12] = [
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_COLON_COLON),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_COLON_COLON),
+        token(|s|::TOKEN_LESS),
+        int_token(1u64),
+        token(|s|::TOKEN_COMMA),
+        int_token(8u64),
+        token(|s|::TOKEN_GREATER),
+        token(|s|::TOKEN_AMPERSAND),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_SEMICOLON)
+    ];
+    assert_true(|s|::begins_domain_membership(@domain_chain[..], 0u64));
+
+    // Bitwise expression before range separator: `mask & hi .. end` -> false.
+    let range_expr: [|s|::ClauseToken; 5] = [
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_AMPERSAND),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_DOT_DOT),
+        token(|s|::TOKEN_IDENTIFIER)
+    ];
+    assert_true(!|s|::begins_domain_membership(@range_expr[..], 0u64));
+
+    // Membership chain lowering plan: single, all-& conjunction, and |-containing chain.
+    let empty_ops: [u32; 1] = [0u32];
+    assert_true(|s|::classify_membership_chain(@empty_ops[0u64..0u64]) == |s|::MEMBERSHIP_PLAN_SINGLE);
+    let and_ops: [u32; 2] = [|s|::MEMBERSHIP_OP_AND, |s|::MEMBERSHIP_OP_AND];
+    assert_true(|s|::classify_membership_chain(@and_ops[..]) == |s|::MEMBERSHIP_PLAN_CONJUNCTION_FACTS);
+    let mixed_ops: [u32; 2] = [|s|::MEMBERSHIP_OP_AND, |s|::MEMBERSHIP_OP_OR];
+    assert_true(|s|::classify_membership_chain(@mixed_ops[..]) == |s|::MEMBERSHIP_PLAN_EXPRESSION_CHAIN);
+
+    // Valid satisfies: `satisfies Trait<'a, T>::member as alias {`.
+    let valid_sat: [|s|::ClauseToken; 13] = [
+        token(|s|::TOKEN_WORD_SATISFIES),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_LESS),
+        token(|s|::TOKEN_APOSTROPHE),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_COMMA),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_GREATER),
+        token(|s|::TOKEN_COLON_COLON),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_KEYWORD_AS),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_LEFT_BRACE)
+    ];
+    let sat_summary: |s|::SatisfiesClauseSummary = |s|::validate_satisfies_clause(@valid_sat[..], 0u64);
+    assert_true(sat_summary.status == |s|::SATISFIES_STATUS_OK);
+    assert_true(sat_summary.lifetime_argument_count == 1u64);
+    assert_true(sat_summary.static_argument_count == 1u64);
+    assert_true(sat_summary.has_alias);
+    assert_true(sat_summary.end_index == 12u64);
+
+    // Lifetime after static argument must fail.
+    let bad_order: [|s|::ClauseToken; 9] = [
+        token(|s|::TOKEN_WORD_SATISFIES),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_LESS),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_COMMA),
+        token(|s|::TOKEN_APOSTROPHE),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_GREATER),
+        token(|s|::TOKEN_COLON_COLON)
+    ];
+    assert_true(|s|::validate_satisfies_clause(@bad_order[..], 0u64).status == |s|::SATISFIES_STATUS_ERR_LIFETIME_ORDER);
+
+    // Bare `satisfies Trait {` and retired `via` and multiple requirements must fail.
+    let bare_sat: [|s|::ClauseToken; 3] = [
+        token(|s|::TOKEN_WORD_SATISFIES),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_LEFT_BRACE)
+    ];
+    assert_true(|s|::validate_satisfies_clause(@bare_sat[..], 0u64).status == |s|::SATISFIES_STATUS_ERR_BARE_SATISFIES);
+
+    let via_sat: [|s|::ClauseToken; 5] = [
+        token(|s|::TOKEN_WORD_SATISFIES),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_COLON_COLON),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_WORD_VIA)
+    ];
+    assert_true(|s|::validate_satisfies_clause(@via_sat[..], 0u64).status == |s|::SATISFIES_STATUS_ERR_RETIRED_VIA);
+}

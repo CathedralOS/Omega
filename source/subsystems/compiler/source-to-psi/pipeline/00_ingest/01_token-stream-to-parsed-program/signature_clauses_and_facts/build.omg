@@ -1,0 +1,8 @@
+use signature_clauses_and_facts_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_signature_clauses_and_facts" };
+    _ = builder.tests.group::<|test|::Stage01SignatureClausesAndFactsTests::run>();
+}

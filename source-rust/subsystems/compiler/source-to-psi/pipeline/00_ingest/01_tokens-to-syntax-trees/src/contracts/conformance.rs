@@ -104,9 +104,13 @@ pub(crate) fn parse_conformance_trait_application<'tokens, 'source>(
             rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
             break;
         }
-        syntax_trees
-            .type_references
-            .insert_type_reference_handles(arguments)
+        if arguments.is_empty() {
+            HandleSpan::empty()
+        } else {
+            syntax_trees
+                .type_references
+                .insert_type_reference_handles(arguments)
+        }
     } else {
         HandleSpan::empty()
     };
