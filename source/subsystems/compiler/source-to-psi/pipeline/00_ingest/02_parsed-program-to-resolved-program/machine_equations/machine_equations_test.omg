@@ -2,8 +2,7 @@ use argument_closure_and_scan.omg as acs;
 
 public trait MachineEquationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u32(
@@ -55,7 +54,6 @@ machine assert_eq_bool(
 public machine test_argument_closure_lattice_and_fixed_array_lengths()
     satisfies MachineEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |acs|::ME_ABSENT;
     // Symbols:
@@ -210,7 +208,6 @@ public machine test_argument_closure_lattice_and_fixed_array_lengths()
 public machine test_decide_call_completion_routing()
     satisfies MachineEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |acs|::ME_ABSENT;
     // Symbols:
@@ -378,7 +375,6 @@ public machine test_decide_call_completion_routing()
 public machine test_plan_equation_positions()
     satisfies MachineEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let direct_params: [|acs|::MachineParamSpec; 3] = [
         |acs|::MachineParamSpec {
@@ -433,7 +429,6 @@ public machine test_plan_equation_positions()
 public machine test_standalone_noncall_machine_selection()
     satisfies MachineEquationsTests::run
     crashes? Trap
-    terminates?
 {
     let symbols: [|acs|::SymbolEntry; 2] = [
         |acs|::SymbolEntry {

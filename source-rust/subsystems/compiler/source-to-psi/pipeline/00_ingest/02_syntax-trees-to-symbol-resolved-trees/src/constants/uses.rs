@@ -14,7 +14,7 @@ pub(crate) fn bind_constant_uses(
     validate_declarations: bool,
 ) -> Result<(), Diagnostic> {
     use crate::source_resolved::expression::ExpressionNode;
-    if validate_declarations {
+    if validate_declarations && !program.roots.const_declarations.is_empty() {
         let declarations = program
             .roots
             .const_declarations
@@ -26,7 +26,11 @@ pub(crate) fn bind_constant_uses(
             .enumerate()
             .map(|(ordinal, &symbol)| (program.symbols.name(symbol), ordinal, symbol))
             .collect::<Vec<_>>();
-        sorted_declarations.sort_unstable_by_key(|&(name, ordinal, _)| (name, ordinal));
+        if sorted_declarations.len() > 1
+            && !sorted_declarations.is_sorted_by_key(|&(name, ordinal, _)| (name, ordinal))
+        {
+            sorted_declarations.sort_unstable_by_key(|&(name, ordinal, _)| (name, ordinal));
+        }
         let mut sorted_namespace_targets: Option<Vec<(&str, symbols::SymbolHandle)>> = None;
         for (ordinal, &symbol) in declarations.iter().enumerate() {
             let symbol_name = program.symbols.name(symbol);
@@ -91,7 +95,9 @@ pub(crate) fn bind_constant_uses(
                                 (program.symbols.name(machine.symbol), machine.symbol)
                             })),
                     );
-                    targets.sort_unstable_by_key(|&(name, _)| name);
+                    if targets.len() > 1 && !targets.is_sorted_by_key(|&(name, _)| name) {
+                        targets.sort_unstable_by_key(|&(name, _)| name);
+                    }
                     targets
                 });
                 let target_start =

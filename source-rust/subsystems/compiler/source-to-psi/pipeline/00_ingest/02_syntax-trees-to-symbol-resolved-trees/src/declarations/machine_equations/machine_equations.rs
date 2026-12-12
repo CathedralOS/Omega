@@ -401,7 +401,9 @@ impl CompletionScan {
                 retain_callee(call.callee, call.target_symbol, call.target.as_str());
             }
         }
-        call_callees.sort_unstable_by_key(expression_key);
+        if call_callees.len() > 1 && !call_callees.is_sorted_by_key(expression_key) {
+            call_callees.sort_unstable_by_key(expression_key);
+        }
         call_callees.dedup();
         Ok(Some(Self {
             binders: BinderClosures::build(trees),

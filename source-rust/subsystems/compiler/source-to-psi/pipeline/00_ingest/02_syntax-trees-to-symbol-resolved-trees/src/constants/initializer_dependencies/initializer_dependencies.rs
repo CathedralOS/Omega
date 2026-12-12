@@ -212,7 +212,9 @@ fn build_unique_index<'program, T>(
     for item in items {
         rows.push((sym_key(symbol_of(item)), Ok(item)));
     }
-    rows.sort_unstable_by_key(|(key, _)| *key);
+    if rows.len() > 1 && !rows.is_sorted_by_key(|(key, _)| *key) {
+        rows.sort_unstable_by_key(|(key, _)| *key);
+    }
     let mut write = 0usize;
     for read in 0..rows.len() {
         let entry = rows[read];
@@ -746,7 +748,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                         rows.push((parent_key, sym_key(req.symbol)));
                     }
                 }
-                rows.sort_unstable();
+                if rows.len() > 1 && !rows.is_sorted() {
+                    rows.sort_unstable();
+                }
                 rows.dedup();
                 rows
             });

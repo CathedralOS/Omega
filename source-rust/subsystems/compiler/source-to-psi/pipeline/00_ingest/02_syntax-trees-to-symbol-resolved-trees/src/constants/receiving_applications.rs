@@ -153,7 +153,9 @@ impl ConstArgumentInputs {
             .enumerate()
             .map(|(ordinal, selection)| (key(selection.origin.declaration), ordinal))
             .collect::<Vec<_>>();
-        selected.sort_unstable();
+        if selected.len() > 1 && !selected.is_sorted() {
+            selected.sort_unstable();
+        }
         let mut declarations = vec![None; pending.len()];
         let mut duplicate_declarations = vec![false; pending.len()];
         if !selected.is_empty() {
@@ -183,7 +185,9 @@ impl ConstArgumentInputs {
             }
         }
         let mut slots = slots.to_vec();
-        slots.sort_by_key(|slot| slot.selection);
+        if slots.len() > 1 && !slots.is_sorted_by_key(|slot| slot.selection) {
+            slots.sort_by_key(|slot| slot.selection);
+        }
         if slots
             .last()
             .is_some_and(|slot| slot.selection >= pending.len())
