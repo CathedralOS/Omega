@@ -46,9 +46,13 @@ pub(super) struct ReviewContext<'a> {
     pub(super) permission_policy: Option<&'a TerminalAuthorityPermissionPolicy>,
     mechanisms: Vec<(BoundaryMachineId, AdmittedMechanismRow<'a>)>,
     pub(super) installed_candidates: &'a [terminal_psi::ProviderCandidateConformance],
+    candidates_by_requirement: Option<Vec<(&'a str, usize)>>,
     pub(super) target_profile: target::TargetProfile,
     pub(super) engine: crate::ExecutionEngine,
-    components: &'a [crate::NativeProviderSettlement<'a>],
+    components_by_boundary: Vec<(
+        BoundaryMachineId,
+        &'a crate::AdmittedNativeCallableAuthority,
+    )>,
     pub(super) installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,
 }
 
@@ -130,6 +134,23 @@ impl<'a> ReviewContext<'a> {
                 ));
             }
         }
+        let mut components_by_boundary = Vec::new();
+        if !components.is_empty() {
+            components_by_boundary.reserve(components.len());
+            for settlement in components {
+                if let crate::NativeBoundaryRealization::Component {
+                    call, authority, ..
+                } = settlement.realization
+                {
+                    components_by_boundary.push((call.selection().receiving_boundary(), authority));
+                }
+            }
+            if components_by_boundary.len() > 1
+                && !components_by_boundary.is_sorted_by_key(|(boundary, _)| *boundary)
+            {
+                components_by_boundary.sort_unstable_by_key(|(boundary, _)| *boundary);
+            }
+        }
         // The settlement belongs to the already indexed admitted mechanism.
         // Carry that association on its row instead of allocating a second
         // boundary-ID inventory or scanning settlements at each use.
@@ -157,15 +178,10 @@ impl<'a> ReviewContext<'a> {
                     binding.mechanism,
                     target_vocabulary::NormalizedForeignCallMechanism::Component { .. }
                 ) {
-                    if !components.iter().any(|component| {
-                        matches!(
-                            component.realization,
-                            crate::NativeBoundaryRealization::Component {
-                                call,
-                                ..
-                            } if call.selection().receiving_boundary() == settlement.boundary
-                        )
-                    }) {
+                    if components_by_boundary
+                        .binary_search_by_key(&settlement.boundary, |(boundary, _)| *boundary)
+                        .is_err()
+                    {
                         return Err(format!(
                             "component settlement {:?} has no admitted component execution",
                             settlement.boundary
@@ -190,6 +206,20 @@ impl<'a> ReviewContext<'a> {
                 }
             }
         }
+        let candidates_by_requirement = if installed_candidates.len() > 8 {
+            let mut rows = Vec::with_capacity(installed_candidates.len());
+            for (index, candidate) in installed_candidates.iter().enumerate() {
+                if let Some(req) = plan.identities.text(candidate.requirement_identity) {
+                    rows.push((req, index));
+                }
+            }
+            if rows.len() > 1 && !rows.is_sorted_by_key(|(req, _)| *req) {
+                rows.sort_unstable_by_key(|(req, _)| *req);
+            }
+            Some(rows)
+        } else {
+            None
+        };
         Ok(Self {
             input,
             graph,
@@ -199,9 +229,10 @@ impl<'a> ReviewContext<'a> {
             permission_policy,
             mechanisms: mechanism_map,
             installed_candidates,
+            candidates_by_requirement,
             target_profile,
             engine,
-            components,
+            components_by_boundary,
             installed_interrupts,
         })
     }
@@ -243,20 +274,23 @@ impl<'a> ReviewContext<'a> {
         &self,
         boundary: BoundaryMachineId,
     ) -> Result<Option<&'a crate::AdmittedNativeCallableAuthority>, String> {
-        let mut matches =
-            self.components
-                .iter()
-                .filter_map(|settlement| match settlement.realization {
-                    crate::NativeBoundaryRealization::Component {
-                        call, authority, ..
-                    } if call.selection().receiving_boundary() == boundary => Some(authority),
-                    _ => None,
-                });
-        let result = matches.next();
-        if matches.next().is_some() {
+        let start = self
+            .components_by_boundary
+            .partition_point(|(id, _)| *id < boundary);
+        let Some(&(matched_boundary, authority)) = self.components_by_boundary.get(start) else {
+            return Ok(None);
+        };
+        if matched_boundary != boundary {
+            return Ok(None);
+        }
+        if self
+            .components_by_boundary
+            .get(start + 1)
+            .is_some_and(|(next_boundary, _)| *next_boundary == boundary)
+        {
             return Err("component authority has competing separately emitted executions for one receiving boundary".into());
         }
-        Ok(result)
+        Ok(Some(authority))
     }
 
     /// The checked body already admitted for this exact selected requirement.
@@ -285,34 +319,46 @@ impl<'a> ReviewContext<'a> {
         let realization_identity = specialization
             .and_then(|row| self.selected.identities().text(row.machine_identity))
             .unwrap_or(plan.identity_text(*machine_identity));
-        let mut candidates = self.installed_candidates.iter().filter(|candidate| {
-            self.input
-                .plan()
-                .identities
-                .text(candidate.requirement_identity)
-                == Some(requirement)
-                && self
-                    .input
-                    .plan()
-                    .identities
-                    .text(candidate.provider_identity)
-                    == Some(plan.provider_type.as_str())
-                && self
-                    .input
-                    .plan()
-                    .identities
-                    .text(candidate.candidate_identity)
-                    == Some(realization_identity)
-        });
-        let candidate = candidates.next().ok_or_else(|| format!(
+        let identities = &self.input.plan().identities;
+        let matches_candidate = |candidate: &terminal_psi::ProviderCandidateConformance| {
+            identities.text(candidate.provider_identity) == Some(plan.provider_type.as_str())
+                && identities.text(candidate.candidate_identity) == Some(realization_identity)
+        };
+        let mut found: Option<&'a terminal_psi::ProviderCandidateConformance> = None;
+        if let Some(index) = &self.candidates_by_requirement {
+            let start = index.partition_point(|(req, _)| *req < requirement);
+            for &(req, pos) in &index[start..] {
+                if req != requirement {
+                    break;
+                }
+                let candidate = &self.installed_candidates[pos];
+                if !matches_candidate(candidate) {
+                    continue;
+                }
+                if found.replace(candidate).is_some() {
+                    return Err(format!(
+                        "reachable requirement `{requirement}` repeats its exact admitted adapter"
+                    ));
+                }
+            }
+        } else {
+            for candidate in self.installed_candidates {
+                if identities.text(candidate.requirement_identity) != Some(requirement)
+                    || !matches_candidate(candidate)
+                {
+                    continue;
+                }
+                if found.replace(candidate).is_some() {
+                    return Err(format!(
+                        "reachable requirement `{requirement}` repeats its exact admitted adapter"
+                    ));
+                }
+            }
+        }
+        let candidate = found.ok_or_else(|| format!(
             "reachable requirement `{requirement}` has no admitted installation for selected provider `{}` adapter `{realization_identity}`",
             plan.provider_type,
         ))?;
-        if candidates.next().is_some() {
-            return Err(format!(
-                "reachable requirement `{requirement}` repeats its exact admitted adapter"
-            ));
-        }
         Ok(Some(candidate))
     }
 
