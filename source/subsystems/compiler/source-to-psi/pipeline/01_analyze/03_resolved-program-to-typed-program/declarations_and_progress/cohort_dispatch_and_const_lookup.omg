@@ -1,0 +1,165 @@
+// 1:1 port of Stage 03 `lowerer/lowerer.rs` and `lowerer/progress.rs`:
+// - `lower_const_initializer_evidence`: O(1) lockstep ordinal const lookup with
+//   linear fallback
+// - `type_resolved_cohort`: fast-path machine dispatch skipping retained scan
+//   when `completed_machines` is empty
+// - `lower_evidence_forwarding`: saturating statement index adjustment
+// - `check_static_value_shadowing`: static-value binder overlap validation
+
+public const SHADOW_ALLOW: u8 = 0u8;
+public const SHADOW_ERR_MISSING_DECL: u8 = 1u8;
+public const SHADOW_ERR_CONFLICT: u8 = 2u8;
+
+public data ConstLookupOutcome [copy] {
+    found: bool;
+    handle_index: u64;
+    used_ordinal_fast_path: bool;
+}
+
+public data CohortMachineDispatchPlan [copy] {
+    skipped_retained_scan: bool;
+    retained_to_complete: u64;
+    new_machines_to_lower: u64;
+}
+
+public data ProofOutputCallRow [copy] {
+    machine_symbol: u32;
+    state_symbol: u32;
+    source_statement_index: u64;
+}
+
+machine linear_const_scan(
+    typed_const_symbols: @[u32],
+    target_symbol: u32,
+    cursor: u64
+) -> ConstLookupOutcome
+    requires typed_const_symbols.length <= 4096u64
+    requires cursor <= typed_const_symbols.length
+    terminates by typed_const_symbols.length - cursor
+{
+    transition cursor == typed_const_symbols.length {
+        true -> ConstLookupOutcome {
+                found: false,
+                handle_index: 0u64,
+                used_ordinal_fast_path: false
+            },
+        false -> {
+            transition typed_const_symbols[cursor] == target_symbol {
+                true -> ConstLookupOutcome {
+                        found: true,
+                        handle_index: cursor,
+                        used_ordinal_fast_path: false
+                    },
+                false -> linear_const_scan(typed_const_symbols, target_symbol, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `lower_const_initializer_evidence`: checks the 1:1 lockstep ordinal
+// slot in O(1) first, falling back to linear scan only if the symbol differs.
+public machine lookup_typed_const_by_ordinal(
+    typed_const_symbols: @[u32],
+    ordinal: u64,
+    target_symbol: u32
+) -> ConstLookupOutcome
+    requires typed_const_symbols.length <= 4096u64
+{
+    transition ordinal < typed_const_symbols.length && typed_const_symbols[ordinal] == target_symbol {
+        true -> ConstLookupOutcome {
+                found: true,
+                handle_index: ordinal,
+                used_ordinal_fast_path: true
+            },
+        false -> linear_const_scan(typed_const_symbols, target_symbol, 0u64)
+    }
+}
+
+// Mirrors `type_resolved_cohort` machine lowering dispatch: skips scanning
+// retained machines when `completed_count == 0`, directly lowering new machines
+// past `machine_frontier`.
+public machine plan_cohort_machine_dispatch(
+    total_machines: u64,
+    machine_frontier: u64,
+    completed_count: u64
+) -> CohortMachineDispatchPlan
+    requires machine_frontier <= total_machines
+{
+    let new_count: u64 = total_machines - machine_frontier;
+    transition completed_count == 0u64 || machine_frontier == 0u64 {
+        true -> CohortMachineDispatchPlan {
+                skipped_retained_scan: true,
+                retained_to_complete: 0u64,
+                new_machines_to_lower: new_count
+            },
+        false -> CohortMachineDispatchPlan {
+                skipped_retained_scan: false,
+                retained_to_complete: completed_count,
+                new_machines_to_lower: new_count
+            }
+    }
+}
+
+machine count_erased_before_loop(
+    proof_calls: @[ProofOutputCallRow],
+    machine_symbol: u32,
+    state_symbol: u32,
+    statement_index: u64,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires proof_calls.length <= 4096u64
+    requires cursor <= proof_calls.length
+    requires acc <= cursor
+    terminates by proof_calls.length - cursor
+{
+    transition cursor == proof_calls.length {
+        true -> acc,
+        false -> {
+            let row: ProofOutputCallRow = proof_calls[cursor];
+            let erased: bool = row.machine_symbol == machine_symbol && row.state_symbol == state_symbol && row.source_statement_index < statement_index;
+            let next_acc: u64 = match erased {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_erased_before_loop(proof_calls, machine_symbol, state_symbol, statement_index, cursor + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors `lower_evidence_forwarding`: subtracts prior erased proof-output calls
+// in the same `(machine, state)` with saturating subtraction.
+public machine compute_evidence_forwarding_index(
+    proof_calls: @[ProofOutputCallRow],
+    machine_symbol: u32,
+    state_symbol: u32,
+    statement_index: u64
+) -> u64
+    requires proof_calls.length <= 4096u64
+{
+    let erased: u64 = count_erased_before_loop(proof_calls, machine_symbol, state_symbol, statement_index, 0u64, 0u64);
+    transition erased >= statement_index {
+        true -> 0u64,
+        false -> {
+            statement_index - erased
+        }
+    }
+}
+
+// Mirrors `check_static_value_shadowing`: refuses missing declarations and
+// non-sort `const`/`value` generic parameters shadowed by a binding.
+public machine check_static_value_shadowing_overlap(
+    has_parameter_decl: bool,
+    is_const_or_value_param: bool,
+    bound_is_universe_sort: bool
+) -> u8 {
+    transition !has_parameter_decl {
+        true -> SHADOW_ERR_MISSING_DECL,
+        false -> {
+            transition !is_const_or_value_param || bound_is_universe_sort {
+                true -> SHADOW_ALLOW,
+                false -> SHADOW_ERR_CONFLICT
+            }
+        }
+    }
+}
