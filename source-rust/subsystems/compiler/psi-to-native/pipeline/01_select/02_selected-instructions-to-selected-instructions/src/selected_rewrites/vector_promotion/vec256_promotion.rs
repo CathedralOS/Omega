@@ -174,6 +174,10 @@ fn sorted_set_contains<K: Copy + Ord>(set: &[K], key: K) -> bool {
 
 #[inline]
 fn sorted_set_insert<K: Copy + Ord>(set: &mut Vec<K>, key: K) -> bool {
+    if set.last().is_none_or(|&last_key| last_key < key) {
+        set.push(key);
+        return true;
+    }
     match set.binary_search(&key) {
         Ok(_) => false,
         Err(pos) => {
@@ -203,6 +207,10 @@ fn sorted_map_get<K: Copy + Ord, V>(map: &[(K, V)], key: K) -> Option<&V> {
 
 #[inline]
 fn sorted_map_insert<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    if map.last().is_none_or(|&(last_key, _)| last_key < key) {
+        map.push((key, value));
+        return;
+    }
     match map.binary_search_by_key(&key, |&(k, _)| k) {
         Ok(pos) => map[pos].1 = value,
         Err(pos) => map.insert(pos, (key, value)),
@@ -211,6 +219,10 @@ fn sorted_map_insert<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) 
 
 #[inline]
 fn sorted_map_insert_if_vacant<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    if map.last().is_none_or(|&(last_key, _)| last_key < key) {
+        map.push((key, value));
+        return;
+    }
     if let Err(pos) = map.binary_search_by_key(&key, |&(k, _)| k) {
         map.insert(pos, (key, value));
     }
@@ -218,6 +230,10 @@ fn sorted_map_insert_if_vacant<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, 
 
 #[inline]
 fn sorted_map_get_or_insert<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, default: V) -> &mut V {
+    if map.last().is_none_or(|&(last_key, _)| last_key < key) {
+        map.push((key, default));
+        return &mut map.last_mut().expect("just pushed").1;
+    }
     match map.binary_search_by_key(&key, |&(k, _)| k) {
         Ok(pos) => &mut map[pos].1,
         Err(pos) => {
