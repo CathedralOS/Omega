@@ -137,6 +137,10 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
     }
     let mut starts = std::mem::take(&mut scratch.starts);
     starts.clear();
+    if source.is_empty() {
+        starts.push(0);
+        return Ok(SimdCompactOffsets { source, starts });
+    }
     let capacity = source.len().saturating_mul(2).saturating_div(5).max(16) + 16;
     starts.reserve(capacity);
 
@@ -166,6 +170,38 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
             Err(err)
         }
     }
+}
+
+fn lex_compact_batch<'source>(
+    first_source_index: usize,
+    worker_sources: &[&'source str],
+    worker_slots: &mut [SimdCompactOffsetsScratch],
+    earliest_error_source_index: &AtomicUsize,
+) -> Result<Vec<SimdCompactOffsets<'source>>, (usize, LexError)> {
+    let mut worker_streams = Vec::with_capacity(worker_sources.len());
+    for (batch_source_offset, (&source, slot)) in worker_sources
+        .iter()
+        .zip(worker_slots.iter_mut())
+        .enumerate()
+    {
+        let source_index = first_source_index + batch_source_offset;
+        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
+            break;
+        }
+        match lex_unit_simd_compact_offsets_reusing(source, slot) {
+            Ok(stream) => worker_streams.push(stream),
+            Err(lex_error) => {
+                earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
+                for (stream_to_recycle, recycled_scratch_slot) in
+                    worker_streams.into_iter().zip(worker_slots.iter_mut())
+                {
+                    stream_to_recycle.recycle(recycled_scratch_slot);
+                }
+                return Err((source_index, lex_error));
+            }
+        }
+    }
+    Ok(worker_streams)
 }
 
 /// Lexes a batch of sources into [`SimdCompactOffsets`] in parallel using `std::thread::scope`
@@ -221,9 +257,13 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
 
     let results_by_worker: Vec<Result<Vec<SimdCompactOffsets<'source>>, (usize, LexError)>> =
         std::thread::scope(|scope| {
-            let mut worker_handles = Vec::with_capacity(ranges.len());
-            let mut remaining_slots = &mut scratch.slots[..source_count];
-            for &(first_source_index, end_source_index) in &ranges {
+            let (&(first_start, first_end), spawned_ranges) = ranges
+                .split_first()
+                .expect("non-empty sources yield at least one range");
+            let (first_slots, mut remaining_slots) =
+                scratch.slots[..source_count].split_at_mut(first_end - first_start);
+            let mut worker_handles = Vec::with_capacity(spawned_ranges.len());
+            for &(first_source_index, end_source_index) in spawned_ranges {
                 let batch_source_count = end_source_index - first_source_index;
                 let (worker_slots, unassigned_slots) =
                     remaining_slots.split_at_mut(batch_source_count);
@@ -231,41 +271,30 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
                 let worker_sources = &sources[first_source_index..end_source_index];
                 let earliest_error_source_index = &earliest_error_source_index;
                 worker_handles.push(scope.spawn(move || {
-                    let mut worker_streams = Vec::with_capacity(batch_source_count);
-                    for (batch_source_offset, (&source, slot)) in worker_sources
-                        .iter()
-                        .zip(worker_slots.iter_mut())
-                        .enumerate()
-                    {
-                        let source_index = first_source_index + batch_source_offset;
-                        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        match lex_unit_simd_compact_offsets_reusing(source, slot) {
-                            Ok(stream) => worker_streams.push(stream),
-                            Err(lex_error) => {
-                                earliest_error_source_index
-                                    .fetch_min(source_index, Ordering::Relaxed);
-                                for (stream_to_recycle, recycled_scratch_slot) in
-                                    worker_streams.into_iter().zip(worker_slots.iter_mut())
-                                {
-                                    stream_to_recycle.recycle(recycled_scratch_slot);
-                                }
-                                return Err((source_index, lex_error));
-                            }
-                        }
-                    }
-                    Ok(worker_streams)
+                    lex_compact_batch(
+                        first_source_index,
+                        worker_sources,
+                        worker_slots,
+                        earliest_error_source_index,
+                    )
                 }));
             }
-            worker_handles
-                .into_iter()
-                .map(|worker_handle| {
+            let first_result = lex_compact_batch(
+                first_start,
+                &sources[first_start..first_end],
+                first_slots,
+                &earliest_error_source_index,
+            );
+            let mut results = Vec::with_capacity(ranges.len());
+            results.push(first_result);
+            for worker_handle in worker_handles {
+                results.push(
                     worker_handle
                         .join()
-                        .expect("simd compact offsets worker panicked")
-                })
-                .collect()
+                        .expect("simd compact offsets worker panicked"),
+                );
+            }
+            results
         });
 
     let mut earliest_source_error: Option<(usize, LexError)> = None;

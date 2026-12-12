@@ -215,8 +215,15 @@ pub fn index_unit_bitmask_reusing<'source>(
     scratch: &mut BitmaskTokenScratch,
 ) -> Result<BitmaskTokenIndex<'source>, LexError> {
     let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
-    let chunk_count = source.len().div_ceil(64);
     starts_masks.clear();
+    if source.is_empty() {
+        return Ok(BitmaskTokenIndex {
+            source,
+            starts_masks,
+            token_count: 0,
+        });
+    }
+    let chunk_count = source.len().div_ceil(64);
     starts_masks.reserve(chunk_count);
 
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -670,7 +677,13 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
 /// total byte volume, avoiding mutexes and scatter/gather on multi-core runs.
 pub(crate) fn byte_balanced_ranges(sources: &[&str], worker_count: usize) -> Vec<(usize, usize)> {
     let source_count = sources.len();
+    if source_count == 0 {
+        return Vec::new();
+    }
     let workers = worker_count.max(1).min(source_count);
+    if workers == 1 {
+        return vec![(0, source_count)];
+    }
     let total_bytes: usize = sources.iter().map(|s| s.len().max(1)).sum();
     let mut ranges = Vec::with_capacity(workers);
     let mut first_source_index = 0usize;
@@ -1504,4 +1517,49 @@ pub(crate) fn decode_quoted_span(source: &str, span: Span, out: &mut Vec<u8>) ->
     sc.scan_quoted(span.start, out)
         .expect("bitmask index already validated string literal");
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_balanced_ranges_handles_empty_single_worker_and_skewed_workloads() {
+        assert!(byte_balanced_ranges(&[], 4).is_empty());
+        let skewed = [
+            "a".repeat(100),
+            "b".repeat(10),
+            "c".repeat(10),
+            "d".repeat(40),
+            "e".repeat(40),
+        ];
+        let slices: Vec<&str> = skewed.iter().map(String::as_str).collect();
+        assert_eq!(byte_balanced_ranges(&slices, 1), vec![(0, 5)]);
+        assert_eq!(byte_balanced_ranges(&slices, 2), vec![(0, 1), (1, 5)]);
+
+        let three = byte_balanced_ranges(&slices, 3);
+        assert_eq!(three.len(), 3);
+        assert_eq!(three[0].0, 0);
+        assert_eq!(three[2].1, 5);
+        for window in three.windows(2) {
+            assert!(window[0].0 < window[0].1);
+            assert_eq!(window[0].1, window[1].0);
+            assert!(window[1].0 < window[1].1);
+        }
+    }
+
+    #[test]
+    fn empty_source_bitmask_index_and_clear_range_work() {
+        let mut scratch = BitmaskTokenScratch::default();
+        let index = index_unit_bitmask_reusing("", &mut scratch).expect("empty source lexes");
+        assert!(index.is_empty());
+        assert!(index.starts_masks().is_empty());
+        assert!(index.cursor().next().is_none());
+
+        let mut starts = u64::MAX;
+        let mut pending_end = 0usize;
+        clear_range_in_chunk(0, 64, 60, 70, &mut starts, &mut pending_end);
+        assert_eq!(starts, bit_range(0, 60));
+        assert_eq!(pending_end, 70);
+    }
 }
