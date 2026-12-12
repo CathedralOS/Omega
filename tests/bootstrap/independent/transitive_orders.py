@@ -11523,6 +11523,124 @@ machine main() -> u8 {
     )
 
 
+def stable_disjunct_and_weighted_pair_rank_cases():
+    pos_src = b"""
+machine has_dup(arr: @[u64; 8], len: u64, target: u64) -> bool requires len <= 8u64 {
+    match len > 0u64 {
+        true -> arr[0u64] == target,
+        false -> false
+    }
+}
+
+machine push_three_safe(arr: @[u64; 8], st: @mutable [u64; 64], idx: u64, ap: u64, top: u64) -> u64
+    requires ap <= 8u64 && top <= 64u64
+{
+    match idx >= 8u64 || has_dup(arr, ap, idx) || top + 3u64 > 64u64 {
+        true -> 0u64,
+        false -> {
+            st[top] = 10u64;
+            st[top + 1u64] = 20u64;
+            st[top + 2u64] = 12u64;
+            match st[top] == 10u64 && st[top + 1u64] == 20u64 && st[top + 2u64] == 12u64 {
+                true -> 42u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine pair_guard_safe(arr: @[u64; 8], a: u64, b: u64) -> u64
+    requires b <= 8u64
+{
+    match a >= b || has_dup(arr, b, a) {
+        true -> 0u64,
+        false -> arr[a]
+    }
+}
+
+machine drain_weighted(rem: u64, sp: u64, acc: u64) -> u64
+    requires rem <= 16u64 && sp <= 32u64 && acc <= 1000u64
+    terminates by 33u64 * rem + sp
+{
+    transition sp > 0u64 {
+        false -> acc,
+        true -> {
+            let top: u64 = sp - 1u64;
+            let next_acc: u64 = match acc < 1000u64 { true -> acc + 1u64, false -> acc };
+            transition top == 0u64 && rem > 0u64 {
+                true -> {
+                    let next_sp: u64 = 2u64;
+                    drain_weighted(rem - 1u64, next_sp, next_acc)
+                },
+                false -> drain_weighted(rem, top, next_acc)
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 8] = [99u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64];
+    mutable st: [u64; 64];
+    let r1: u64 = push_three_safe(@arr, @mutable st, 1u64, 1u64, 10u64);
+    let r2: u64 = pair_guard_safe(@arr, 1u64, 4u64);
+    let r3: u64 = drain_weighted(2u64, 2u64, 0u64);
+    match r1 == 42u64 && r2 == 5u64 && r3 == 6u64 {
+        true -> 42,
+        false -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, src, code, marker):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (code, rows[0][1] + src.index(marker)))
+
+    neg_cases = [
+        neg_case(
+            "call-disjunct-mutable-local-refused",
+            b"machine bump(x: @mutable u64) -> bool { $x = 64u64; false }\nmachine bad(st: @mutable [u64; 64]) -> u64 {\n    mutable top: u64 = 10u64;\n    match top >= 64u64 || bump(@mutable top) {\n        true -> 0u64,\n        false -> { st[top] = 1u64; st[top] }\n    }\n}\nmachine main() -> u8 { mutable st: [u64; 64]; let _r: u64 = bad(@mutable st); 42 }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "call-disjunct-true-arm-refused",
+            b"machine helper(x: u64) -> bool { x == 0u64 }\nmachine bad(st: @mutable [u64; 64], top: u64) -> u64 requires top <= 64u64 {\n    match helper(top) || top + 3u64 <= 64u64 {\n        true -> { st[top + 1u64] = 1u64; st[top + 1u64] },\n        false -> 0u64\n    }\n}\nmachine main() -> u8 { mutable st: [u64; 64]; let _r: u64 = bad(@mutable st, 10u64); 42 }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "weighted-rank-missing-b-bound-refused",
+            b"machine bad(rem: u64, sp: u64) -> u64 requires rem <= 16u64 terminates by 33u64 * rem + sp {\n    transition sp > 0u64 { true -> bad(rem, sp - 1u64), false -> 0u64 }\n}\nmachine main() -> u8 { let _r: u64 = bad(2u64, 2u64); 42 }\n",
+            1,
+            b"machine bad(",
+        ),
+        neg_case(
+            "weighted-rank-u8-overflow-bound-refused",
+            b"machine bad(rem: u8, sp: u8) -> u8 requires rem <= 7u8 && sp <= 32u8 terminates by 33u8 * rem + sp {\n    transition sp > 0u8 { true -> bad(rem, sp - 1u8), false -> 0u8 }\n}\nmachine main() -> u8 { bad(2u8, 2u8) }\n",
+            1,
+            b"machine bad(",
+        ),
+        neg_case(
+            "weighted-rank-b-exceeds-weight-refused",
+            b"machine bad(rem: u64, sp: u64) -> u64 requires rem <= 16u64 && sp <= 32u64 terminates by 33u64 * rem + sp {\n    transition rem > 0u64 { true -> bad(rem - 1u64, 33u64), false -> 0u64 }\n}\nmachine main() -> u8 { let _r: u64 = bad(2u64, 2u64); 42 }\n",
+            2,
+            b"bad(rem - 1u64, 33u64)",
+        ),
+        neg_case(
+            "weighted-rank-nondecreasing-call-refused",
+            b"machine bad(rem: u64, sp: u64) -> u64 requires rem <= 16u64 && sp <= 32u64 terminates by 33u64 * rem + sp {\n    bad(rem, sp)\n}\nmachine main() -> u8 { let _r: u64 = bad(2u64, 2u64); 42 }\n",
+            2,
+            b"bad(rem, sp)",
+        ),
+    ]
+
+    return (
+        [("stable-disjunct-and-weighted-pair-rank", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -11748,6 +11866,9 @@ if __name__ == "__main__":
     se_pr74_pos, se_pr74_neg = subrange_extent_chained_ceiling_shifted_call_u64_eq_and_offset_rank_cases()
     programs.extend(se_pr74_pos)
     refusals.extend(se_pr74_neg)
+    sd_pr75_pos, sd_pr75_neg = stable_disjunct_and_weighted_pair_rank_cases()
+    programs.extend(sd_pr75_pos)
+    refusals.extend(sd_pr75_neg)
     run_cases(__doc__, programs, refusals)
 
 
