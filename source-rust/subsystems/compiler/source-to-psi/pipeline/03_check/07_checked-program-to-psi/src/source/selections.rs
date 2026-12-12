@@ -104,6 +104,7 @@ impl TerminalSourceSelections {
                 .get(question)
                 .ok_or("captured Build call lost its source question")?;
             if matches!(row.selected, SelectionReference::Declaration(_))
+                && !self.invocation_consent.is_empty()
                 && self.invocation_consent.binary_search(&question).is_ok()
             {
                 let entry = (caller, site, target);
@@ -124,7 +125,13 @@ impl TerminalSourceSelections {
             }
             return Ok(());
         }
-        if admitted.len() > 1 {
+        if admitted.is_empty() {
+            let missing = &calls[0];
+            return Err(format!(
+                "captured Build call has no source consent for its exact occurrence and selected declaration: {missing:?}"
+            ));
+        }
+        if admitted.len() > 1 && !admitted.is_sorted() {
             admitted.sort_unstable();
         }
         if let Some(missing) = calls
@@ -157,6 +164,7 @@ impl InvocationSelectionConsent for TerminalSourceSelections {
         question: SelectionQuestionId,
     ) -> bool {
         self.identity == artifact.custody_identity()
+            && !self.invocation_consent.is_empty()
             && self.invocation_consent.binary_search(&question).is_ok()
     }
 

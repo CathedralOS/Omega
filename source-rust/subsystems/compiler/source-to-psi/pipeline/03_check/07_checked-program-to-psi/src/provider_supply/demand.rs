@@ -204,18 +204,22 @@ impl SourcePublication {
         )?;
         // An installation may export a selected provider with no process entry. Check its
         // executable body as a root even when no ordinary entry calls it.
-        let mut roots: Vec<_> = demand_roots
-            .into_iter()
-            .chain(
+        let mut roots = demand_roots;
+        if !selected.is_empty() {
+            roots.extend(
                 closed
                     .bindings()
                     .iter()
                     .filter(|row| selected.binary_search(&row.boundary).is_ok())
                     .map(|row| row.machine),
-            )
-            .collect();
-        roots.sort_unstable();
-        roots.dedup();
+            );
+        }
+        if roots.len() > 1 {
+            if !roots.is_sorted() {
+                roots.sort_unstable();
+            }
+            roots.dedup();
+        }
         let audit = review_package && !accepted.is_invocation();
         let mut admitted_paths = Vec::new();
         for root in roots {
@@ -249,7 +253,9 @@ impl SourcePublication {
             .into_iter()
             .map(|row| (row.boundary, row.name))
             .collect();
-        labels.sort_unstable_by_key(|(boundary, _)| *boundary);
+        if labels.len() > 1 && !labels.is_sorted_by_key(|(boundary, _)| *boundary) {
+            labels.sort_unstable_by_key(|(boundary, _)| *boundary);
+        }
         Ok(SourceProviderFacts::new(
             accepted,
             target,
@@ -270,6 +276,9 @@ impl AcceptedTerminalSource {
         supplies: &[NativeBuildSupply],
         reached: &[BoundaryMachineId],
     ) -> Vec<SourceNativeBinding> {
+        if reached.is_empty() || supplies.is_empty() {
+            return Vec::new();
+        }
         let mut bindings = Vec::new();
         for supply in supplies
             .iter()

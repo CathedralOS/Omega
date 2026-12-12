@@ -42,7 +42,9 @@ pub(crate) fn issue(
                     .filter_map(|request| request.declaration.as_ref().ok().copied())
                     .collect();
                 if calling.len() > 1 {
-                    calling.sort_unstable();
+                    if !calling.is_sorted() {
+                        calling.sort_unstable();
+                    }
                     calling.dedup();
                 }
                 Ok(calling

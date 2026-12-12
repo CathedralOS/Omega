@@ -34,17 +34,18 @@ impl AcceptedTerminalSource {
             if supplies.peek().is_none() {
                 return Ok(Default::default());
             }
-            let mut declared = declared.iter().collect::<Vec<_>>();
-            if declared.len() > 1 {
-                let key = |row: &&DeclaredBoundaryRequirement| {
-                    (
-                        row.slot.arena_index(),
-                        row.slot.generation(),
-                        row.requirement.arena_index(),
-                        row.requirement.generation(),
-                    )
-                };
-                declared.sort_unstable_by_key(key);
+            let key = |row: &DeclaredBoundaryRequirement| {
+                (
+                    row.slot.arena_index(),
+                    row.slot.generation(),
+                    row.requirement.arena_index(),
+                    row.requirement.generation(),
+                )
+            };
+            let mut sorted_declared = Vec::new();
+            let use_borrowed = if declared.len() <= 1 {
+                true
+            } else if declared.is_sorted_by_key(key) {
                 if declared
                     .windows(2)
                     .any(|pair| key(&pair[0]) == key(&pair[1]))
@@ -53,7 +54,20 @@ impl AcceptedTerminalSource {
                         "one accepted declaration for a native requirement",
                     ));
                 }
-            }
+                true
+            } else {
+                sorted_declared = declared.iter().collect();
+                sorted_declared.sort_unstable_by_key(|row| key(row));
+                if sorted_declared
+                    .windows(2)
+                    .any(|pair| key(pair[0]) == key(pair[1]))
+                {
+                    return Err(unavailable(
+                        "one accepted declaration for a native requirement",
+                    ));
+                }
+                false
+            };
             let mut bindings = source_provider_publication::SourceNativeBindingInventory::default();
             let typed = self.source();
             for supply in supplies {
@@ -71,25 +85,42 @@ impl AcceptedTerminalSource {
                     selection.subject.arena_index(),
                     selection.subject.generation(),
                 );
-                let start = declared
-                    .partition_point(|row| (row.slot.arena_index(), row.slot.generation()) < slot);
-                for row in declared[start..]
-                    .iter()
-                    .take_while(|row| row.slot == selection.subject)
-                {
-                    if generic_import && row.requirement == selection.requirement {
-                        continue;
-                    }
-                    let binding =
-                        supply
-                            .materialization_for(typed, row.requirement)
-                            .map_err(|reason| {
+                let mut visit_row =
+                    |row: &DeclaredBoundaryRequirement| -> Result<(), Vec<Diagnostic>> {
+                        if generic_import && row.requirement == selection.requirement {
+                            return Ok(());
+                        }
+                        let binding = supply.materialization_for(typed, row.requirement).map_err(
+                            |reason| {
                                 vec![Diagnostic::error(reason).with_refusal_kind(
                                     diagnostics::PublicationRefusalKind::PackageReviewRefused,
                                 )]
-                            })?;
-                    if let Some(binding) = binding {
-                        bindings.applications.push((row.boundary, binding));
+                            },
+                        )?;
+                        if let Some(binding) = binding {
+                            bindings.applications.push((row.boundary, binding));
+                        }
+                        Ok(())
+                    };
+                if use_borrowed {
+                    let start = declared.partition_point(|row| {
+                        (row.slot.arena_index(), row.slot.generation()) < slot
+                    });
+                    for row in declared[start..]
+                        .iter()
+                        .take_while(|row| row.slot == selection.subject)
+                    {
+                        visit_row(row)?;
+                    }
+                } else {
+                    let start = sorted_declared.partition_point(|row| {
+                        (row.slot.arena_index(), row.slot.generation()) < slot
+                    });
+                    for &row in sorted_declared[start..]
+                        .iter()
+                        .take_while(|row| row.slot == selection.subject)
+                    {
+                        visit_row(row)?;
                     }
                 }
                 if bindings.applications.len() == before {
