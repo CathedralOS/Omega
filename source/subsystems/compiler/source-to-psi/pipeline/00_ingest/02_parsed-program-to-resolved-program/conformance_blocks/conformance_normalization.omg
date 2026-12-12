@@ -1,0 +1,292 @@
+// Stage 02 conformance block normalization: overload dispatch-shape matching,
+// realization completeness fast path, duplicate/missing-default row validation,
+// and named implementation value binding eligibility.
+//
+// Mirrors `selections/conformance_blocks.rs`.
+
+public const ROW_SOURCE_INLINE: u8 = 0u8;
+public const ROW_SOURCE_REFERENCE: u8 = 1u8;
+public const ROW_SOURCE_TRAIT_DEFAULT: u8 = 2u8;
+
+public const MATCH_OUTCOME_NO_CANDIDATE: u8 = 0u8;
+public const MATCH_OUTCOME_UNIQUE: u8 = 1u8;
+public const MATCH_OUTCOME_INHERITED_COLLISION: u8 = 2u8;
+public const MATCH_OUTCOME_AMBIGUOUS_OVERLOAD: u8 = 3u8;
+
+public const ROW_INSERT_OK: u8 = 0u8;
+public const ROW_INSERT_SKIP_DEFAULT: u8 = 1u8;
+public const ROW_INSERT_DUPLICATE_ERROR: u8 = 2u8;
+
+public const MISSING_REQ_PRESENT: u8 = 0u8;
+public const MISSING_REQ_SYNTHESIZE_DEFAULT: u8 = 1u8;
+public const MISSING_REQ_INCOMPLETE_ERROR: u8 = 2u8;
+
+public data CandidateSlot [copy] {
+    declaring_trait_id: u32;
+    requirement_id: u32;
+    result_shape_id: u32;
+}
+
+public data RealizationCandidate [copy] {
+    machine_id: u32;
+    result_shape_id: u32;
+}
+
+public data OverloadMatchSummary [copy] {
+    outcome: u8;
+    matched_count: u32;
+    selected_requirement_id: u32;
+    selected_machine_id: u32;
+}
+
+public data NormalizedRowKey [copy] {
+    declaring_trait_id: u32;
+    requirement_id: u32;
+}
+
+// Whether the initial realization list from `resolve_realizations(..., None)`
+// is guaranteed complete so shape filtering can reuse it without re-running
+// source-span symbol lookups (which truncate 3+ overloads to Ambiguous{a,b}).
+public machine realizations_are_complete_for_shape_filter(
+    has_provisional_ordinal: bool,
+    has_valid_machine_symbol: bool,
+    has_authored_source_span: bool,
+    realization_count: u64
+) -> bool {
+    realization_count <= 1u64 || has_provisional_ordinal || has_valid_machine_symbol || !has_authored_source_span
+}
+
+// Check whether multiple candidates come from distinct declaring traits.
+machine candidates_span_multiple_traits_loop(
+    candidates: @[CandidateSlot],
+    first_trait: u32,
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 || index >= candidates.length {
+        true -> false,
+        false ->
+            match candidates[index].declaring_trait_id != first_trait {
+                true -> true,
+                false -> candidates_span_multiple_traits_loop(candidates, first_trait, index + 1u64, remaining - 1u64)
+            }
+    }
+}
+
+// Scan realizations matching a single candidate's result dispatch shape.
+machine match_realizations_for_candidate_loop(
+    realizations: @[RealizationCandidate],
+    candidate: CandidateSlot,
+    index: u64,
+    matched_count: u32,
+    selected_req: u32,
+    selected_machine: u32,
+    remaining: u64
+) -> OverloadMatchSummary
+    terminates by remaining
+{
+    match remaining == 0u64 || index >= realizations.length {
+        true ->
+            OverloadMatchSummary {
+                outcome: MATCH_OUTCOME_UNIQUE,
+                matched_count: matched_count,
+                selected_requirement_id: selected_req,
+                selected_machine_id: selected_machine
+            },
+        false -> {
+            let real: RealizationCandidate = realizations[index];
+            match real.result_shape_id == candidate.result_shape_id {
+                true ->
+                    match_realizations_for_candidate_loop(
+                        realizations,
+                        candidate,
+                        index + 1u64,
+                        matched_count +% 1u32,
+                        candidate.requirement_id,
+                        real.machine_id,
+                        remaining - 1u64
+                    ),
+                false ->
+                    match_realizations_for_candidate_loop(
+                        realizations,
+                        candidate,
+                        index + 1u64,
+                        matched_count,
+                        selected_req,
+                        selected_machine,
+                        remaining - 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine match_candidates_by_shape_loop(
+    candidates: @[CandidateSlot],
+    realizations: @[RealizationCandidate],
+    cand_index: u64,
+    matched_count: u32,
+    selected_req: u32,
+    selected_machine: u32,
+    remaining: u64
+) -> OverloadMatchSummary
+    terminates by remaining
+{
+    match remaining == 0u64 || cand_index >= candidates.length {
+        true ->
+            OverloadMatchSummary {
+                outcome: MATCH_OUTCOME_UNIQUE,
+                matched_count: matched_count,
+                selected_requirement_id: selected_req,
+                selected_machine_id: selected_machine
+            },
+        false -> {
+            let step: OverloadMatchSummary = match_realizations_for_candidate_loop(
+                realizations,
+                candidates[cand_index],
+                0u64,
+                matched_count,
+                selected_req,
+                selected_machine,
+                realizations.length
+            );
+            match_candidates_by_shape_loop(
+                candidates,
+                realizations,
+                cand_index + 1u64,
+                step.matched_count,
+                step.selected_requirement_id,
+                step.selected_machine_id,
+                remaining - 1u64
+            )
+        }
+    }
+}
+
+// Match authored conformance candidates against realizations, using direct
+// 1:1 fast path when both lists have length 1 and otherwise filtering pairs
+// by result dispatch shape.
+public machine select_conformance_row_match(
+    candidates: @[CandidateSlot],
+    realizations: @[RealizationCandidate],
+    declaring_trait_is_unqualified: bool
+) -> OverloadMatchSummary {
+    match candidates.length == 0u64 {
+        true -> OverloadMatchSummary {
+                outcome: MATCH_OUTCOME_NO_CANDIDATE,
+                matched_count: 0u32,
+                selected_requirement_id: 0u32,
+                selected_machine_id: 0u32
+            },
+        false ->
+            match candidates.length == 1u64 && realizations.length == 1u64 {
+                true ->
+                    OverloadMatchSummary {
+                        outcome: MATCH_OUTCOME_UNIQUE,
+                        matched_count: 1u32,
+                        selected_requirement_id: candidates[0u64].requirement_id,
+                        selected_machine_id: realizations[0u64].machine_id
+                    },
+                false -> {
+                    let shaped: OverloadMatchSummary = match_candidates_by_shape_loop(candidates, realizations, 0u64, 0u32, 0u32, 0u32, candidates.length);
+                    match shaped.matched_count == 1u32 {
+                        true -> shaped,
+                        false -> {
+                            let multi_trait: bool = declaring_trait_is_unqualified && candidates_span_multiple_traits_loop(
+                                candidates,
+                                candidates[0u64].declaring_trait_id,
+                                1u64,
+                                candidates.length
+                            );
+                            match multi_trait {
+                                true ->
+                                    OverloadMatchSummary {
+                                        outcome: MATCH_OUTCOME_INHERITED_COLLISION,
+                                        matched_count: shaped.matched_count,
+                                        selected_requirement_id: 0u32,
+                                        selected_machine_id: 0u32
+                                    },
+                                false ->
+                                    OverloadMatchSummary {
+                                        outcome: MATCH_OUTCOME_AMBIGUOUS_OVERLOAD,
+                                        matched_count: shaped.matched_count,
+                                        selected_requirement_id: 0u32,
+                                        selected_machine_id: 0u32
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Check whether a normalized row table already fills (declaring_trait, requirement).
+machine row_table_contains_loop(
+    rows: @[NormalizedRowKey],
+    declaring_trait_id: u32,
+    requirement_id: u32,
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 || index >= rows.length {
+        true -> false,
+        false -> {
+            let row: NormalizedRowKey = rows[index];
+            match row.declaring_trait_id == declaring_trait_id && row.requirement_id == requirement_id {
+                true -> true,
+                false -> row_table_contains_loop(rows, declaring_trait_id, requirement_id, index + 1u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Decide whether inserting an authored row succeeds, skips a shadowed trait
+// default, or fails as a duplicate authored slot.
+public machine classify_row_insertion(
+    existing_rows: @[NormalizedRowKey],
+    declaring_trait_id: u32,
+    requirement_id: u32,
+    row_source: u8
+) -> u8 {
+    let already_filled: bool = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
+    match already_filled {
+        false -> ROW_INSERT_OK,
+        true ->
+            match row_source == ROW_SOURCE_TRAIT_DEFAULT {
+                true -> ROW_INSERT_SKIP_DEFAULT,
+                false -> ROW_INSERT_DUPLICATE_ERROR
+            }
+    }
+}
+
+// Decide whether a requirement from the closure is already filled, should
+// synthesize a trait default row, or fails as an incomplete conformance.
+public machine classify_missing_requirement(
+    existing_rows: @[NormalizedRowKey],
+    declaring_trait_id: u32,
+    requirement_id: u32,
+    requirement_is_default: bool
+) -> u8 {
+    let already_filled: bool = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
+    match already_filled {
+        true -> MISSING_REQ_PRESENT,
+        false ->
+            match requirement_is_default {
+                true -> MISSING_REQ_SYNTHESIZE_DEFAULT,
+                false -> MISSING_REQ_INCOMPLETE_ERROR
+            }
+    }
+}
+
+// Fast-path eligibility gate for `bind_named_implementation_values`.
+public machine should_run_named_implementation_value_binding(
+    conformance_count: u64,
+    work_len: u64
+) -> bool {
+    conformance_count > 0u64 && work_len > 0u64
+}
