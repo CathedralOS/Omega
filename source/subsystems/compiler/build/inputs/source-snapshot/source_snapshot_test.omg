@@ -1,0 +1,366 @@
+use {wire}/digest_encoder.omg as dde;
+use source_snapshot_core.omg as ss;
+
+public trait SourceSnapshotTests {
+    machine run()
+        crashes? Trap;
+}
+
+data PoolWrite [copy] {
+    span: |ss|::NameSpan;
+    next_len: u64;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine copy_literal(
+    pool: @mutable [u8],
+    dst: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst <= pool.length
+    requires src.length <= pool.length - dst
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> {
+        },
+        false -> {
+            pool[dst + idx] = src[idx];
+            copy_literal(pool, dst, src, idx + 1u64)
+        }
+    }
+}
+
+machine append_literal(
+    pool: @mutable [u8],
+    pool_len: u64,
+    text: @[u8]
+) -> PoolWrite
+    requires pool_len <= pool.length
+    ensures result.next_len <= pool.length
+    crashes? Trap
+{
+    transition text.length <= pool.length - pool_len {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_literal(pool, pool_len, text, 0u64);
+            let span: |ss|::NameSpan = |ss|::NameSpan { offset: pool_len, len: text.length };
+            PoolWrite { span: span, next_len: pool_len + text.length }
+        }
+    }
+}
+
+machine digests_equal_step(
+    a: @[u8; 32],
+    b: @[u8; 32],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx == 32u64 {
+        true -> true,
+        false -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                false -> digests_equal_step(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine digests_equal(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    digests_equal_step(@a, @b, 0u64)
+}
+
+machine make_dir_row(
+    name: |ss|::NameSpan
+) -> |ss|::CapturedMetadataRow {
+    mutable d: [u8; 32];
+    |ss|::CapturedMetadataRow {
+        name: name,
+        kind: |ss|::ROW_KIND_DIRECTORY,
+        executable: false,
+        logical_byte_length: 0u64,
+        has_digest: false,
+        content_digest: d
+    }
+}
+
+machine make_file_row(
+    name: |ss|::NameSpan,
+    executable: bool,
+    content: @[u8]
+) -> |ss|::CapturedMetadataRow {
+    |ss|::CapturedMetadataRow {
+        name: name,
+        kind: |ss|::ROW_KIND_FILE,
+        executable: executable,
+        logical_byte_length: content.length,
+        has_digest: true,
+        content_digest: |dde|::content_identity(content)
+    }
+}
+
+machine make_symlink_row(
+    name: |ss|::NameSpan,
+    target: @[u8]
+) -> |ss|::CapturedMetadataRow {
+    |ss|::CapturedMetadataRow {
+        name: name,
+        kind: |ss|::ROW_KIND_SYMLINK,
+        executable: false,
+        logical_byte_length: target.length,
+        has_digest: true,
+        content_digest: |dde|::content_identity(target)
+    }
+}
+
+public machine test_canonicalize_commitments_and_order_independence()
+    satisfies SourceSnapshotTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    let p_root: PoolWrite = append_literal(@mutable pool[..], 0u64, "");
+    let p_a: PoolWrite = append_literal(@mutable pool[..], p_root.next_len, "a.omg");
+    let p_dir: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "dir");
+    let p_dir_other: PoolWrite = append_literal(@mutable pool[..], p_dir.next_len, "dir-other");
+    let p_dir_b: PoolWrite = append_literal(@mutable pool[..], p_dir_other.next_len, "dir/b.omg");
+    let p_dir_sub: PoolWrite = append_literal(@mutable pool[..], p_dir_b.next_len, "dir/sub");
+    let p_dir_sub_c: PoolWrite = append_literal(@mutable pool[..], p_dir_sub.next_len, "dir/sub/c.omg");
+    let p_link: PoolWrite = append_literal(@mutable pool[..], p_dir_sub_c.next_len, "link.omg");
+
+    // 1. canonicalize_capture_rows sorts unsorted rows and rejects duplicates.
+    mutable unsorted: [|ss|::CapturedMetadataRow; 4] = [
+        make_dir_row(p_dir_b.span),
+        make_dir_row(p_a.span),
+        make_dir_row(p_root.span),
+        make_dir_row(p_dir.span)
+    ];
+    require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable unsorted[..], 4u64) == |ss|::SNAP_OK);
+    require_true(|ss|::compare_spans(@pool[..], unsorted[0].name, p_root.span) == 0i8);
+    require_true(|ss|::compare_spans(@pool[..], unsorted[1].name, p_a.span) == 0i8);
+    require_true(|ss|::compare_spans(@pool[..], unsorted[2].name, p_dir.span) == 0i8);
+    require_true(|ss|::compare_spans(@pool[..], unsorted[3].name, p_dir_b.span) == 0i8);
+
+    mutable dup_rows: [|ss|::CapturedMetadataRow; 3] = [
+        make_dir_row(p_dir_b.span),
+        make_dir_row(p_root.span),
+        make_dir_row(p_dir_b.span)
+    ];
+    require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable dup_rows[..], 3u64) == |ss|::SNAP_ERR_DUPLICATE_NAME);
+
+    // 2. Order-independent BLAKE3 commitments via build_retained_entries_input.
+    mutable enc: |dde|::DomainDigestEncoder;
+    let file_a: |ss|::CapturedMetadataRow = make_file_row(p_a.span, false, "alpha");
+    let file_b: |ss|::CapturedMetadataRow = make_file_row(p_dir_b.span, true, "beta");
+    let link_row: |ss|::CapturedMetadataRow = make_symlink_row(p_link.span, "a.omg");
+    let ordered_in: [|ss|::CapturedMetadataRow; 4] = [file_a, make_dir_row(p_dir.span), file_b, link_row];
+    let shuffled_in: [|ss|::CapturedMetadataRow; 4] = [link_row, file_b, file_a, make_dir_row(p_dir.span)];
+
+    mutable out_ordered: [|ss|::CapturedMetadataRow; 8];
+    mutable out_shuffled: [|ss|::CapturedMetadataRow; 8];
+    let r_ord: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+        @mutable enc,
+        @pool[..],
+        @ordered_in[..],
+        4u64,
+        @mutable out_ordered[..],
+        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+    );
+    let r_shuf: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+        @mutable enc,
+        @pool[..],
+        @shuffled_in[..],
+        4u64,
+        @mutable out_shuffled[..],
+        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+    );
+    require_true(r_ord.status == |ss|::SNAP_OK && r_ord.row_count == 5u64);
+    require_true(r_shuf.status == |ss|::SNAP_OK && r_shuf.row_count == 5u64);
+    require_true(r_ord.aggregate_content_bytes == 14u64); // 5 ("alpha") + 4 ("beta") + 5 ("a.omg")
+    require_true(digests_equal(r_ord.commitment, r_shuf.commitment));
+
+    // Changing executable bit changes the commitment.
+    let file_b_nonexec: |ss|::CapturedMetadataRow = make_file_row(p_dir_b.span, false, "beta");
+    let changed_in: [|ss|::CapturedMetadataRow; 4] = [file_a, make_dir_row(p_dir.span), file_b_nonexec, link_row];
+    let r_chg: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+        @mutable enc,
+        @pool[..],
+        @changed_in[..],
+        4u64,
+        @mutable out_shuffled[..],
+        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+    );
+    require_true(r_chg.status == |ss|::SNAP_OK && !digests_equal(r_ord.commitment, r_chg.commitment));
+
+    // Duplicate retained entries fail with SNAP_ERR_DUPLICATE_NAME.
+    let dup_in: [|ss|::CapturedMetadataRow; 2] = [file_a, file_a];
+    let r_dup: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+        @mutable enc,
+        @pool[..],
+        @dup_in[..],
+        2u64,
+        @mutable out_shuffled[..],
+        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+    );
+    require_true(r_dup.status == |ss|::SNAP_ERR_DUPLICATE_NAME);
+
+    // Row limit enforcement.
+    let r_lim: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(@mutable enc, @pool[..], @ordered_in[..], 4u64, @mutable out_shuffled[..], 3u64);
+    require_true(r_lim.status == |ss|::SNAP_ERR_ROW_LIMIT);
+}
+
+public machine test_physical_modes_direct_children_required_members_and_requests()
+    satisfies SourceSnapshotTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    let p_root: PoolWrite = append_literal(@mutable pool[..], 0u64, "");
+    let p_a: PoolWrite = append_literal(@mutable pool[..], p_root.next_len, "a.omg");
+    let p_dir: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "dir");
+    let p_dir_other: PoolWrite = append_literal(@mutable pool[..], p_dir.next_len, "dir-other");
+    let p_dir_b: PoolWrite = append_literal(@mutable pool[..], p_dir_other.next_len, "dir/b.omg");
+    let p_dir_sub: PoolWrite = append_literal(@mutable pool[..], p_dir_b.next_len, "dir/sub");
+    let p_dir_sub_c: PoolWrite = append_literal(@mutable pool[..], p_dir_sub.next_len, "dir/sub/c.omg");
+    let p_missing: PoolWrite = append_literal(@mutable pool[..], p_dir_sub_c.next_len, "absent.omg");
+    let p_bad_rel: PoolWrite = append_literal(@mutable pool[..], p_missing.next_len, "dir/../escape.omg");
+
+    // 1. Physical row admission: canonical Unix modes (0o555 dir, 0o444/0o555 file), symlink, unsupported, content ceiling.
+    let digest_a: [u8; 32] = |dde|::content_identity("payload");
+    let dir_bad_mode: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+        p_dir.span,
+        |ss|::PhysicalRowSpec {
+            kind: |ss|::ROW_KIND_DIRECTORY,
+            is_unix: true,
+            unix_mode: 493u32, // 0o755 (writable!)
+            executable_flag: false,
+            byte_length: 0u64,
+            content_digest: digest_a
+        },
+        0u64
+    );
+    require_true(dir_bad_mode.status == |ss|::SNAP_ERR_NON_CANONICAL_MODE);
+
+    let dir_ok: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+        p_dir.span,
+        |ss|::PhysicalRowSpec {
+            kind: |ss|::ROW_KIND_DIRECTORY,
+            is_unix: true,
+            unix_mode: |ss|::UNIX_MODE_DIR_CANONICAL,
+            executable_flag: false,
+            byte_length: 0u64,
+            content_digest: digest_a
+        },
+        0u64
+    );
+    require_true(dir_ok.status == |ss|::SNAP_OK && dir_ok.is_dir);
+
+    let file_exec: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+        p_a.span,
+        |ss|::PhysicalRowSpec {
+            kind: |ss|::ROW_KIND_FILE,
+            is_unix: true,
+            unix_mode: |ss|::UNIX_MODE_FILE_EXEC,
+            executable_flag: false,
+            byte_length: 7u64,
+            content_digest: digest_a
+        },
+        10u64
+    );
+    require_true(file_exec.status == |ss|::SNAP_OK && file_exec.row.executable && file_exec.aggregate_content_bytes == 17u64);
+
+    let file_overflow: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+        p_a.span,
+        |ss|::PhysicalRowSpec {
+            kind: |ss|::ROW_KIND_FILE,
+            is_unix: false,
+            unix_mode: 0u32,
+            executable_flag: false,
+            byte_length: 100u64,
+            content_digest: digest_a
+        },
+        |ss|::CANONICAL_BUILD_SOURCE_CONTENT_BYTE_LIMIT - 50u64
+    );
+    require_true(file_overflow.status == |ss|::SNAP_ERR_CONTENT_BYTE_LIMIT);
+
+    let unsupported: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+        p_a.span,
+        |ss|::PhysicalRowSpec {
+            kind: |ss|::ROW_KIND_UNSUPPORTED,
+            is_unix: true,
+            unix_mode: 0u32,
+            executable_flag: false,
+            byte_length: 0u64,
+            content_digest: digest_a
+        },
+        0u64
+    );
+    require_true(unsupported.status == |ss|::SNAP_ERR_UNSUPPORTED_KIND);
+
+    // 2. Direct children lookup and required_members verification on sorted tree (including "dir-other" between "dir" and "dir/").
+    let tree: [|ss|::CapturedMetadataRow; 7] = [
+        make_dir_row(p_root.span),
+        make_dir_row(p_a.span),
+        make_dir_row(p_dir.span),
+        make_dir_row(p_dir_other.span),
+        make_dir_row(p_dir_b.span),
+        make_dir_row(p_dir_sub.span),
+        make_dir_row(p_dir_sub_c.span)
+    ];
+    mutable children: [u64; 8];
+    let root_kids: |ss|::DirectChildrenResult = |ss|::direct_children_of_dir(@pool[..], @tree[..], 7u64, p_root.span, @mutable children[..]);
+    // Root direct children: "a.omg" (idx 1), "dir" (idx 2), "dir-other" (idx 3).
+    require_true(root_kids.status == |ss|::SNAP_OK && root_kids.count == 3u64 && children[0] == 1u64 && children[1] == 2u64 && children[2] == 3u64);
+
+    let dir_kids: |ss|::DirectChildrenResult = |ss|::direct_children_of_dir(@pool[..], @tree[..], 7u64, p_dir.span, @mutable children[..]);
+    // "dir" direct children: "dir/b.omg" (idx 4) and "dir/sub" (idx 5), skipping "dir-other" and "dir/sub/c.omg".
+    require_true(dir_kids.status == |ss|::SNAP_OK && dir_kids.count == 2u64 && children[0] == 4u64 && children[1] == 5u64);
+
+    let req_ok: [|ss|::NameSpan; 2] = [p_a.span, p_dir_sub_c.span];
+    require_true(|ss|::require_source_members(@pool[..], @tree[..], 7u64, @req_ok[..], 2u64) == |ss|::SNAP_OK);
+    let req_miss: [|ss|::NameSpan; 2] = [p_a.span, p_missing.span];
+    require_true(|ss|::require_source_members(@pool[..], @tree[..], 7u64, @req_miss[..], 2u64) == |ss|::SNAP_ERR_MISSING_REQUIRED_MEMBER);
+
+    // 3. Non-nested capture request validation (including "dir-other" sitting between "dir" and "dir/b.omg" in byte order!).
+    mutable good_req: [|ss|::CaptureRequestRow; 3] = [
+        |ss|::CaptureRequestRow { name: p_dir_other.span, required: true },
+        |ss|::CaptureRequestRow { name: p_dir.span, required: true },
+        |ss|::CaptureRequestRow { name: p_a.span, required: false }
+    ];
+    require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable good_req[..], 3u64) == |ss|::SNAP_OK);
+
+    mutable nested_req: [|ss|::CaptureRequestRow; 3] = [
+        |ss|::CaptureRequestRow { name: p_dir_b.span, required: true },
+        |ss|::CaptureRequestRow { name: p_dir_other.span, required: false },
+        |ss|::CaptureRequestRow { name: p_dir.span, required: true }
+    ];
+    require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable nested_req[..], 3u64) == |ss|::SNAP_ERR_NESTED_REQUEST);
+
+    mutable bad_name_req: [|ss|::CaptureRequestRow; 1] = [|ss|::CaptureRequestRow { name: p_bad_rel.span, required: true }];
+    require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable bad_name_req[..], 1u64) == |ss|::SNAP_ERR_NON_CANONICAL_NAME);
+}
