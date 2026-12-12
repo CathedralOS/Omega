@@ -24,6 +24,9 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
     ) -> Checked<Vec<StorageUse>> {
         let mut verdicts = Vec::new();
+        #[cfg(feature = "publication-profile")]
+        let sample =
+            crate::reports::profile::BYTE_CHANGES.start(module.types.structural_types.len());
         let changes =
             terminal_semantics::structural_qualifications::byte_qualification_change_judgments_in(
                 module,
@@ -44,6 +47,8 @@ impl<'a> Storage<'a> {
                     self.foreign(Construct::Machine, error.detail)
                 }
             })?;
+        #[cfg(feature = "publication-profile")]
+        drop(sample);
         for (edge, established) in changes {
             if !established {
                 let concerns = Construct::Edge(edge);

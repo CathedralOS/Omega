@@ -1,6 +1,8 @@
 //! Inspect a planned Product without running its application or emitting native code.
 
 use super::{InspectTerminalError, inspection_workspace};
+use crate::commands::compile::print_phases;
+use artifacts::compile_timings::CompileTimings;
 use omega_source::analysis::{Location, Origins};
 use package_manager::project::{ProjectInput, RootBuildInputs, open_products};
 use semantic_vocabulary::{BlockId, MachineId, OperationId, StructuralTypeId};
@@ -18,6 +20,7 @@ impl SourceInspection {
 pub fn inspect_source_with_origins(
     root_path: &Path,
     profile: TargetProfile,
+    timed: bool,
     product_ready: impl FnOnce(),
 ) -> Result<SourceInspection, InspectTerminalError> {
     let scratch = inspection_workspace()?;
@@ -27,7 +30,7 @@ pub fn inspect_source_with_origins(
         ProjectInput::File(root_path),
         &[profile],
         false,
-        false,
+        timed,
         scratch.path(),
         RootBuildInputs::default(),
     )
@@ -35,11 +38,24 @@ pub fn inspect_source_with_origins(
     let product = products
         .select(profile)
         .map_err(InspectTerminalError::Diagnostics)?;
+    if timed {
+        print_phases("Open", products.open_timings());
+        print_phases("Build", product.timings());
+        print_phases("Dependency Builds", product.dependency_timings());
+        print_phases("Dependency Handoff", product.handoff_timings());
+    }
     product
         .product_stage(&[profile])
         .and_then(|stage| {
             product_ready();
-            compiler::inspect_with_origins(stage.source())
+            if !timed {
+                return compiler::inspect_with_origins(stage.source());
+            }
+            let mut timings = CompileTimings::enabled();
+            let result = compiler::inspect_with_origins_and_timings(stage.source(), &mut timings);
+            // Keep completed phases even if the product was refused.
+            print_phases("Product", &timings);
+            result
         })
         .map(SourceInspection)
         .map_err(|mut rows| {
@@ -101,7 +117,7 @@ fn transient_origins_refer_to_the_ordinary_psi_module() {
             .join("tests/fixtures/analyze/layout/run/nested/main.omg");
         let ordinary = super::inspect_source(&root, Some("linux_x86_64"), None).unwrap();
         let profile = TargetProfile::from_omega_target_name(Some("linux_x86_64")).unwrap();
-        let inspection = inspect_source_with_origins(&root, profile, || {}).unwrap();
+        let inspection = inspect_source_with_origins(&root, profile, false, || {}).unwrap();
         let module = inspection.module();
         assert_eq!(module, ordinary.artifact.semantic_module());
         assert!(ordinary.artifact.debug_bytes().is_none());

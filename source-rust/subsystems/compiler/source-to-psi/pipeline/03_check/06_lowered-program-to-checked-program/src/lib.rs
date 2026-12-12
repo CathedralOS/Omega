@@ -122,6 +122,8 @@ mod obligations {
 mod reports {
     pub(crate) mod branch_warnings;
     pub(crate) mod describe;
+    #[cfg(feature = "publication-profile")]
+    pub(crate) mod profile;
     pub(crate) mod slow_check;
 }
 

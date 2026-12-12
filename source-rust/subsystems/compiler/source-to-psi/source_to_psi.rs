@@ -25,7 +25,9 @@ pub use driver::parse_source_batch::{
 };
 pub use driver::stage_sources::ParsedStageSources;
 pub use driver::{compile_product, compile_time_invocations, registered_tests};
-pub use inspection::{InspectionLocation, SourceInspection, inspect_with_origins};
+pub use inspection::{
+    InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
+};
 pub use representations::{PublishedTargetProgram, RuntimePermissionDeclarations, publication};
 
 pub mod representations;

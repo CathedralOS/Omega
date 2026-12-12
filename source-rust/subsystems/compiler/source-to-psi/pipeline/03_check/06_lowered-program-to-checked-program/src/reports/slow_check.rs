@@ -27,6 +27,11 @@ pub(crate) const DEFAULT_SLOW_CHECK_MS: u64 = 5_000;
 /// Number of active timed `judge_publication` invocations in this process.
 static TIMINGS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(feature = "publication-profile")]
+pub(super) fn timed() -> bool {
+    TIMINGS_ACTIVE.load(Ordering::Acquire) > 0
+}
+
 struct TimingsScopeGuard {
     active: bool,
 }
@@ -46,6 +51,10 @@ pub fn with_slow_check_timings<T>(enabled: bool, work: impl FnOnce() -> T) -> T 
         TIMINGS_ACTIVE.fetch_add(1, Ordering::AcqRel);
     }
     let _guard = TimingsScopeGuard { active: enabled };
+    #[cfg(feature = "publication-profile")]
+    if enabled {
+        return super::profile::measure(work);
+    }
     work()
 }
 

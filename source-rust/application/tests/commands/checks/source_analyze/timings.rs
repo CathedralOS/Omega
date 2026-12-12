@@ -34,6 +34,14 @@ fn timings_leave_the_report_and_wire_unchanged() {
     assert!(!String::from_utf8_lossy(&plain.stderr).contains("analysis begin"));
     let (text, trace) = measured(&[root, "--wire", second.to_str().unwrap()]);
     assert_eq!(text, plain.stdout);
+    for label in [
+        "Product / Product/resolve:",
+        "Product / Psi 05:",
+        "Product / Psi 06:",
+        "Product / Product/publish:",
+    ] {
+        assert!(trace.contains(label), "{trace}");
+    }
     assert_eq!(fs::read(first).unwrap(), fs::read(&second).unwrap());
     let report = omega_source::analysis::wire::decode(&fs::read(second).unwrap()).unwrap();
     let stages = [
@@ -73,12 +81,31 @@ fn timings_leave_the_report_and_wire_unchanged() {
 }
 
 #[test]
+fn a_refusal_keeps_the_diagnostic_and_stops_before_publication() {
+    let invalid = "source/invalid/type_mismatch/main.omg";
+    let plain = invoke(&["source", "analyze", invalid]);
+    let timed = invoke(&["source", "analyze", invalid, "--timings"]);
+    assert!(!plain.status.success());
+    assert_eq!(plain.status, timed.status);
+    assert!(timed.stdout.is_empty());
+    let trace = String::from_utf8(timed.stderr).unwrap();
+    let diagnostic = String::from_utf8(plain.stderr).unwrap();
+    assert!(
+        !diagnostic.is_empty() && trace.contains(&diagnostic),
+        "{trace}"
+    );
+    assert!(!trace.contains("Product / Product/publish:"), "{trace}");
+    assert!(!trace.contains("analysis begin inspect_psi"), "{trace}");
+}
+
+#[test]
 fn artifact_and_rule_selection_skip_unneeded_stages() {
     let scratch = TemporaryDirectory::create("analysis-timed-psi", false).unwrap();
     let path = scratch.path().join("record.psi");
     let file = path.to_str().unwrap();
     success(&["--emit-psi", file, RECORD]);
     let (_, trace) = measured(&["--artifact", file, "--padding"]);
+    assert!(!trace.contains("Product /"), "{trace}");
     assert!(
         trace.contains("analysis end artifact_read ")
             && trace.contains("analysis end artifact_decode "),

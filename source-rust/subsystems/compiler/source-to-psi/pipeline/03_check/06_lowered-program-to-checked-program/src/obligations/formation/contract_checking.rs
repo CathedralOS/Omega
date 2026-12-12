@@ -266,6 +266,8 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_all;
         let generic_shape_result = {
             let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
+            #[cfg(feature = "publication-profile")]
+            let _sample = crate::reports::profile::QUALIFY.start(elaboration.module.machines.len());
             validate_generic_shape_with_memberships_all(
                 &memberships,
                 &elaboration.static_reach_parameters,

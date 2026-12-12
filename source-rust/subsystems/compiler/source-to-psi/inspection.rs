@@ -22,7 +22,15 @@ pub struct InspectionLocation<'source> {
 
 /// Apply exactly the same publication and dependency checks as a Psi compile.
 pub fn inspect_with_origins(source: StageSource<'_>) -> Result<SourceInspection, Vec<Diagnostic>> {
-    let product = publish_product_source(source, None, None, &mut Default::default())?;
+    inspect_with_origins_and_timings(source, &mut Default::default())
+}
+
+/// Return the same checked source with the caller's opt-in phase measurements.
+pub fn inspect_with_origins_and_timings(
+    source: StageSource<'_>,
+    timings: &mut crate::CompileTimings,
+) -> Result<SourceInspection, Vec<Diagnostic>> {
+    let product = publish_product_source(source, None, None, timings)?;
     crate::admit_portable(&product.checked, product.unavailable)?;
     Ok(SourceInspection {
         artifact: product.artifact,
