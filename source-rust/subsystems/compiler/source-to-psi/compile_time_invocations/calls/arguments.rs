@@ -3,7 +3,7 @@
 
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::source_state::TypedTrees;
-use crate::source_state::data::{DataDefinition, DataField, DataMember, DataMemberIdentity};
+use crate::source_state::data::{DataField, DataMember};
 use crate::source_state::expression::{
     ExpressionHandle, ExpressionNode, TableStructLiteral, TableStructLiteralField,
 };
@@ -126,30 +126,22 @@ pub(super) fn materialize(
 
 // Authored inputs may name the declared member; returned values retain its
 // stable schema identity. Both select only within the actual formal roster.
-fn selects_member(spelling: &str, member: &DataMemberIdentity) -> bool {
-    let supplied = DataMemberIdentity::of_spelling(spelling);
-    if supplied.ordinal.is_some() {
-        supplied == *member
+#[inline]
+fn selects_member(spelling: &str, identity: Option<u64>, name: &str) -> bool {
+    if let Some(ordinal) = spelling
+        .strip_prefix('#')
+        .and_then(|digits| digits.parse::<u64>().ok())
+    {
+        identity == Some(ordinal)
     } else {
-        supplied.name == member.name
+        spelling == name
     }
 }
 
-struct DataArgument<'value> {
-    definition: DataDefinition,
-    case_name: Option<crate::source_state::name::Identifier>,
-    case_symbol: Option<SymbolHandle>,
-    declared: Vec<DataField>,
-    supplied: &'value [(String, BuildTimeValue)],
-}
-
-// Host contents lose source names after lowering. Select their exact nominal
-// declaration before that boundary, using the same roster as source literals.
-fn data_argument<'value>(
+fn ensure_closed_data_application(
     program: &mut TypedTrees,
     destination: TypeReferenceHandle,
-    value: &'value BuildTimeValue,
-) -> Result<DataArgument<'value>, String> {
+) -> Result<(), String> {
     // A formal or member type can be a data application no preparation has
     // viewed yet, such as a parameter's `Shelf<u64>` or a member type copied
     // for its enclosing lifetimes. Form its view the way typing forms one for
@@ -161,69 +153,7 @@ fn data_argument<'value>(
     {
         data_applications::prepare(program, destination)?;
     }
-    let definition = program
-        .closed_data_definition(destination)
-        .cloned()
-        .ok_or("invocation value has no exact closed data application")?;
-    let (case_name, case_symbol, mut declared, supplied) = match value {
-        BuildTimeValue::Struct { type_name, fields } => {
-            if type_name != definition.name.as_str()
-                && *type_name != program.normalized_type_identity_text(destination)
-            {
-                return Err("invocation record names another declaration".into());
-            }
-            (
-                None,
-                None,
-                program
-                    .data_members(&definition)
-                    .iter()
-                    .filter_map(DataMember::as_field)
-                    .cloned()
-                    .collect(),
-                fields.as_slice(),
-            )
-        }
-        BuildTimeValue::Case { variant, payload } => {
-            let mut cases = program
-                .data_members(&definition)
-                .iter()
-                .filter_map(DataMember::as_variant)
-                .filter(|case| selects_member(variant, &case.member_identity()));
-            let selected = cases.next().ok_or_else(|| {
-                format!(
-                    "invocation case `{variant}` is not declared by formal `{}`",
-                    program.normalized_type_identity_text(destination),
-                )
-            })?;
-            if cases.next().is_some() {
-                return Err("invocation case is ambiguous".into());
-            }
-            (
-                Some(selected.name.clone()),
-                Some(selected.symbol),
-                program.data_payload_fields(selected).to_vec(),
-                payload.as_slice(),
-            )
-        }
-        _ => return Err("invocation data requires a complete record or case value".into()),
-    };
-    if declared.len() != supplied.len() {
-        return Err("invocation value differs from its complete field roster".into());
-    }
-    // Validation and source construction inspect the same actual member
-    // application. Template lifetime names cannot replace its supplying tuple.
-    for field in &mut declared {
-        field.type_reference =
-            program.instantiate_data_member_type(field.type_reference, destination)?;
-    }
-    Ok(DataArgument {
-        definition,
-        case_name,
-        case_symbol,
-        declared,
-        supplied,
-    })
+    Ok(())
 }
 
 fn field_argument<'value>(
@@ -233,9 +163,10 @@ fn field_argument<'value>(
     if field.relevance.is_erased() {
         return Err("invocation values cannot manufacture erased evidence".into());
     }
+    let field_name = field.name.as_str();
     let mut matching = supplied
         .iter()
-        .filter(|(name, _)| selects_member(name, &field.member_identity()));
+        .filter(|(name, _)| selects_member(name, field.identity, field_name));
     let (_, value) = matching
         .next()
         .ok_or("invocation value is missing a declared field")?;
@@ -243,6 +174,166 @@ fn field_argument<'value>(
         return Err("invocation value repeats a declared field".into());
     }
     Ok(value)
+}
+
+/// Match every declared field against `supplied`, using an O(F) positional fast
+/// path when supplied fields are already in declaration order and falling back
+/// to full lookup/duplicate validation otherwise.
+fn for_each_matched_field<'a, 'value, I>(
+    declared: impl Fn() -> I,
+    supplied: &'value [(String, BuildTimeValue)],
+    mut on_field: impl FnMut(&'a DataField, &'value BuildTimeValue) -> Result<(), String>,
+) -> Result<(), String>
+where
+    I: Iterator<Item = &'a DataField>,
+{
+    let mut positional_ok = true;
+    let mut count = 0usize;
+    for (field, (name, _)) in declared().zip(supplied.iter()) {
+        count += 1;
+        if field.relevance.is_erased() || !selects_member(name, field.identity, field.name.as_str())
+        {
+            positional_ok = false;
+            break;
+        }
+    }
+    if positional_ok && count == supplied.len() {
+        for (field, (_, value)) in declared().zip(supplied.iter()) {
+            on_field(field, value)?;
+        }
+        return Ok(());
+    }
+    for field in declared() {
+        on_field(field, field_argument(field, supplied)?)?;
+    }
+    Ok(())
+}
+
+struct MaterializeField<'value> {
+    name: crate::source_state::name::Identifier,
+    symbol: SymbolHandle,
+    type_reference: TypeReferenceHandle,
+    value: &'value BuildTimeValue,
+}
+
+struct PreparedDataArgument<'value> {
+    type_name: crate::source_state::name::Identifier,
+    type_symbol: SymbolHandle,
+    case_name: Option<crate::source_state::name::Identifier>,
+    case_symbol: Option<SymbolHandle>,
+    fields: Vec<MaterializeField<'value>>,
+}
+
+// Host contents lose source names after lowering. Select their exact nominal
+// declaration before that boundary, using the same roster as source literals.
+fn prepare_data_argument<'value>(
+    program: &mut TypedTrees,
+    destination: TypeReferenceHandle,
+    value: &'value BuildTimeValue,
+) -> Result<PreparedDataArgument<'value>, String> {
+    ensure_closed_data_application(program, destination)?;
+    let (type_name, type_symbol, has_lifetimes, case_name, case_symbol, mut fields) = {
+        let definition = program
+            .closed_data_definition(destination)
+            .ok_or("invocation value has no exact closed data application")?;
+        let type_name = definition.name.clone();
+        let type_symbol = definition.symbol;
+        let has_lifetimes = !definition.lifetime_parameters.is_empty();
+        let (case_name, case_symbol, fields) = match value {
+            BuildTimeValue::Struct {
+                type_name: supplied_name,
+                fields: supplied,
+            } => {
+                if supplied_name != definition.name.as_str()
+                    && *supplied_name != program.normalized_type_identity_text(destination)
+                {
+                    return Err("invocation record names another declaration".into());
+                }
+                let members = program.data_members(definition);
+                let declared_len = members
+                    .iter()
+                    .filter(|member| matches!(member, DataMember::Field(_)))
+                    .count();
+                if declared_len != supplied.len() {
+                    return Err("invocation value differs from its complete field roster".into());
+                }
+                let mut matched = Vec::with_capacity(declared_len);
+                for_each_matched_field(
+                    || members.iter().filter_map(DataMember::as_field),
+                    supplied.as_slice(),
+                    |field, value| {
+                        matched.push(MaterializeField {
+                            name: field.name.clone(),
+                            symbol: field.symbol,
+                            type_reference: field.type_reference,
+                            value,
+                        });
+                        Ok(())
+                    },
+                )?;
+                (None, None, matched)
+            }
+            BuildTimeValue::Case { variant, payload } => {
+                let mut cases = program
+                    .data_members(definition)
+                    .iter()
+                    .filter_map(DataMember::as_variant)
+                    .filter(|case| selects_member(variant, case.identity, case.name.as_str()));
+                let selected = cases.next().ok_or_else(|| {
+                    format!(
+                        "invocation case `{variant}` is not declared by formal `{}`",
+                        program.normalized_type_identity_text(destination),
+                    )
+                })?;
+                if cases.next().is_some() {
+                    return Err("invocation case is ambiguous".into());
+                }
+                let declared = program.data_payload_fields(selected);
+                if declared.len() != payload.len() {
+                    return Err("invocation value differs from its complete field roster".into());
+                }
+                let mut matched = Vec::with_capacity(declared.len());
+                for_each_matched_field(
+                    || declared.iter(),
+                    payload.as_slice(),
+                    |field, value| {
+                        matched.push(MaterializeField {
+                            name: field.name.clone(),
+                            symbol: field.symbol,
+                            type_reference: field.type_reference,
+                            value,
+                        });
+                        Ok(())
+                    },
+                )?;
+                (Some(selected.name.clone()), Some(selected.symbol), matched)
+            }
+            _ => return Err("invocation data requires a complete record or case value".into()),
+        };
+        (
+            type_name,
+            type_symbol,
+            has_lifetimes,
+            case_name,
+            case_symbol,
+            fields,
+        )
+    };
+    if has_lifetimes {
+        // Validation and source construction inspect the same actual member
+        // application. Template lifetime names cannot replace its supplying tuple.
+        for field in &mut fields {
+            field.type_reference =
+                program.instantiate_data_member_type(field.type_reference, destination)?;
+        }
+    }
+    Ok(PreparedDataArgument {
+        type_name,
+        type_symbol,
+        case_name,
+        case_symbol,
+        fields,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -324,13 +415,91 @@ fn validate_input_declarations(
             Ok(())
         }
         ArgumentTypeShape::Named(_) | ArgumentTypeShape::Generic => {
-            let data = data_argument(program, destination, value)?;
-            for field in &data.declared {
-                validate_input_declarations(
-                    program,
-                    field.type_reference,
-                    field_argument(field, data.supplied)?,
-                )?;
+            ensure_closed_data_application(program, destination)?;
+            let (has_lifetimes, mut field_checks): (
+                bool,
+                Vec<(TypeReferenceHandle, &BuildTimeValue)>,
+            ) = {
+                let definition = program
+                    .closed_data_definition(destination)
+                    .ok_or("invocation value has no exact closed data application")?;
+                let has_lifetimes = !definition.lifetime_parameters.is_empty();
+                match value {
+                    BuildTimeValue::Struct { type_name, fields } => {
+                        if type_name != definition.name.as_str()
+                            && *type_name != program.normalized_type_identity_text(destination)
+                        {
+                            return Err("invocation record names another declaration".into());
+                        }
+                        let members = program.data_members(definition);
+                        let declared_len = members
+                            .iter()
+                            .filter(|member| matches!(member, DataMember::Field(_)))
+                            .count();
+                        if declared_len != fields.len() {
+                            return Err(
+                                "invocation value differs from its complete field roster".into()
+                            );
+                        }
+                        let mut checks = Vec::with_capacity(declared_len);
+                        for_each_matched_field(
+                            || members.iter().filter_map(DataMember::as_field),
+                            fields.as_slice(),
+                            |field, field_value| {
+                                checks.push((field.type_reference, field_value));
+                                Ok(())
+                            },
+                        )?;
+                        (has_lifetimes, checks)
+                    }
+                    BuildTimeValue::Case { variant, payload } => {
+                        let mut cases = program
+                            .data_members(definition)
+                            .iter()
+                            .filter_map(DataMember::as_variant)
+                            .filter(|case| {
+                                selects_member(variant, case.identity, case.name.as_str())
+                            });
+                        let selected = cases.next().ok_or_else(|| {
+                            format!(
+                                "invocation case `{variant}` is not declared by formal `{}`",
+                                program.normalized_type_identity_text(destination),
+                            )
+                        })?;
+                        if cases.next().is_some() {
+                            return Err("invocation case is ambiguous".into());
+                        }
+                        let declared = program.data_payload_fields(selected);
+                        if declared.len() != payload.len() {
+                            return Err(
+                                "invocation value differs from its complete field roster".into()
+                            );
+                        }
+                        let mut checks = Vec::with_capacity(declared.len());
+                        for_each_matched_field(
+                            || declared.iter(),
+                            payload.as_slice(),
+                            |field, field_value| {
+                                checks.push((field.type_reference, field_value));
+                                Ok(())
+                            },
+                        )?;
+                        (has_lifetimes, checks)
+                    }
+                    _ => {
+                        return Err(
+                            "invocation data requires a complete record or case value".into()
+                        );
+                    }
+                }
+            };
+            if has_lifetimes {
+                for (field_type, _) in &mut field_checks {
+                    *field_type = program.instantiate_data_member_type(*field_type, destination)?;
+                }
+            }
+            for (field_type, field_value) in field_checks {
+                validate_input_declarations(program, field_type, field_value)?;
             }
             Ok(())
         }
@@ -359,7 +528,10 @@ pub(super) fn canonical_input_value(
             let mut elements = Vec::with_capacity(data.len());
             for run in data.chunk_by(|left, right| left == right) {
                 let item = canonical_input_value(program, element_type, &run[0])?;
-                elements.resize(elements.len() + run.len(), item);
+                for _ in 1..run.len() {
+                    elements.push(item.clone());
+                }
+                elements.push(item);
             }
             Ok(BuildTimeValue::Array(elements))
         }
@@ -388,16 +560,17 @@ pub(super) fn canonical_input_value(
                         );
                     }
                     let mut canonical = Vec::with_capacity(declared_len);
-                    for field in members.iter().filter_map(DataMember::as_field) {
-                        canonical.push((
-                            field.member_identity().spelling(),
-                            canonical_input_value(
-                                program,
-                                field.type_reference,
-                                field_argument(field, fields)?,
-                            )?,
-                        ));
-                    }
+                    for_each_matched_field(
+                        || members.iter().filter_map(DataMember::as_field),
+                        fields,
+                        |field, field_value| {
+                            canonical.push((
+                                field.path_identity(),
+                                canonical_input_value(program, field.type_reference, field_value)?,
+                            ));
+                            Ok(())
+                        },
+                    )?;
                     Ok(BuildTimeValue::Struct {
                         type_name: definition.name.as_str().to_owned(),
                         fields: canonical,
@@ -408,7 +581,7 @@ pub(super) fn canonical_input_value(
                         .data_members(definition)
                         .iter()
                         .filter_map(DataMember::as_variant)
-                        .filter(|case| selects_member(variant, &case.member_identity()));
+                        .filter(|case| selects_member(variant, case.identity, case.name.as_str()));
                     let selected = cases.next().ok_or_else(|| {
                         format!(
                             "invocation case `{variant}` is not declared by formal `{}`",
@@ -425,18 +598,19 @@ pub(super) fn canonical_input_value(
                         );
                     }
                     let mut canonical = Vec::with_capacity(declared.len());
-                    for field in declared {
-                        canonical.push((
-                            field.member_identity().spelling(),
-                            canonical_input_value(
-                                program,
-                                field.type_reference,
-                                field_argument(field, payload)?,
-                            )?,
-                        ));
-                    }
+                    for_each_matched_field(
+                        || declared.iter(),
+                        payload,
+                        |field, field_value| {
+                            canonical.push((
+                                field.path_identity(),
+                                canonical_input_value(program, field.type_reference, field_value)?,
+                            ));
+                            Ok(())
+                        },
+                    )?;
                     Ok(BuildTimeValue::Case {
-                        variant: selected.member_identity().spelling(),
+                        variant: selected.path_identity(),
                         payload: canonical,
                     })
                 }
@@ -544,13 +718,18 @@ fn fixed_array_elements(
                 true,
             )?;
             body.return_expression(program, initial_value)?;
-            for _ in run {
+            for _ in 1..run.len() {
                 elements.push(
                     program
                         .expression_table
                         .insert(ExpressionNode::Call(Box::new(entry.clone()))),
                 );
             }
+            elements.push(
+                program
+                    .expression_table
+                    .insert(ExpressionNode::Call(Box::new(entry))),
+            );
         } else {
             for value in run {
                 elements.push(materialize_argument(
@@ -787,10 +966,9 @@ fn materialize_data_argument(
     value: &BuildTimeValue,
     layout_schema: bool,
 ) -> Result<ExpressionNode, String> {
-    let data = data_argument(program, destination, value)?;
-    let mut fields = Vec::with_capacity(data.declared.len());
-    for field in data.declared {
-        let value = field_argument(&field, data.supplied)?;
+    let data = prepare_data_argument(program, destination, value)?;
+    let mut fields = Vec::with_capacity(data.fields.len());
+    for field in data.fields {
         fields.push(TableStructLiteralField {
             name: field.name,
             field_symbol: field.symbol,
@@ -799,7 +977,7 @@ fn materialize_data_argument(
                 state,
                 input_values,
                 field.type_reference,
-                value,
+                field.value,
                 layout_schema,
             )?,
         });
@@ -808,8 +986,8 @@ fn materialize_data_argument(
         package: None,
         zero_omitted_fields: false,
         application_type: destination,
-        type_name: data.definition.name,
-        type_symbol: data.definition.symbol,
+        type_name: data.type_name,
+        type_symbol: data.type_symbol,
         case_name: data.case_name,
         case_symbol: data.case_symbol,
         fields: program.expression_table.insert_struct_fields(fields),
