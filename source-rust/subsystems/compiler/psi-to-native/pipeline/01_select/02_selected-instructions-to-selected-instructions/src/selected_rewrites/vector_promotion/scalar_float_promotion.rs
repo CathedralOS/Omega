@@ -648,60 +648,58 @@ fn collect_non_escaping_frame_addrs(
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
 ) -> StampMap<(LocalStorageSlotId, u32)> {
     let mut map: StampMap<(LocalStorageSlotId, u32)> = StampMap::new();
+    let mut has_root = false;
+    let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset,
-            } = inst.kind
-                && inst.operands.len() == 1
-                && is_non_escaping_slot(slot)
-            {
-                let dst = inst.operands[0].virtual_register;
-                if !is_multi_def(dst) {
-                    map.insert(dst.0, (slot, byte_offset));
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Frame-pointer roots and propagation track only FrameAddress, AddressOffset, and CopyI64.
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if inst.operands.len() == 1 && is_non_escaping_slot(slot) => {
+                    let dst = inst.operands[0].virtual_register;
+                    if !is_multi_def(dst) {
+                        map.insert(dst.0, (slot, byte_offset));
+                        has_root = true;
+                    }
                 }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        prop_edges.push((src, dst, byte_offset));
+                    }
+                }
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        prop_edges.push((src, dst, 0));
+                    }
+                }
+                _ => {}
             }
         }
     }
-    loop {
-        let mut changed = false;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                // Frame-pointer propagation tracks only AddressOffset and CopyI64.
-                match inst.kind {
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let base = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && !map.contains_key(dst.0)
-                            && let Some(&(slot, base_off)) = map.get(base.0)
-                            && let Some(sum) = base_off.checked_add(byte_offset)
-                        {
-                            map.insert(dst.0, (slot, sum));
-                            changed = true;
-                        }
-                    }
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && !map.contains_key(dst.0)
-                            && let Some(&origin) = map.get(src.0)
-                        {
-                            map.insert(dst.0, origin);
-                            changed = true;
-                        }
-                    }
-                    _ => {}
+    if has_root && !prop_edges.is_empty() {
+        loop {
+            let mut changed = false;
+            for &(src, dst, byte_offset) in &prop_edges {
+                if !map.contains_key(dst.0)
+                    && let Some(&(slot, base_off)) = map.get(src.0)
+                    && let Some(sum) = base_off.checked_add(byte_offset)
+                {
+                    map.insert(dst.0, (slot, sum));
+                    changed = true;
                 }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
     map
@@ -724,22 +722,72 @@ pub(super) fn promote_scalar_floats(
     let Some(sf) = ScalarFloatKeys::resolve(environment, keys, packed_keys, vec128_class) else {
         return;
     };
+    let check_packed_store_128 = sf.scalar_float_class == vec128_class;
+    let has_candidate = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|inst| {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Fast pre-scan checks only instructions that can trigger scalar-float promotion rewrites.
+            match inst.kind {
+                SelectedInstructionKind::NearestIeeeFloatArithmetic { form } => {
+                    is_supported_binary(form.operation)
+                        || is_supported_unary(form.operation)
+                        || is_supported_compare(form.operation)
+                }
+                SelectedInstructionKind::BitsToFloat32
+                | SelectedInstructionKind::BitsToFloat64
+                | SelectedInstructionKind::Float32ToBits
+                | SelectedInstructionKind::Float64ToBits => true,
+                SelectedInstructionKind::ScalarFloatBinaryReg { form } => {
+                    form.is_binary32() && form.operation == FloatOp::Add
+                }
+                SelectedInstructionKind::PackedStore128 { .. } => check_packed_store_128,
+                _ => false,
+            }
+        })
+    });
+    if !has_candidate {
+        return;
+    }
+
     let global_frame_addrs =
         collect_non_escaping_frame_addrs(function, &is_non_escaping_slot, &is_multi_def);
 
+    let initial_next_vreg_id = *next_vreg_id;
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
 
     // Pass A: Discover promotable scalar float BlockParameters on loop/merge blocks
     // (exact same edge-shape contract as VecBlockParam in vector_promotion.rs).
-    let mut block_index_by_id: StampMap<usize> = StampMap::with_capacity(function.blocks.len());
+    let block_count = function.blocks.len();
+    let mut block_index_by_id: StampMap<usize> = StampMap::with_capacity(block_count);
     for (i, b) in function.blocks.iter().enumerate() {
         block_index_by_id.insert(b.id.0, i);
     }
-    let mut incoming_edges: Vec<Vec<(usize, usize)>> = vec![Vec::new(); function.blocks.len()];
+    // Flat CSR representation of incoming edges per block.
+    let mut incoming_counts: Vec<usize> = vec![0; block_count];
+    let mut total_incoming = 0usize;
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(&dst_idx) = block_index_by_id.get(succ.block.0) {
+                incoming_counts[dst_idx] += 1;
+                total_incoming += 1;
+            }
+        }
+    }
+    let mut incoming_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &incoming_counts {
+        incoming_offsets.push(running_offset);
+        running_offset += count;
+    }
+    incoming_offsets.push(running_offset);
+    let mut incoming_data: Vec<(usize, usize)> = vec![(0, 0); total_incoming];
+    incoming_counts.copy_from_slice(&incoming_offsets[..block_count]);
     for (src_idx, block) in function.blocks.iter().enumerate() {
         for (edge_ord, succ) in terminator_successors(&block.terminator).iter().enumerate() {
             if let Some(&dst_idx) = block_index_by_id.get(succ.block.0) {
-                incoming_edges[dst_idx].push((src_idx, edge_ord));
+                let write_pos = incoming_counts[dst_idx];
+                incoming_data[write_pos] = (src_idx, edge_ord);
+                incoming_counts[dst_idx] = write_pos + 1;
             }
         }
     }
@@ -769,12 +817,58 @@ pub(super) fn promote_scalar_floats(
         }
     }
 
-    let mut block_float_params: Vec<Vec<FloatBlockParam>> = vec![Vec::new(); function.blocks.len()];
+    let mut block_float_params: Vec<Vec<FloatBlockParam>> = vec![Vec::new(); block_count];
     const MAX_FLOAT_PARAMS_PER_BLOCK: usize = 6;
     if sf.scalar_copy.is_some() && any_float_used {
-        for b in 0..function.blocks.len() {
+        let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; block_count];
+        let mut all_float_candidates: Vec<(usize, usize, VirtualRegisterId, bool)> = Vec::new();
+        for r in &function.virtual_registers {
+            let VirtualRegisterOrigin::BlockParameter {
+                block,
+                parameter_index,
+                ..
+            } = r.origin
+            else {
+                continue;
+            };
+            let Some(&b_pos) = block_index_by_id.get(block.0) else {
+                continue;
+            };
+            let slot_max = &mut max_existing_param_by_block[b_pos];
+            *slot_max = Some(slot_max.map_or(parameter_index, |prev| prev.max(parameter_index)));
+            if float_used_vregs.contains(r.id.0)
+                && let ScalarType::IeeeFloat(fmt) = r.scalar_type
+            {
+                let double = fmt != semantic_vocabulary::IeeeFloatFormat::Binary32;
+                all_float_candidates.push((b_pos, parameter_index, r.id, double));
+            }
+        }
+        if !all_float_candidates
+            .is_sorted_by_key(|&(b_pos, param_index, _, _)| (b_pos, param_index))
+        {
+            all_float_candidates
+                .sort_unstable_by_key(|&(b_pos, param_index, _, _)| (b_pos, param_index));
+        }
+
+        let mut cand_cursor = 0usize;
+        for b in 0..block_count {
+            while cand_cursor < all_float_candidates.len()
+                && all_float_candidates[cand_cursor].0 < b
+            {
+                cand_cursor += 1;
+            }
+            let cand_start = cand_cursor;
+            while cand_cursor < all_float_candidates.len()
+                && all_float_candidates[cand_cursor].0 == b
+            {
+                cand_cursor += 1;
+            }
+            if cand_start == cand_cursor {
+                continue;
+            }
             let block_id = function.blocks[b].id;
-            if block_id == function.entry_block || incoming_edges[b].is_empty() {
+            let b_incoming = &incoming_data[incoming_offsets[b]..incoming_offsets[b + 1]];
+            if block_id == function.entry_block || b_incoming.is_empty() {
                 continue;
             }
             let SelectedBlockOrigin::Source(source_block) = function.blocks[b].origin else {
@@ -782,7 +876,7 @@ pub(super) fn promote_scalar_floats(
             };
             let mut base_len: Option<usize> = None;
             let mut edges_ok = true;
-            for &(pred, edge_ord) in &incoming_edges[b] {
+            for &(pred, edge_ord) in b_incoming {
                 let succs = terminator_successors(&function.blocks[pred].terminator);
                 let edge = &succs[edge_ord];
                 if !matches!(
@@ -806,58 +900,29 @@ pub(super) fn promote_scalar_floats(
             let Some(base_len) = base_len.filter(|_| edges_ok) else {
                 continue;
             };
-            let existing_params_ok = function.virtual_registers.iter().all(|r| {
-                !matches!(
-                    r.origin,
-                    VirtualRegisterOrigin::BlockParameter {
-                        block,
-                        parameter_index,
-                        ..
-                    } if block == block_id && parameter_index >= base_len
-                )
-            });
+            let existing_params_ok =
+                max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
             if !existing_params_ok {
                 continue;
             }
 
-            let mut candidates: Vec<(usize, VirtualRegisterId, bool)> = function
-                .virtual_registers
-                .iter()
-                .filter_map(|r| {
-                    let VirtualRegisterOrigin::BlockParameter {
-                        block,
-                        parameter_index,
-                        ..
-                    } = r.origin
-                    else {
-                        return None;
-                    };
-                    if block != block_id || parameter_index >= base_len {
-                        return None;
-                    }
-                    if !float_used_vregs.contains(r.id.0) {
-                        return None;
-                    }
-                    let ScalarType::IeeeFloat(fmt) = r.scalar_type else {
-                        return None;
-                    };
-                    let double = fmt != semantic_vocabulary::IeeeFloatFormat::Binary32;
-                    // Every incoming edge must carry a Register transport at this index.
-                    let all_reg = incoming_edges[b].iter().all(|&(pred, edge_ord)| {
-                        let succs = terminator_successors(&function.blocks[pred].terminator);
-                        matches!(
-                            succs[edge_ord].bindings[parameter_index].transport,
-                            SelectedValueTransport::Registers { .. }
-                        )
-                    });
-                    all_reg.then_some((parameter_index, r.id, double))
-                })
-                .collect();
-            if !candidates.is_sorted_by_key(|&(param_index, _, _)| param_index) {
-                candidates.sort_unstable_by_key(|&(param_index, _, _)| param_index);
-            }
-
-            for (param_idx, (orig_param_idx, param_gpr, double)) in (base_len..).zip(candidates) {
+            let mut param_idx = base_len;
+            for &(_, orig_param_idx, param_gpr, double) in
+                &all_float_candidates[cand_start..cand_cursor]
+            {
+                if orig_param_idx >= base_len {
+                    continue;
+                }
+                let all_reg = b_incoming.iter().all(|&(pred, edge_ord)| {
+                    let succs = terminator_successors(&function.blocks[pred].terminator);
+                    matches!(
+                        succs[edge_ord].bindings[orig_param_idx].transport,
+                        SelectedValueTransport::Registers { .. }
+                    )
+                });
+                if !all_reg {
+                    continue;
+                }
                 if block_float_params[b].len() >= MAX_FLOAT_PARAMS_PER_BLOCK {
                     break;
                 }
@@ -889,6 +954,7 @@ pub(super) fn promote_scalar_floats(
                     param_xmm,
                     param_source_value,
                 });
+                param_idx += 1;
             }
         }
     }
@@ -954,11 +1020,30 @@ pub(super) fn promote_scalar_floats(
         SelectedInstructionId,
     > = SortedFlatMap::new();
     let mut edge_seen_args = StampSet::new();
+    let mut block_defined_vregs = StampSet::new();
+    let mut pending_loads: SortedFlatMap<VirtualRegisterId, PendingScalarLoad> =
+        SortedFlatMap::new();
+    let mut local_vec128_stores: SortedFlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+        SortedFlatMap::new();
+    let mut pending_vec_lanes: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
+        SortedFlatMap::new();
+    let mut pending_lane_add: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8, u8)> =
+        SortedFlatMap::new();
+    let mut shifted_by: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
+        SortedFlatMap::new();
+    let mut shifted_vregs: SortedFlatMap<(VirtualRegisterId, u8), VirtualRegisterId> =
+        SortedFlatMap::new();
+    let mut indexed_addrs: SortedFlatMap<
+        (VirtualRegisterId, VirtualRegisterId, u8),
+        VirtualRegisterId,
+    > = SortedFlatMap::new();
+    let mut outgoing_targets: Vec<(usize, usize)> = Vec::new();
 
     for b_idx in rpo {
+        let b_incoming = &incoming_data[incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
         let mut gpr_to_xmm: SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId> =
-            if incoming_edges[b_idx].len() == 1
-                && let Some(pred_map) = &exit_gpr_to_xmm[incoming_edges[b_idx][0].0]
+            if b_incoming.len() == 1
+                && let Some(pred_map) = &exit_gpr_to_xmm[b_incoming[0].0]
             {
                 pred_map.clone()
             } else {
@@ -968,29 +1053,20 @@ pub(super) fn promote_scalar_floats(
             gpr_to_xmm.insert((fp.param_gpr, fp.double), fp.param_xmm);
         }
         let mut gpr_to_f64: SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId> =
-            if incoming_edges[b_idx].len() == 1
-                && let Some(pred_map) = &exit_gpr_to_f64[incoming_edges[b_idx][0].0]
+            if b_incoming.len() == 1
+                && let Some(pred_map) = &exit_gpr_to_f64[b_incoming[0].0]
             {
                 pred_map.clone()
             } else {
                 SortedFlatMap::new()
             };
-        let mut pending_loads: SortedFlatMap<VirtualRegisterId, PendingScalarLoad> =
-            SortedFlatMap::new();
-        let mut local_vec128_stores: SortedFlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
-            SortedFlatMap::new();
-        let mut pending_vec_lanes: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
-            SortedFlatMap::new();
-        let mut pending_lane_add: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8, u8)> =
-            SortedFlatMap::new();
-        let mut shifted_by: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
-            SortedFlatMap::new();
-        let mut shifted_vregs: SortedFlatMap<(VirtualRegisterId, u8), VirtualRegisterId> =
-            SortedFlatMap::new();
-        let mut indexed_addrs: SortedFlatMap<
-            (VirtualRegisterId, VirtualRegisterId, u8),
-            VirtualRegisterId,
-        > = SortedFlatMap::new();
+        pending_loads.clear();
+        local_vec128_stores.clear();
+        pending_vec_lanes.clear();
+        pending_lane_add.clear();
+        shifted_by.clear();
+        shifted_vregs.clear();
+        indexed_addrs.clear();
         let mut out: Vec<SelectedInstruction> =
             Vec::with_capacity(function.blocks[b_idx].instructions.len());
 
@@ -1014,27 +1090,48 @@ pub(super) fn promote_scalar_floats(
                 (VirtualRegisterId, VirtualRegisterId, u8),
                 VirtualRegisterId,
             >| {
-                gpr_to_xmm.remove(&(vreg, false));
-                gpr_to_xmm.remove(&(vreg, true));
-                gpr_to_xmm.retain(|_, &mut xmm| xmm != vreg);
-                gpr_to_f64.remove(&(vreg, false));
-                gpr_to_f64.remove(&(vreg, true));
-                gpr_to_f64.retain(|_, &mut f| f != vreg);
-                pending_loads.remove(&vreg);
-                pending_loads.retain(|_, l| match l.addr {
-                    PendingScalarAddr::Offset { base, .. } => base != vreg,
-                    PendingScalarAddr::Indexed { base, index, .. } => base != vreg && index != vreg,
-                });
-                local_vec128_stores.retain(|_, &mut v| v != vreg);
-                pending_vec_lanes.remove(&vreg);
-                pending_vec_lanes.retain(|_, &mut (v, _)| v != vreg);
-                pending_lane_add.remove(&vreg);
-                pending_lane_add.retain(|_, &mut (v, _, _)| v != vreg);
-                shifted_by.remove(&vreg);
-                shifted_by.retain(|_, (idx, _)| *idx != vreg);
-                shifted_vregs.retain(|&(idx, _), &mut dst| idx != vreg && dst != vreg);
-                indexed_addrs
-                    .retain(|&(base, idx, _), &mut dst| base != vreg && idx != vreg && dst != vreg);
+                if !gpr_to_xmm.is_empty() {
+                    gpr_to_xmm.remove(&(vreg, false));
+                    gpr_to_xmm.remove(&(vreg, true));
+                    gpr_to_xmm.retain(|_, &mut xmm| xmm != vreg);
+                }
+                if !gpr_to_f64.is_empty() {
+                    gpr_to_f64.remove(&(vreg, false));
+                    gpr_to_f64.remove(&(vreg, true));
+                    gpr_to_f64.retain(|_, &mut f| f != vreg);
+                }
+                if !pending_loads.is_empty() {
+                    pending_loads.remove(&vreg);
+                    pending_loads.retain(|_, l| match l.addr {
+                        PendingScalarAddr::Offset { base, .. } => base != vreg,
+                        PendingScalarAddr::Indexed { base, index, .. } => {
+                            base != vreg && index != vreg
+                        }
+                    });
+                }
+                if !local_vec128_stores.is_empty() {
+                    local_vec128_stores.retain(|_, &mut v| v != vreg);
+                }
+                if !pending_vec_lanes.is_empty() {
+                    pending_vec_lanes.remove(&vreg);
+                    pending_vec_lanes.retain(|_, &mut (v, _)| v != vreg);
+                }
+                if !pending_lane_add.is_empty() {
+                    pending_lane_add.remove(&vreg);
+                    pending_lane_add.retain(|_, &mut (v, _, _)| v != vreg);
+                }
+                if !shifted_by.is_empty() {
+                    shifted_by.remove(&vreg);
+                    shifted_by.retain(|_, (idx, _)| *idx != vreg);
+                }
+                if !shifted_vregs.is_empty() {
+                    shifted_vregs.retain(|&(idx, _), &mut dst| idx != vreg && dst != vreg);
+                }
+                if !indexed_addrs.is_empty() {
+                    indexed_addrs.retain(|&(base, idx, _), &mut dst| {
+                        base != vreg && idx != vreg && dst != vreg
+                    });
+                }
             };
 
         let ensure_xmm =
@@ -2410,7 +2507,8 @@ pub(super) fn promote_scalar_floats(
         }
 
         // Attach shadow VECTOR128 bindings for outgoing edges targeting promoted float BlockParameters.
-        let outgoing_targets: Vec<(usize, usize)> =
+        outgoing_targets.clear();
+        outgoing_targets.extend(
             terminator_successors(&function.blocks[b_idx].terminator)
                 .iter()
                 .enumerate()
@@ -2420,48 +2518,77 @@ pub(super) fn promote_scalar_floats(
                         .copied()
                         .filter(|&t| !block_float_params[t].is_empty())
                         .map(|t| (edge_ord, t))
-                })
-                .collect();
-        for (edge_ord, target_b) in outgoing_targets {
-            edge_seen_args.clear();
-            let mut new_bindings: Vec<SelectedValueBinding> =
-                Vec::with_capacity(block_float_params[target_b].len());
-            for &fp in &block_float_params[target_b] {
-                let arg_gpr = {
-                    let succs = terminator_successors(&function.blocks[b_idx].terminator);
-                    match succs[edge_ord].bindings[fp.orig_param_idx].transport {
-                        SelectedValueTransport::Registers { argument, .. } => argument,
-                        _ => continue,
+                }),
+        );
+        if !outgoing_targets.is_empty() {
+            block_defined_vregs.clear();
+            for inst in &out {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        block_defined_vregs.insert(op.virtual_register.0);
                     }
-                };
-                let mut arg_xmm = ensure_xmm(
-                    arg_gpr,
-                    fp.double,
-                    &mut out,
-                    &mut gpr_to_xmm,
-                    &gpr_to_f64,
-                    &pending_vec_lanes,
-                    &pending_loads,
-                    next_inst_id,
-                    next_vreg_id,
-                    &mut added_vregs,
-                    folded_ext_load_groups,
-                );
-                let defined_in_block = out.iter().any(|inst| {
-                    inst.operands.iter().any(|op| {
-                        matches!(
-                            op.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) && op.virtual_register == arg_xmm
-                    })
-                });
-                let needs_copy = !edge_seen_args.insert(arg_xmm.0)
-                    || (!defined_in_block && arg_xmm != fp.param_xmm)
-                    || added_vregs
-                        .iter()
-                        .chain(function.virtual_registers.iter())
-                        .find(|r| r.id == arg_xmm)
-                        .is_some_and(|r| {
+                }
+            }
+            for &(edge_ord, target_b) in &outgoing_targets {
+                edge_seen_args.clear();
+                let mut new_bindings: Vec<SelectedValueBinding> =
+                    Vec::with_capacity(block_float_params[target_b].len());
+                for &fp in &block_float_params[target_b] {
+                    let arg_gpr = {
+                        let succs = terminator_successors(&function.blocks[b_idx].terminator);
+                        match succs[edge_ord].bindings[fp.orig_param_idx].transport {
+                            SelectedValueTransport::Registers { argument, .. } => argument,
+                            _ => continue,
+                        }
+                    };
+                    let out_before = out.len();
+                    let mut arg_xmm = ensure_xmm(
+                        arg_gpr,
+                        fp.double,
+                        &mut out,
+                        &mut gpr_to_xmm,
+                        &gpr_to_f64,
+                        &pending_vec_lanes,
+                        &pending_loads,
+                        next_inst_id,
+                        next_vreg_id,
+                        &mut added_vregs,
+                        folded_ext_load_groups,
+                    );
+                    for inst in &out[out_before..] {
+                        for op in &inst.operands {
+                            if matches!(
+                                op.access,
+                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                            ) {
+                                block_defined_vregs.insert(op.virtual_register.0);
+                            }
+                        }
+                    }
+                    let defined_in_block = block_defined_vregs.contains(arg_xmm.0);
+                    let found_vreg = arg_xmm
+                        .0
+                        .checked_sub(initial_next_vreg_id)
+                        .and_then(|offset| added_vregs.get(offset as usize))
+                        .filter(|r| r.id == arg_xmm)
+                        .or_else(|| {
+                            function
+                                .virtual_registers
+                                .get(arg_xmm.0 as usize)
+                                .filter(|r| r.id == arg_xmm)
+                        })
+                        .or_else(|| {
+                            added_vregs
+                                .iter()
+                                .chain(function.virtual_registers.iter())
+                                .find(|r| r.id == arg_xmm)
+                        });
+                    let needs_copy = !edge_seen_args.insert(arg_xmm.0)
+                        || (!defined_in_block && arg_xmm != fp.param_xmm)
+                        || found_vreg.is_some_and(|r| {
                             r.scalar_type != sf.scalar_float_scalar_type
                                 || !matches!(
                                     r.origin,
@@ -2471,54 +2598,61 @@ pub(super) fn promote_scalar_floats(
                                         | VirtualRegisterOrigin::InstructionScratch { .. }
                                 )
                         });
-                if needs_copy && let Some((copy_key, copy_row)) = sf.scalar_copy {
-                    let copy_id = SelectedInstructionId(*next_inst_id);
-                    *next_inst_id += 1;
-                    let copied =
-                        alloc_scalar_float_vreg(next_vreg_id, &mut added_vregs, &sf, copy_id, 1);
-                    let copy_kind = if sf.scalar_float_class == vec128_class {
-                        SelectedInstructionKind::PackedCopy128Reg
-                    } else {
-                        SelectedInstructionKind::CopyFloat64
+                    if needs_copy && let Some((copy_key, copy_row)) = sf.scalar_copy {
+                        let copy_id = SelectedInstructionId(*next_inst_id);
+                        *next_inst_id += 1;
+                        let copied = alloc_scalar_float_vreg(
+                            next_vreg_id,
+                            &mut added_vregs,
+                            &sf,
+                            copy_id,
+                            1,
+                        );
+                        let copy_kind = if sf.scalar_float_class == vec128_class {
+                            SelectedInstructionKind::PackedCopy128Reg
+                        } else {
+                            SelectedInstructionKind::CopyFloat64
+                        };
+                        out.push(build_inst(
+                            copy_id,
+                            copy_kind,
+                            copy_key,
+                            copy_row,
+                            &[arg_xmm, copied],
+                            SelectedInstructionProvenance::default(),
+                        ));
+                        block_defined_vregs.insert(copied.0);
+                        arg_xmm = copied;
+                    }
+                    let Some(arg_sv) = ensure_edge_arg_source_value(
+                        arg_xmm,
+                        &mut added_vregs,
+                        &mut function.virtual_registers,
+                        next_value_id,
+                    ) else {
+                        continue;
                     };
-                    out.push(build_inst(
-                        copy_id,
-                        copy_kind,
-                        copy_key,
-                        copy_row,
-                        &[arg_xmm, copied],
-                        SelectedInstructionProvenance::default(),
-                    ));
-                    arg_xmm = copied;
+                    new_bindings.push(SelectedValueBinding {
+                        semantic: ValueBinding {
+                            argument: arg_sv,
+                            parameter: fp.param_source_value,
+                            scalar_type: sf.scalar_float_scalar_type,
+                        },
+                        transport: SelectedValueTransport::Registers {
+                            argument: arg_xmm,
+                            parameter: fp.param_xmm,
+                        },
+                    });
                 }
-                let Some(arg_sv) = ensure_edge_arg_source_value(
-                    arg_xmm,
-                    &mut added_vregs,
-                    &mut function.virtual_registers,
-                    next_value_id,
-                ) else {
-                    continue;
-                };
-                new_bindings.push(SelectedValueBinding {
-                    semantic: ValueBinding {
-                        argument: arg_sv,
-                        parameter: fp.param_source_value,
-                        scalar_type: sf.scalar_float_scalar_type,
-                    },
-                    transport: SelectedValueTransport::Registers {
-                        argument: arg_xmm,
-                        parameter: fp.param_xmm,
-                    },
-                });
-            }
-            if let Some(succ_edge) = selected_instructions::terminator_successors_mut(
-                &mut function.blocks[b_idx].terminator,
-            )
-            .into_iter()
-            .nth(edge_ord)
-            {
-                for b in new_bindings {
-                    succ_edge.bindings.push(b);
+                if let Some(succ_edge) = selected_instructions::terminator_successors_mut(
+                    &mut function.blocks[b_idx].terminator,
+                )
+                .into_iter()
+                .nth(edge_ord)
+                {
+                    for b in new_bindings {
+                        succ_edge.bindings.push(b);
+                    }
                 }
             }
         }
@@ -2646,7 +2780,9 @@ pub(super) fn promote_scalar_floats(
             for (vreg, target_b, orig_idx) in dead_params {
                 promoted_gpr_params.remove(&vreg);
                 dead_set.insert(vreg.0);
-                for &(pred, edge_ord) in &incoming_edges[target_b] {
+                for &(pred, edge_ord) in
+                    &incoming_data[incoming_offsets[target_b]..incoming_offsets[target_b + 1]]
+                {
                     if let Some(succ_edge) = selected_instructions::terminator_successors_mut(
                         &mut function.blocks[pred].terminator,
                     )
