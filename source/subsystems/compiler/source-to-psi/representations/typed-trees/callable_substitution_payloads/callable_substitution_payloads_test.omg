@@ -2,8 +2,7 @@ use callable_substitution_payloads.omg as payloads;
 
 public trait CallableSubstitutionPayloadsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_reverse_binding_and_named_substitution()
     satisfies CallableSubstitutionPayloadsTests::run
     crashes? Trap
-    terminates?
 {
     // Shadowing: last binding wins in reverse lookup.
     let s_binders: [u64; 2] = [10u64, 10u64];
@@ -51,7 +49,6 @@ machine test_reverse_binding_and_named_substitution()
 machine test_name_gating_lifetimes_and_extent_resolution()
     satisfies CallableSubstitutionPayloadsTests::run
     crashes? Trap
-    terminates?
 {
     let s_binders: [u64; 1] = [11u64];
     let t_binders: [u64; 2] = [22u64, 33u64];

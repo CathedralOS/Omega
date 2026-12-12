@@ -2,8 +2,7 @@ use callable_copies.omg as copies;
 
 public trait CallableCopiesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_sorted_handle_dedup_and_contract_cache()
     satisfies CallableCopiesTests::run
     crashes? Trap
-    terminates?
 {
     mutable keys: [|copies|::HandleKey; 4] = [
         |copies|::HandleKey { index: 0u64, generation: 0u64 },
@@ -87,7 +85,6 @@ machine test_sorted_handle_dedup_and_contract_cache()
 machine test_payload_classification_and_cow_guards()
     satisfies CallableCopiesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_TYPE_EXPRESSION, false, false) == |copies|::PAYLOAD_TYPE_EXPR);
     require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_ZERO_VALUE, false, false) == |copies|::PAYLOAD_ZERO_VALUE);

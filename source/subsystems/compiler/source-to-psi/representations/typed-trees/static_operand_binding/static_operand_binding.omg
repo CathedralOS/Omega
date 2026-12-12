@@ -542,7 +542,7 @@ machine find_req_region_step(
     requires req_regions.length <= 1000000u64
     requires index <= count
     ensures result <= count
-    terminates?
+    terminates by count - index
 {
     match index == count {
         true -> count,
@@ -570,7 +570,6 @@ public machine record_inferred_owner_lifetime_match(
     requires bound_req.length <= 1000000u64
     requires bound_act.length == bound_req.length
     requires count <= bound_req.length
-    terminates?
 {
     match req_decl != owner_declaration {
         true -> OwnerLifetimeRecordResult { status: BIND_OK, count: count },

@@ -31,7 +31,7 @@ machine lookup_reverse_step(
     requires binders.length <= 1000000u64
     requires values.length == binders.length
     requires remaining <= binders.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> BindingLookup { found: false, value: 0u64 },
@@ -52,7 +52,6 @@ public machine lookup_reverse_binding(
 ) -> BindingLookup
     requires binders.length <= 1000000u64
     requires values.length == binders.length
-    terminates?
 {
     lookup_reverse_step(binders, values, binders.length, target)
 }
@@ -64,7 +63,7 @@ machine contains_symbol_step(
 ) -> bool
     requires binders.length <= 1000000u64
     requires index <= binders.length
-    terminates?
+    terminates by binders.length - index
 {
     match index == binders.length {
         true -> false,
@@ -98,7 +97,6 @@ public machine select_named_substitution(
     requires static_vals.length == static_binders.length
     requires type_binders.length <= 1000000u64
     requires type_vals.length == type_binders.length
-    terminates?
 {
     let static_hit: BindingLookup = lookup_reverse_binding(static_binders, static_vals, symbol);
     match static_hit.found {
@@ -124,7 +122,6 @@ public machine name_expression_needs_apply(
 ) -> bool
     requires static_binders.length <= 1000000u64
     requires type_binders.length <= 1000000u64
-    terminates?
 {
     match has_static_app {
         true -> true,

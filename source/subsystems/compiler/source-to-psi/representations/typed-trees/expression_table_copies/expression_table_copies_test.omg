@@ -4,8 +4,7 @@ use expression_table_copies.omg as etc;
 
 public trait ExpressionTableCopiesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_contiguous_span_insertion_and_leaf_remap_skip()
     satisfies ExpressionTableCopiesTests::run
     crashes? Trap
-    terminates?
 {
     let empty_src: [u32; 0] = [];
     let seg_a: [u32; 3] = [10u32, 20u32, 30u32];
@@ -64,7 +62,6 @@ machine test_contiguous_span_insertion_and_leaf_remap_skip()
 machine test_correspondence_remap_and_capture_relocation()
     satisfies ExpressionTableCopiesTests::run
     crashes? Trap
-    terminates?
 {
     // Reverse correspondence lookup selects latest copy when an expression appears twice,
     // and preserves unmapped handles unchanged.
@@ -106,7 +103,6 @@ machine test_correspondence_remap_and_capture_relocation()
 machine test_sorted_copy_index_and_zero_clone_remap()
     satisfies ExpressionTableCopiesTests::run
     crashes? Trap
-    terminates?
 {
     mutable index: [|etc|::SortedCopyEntry; 4] = [
         |etc|::SortedCopyEntry {

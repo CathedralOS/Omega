@@ -2,8 +2,7 @@ use declaration_index.omg as index;
 
 public trait DeclarationIndexTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_roster_and_unique_field_resolution()
     satisfies DeclarationIndexTests::run
     crashes? Trap
-    terminates?
 {
     let roster: |index|::HandleSpan = |index|::HandleSpan { start: 10u64, count: 4u64, generation: 2u64 };
     require_true(|index|::roster_offset(roster, 3u64, |index|::Handle { index: 12u64, generation: 2u64 }) == 2u64);
@@ -86,7 +84,6 @@ machine test_roster_and_unique_field_resolution()
 machine test_machine_and_enclosing_lookups()
     satisfies DeclarationIndexTests::run
     crashes? Trap
-    terminates?
 {
     let state_machines: [u64; 3] = [4u64, 1u64, 7u64];
     require_true(|index|::machine_by_own_or_state_offset(0u64, @state_machines[..]) == 0u64);
