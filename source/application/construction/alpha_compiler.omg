@@ -1733,31 +1733,31 @@ machine compile_arm_body(
 }
 
 machine can_write_place(
-    st: @|acor|::CompilerState,
-    vi: u64
+    compiler: @|acor|::CompilerState,
+    binding: u64
 ) -> bool
-    requires vi < |acor|::MAX_VARS
+    requires binding < |acor|::MAX_VARS
 {
-    st.v_access[vi] == |acor|::EXCLUSIVE || (st.v_access[vi] == |acor|::OWNED && st.v_mutable[vi] == 1)
+    compiler.v_access[binding] == |acor|::EXCLUSIVE || (compiler.v_access[binding] == |acor|::OWNED && compiler.v_mutable[binding] == 1)
 }
 
 machine require_write(
-    st: @mutable |acor|::CompilerState,
+    compiler: @mutable |acor|::CompilerState,
     allowed: bool
 ) {
     transition allowed {
         true -> {
         },
-        _ -> |acor|::set_err(st, |acor|::ERR_CHECKING)
+        _ -> |acor|::set_err(compiler, |acor|::ERR_CHECKING)
     }
 }
 
 machine check_initializer(
-    st: @mutable |acor|::CompilerState,
+    compiler: @mutable |acor|::CompilerState,
     exclusive: bool
 ) {
-    let allowed: bool = !exclusive || st.last_expr_kind == |acor|::EXPR_EXCLUSIVE;
-    require_write(st, allowed);
+    let allowed: bool = !exclusive || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE;
+    require_write(compiler, allowed);
 }
 
 machine compile_let(
@@ -2956,8 +2956,8 @@ machine parse_param_one(
     let kind: u64 = encoded / 1000000;
     match st.last_access == |acor|::EXCLUSIVE {
         true -> {
-            let fn_idx: u64 = st.cur_fn;
-            |acor|::constrain_access(st, fn_idx, count, |acor|::EXCLUSIVE);
+            let machine_index: u64 = st.cur_fn;
+            |acor|::constrain_access(st, machine_index, count, |acor|::EXCLUSIVE);
         },
         _ -> {
         }

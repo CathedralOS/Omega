@@ -1685,31 +1685,31 @@ public machine check_arity(
 // by machine and position so declaration order and intervening calls do
 // not matter. Zero means neither side has constrained this position.
 public machine constrain_access(
-    st: @mutable CompilerState,
-    fn_idx: u64,
-    pos: u64,
+    compiler: @mutable CompilerState,
+    machine_index: u64,
+    position: u64,
     access: u8
 ) {
-    transition fn_idx < MAX_MACHINES && pos < MAX_VARS {
-        true -> record(st, fn_idx, pos, access),
-        _ -> set_err(st, ERR_CAPACITY)
+    transition machine_index < MAX_MACHINES && position < MAX_VARS {
+        true -> record_access(compiler, machine_index, position, access),
+        _ -> set_err(compiler, ERR_CAPACITY)
     }
 
-    machine record(
-        st: @mutable CompilerState,
-        fn_idx: u64,
-        pos: u64,
+    machine record_access(
+        compiler: @mutable CompilerState,
+        machine_index: u64,
+        position: u64,
         access: u8
     )
-        requires fn_idx < MAX_MACHINES, pos < MAX_VARS
+        requires machine_index < MAX_MACHINES, position < MAX_VARS
     {
-        let i: u64 = fn_idx * MAX_VARS + pos;
-        let prior: u8 = st.m_param_access[i];
+        let slot: u64 = machine_index * MAX_VARS + position;
+        let prior: u8 = compiler.m_param_access[slot];
         transition prior == 0 || prior == access {
             true -> {
-                st.m_param_access[i] = access;
+                compiler.m_param_access[slot] = access;
             },
-            _ -> set_err(st, ERR_CHECKING)
+            _ -> set_err(compiler, ERR_CHECKING)
         }
     }
 }
