@@ -1,0 +1,160 @@
+use returned_addresses.omg as ra;
+
+public trait ReturnedAddressesTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+// Mirrors Rust `recursive_return_routes_keep_formals_from_later_iterations`.
+machine test_recursive_permuted_formals()
+    satisfies ReturnedAddressesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable catalog: |ra|::BodyCatalog;
+    catalog.body_count = 1;
+    catalog.bodies[0].machine_id = 1;
+    catalog.bodies[0].formal_count = 2;
+    catalog.bodies[0].formals[0] = 1;
+    catalog.bodies[0].formals[1] = 2;
+    catalog.bodies[0].result_count = 1;
+    catalog.bodies[0].results[0] = 4;
+    catalog.bodies[0].def_count = 4;
+
+    // Out-of-order definitions to exercise guarded normalize_body sort.
+    catalog.bodies[0].definitions[0].value_id = 4;
+    catalog.bodies[0].definitions[0].kind = |ra|::DEF_INCOMING;
+    catalog.bodies[0].definitions[0].incoming_count = 2;
+    catalog.bodies[0].definitions[0].incoming_has_value[0] = true;
+    catalog.bodies[0].definitions[0].incoming_values[0] = 1;
+    catalog.bodies[0].definitions[0].incoming_has_value[1] = true;
+    catalog.bodies[0].definitions[0].incoming_values[1] = 3;
+
+    catalog.bodies[0].definitions[1].value_id = 3;
+    catalog.bodies[0].definitions[1].kind = |ra|::DEF_CALL;
+    catalog.bodies[0].definitions[1].call.callee_id = 1;
+    catalog.bodies[0].definitions[1].call.scalar_count = 2;
+    catalog.bodies[0].definitions[1].call.scalars[0] = 2;
+    catalog.bodies[0].definitions[1].call.scalars[1] = 1;
+
+    catalog.bodies[0].definitions[2].value_id = 2;
+    catalog.bodies[0].definitions[2].kind = |ra|::DEF_PARAMETER;
+
+    catalog.bodies[0].definitions[3].value_id = 1;
+    catalog.bodies[0].definitions[3].kind = |ra|::DEF_PARAMETER;
+
+    |ra|::normalize_body(@mutable catalog.bodies[0]);
+
+    mutable sources: |ra|::ReturnSources;
+    mutable call: |ra|::AddressCall;
+    call.callee_id = 1;
+    call.scalar_count = 2;
+    call.scalars[0] = 10;
+    call.scalars[1] = 20;
+
+    let actuals: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @call);
+    require_true(actuals.value_count == 2 && actuals.values[0] == 10 && actuals.values[1] == 20);
+    require_true(!actuals.exact && !actuals.expired);
+}
+
+machine test_exact_forward_storage_projection_and_local_expiry()
+    satisfies ReturnedAddressesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable catalog: |ra|::BodyCatalog;
+    catalog.body_count = 3;
+
+    // Machine 1: exact forwarded parameter.
+    catalog.bodies[0].machine_id = 1;
+    catalog.bodies[0].formal_count = 1;
+    catalog.bodies[0].formals[0] = 1;
+    catalog.bodies[0].result_count = 1;
+    catalog.bodies[0].results[0] = 2;
+    catalog.bodies[0].def_count = 2;
+    catalog.bodies[0].definitions[0].value_id = 1;
+    catalog.bodies[0].definitions[0].kind = |ra|::DEF_PARAMETER;
+    catalog.bodies[0].definitions[1].value_id = 2;
+    catalog.bodies[0].definitions[1].kind = |ra|::DEF_FORWARD;
+    catalog.bodies[0].definitions[1].arg0 = 1;
+
+    // Machine 2: returns borrowed storage ordinal 0 with suffix path [7].
+    catalog.bodies[1].machine_id = 2;
+    catalog.bodies[1].result_count = 1;
+    catalog.bodies[1].results[0] = 5;
+    catalog.bodies[1].def_count = 1;
+    catalog.bodies[1].definitions[0].value_id = 5;
+    catalog.bodies[1].definitions[0].kind = |ra|::DEF_STORAGE;
+    catalog.bodies[1].definitions[0].storage.kind = |ra|::STORAGE_BORROWED;
+    catalog.bodies[1].definitions[0].storage.ordinal = 0;
+    catalog.bodies[1].definitions[0].storage.path_len = 1;
+    catalog.bodies[1].definitions[0].storage.path[0] = 7;
+    catalog.bodies[1].definitions[0].storage.exact = true;
+
+    // Machine 3: returns local storage (must mark expired=true, exact=false).
+    catalog.bodies[2].machine_id = 3;
+    catalog.bodies[2].result_count = 1;
+    catalog.bodies[2].results[0] = 9;
+    catalog.bodies[2].def_count = 1;
+    catalog.bodies[2].definitions[0].value_id = 9;
+    catalog.bodies[2].definitions[0].kind = |ra|::DEF_STORAGE;
+    catalog.bodies[2].definitions[0].storage.kind = |ra|::STORAGE_LOCAL;
+
+    mutable sources: |ra|::ReturnSources;
+
+    // 1. Exact forward preserves exactness and maps scalar actual.
+    mutable c1: |ra|::AddressCall;
+    c1.callee_id = 1;
+    c1.scalar_count = 1;
+    c1.scalars[0] = 42;
+    let r1: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c1);
+    require_true(r1.exact && !r1.opaque && !r1.expired && r1.value_count == 1 && r1.values[0] == 42);
+
+    // 2. Borrowed storage call concatenates caller prefix [3] with callee suffix [7] -> [3, 7].
+    mutable c2: |ra|::AddressCall;
+    c2.callee_id = 2;
+    c2.storage_count = 1;
+    c2.storage[0].kind = |ra|::STORAGE_BORROWED;
+    c2.storage[0].ordinal = 0;
+    c2.storage[0].path_len = 1;
+    c2.storage[0].path[0] = 3;
+    c2.storage[0].exact = true;
+    let r2: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c2);
+    require_true(r2.exact && !r2.opaque && !r2.expired && r2.storage_count == 1);
+    require_true(r2.storage[0].path_len == 2 && r2.storage[0].path[0] == 3 && r2.storage[0].path[1] == 7);
+
+    // 3. Local storage marks expired and non-exact.
+    mutable c3: |ra|::AddressCall;
+    c3.callee_id = 3;
+    let r3: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c3);
+    require_true(r3.expired && !r3.exact);
+
+    // 4. Unknown callee returns opaque and non-exact.
+    mutable c4: |ra|::AddressCall;
+    c4.callee_id = 99;
+    let r4: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c4);
+    require_true(r4.opaque && !r4.exact);
+}
