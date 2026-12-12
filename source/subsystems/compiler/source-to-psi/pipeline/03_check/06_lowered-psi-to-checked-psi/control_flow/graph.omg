@@ -1063,9 +1063,121 @@ public machine cyclic_blocks(
     requires block_count <= pending.length
     requires block_count <= out_cyclic.length
 {
-    zero_u8_prefix(assigned, block_count);
     zero_u8_prefix(out_cyclic, block_count);
-    cyclic_blocks_step(0u64, block_count, succ_offsets, succ_targets, pred_offsets, pred_sources, ordered, assigned, component_buf, pending, out_cyclic);
+    transition block_count == 0u64 || succ_offsets[block_count] == 0u64 {
+        true -> {
+        },
+        false -> {
+            fill_rpo_rank(0u64, block_count, ordered, component_buf);
+            let has_backedge: bool = scan_rpo_backedges(0u64, block_count, succ_offsets, succ_targets, @component_buf[..]);
+            match has_backedge {
+                false -> {
+                },
+                true -> {
+                    zero_u8_prefix(assigned, block_count);
+                    cyclic_blocks_step(
+                        0u64,
+                        block_count,
+                        succ_offsets,
+                        succ_targets,
+                        pred_offsets,
+                        pred_sources,
+                        ordered,
+                        assigned,
+                        component_buf,
+                        pending,
+                        out_cyclic
+                    );
+                }
+            }
+        }
+    }
+}
+
+machine fill_rpo_rank(
+    order_index: u64,
+    block_count: u64,
+    ordered: @[u64],
+    rank_buf: @mutable [u64]
+)
+    requires order_index <= block_count
+    requires block_count <= ordered.length
+    requires block_count <= rank_buf.length
+    terminates by block_count - order_index
+{
+    transition order_index >= block_count {
+        true -> {
+        },
+        false -> {
+            let block_slot: u64 = ordered[order_index];
+            match block_slot < rank_buf.length {
+                true -> {
+                    rank_buf[block_slot] = order_index;
+                },
+                false -> {
+                }
+            };
+            fill_rpo_rank(order_index + 1u64, block_count, ordered, rank_buf)
+        }
+    }
+}
+
+machine scan_rpo_backedges(
+    source_slot: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    rank_buf: @[u64]
+) -> bool
+    requires source_slot <= block_count
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= rank_buf.length
+    terminates by block_count - source_slot
+{
+    transition source_slot >= block_count {
+        true -> false,
+        false -> {
+            let edge_start: u64 = succ_offsets[source_slot];
+            let edge_end: u64 = succ_offsets[source_slot + 1u64];
+            let source_rank: u64 = rank_buf[source_slot];
+            match edge_end < edge_start || edge_end > succ_targets.length {
+                true -> true,
+                false ->
+                    match scan_block_backedges(edge_start, edge_end, source_rank, succ_targets, rank_buf) {
+                        true -> true,
+                        false -> scan_rpo_backedges(source_slot + 1u64, block_count, succ_offsets, succ_targets, rank_buf)
+                    }
+            }
+        }
+    }
+}
+
+machine scan_block_backedges(
+    edge_index: u64,
+    edge_end: u64,
+    source_rank: u64,
+    succ_targets: @[u64],
+    rank_buf: @[u64]
+) -> bool
+    requires edge_index <= edge_end
+    requires edge_end <= succ_targets.length
+    terminates by edge_end - edge_index
+{
+    transition edge_index >= edge_end {
+        true -> false,
+        false -> {
+            let target_slot: u64 = succ_targets[edge_index];
+            transition target_slot < rank_buf.length {
+                false -> true,
+                true ->
+                    match rank_buf[target_slot] <= source_rank {
+                        true -> true,
+                        false -> scan_block_backedges(edge_index + 1u64, edge_end, source_rank, succ_targets, rank_buf)
+                    }
+            }
+        }
+    }
 }
 
 machine cyclic_blocks_step(
@@ -1496,46 +1608,52 @@ public machine dominates_program_point(
     requires block_count <= dominance.length
 {
     let used_loc: LocatedPoint = locate_program_point(used, block_count, op_locations, edges, cleanup_counts, block_ends);
-    let avail_loc: LocatedPoint = locate_program_point(available, block_count, op_locations, edges, cleanup_counts, block_ends);
-    match !used_loc.ok || !avail_loc.ok || used_loc.block_slot >= block_count || avail_loc.block_slot >= block_count {
+    match !used_loc.ok || used_loc.block_slot >= block_count {
         true -> DOM_ERR_FOREIGN,
-        false -> {
+        false ->
             match points_equal(available, used) {
                 true -> DOM_OK_TRUE,
                 false -> {
-                    let used_dom: DominanceInterval = dominance[used_loc.block_slot];
-                    let avail_dom: DominanceInterval = dominance[avail_loc.block_slot];
-                    match is_cleanup_kind(available.kind) {
-                        true ->
-                            dominates_from_cleanup(
-                                available,
-                                used,
-                                avail_loc.block_slot,
-                                used_loc.block_slot,
-                                used_dom,
-                                block_count,
-                                edges,
-                                pred_offsets,
-                                dominance
-                            ),
+                    let avail_loc: LocatedPoint = locate_program_point(available, block_count, op_locations, edges, cleanup_counts, block_ends);
+                    match !avail_loc.ok || avail_loc.block_slot >= block_count {
+                        true -> DOM_ERR_FOREIGN,
                         false -> {
-                            match available.kind == POINT_EDGE && is_cleanup_kind(used.kind) && (available.primary_id == used.primary_id || avail_loc.block_slot == used_loc.block_slot) {
-                                true -> DOM_OK_FALSE,
+                            let used_dom: DominanceInterval = dominance[used_loc.block_slot];
+                            let avail_dom: DominanceInterval = dominance[avail_loc.block_slot];
+                            match is_cleanup_kind(available.kind) {
+                                true ->
+                                    dominates_from_cleanup(
+                                        available,
+                                        used,
+                                        avail_loc.block_slot,
+                                        used_loc.block_slot,
+                                        used_dom,
+                                        block_count,
+                                        edges,
+                                        pred_offsets,
+                                        dominance
+                                    ),
                                 false -> {
-                                    match available.kind == POINT_EDGE {
-                                        true -> dominates_from_edge(available.primary_id, used_dom, block_count, edges, pred_offsets, dominance),
+                                    match available.kind == POINT_EDGE && is_cleanup_kind(used.kind) && (available.primary_id == used.primary_id
+                                            || avail_loc.block_slot == used_loc.block_slot) {
+                                        true -> DOM_OK_FALSE,
                                         false -> {
-                                            match avail_loc.block_slot == used_loc.block_slot {
-                                                true -> {
-                                                    match avail_loc.pos <= used_loc.pos {
-                                                        true -> DOM_OK_TRUE,
-                                                        false -> DOM_OK_FALSE
-                                                    }
-                                                },
+                                            match available.kind == POINT_EDGE {
+                                                true -> dominates_from_edge(available.primary_id, used_dom, block_count, edges, pred_offsets, dominance),
                                                 false -> {
-                                                    match interval_dominates(avail_dom, used_dom) {
-                                                        true -> DOM_OK_TRUE,
-                                                        false -> DOM_OK_FALSE
+                                                    match avail_loc.block_slot == used_loc.block_slot {
+                                                        true -> {
+                                                            match avail_loc.pos <= used_loc.pos {
+                                                                true -> DOM_OK_TRUE,
+                                                                false -> DOM_OK_FALSE
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            match interval_dominates(avail_dom, used_dom) {
+                                                                true -> DOM_OK_TRUE,
+                                                                false -> DOM_OK_FALSE
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1547,7 +1665,6 @@ public machine dominates_program_point(
                     }
                 }
             }
-        }
     }
 }
 
