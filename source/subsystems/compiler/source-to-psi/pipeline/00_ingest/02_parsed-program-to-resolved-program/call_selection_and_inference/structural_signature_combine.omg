@@ -1,0 +1,847 @@
+/*
+    Structural callable signature combination and alpha-equivalent type-value
+    comparison for stage 02 callable inference (`selections/callable_inference.rs`).
+*/
+
+public data OperationalModality [copy] {
+    case May;
+    case Never;
+    case Must;
+}
+
+public data ModalityMeetResult [copy] {
+    compatible: bool;
+    modality: OperationalModality;
+}
+
+public data ReachAxisKind [copy] {
+    case Open;
+    case Closed;
+}
+
+public data CrashAxisKind [copy] {
+    case Open;
+    case ClosedNone;
+    case ClosedRoutes;
+}
+
+public data StructuralAxisSummary [copy] {
+    terminates_guarantee: bool;
+    suspends: bool;
+    blocks: bool;
+    suspend_modality: OperationalModality;
+    block_modality: OperationalModality;
+    admitted_same_stack_bytes: u64;
+    reaches: ReachAxisKind;
+    service_reach_installation_bound: bool;
+    crashes: CrashAxisKind;
+}
+
+public data CombineAxesOutcome [copy] {
+    compatible: bool;
+    changed: bool;
+    combined: StructuralAxisSummary;
+    common_service_count: u64;
+    common_crash_count: u64;
+}
+
+public data PreconditionMergeOutcome [copy] {
+    compatible: bool;
+    changed: bool;
+    kept_count: u64;
+}
+
+public data PostconditionClause [copy] {
+    kind_tag: u32;
+    fact_hash: u64;
+}
+
+public data PostconditionMergeOutcome [copy] {
+    changed: bool;
+    total_count: u64;
+}
+
+public data TypeRefKind [copy] {
+    case Unit;
+    case Named;
+    case AliasUse;
+    case Reference;
+    case FixedArrayLiteral;
+    case Deferred;
+}
+
+public data TypeRefEntry [copy] {
+    kind: TypeRefKind;
+    symbol: u32;
+    access_tag: u32;
+    extent: u64;
+    child_index: u64;
+    owner_decl: u32;
+}
+
+public data BinderEntry [copy] {
+    symbol: u32;
+    kind_tag: u32;
+}
+
+public data TypeCompareOutcome [copy] {
+    case Equal;
+    case NotEqual;
+    case DeferredOrUnsupported;
+}
+
+public machine meet_operational_modality(
+    left: OperationalModality,
+    right: OperationalModality
+) -> ModalityMeetResult {
+    match left {
+        OperationalModality::May -> ModalityMeetResult { compatible: true, modality: right },
+        OperationalModality::Never -> {
+            match right {
+                OperationalModality::May -> ModalityMeetResult { compatible: true, modality: OperationalModality::Never },
+                OperationalModality::Never -> ModalityMeetResult { compatible: true, modality: OperationalModality::Never },
+                OperationalModality::Must -> ModalityMeetResult { compatible: false, modality: OperationalModality::Never }
+            }
+        },
+        OperationalModality::Must -> {
+            match right {
+                OperationalModality::May -> ModalityMeetResult { compatible: true, modality: OperationalModality::Must },
+                OperationalModality::Must -> ModalityMeetResult { compatible: true, modality: OperationalModality::Must },
+                OperationalModality::Never -> ModalityMeetResult { compatible: false, modality: OperationalModality::Must }
+            }
+        }
+    }
+}
+
+public machine modalities_equal(
+    left: OperationalModality,
+    right: OperationalModality
+) -> bool {
+    match left {
+        OperationalModality::May -> {
+            match right {
+                OperationalModality::May -> true,
+                _ -> false
+            }
+        },
+        OperationalModality::Never -> {
+            match right {
+                OperationalModality::Never -> true,
+                _ -> false
+            }
+        },
+        OperationalModality::Must -> {
+            match right {
+                OperationalModality::Must -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine meet_same_stack_bytes(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left == 0u64 {
+        true -> right,
+        false -> {
+            match right == 0u64 {
+                true -> left,
+                false -> {
+                    match left <= right {
+                        true -> left,
+                        false -> right
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32_step(
+    values: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx >= values.length {
+        true -> false,
+        false -> {
+            match values[idx] == target {
+                true -> true,
+                false -> contains_u32_step(values, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine intersect_u32_step(
+    left: @[u32],
+    right: @[u32],
+    out: @mutable [u32],
+    idx: u64,
+    out_len: u64
+) -> u64
+    requires idx <= left.length && out_len <= out.length
+    ensures result <= out.length
+    terminates by left.length - idx
+{
+    match idx >= left.length {
+        true -> out_len,
+        false -> {
+            let item: u32 = left[idx];
+            match contains_u32_step(right, item, 0u64) {
+                false -> intersect_u32_step(left, right, out, idx + 1u64, out_len),
+                true -> {
+                    match out_len < out.length {
+                        true -> {
+                            out[out_len] = item;
+                            intersect_u32_step(left, right, out, idx + 1u64, out_len + 1u64)
+                        },
+                        false -> intersect_u32_step(left, right, out, idx + 1u64, out_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_u32_step(
+    src: @[u32],
+    out: @mutable [u32],
+    idx: u64
+) -> u64
+    requires idx <= src.length && idx <= out.length
+    ensures result <= out.length
+    terminates by src.length - idx
+{
+    match idx >= src.length {
+        true -> idx,
+        false -> {
+            match idx < out.length {
+                false -> idx,
+                true -> {
+                    out[idx] = src[idx];
+                    copy_u32_step(src, out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Combines two structural callable signatures' operational axes, service
+    reaches, and crash axes into the strongest common lower bound, reporting
+    whether the existing signature changed.
+*/
+public machine combine_structural_axes(
+    existing: StructuralAxisSummary,
+    incoming: StructuralAxisSummary,
+    existing_services: @[u32],
+    incoming_services: @[u32],
+    out_services: @mutable [u32],
+    existing_crashes: @[u32],
+    incoming_crashes: @[u32],
+    out_crashes: @mutable [u32]
+) -> CombineAxesOutcome {
+    let suspend_meet: ModalityMeetResult = meet_operational_modality(existing.suspend_modality, incoming.suspend_modality);
+    let block_meet: ModalityMeetResult = meet_operational_modality(existing.block_modality, incoming.block_modality);
+    let modalities_ok: bool = match suspend_meet.compatible {
+        true -> block_meet.compatible,
+        false -> false
+    };
+    match modalities_ok {
+        false -> CombineAxesOutcome {
+                compatible: false,
+                changed: false,
+                combined: existing,
+                common_service_count: 0u64,
+                common_crash_count: 0u64
+            },
+        true -> {
+            let next_term: bool = match existing.terminates_guarantee {
+                true -> true,
+                false -> incoming.terminates_guarantee
+            };
+            let next_suspends: bool = match existing.suspends {
+                false -> false,
+                true -> incoming.suspends
+            };
+            let next_blocks: bool = match existing.blocks {
+                false -> false,
+                true -> incoming.blocks
+            };
+            let next_stack: u64 = meet_same_stack_bytes(existing.admitted_same_stack_bytes, incoming.admitted_same_stack_bytes);
+
+            let c0: bool = next_term != existing.terminates_guarantee;
+            let c1: bool = match c0 {
+                true -> true,
+                false -> next_suspends != existing.suspends
+            };
+            let c2: bool = match c1 {
+                true -> true,
+                false -> next_blocks != existing.blocks
+            };
+            let c3: bool = match c2 {
+                true -> true,
+                false -> !modalities_equal(suspend_meet.modality, existing.suspend_modality)
+            };
+            let c4: bool = match c3 {
+                true -> true,
+                false -> !modalities_equal(block_meet.modality, existing.block_modality)
+            };
+            let c5: bool = match c4 {
+                true -> true,
+                false -> next_stack != existing.admitted_same_stack_bytes
+            };
+
+            let existing_reach_closed: bool = match existing.reaches {
+                ReachAxisKind::Closed -> true,
+                ReachAxisKind::Open -> false
+            };
+            let incoming_reach_closed: bool = match incoming.reaches {
+                ReachAxisKind::Closed -> true,
+                ReachAxisKind::Open -> false
+            };
+
+            let next_reaches: ReachAxisKind = match existing_reach_closed {
+                true -> ReachAxisKind::Closed,
+                false -> {
+                    match incoming_reach_closed {
+                        true -> ReachAxisKind::Closed,
+                        false -> ReachAxisKind::Open
+                    }
+                }
+            };
+            let next_install_bound: bool = match existing_reach_closed {
+                false -> {
+                    match incoming_reach_closed {
+                        true -> incoming.service_reach_installation_bound,
+                        false -> existing.service_reach_installation_bound
+                    }
+                },
+                true -> {
+                    match incoming_reach_closed {
+                        false -> existing.service_reach_installation_bound,
+                        true -> {
+                            match existing.service_reach_installation_bound {
+                                true -> incoming.service_reach_installation_bound,
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            };
+            let common_services: u64 = match existing_reach_closed {
+                false -> {
+                    match incoming_reach_closed {
+                        true -> copy_u32_step(incoming_services, out_services, 0u64),
+                        false -> 0u64
+                    }
+                },
+                true -> {
+                    match incoming_reach_closed {
+                        false -> copy_u32_step(existing_services, out_services, 0u64),
+                        true -> intersect_u32_step(existing_services, incoming_services, out_services, 0u64, 0u64)
+                    }
+                }
+            };
+            let reach_changed: bool = match existing_reach_closed {
+                false -> incoming_reach_closed,
+                true -> {
+                    match incoming_reach_closed {
+                        false -> false,
+                        true -> {
+                            let shrunk: bool = common_services != existing_services.length;
+                            match shrunk {
+                                true -> true,
+                                false -> next_install_bound != existing.service_reach_installation_bound
+                            }
+                        }
+                    }
+                }
+            };
+
+            let existing_crash_open: bool = match existing.crashes {
+                CrashAxisKind::Open -> true,
+                _ -> false
+            };
+            let incoming_crash_open: bool = match incoming.crashes {
+                CrashAxisKind::Open -> true,
+                _ -> false
+            };
+            let common_crashes: u64 = match existing_crash_open {
+                true -> {
+                    match incoming_crash_open {
+                        true -> 0u64,
+                        false -> copy_u32_step(incoming_crashes, out_crashes, 0u64)
+                    }
+                },
+                false -> {
+                    match incoming_crash_open {
+                        true -> copy_u32_step(existing_crashes, out_crashes, 0u64),
+                        false -> intersect_u32_step(existing_crashes, incoming_crashes, out_crashes, 0u64, 0u64)
+                    }
+                }
+            };
+            let next_crashes: CrashAxisKind = match existing_crash_open {
+                true -> incoming.crashes,
+                false -> {
+                    match incoming_crash_open {
+                        true -> existing.crashes,
+                        false -> {
+                            match common_crashes == 0u64 {
+                                true -> CrashAxisKind::ClosedNone,
+                                false -> CrashAxisKind::ClosedRoutes
+                            }
+                        }
+                    }
+                }
+            };
+            let crash_axis_same: bool = match existing.crashes {
+                CrashAxisKind::Open -> {
+                    match next_crashes {
+                        CrashAxisKind::Open -> true,
+                        _ -> false
+                    }
+                },
+                CrashAxisKind::ClosedNone -> {
+                    match next_crashes {
+                        CrashAxisKind::ClosedNone -> true,
+                        _ -> false
+                    }
+                },
+                CrashAxisKind::ClosedRoutes -> {
+                    match next_crashes {
+                        CrashAxisKind::ClosedRoutes -> true,
+                        _ -> false
+                    }
+                }
+            };
+            let crash_changed: bool = match existing_crash_open {
+                true -> !incoming_crash_open,
+                false -> {
+                    match incoming_crash_open {
+                        true -> false,
+                        false -> {
+                            let shrunk: bool = common_crashes != existing_crashes.length;
+                            match shrunk {
+                                true -> true,
+                                false -> !crash_axis_same
+                            }
+                        }
+                    }
+                }
+            };
+
+            let c6: bool = match c5 {
+                true -> true,
+                false -> reach_changed
+            };
+            let any_changed: bool = match c6 {
+                true -> true,
+                false -> crash_changed
+            };
+
+            CombineAxesOutcome {
+                compatible: true,
+                changed: any_changed,
+                combined: StructuralAxisSummary {
+                    terminates_guarantee: next_term,
+                    suspends: next_suspends,
+                    blocks: next_blocks,
+                    suspend_modality: suspend_meet.modality,
+                    block_modality: block_meet.modality,
+                    admitted_same_stack_bytes: next_stack,
+                    reaches: next_reaches,
+                    service_reach_installation_bound: next_install_bound,
+                    crashes: next_crashes
+                },
+                common_service_count: common_services,
+                common_crash_count: common_crashes
+            }
+        }
+    }
+}
+
+machine slices_u64_equal_step(
+    left: @[u64],
+    right: @[u64],
+    idx: u64
+) -> bool
+    requires left.length == right.length && idx <= left.length
+    terminates by left.length - idx
+{
+    match idx >= left.length {
+        true -> true,
+        false -> {
+            match left[idx] == right[idx] {
+                false -> false,
+                true -> slices_u64_equal_step(left, right, idx + 1u64)
+            }
+        }
+    }
+}
+
+/*
+    Merges structural `requires` fact hashes: an empty precondition set weakens
+    the combined precondition to empty; two non-empty sets must agree.
+*/
+public machine merge_requires_facts(
+    existing: @[u64],
+    incoming: @[u64]
+) -> PreconditionMergeOutcome {
+    match existing.length == 0u64 {
+        true -> PreconditionMergeOutcome { compatible: true, changed: false, kept_count: 0u64 },
+        false -> {
+            match incoming.length == 0u64 {
+                true -> PreconditionMergeOutcome { compatible: true, changed: true, kept_count: 0u64 },
+                false -> {
+                    match existing.length == incoming.length {
+                        false -> PreconditionMergeOutcome { compatible: false, changed: false, kept_count: 0u64 },
+                        true -> {
+                            match slices_u64_equal_step(existing, incoming, 0u64) {
+                                true -> PreconditionMergeOutcome {
+                                        compatible: true,
+                                        changed: false,
+                                        kept_count: existing.length
+                                    },
+                                false -> PreconditionMergeOutcome { compatible: false, changed: false, kept_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_postcondition_step(
+    clauses: @[PostconditionClause],
+    len: u64,
+    target: PostconditionClause,
+    idx: u64
+) -> bool
+    requires len <= clauses.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false -> {
+            let item: PostconditionClause = clauses[idx];
+            let same: bool = match item.kind_tag == target.kind_tag {
+                true -> item.fact_hash == target.fact_hash,
+                false -> false
+            };
+            match same {
+                true -> true,
+                false -> contains_postcondition_step(clauses, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine append_unique_postconditions_step(
+    incoming: @[PostconditionClause],
+    out: @mutable [PostconditionClause],
+    idx: u64,
+    out_len: u64,
+    changed: bool
+) -> PostconditionMergeOutcome
+    requires idx <= incoming.length && out_len <= out.length
+    terminates by incoming.length - idx
+{
+    match idx >= incoming.length {
+        true -> PostconditionMergeOutcome { changed: changed, total_count: out_len },
+        false -> {
+            let clause: PostconditionClause = incoming[idx];
+            match contains_postcondition_step(out, out_len, clause, 0u64) {
+                true -> append_unique_postconditions_step(incoming, out, idx + 1u64, out_len, changed),
+                false -> {
+                    match out_len < out.length {
+                        true -> {
+                            out[out_len] = clause;
+                            append_unique_postconditions_step(incoming, out, idx + 1u64, out_len + 1u64, true)
+                        },
+                        false -> append_unique_postconditions_step(incoming, out, idx + 1u64, out_len, changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_postconditions_step(
+    src: @[PostconditionClause],
+    out: @mutable [PostconditionClause],
+    idx: u64
+) -> u64
+    requires idx <= src.length && idx <= out.length
+    ensures result <= out.length
+    terminates by src.length - idx
+{
+    match idx >= src.length {
+        true -> idx,
+        false -> {
+            match idx < out.length {
+                false -> idx,
+                true -> {
+                    out[idx] = src[idx];
+                    copy_postconditions_step(src, out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Merges structural `ensures` clauses by deduplicated union.
+*/
+public machine merge_ensures_clauses(
+    existing: @[PostconditionClause],
+    incoming: @[PostconditionClause],
+    out: @mutable [PostconditionClause]
+) -> PostconditionMergeOutcome {
+    let copied: u64 = copy_postconditions_step(existing, out, 0u64);
+    append_unique_postconditions_step(incoming, out, 0u64, copied, false)
+}
+
+machine binders_kinds_match_step(
+    left: @[BinderEntry],
+    right: @[BinderEntry],
+    idx: u64
+) -> bool
+    requires left.length == right.length && idx <= left.length
+    terminates by left.length - idx
+{
+    match idx >= left.length {
+        true -> true,
+        false -> {
+            let l: BinderEntry = left[idx];
+            let r: BinderEntry = right[idx];
+            match l.kind_tag == r.kind_tag {
+                false -> false,
+                true -> binders_kinds_match_step(left, right, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine binders_pair_matches_step(
+    left: @[BinderEntry],
+    right: @[BinderEntry],
+    left_sym: u32,
+    right_sym: u32,
+    idx: u64
+) -> bool
+    requires left.length == right.length && idx <= left.length
+    terminates by left.length - idx
+{
+    match idx >= left.length {
+        true -> false,
+        false -> {
+            let l: BinderEntry = left[idx];
+            let r: BinderEntry = right[idx];
+            let pair_ok: bool = match l.symbol == left_sym {
+                true -> r.symbol == right_sym,
+                false -> false
+            };
+            match pair_ok {
+                true -> true,
+                false -> binders_pair_matches_step(left, right, left_sym, right_sym, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine peel_alias_step(
+    arena: @[TypeRefEntry],
+    index: u64,
+    steps: u64
+) -> u64
+    requires index < arena.length
+    ensures result < arena.length
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> index,
+        false -> {
+            let entry: TypeRefEntry = arena[index];
+            let is_alias: bool = match entry.kind {
+                TypeRefKind::AliasUse -> true,
+                _ -> false
+            };
+            match is_alias {
+                false -> index,
+                true -> {
+                    match entry.child_index < arena.length {
+                        true -> peel_alias_step(arena, entry.child_index, steps - 1u64),
+                        false -> index
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_type_ref_step(
+    arena: @[TypeRefEntry],
+    left_idx: u64,
+    right_idx: u64,
+    left_binders: @[BinderEntry],
+    right_binders: @[BinderEntry],
+    steps: u64
+) -> TypeCompareOutcome
+    requires left_idx < arena.length && right_idx < arena.length && left_binders.length == right_binders.length
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> TypeCompareOutcome::DeferredOrUnsupported,
+        false -> {
+            let l_id: u64 = peel_alias_step(arena, left_idx, 32u64);
+            let r_id: u64 = peel_alias_step(arena, right_idx, 32u64);
+            let l: TypeRefEntry = arena[l_id];
+            let r: TypeRefEntry = arena[r_id];
+            match l.owner_decl != r.owner_decl {
+                true -> TypeCompareOutcome::DeferredOrUnsupported,
+                false -> {
+                    let l_deferred: bool = match l.kind {
+                        TypeRefKind::Deferred -> true,
+                        _ -> false
+                    };
+                    let r_deferred: bool = match r.kind {
+                        TypeRefKind::Deferred -> true,
+                        _ -> false
+                    };
+                    let any_deferred: bool = match l_deferred {
+                        true -> true,
+                        false -> r_deferred
+                    };
+                    match any_deferred {
+                        true -> TypeCompareOutcome::DeferredOrUnsupported,
+                        false -> {
+                            match l.kind {
+                                TypeRefKind::Unit -> {
+                                    match r.kind {
+                                        TypeRefKind::Unit -> TypeCompareOutcome::Equal,
+                                        _ -> TypeCompareOutcome::NotEqual
+                                    }
+                                },
+                                TypeRefKind::Named -> {
+                                    match r.kind {
+                                        TypeRefKind::Named -> {
+                                            match l.symbol == r.symbol {
+                                                true -> TypeCompareOutcome::Equal,
+                                                false -> {
+                                                    match binders_pair_matches_step(left_binders, right_binders, l.symbol, r.symbol, 0u64) {
+                                                        true -> TypeCompareOutcome::Equal,
+                                                        false -> TypeCompareOutcome::NotEqual
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> TypeCompareOutcome::NotEqual
+                                    }
+                                },
+                                TypeRefKind::Reference -> {
+                                    match r.kind {
+                                        TypeRefKind::Reference -> {
+                                            match l.access_tag != r.access_tag {
+                                                true -> TypeCompareOutcome::NotEqual,
+                                                false -> {
+                                                    match l.child_index < arena.length {
+                                                        false -> TypeCompareOutcome::DeferredOrUnsupported,
+                                                        true -> {
+                                                            match r.child_index < arena.length {
+                                                                false -> TypeCompareOutcome::DeferredOrUnsupported,
+                                                                true ->
+                                                                    compare_type_ref_step(
+                                                                        arena,
+                                                                        l.child_index,
+                                                                        r.child_index,
+                                                                        left_binders,
+                                                                        right_binders,
+                                                                        steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> TypeCompareOutcome::NotEqual
+                                    }
+                                },
+                                TypeRefKind::FixedArrayLiteral -> {
+                                    match r.kind {
+                                        TypeRefKind::FixedArrayLiteral -> {
+                                            match l.extent != r.extent {
+                                                true -> TypeCompareOutcome::NotEqual,
+                                                false -> {
+                                                    match l.child_index < arena.length {
+                                                        false -> TypeCompareOutcome::DeferredOrUnsupported,
+                                                        true -> {
+                                                            match r.child_index < arena.length {
+                                                                false -> TypeCompareOutcome::DeferredOrUnsupported,
+                                                                true ->
+                                                                    compare_type_ref_step(
+                                                                        arena,
+                                                                        l.child_index,
+                                                                        r.child_index,
+                                                                        left_binders,
+                                                                        right_binders,
+                                                                        steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> TypeCompareOutcome::NotEqual
+                                    }
+                                },
+                                _ -> TypeCompareOutcome::DeferredOrUnsupported
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Compares two arena-indexed type references under corresponding local binder
+    telescopes without cloning any TypeReference nodes.
+*/
+public machine compare_type_refs_in_binders(
+    arena: @[TypeRefEntry],
+    left_idx: u64,
+    right_idx: u64,
+    left_binders: @[BinderEntry],
+    right_binders: @[BinderEntry]
+) -> TypeCompareOutcome {
+    match left_binders.length != right_binders.length {
+        true -> TypeCompareOutcome::NotEqual,
+        false -> {
+            match binders_kinds_match_step(left_binders, right_binders, 0u64) {
+                false -> TypeCompareOutcome::NotEqual,
+                true -> {
+                    match left_idx < arena.length {
+                        false -> TypeCompareOutcome::DeferredOrUnsupported,
+                        true -> {
+                            match right_idx < arena.length {
+                                false -> TypeCompareOutcome::DeferredOrUnsupported,
+                                true -> compare_type_ref_step(arena, left_idx, right_idx, left_binders, right_binders, 64u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

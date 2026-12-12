@@ -49,10 +49,11 @@ struct Parameters {
 
 impl Parameters {
     fn new(program: &SymbolResolvedTrees) -> Self {
-        let mut by_symbol = Vec::new();
+        let param_count = program.tables.declarations.data_type_parameters.len();
+        let mut by_symbol = Vec::with_capacity(param_count + 1);
         // Handles are one-based physical slots; Arena::len counts live rows.
         // Grow from actual handles so retired slots cannot alias dense ordinals.
-        let mut inferred = Vec::new();
+        let mut inferred = Vec::with_capacity(param_count + 1);
         for (handle, parameter) in program.tables.declarations.data_type_parameters.iter() {
             let slot = handle.arena_index() as usize;
             if inferred.len() <= slot {
@@ -105,7 +106,9 @@ pub(crate) fn infer(
     let parameters = Parameters::new(program);
     let mut uses = Vec::new();
     for (_, expression) in program.tables.bodies.expressions.iter_expressions() {
-        if let ExpressionNode::Call(call) = expression {
+        if let ExpressionNode::Call(call) = expression
+            && !call.machine_arguments.is_empty()
+        {
             collect_use(
                 program,
                 &parameters,
@@ -118,7 +121,9 @@ pub(crate) fn infer(
         }
     }
     for (_, statement) in program.tables.declarations.state_statements.iter() {
-        if let Statement::Call(call) = statement {
+        if let Statement::Call(call) = statement
+            && !call.machine_arguments.is_empty()
+        {
             collect_use(
                 program,
                 &parameters,
@@ -131,146 +136,157 @@ pub(crate) fn infer(
         }
     }
 
-    let mut dependents = vec![Vec::new(); parameters.inferred.len()];
-    let mut ready = Vec::new();
-    let mut pending_visit = Vec::new();
-    let mut pending_seen = arena::HandleSet::new();
-    let mut pending_out = Vec::new();
-    for (index, usage) in uses.iter().enumerate() {
-        collect_pending_contract_parameters(
-            program,
-            usage.receiving,
-            &mut pending_visit,
-            &mut pending_seen,
-            &mut pending_out,
-        );
-        if pending_out.is_empty() {
-            ready.push(index);
-        } else {
-            for &source in &pending_out {
-                dependents[source.arena_index() as usize].push(index);
-            }
-        }
-    }
-    // The use graph names the original declaration rows. Complete copies may
-    // append nested parameters, but cannot introduce another inference demand.
-    let mut structural_origins = vec![None; parameters.inferred.len()];
-    let mut cursor = 0;
     let mut diagnostics = Vec::new();
-    while cursor < ready.len() {
-        let usage = &uses[ready[cursor]];
-        cursor += 1;
-        if has_pending_contract_parameter(
-            program,
-            usage.receiving,
-            &mut pending_visit,
-            &mut pending_seen,
-        ) {
-            continue;
-        }
-        let receiving = program
-            .tables
-            .declarations
-            .data_type_parameters
-            .get(usage.receiving);
-        let TypeParameterKind::Machine { contract } = &receiving.kind else {
-            return Err(vec![error(
-                usage.source,
-                "a forwarded callable requires a callable parameter type at its selected use",
-            )]);
-        };
-        if matches!(contract, MachineParameterContract::Structural(_)) {
-            match infer_structural(program, &parameters, usage, &mut structural_origins) {
-                Ok(true) => {
-                    ready.extend_from_slice(&dependents[usage.forwarded.arena_index() as usize])
+    if !uses.is_empty() {
+        let mut dependents = vec![Vec::new(); parameters.inferred.len()];
+        let mut ready = Vec::new();
+        let mut pending_visit = Vec::new();
+        let mut pending_seen = arena::HandleSet::new();
+        let mut pending_out = Vec::new();
+        for (index, usage) in uses.iter().enumerate() {
+            collect_pending_contract_parameters(
+                program,
+                usage.receiving,
+                &mut pending_visit,
+                &mut pending_seen,
+                &mut pending_out,
+            );
+            if pending_out.is_empty() {
+                ready.push(index);
+            } else {
+                for &source in &pending_out {
+                    dependents[source.arena_index() as usize].push(index);
                 }
-                Ok(false) => {}
-                Err(reason) => diagnostics.push(reason),
             }
-            continue;
         }
-        let MachineParameterContract::Nominal {
-            trait_definition,
-            requirement,
-            authored_path,
-            trait_arguments,
-        } = contract
-        else {
-            let message = match contract {
-                MachineParameterContract::RequirementIdentity => {
-                    "a CallableInfo identity is not an originating callable parameter type"
-                }
-                _ => "a forwarded callable use lost its originating parameter type",
-            };
-            return Err(vec![error(usage.source, message)]);
-        };
-        let (trait_definition, requirement, authored_path, trait_arguments) = (
-            *trait_definition,
-            *requirement,
-            authored_path.clone(),
-            *trait_arguments,
-        );
-        let trait_arguments = program.copy_type_arguments(trait_arguments, &usage.arguments);
-        let destination = program
-            .tables
-            .declarations
-            .data_type_parameters
-            .get(usage.forwarded);
-        if !pending(destination) {
-            let TypeParameterKind::Machine {
-                contract:
-                    MachineParameterContract::Nominal {
-                        trait_definition: previous_trait,
-                        requirement: previous_requirement,
-                        trait_arguments: previous_arguments,
-                        ..
-                    },
-            } = &destination.kind
-            else {
-                return Err(vec![error(
-                    usage.source,
-                    "an inferred callable lost its published nominal route",
-                )]);
-            };
-            if *previous_trait != trait_definition || *previous_requirement != requirement {
-                diagnostics.push(error(
-                    usage.source,
-                    format!(
-                        "inferred callable parameter `{}` has uses requiring different nominal requirement types `{}` and `{}`; one parameter carries one nominal route",
-                        destination.name,
-                        program.symbols.display_path(*previous_requirement, "::"),
-                        program.symbols.display_path(requirement, "::"),
-                    ),
-                ));
+        // The use graph names the original declaration rows. Complete copies may
+        // append nested parameters, but cannot introduce another inference demand.
+        let mut structural_origins = vec![None; parameters.inferred.len()];
+        let mut cursor = 0;
+        while cursor < ready.len() {
+            let usage = &uses[ready[cursor]];
+            cursor += 1;
+            if has_pending_contract_parameter(
+                program,
+                usage.receiving,
+                &mut pending_visit,
+                &mut pending_seen,
+            ) {
                 continue;
             }
-            match same_type_arguments(program, *previous_arguments, trait_arguments, usage.source) {
-                Ok(true) => {}
-                Ok(false) => diagnostics.push(error(usage.source, format!(
-                    "inferred callable parameter `{}` has conflicting substituted nominal arguments for `{}`: published [{}], required by this use [{}]",
-                    destination.name,
-                    program.symbols.display_path(requirement, "::"),
-                    argument_names(program, *previous_arguments),
-                    argument_names(program, trait_arguments),
-                ))),
-                Err(reason) => diagnostics.push(reason),
+            let receiving = program
+                .tables
+                .declarations
+                .data_type_parameters
+                .get(usage.receiving);
+            let TypeParameterKind::Machine { contract } = &receiving.kind else {
+                return Err(vec![error(
+                    usage.source,
+                    "a forwarded callable requires a callable parameter type at its selected use",
+                )]);
+            };
+            if matches!(contract, MachineParameterContract::Structural(_)) {
+                match infer_structural(program, &parameters, usage, &mut structural_origins) {
+                    Ok(true) => {
+                        ready
+                            .extend_from_slice(&dependents[usage.forwarded.arena_index() as usize]);
+                    }
+                    Ok(false) => {}
+                    Err(reason) => diagnostics.push(reason),
+                }
+                continue;
             }
-            continue;
-        }
-        program
-            .tables
-            .declarations
-            .data_type_parameters
-            .get_mut(usage.forwarded)
-            .kind = TypeParameterKind::Machine {
-            contract: MachineParameterContract::Nominal {
+            let MachineParameterContract::Nominal {
                 trait_definition,
                 requirement,
                 authored_path,
                 trait_arguments,
-            },
-        };
-        ready.extend_from_slice(&dependents[usage.forwarded.arena_index() as usize]);
+            } = contract
+            else {
+                let message = match contract {
+                    MachineParameterContract::RequirementIdentity => {
+                        "a CallableInfo identity is not an originating callable parameter type"
+                    }
+                    _ => "a forwarded callable use lost its originating parameter type",
+                };
+                return Err(vec![error(usage.source, message)]);
+            };
+            let (trait_definition, requirement, authored_path, trait_arguments) = (
+                *trait_definition,
+                *requirement,
+                authored_path.clone(),
+                *trait_arguments,
+            );
+            let trait_arguments = program.copy_type_arguments(trait_arguments, &usage.arguments);
+            let destination = program
+                .tables
+                .declarations
+                .data_type_parameters
+                .get(usage.forwarded);
+            if !pending(destination) {
+                let TypeParameterKind::Machine {
+                    contract:
+                        MachineParameterContract::Nominal {
+                            trait_definition: previous_trait,
+                            requirement: previous_requirement,
+                            trait_arguments: previous_arguments,
+                            ..
+                        },
+                } = &destination.kind
+                else {
+                    return Err(vec![error(
+                        usage.source,
+                        "an inferred callable lost its published nominal route",
+                    )]);
+                };
+                if *previous_trait != trait_definition || *previous_requirement != requirement {
+                    diagnostics.push(error(
+                        usage.source,
+                        format!(
+                            "inferred callable parameter `{}` has uses requiring different nominal requirement types `{}` and `{}`; one parameter carries one nominal route",
+                            destination.name,
+                            program.symbols.display_path(*previous_requirement, "::"),
+                            program.symbols.display_path(requirement, "::"),
+                        ),
+                    ));
+                    continue;
+                }
+                match same_type_arguments(
+                    program,
+                    *previous_arguments,
+                    trait_arguments,
+                    usage.source,
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => diagnostics.push(error(
+                        usage.source,
+                        format!(
+                            "inferred callable parameter `{}` has conflicting substituted nominal arguments for `{}`: published [{}], required by this use [{}]",
+                            destination.name,
+                            program.symbols.display_path(requirement, "::"),
+                            argument_names(program, *previous_arguments),
+                            argument_names(program, trait_arguments),
+                        ),
+                    )),
+                    Err(reason) => diagnostics.push(reason),
+                }
+                continue;
+            }
+            program
+                .tables
+                .declarations
+                .data_type_parameters
+                .get_mut(usage.forwarded)
+                .kind = TypeParameterKind::Machine {
+                contract: MachineParameterContract::Nominal {
+                    trait_definition,
+                    requirement,
+                    authored_path,
+                    trait_arguments,
+                },
+            };
+            ready.extend_from_slice(&dependents[usage.forwarded.arena_index() as usize]);
+        }
     }
     diagnostics.extend(program.tables.declarations.data_type_parameters.iter()
         .filter(|(_, parameter)| pending(parameter))
@@ -432,18 +448,12 @@ fn infer_structural(
                 .map(|(formal, _)| formal)
                 .eq(origin.arguments.iter().map(|(formal, _)| formal))
             && previous.selections == origin.selections
-            && same_type_values(
+            && same_type_refs_in_binders(
                 program,
-                previous
-                    .arguments
-                    .iter()
-                    .map(|(_, actual)| actual.clone())
-                    .collect(),
-                origin
-                    .arguments
-                    .iter()
-                    .map(|(_, actual)| actual.clone())
-                    .collect(),
+                previous.arguments.iter().map(|(_, actual)| actual),
+                origin.arguments.iter().map(|(_, actual)| actual),
+                &[],
+                &[],
                 usage.source,
             )?
         {
@@ -562,18 +572,19 @@ fn combine_structural_signatures(
     {
         return Err(incompatible_shape());
     }
-    let existing_params = program.state_parameters(existing.parameters).to_vec();
-    let incoming_params = program.state_parameters(incoming.parameters).to_vec();
-    for (left, right) in existing_params.iter().zip(incoming_params.iter()) {
-        if left.is_const != right.is_const
-            || left.is_mutable != right.is_mutable
-            || left.relevance != right.relevance
-        {
-            return Err(incompatible_shape());
+    let target_param_symbols: Vec<SymbolHandle> = {
+        let existing_params = program.state_parameters(existing.parameters);
+        let incoming_params = program.state_parameters(incoming.parameters);
+        for (left, right) in existing_params.iter().zip(incoming_params.iter()) {
+            if left.is_const != right.is_const
+                || left.is_mutable != right.is_mutable
+                || left.relevance != right.relevance
+            {
+                return Err(incompatible_shape());
+            }
         }
-    }
-    let target_param_symbols: Vec<SymbolHandle> =
-        existing_params.iter().map(|param| param.symbol).collect();
+        existing_params.iter().map(|param| param.symbol).collect()
+    };
     let (incoming_param_types, incoming_return, incoming_contracts) = program
         .copy_callable_contracts_into(
             incoming,
@@ -582,17 +593,30 @@ fn combine_structural_signatures(
             type_arguments,
             selections,
         );
-    let existing_param_types: Vec<TypeReference> = existing_params
-        .iter()
-        .map(|param| param.type_reference.clone())
-        .collect();
-    if !same_type_values(program, existing_param_types, incoming_param_types, source)? {
-        return Err(incompatible_shape());
+    {
+        let existing_params = program.state_parameters(existing.parameters);
+        if !same_type_refs_in_binders(
+            program,
+            existing_params.iter().map(|param| &param.type_reference),
+            incoming_param_types.iter(),
+            &[],
+            &[],
+            source,
+        )? {
+            return Err(incompatible_shape());
+        }
     }
     match (&existing.return_type, &incoming_return) {
         (None, None) => {}
         (Some(left), Some(right)) => {
-            if !same_type_values(program, vec![left.clone()], vec![right.clone()], source)? {
+            if !same_type_refs_in_binders(
+                program,
+                std::iter::once(left),
+                std::iter::once(right),
+                &[],
+                &[],
+                source,
+            )? {
                 return Err(incompatible_shape());
             }
         }
@@ -669,20 +693,29 @@ fn combine_structural_signatures(
             changed = true;
         }
         (ReachAxis::Closed, ReachAxis::Closed) => {
-            let left_services = program
-                .service_reach_rows
-                .services(combined.service_reach_row)
-                .to_vec();
-            let right_services = program
-                .service_reach_rows
-                .services(incoming.service_reach_row)
-                .to_vec();
-            let common: Vec<_> = left_services
-                .iter()
-                .copied()
-                .filter(|service| right_services.contains(service))
-                .collect();
-            if common.len() != left_services.len() {
+            let shrunk_common = {
+                let left_services = program
+                    .service_reach_rows
+                    .services(combined.service_reach_row);
+                let right_services = program
+                    .service_reach_rows
+                    .services(incoming.service_reach_row);
+                if left_services
+                    .iter()
+                    .all(|service| right_services.contains(service))
+                {
+                    None
+                } else {
+                    Some(
+                        left_services
+                            .iter()
+                            .copied()
+                            .filter(|service| right_services.contains(service))
+                            .collect::<Vec<_>>(),
+                    )
+                }
+            };
+            if let Some(common) = shrunk_common {
                 combined.service_reach_row = program.service_reach_rows.intern(common);
                 changed = true;
             }
@@ -695,119 +728,120 @@ fn combine_structural_signatures(
         }
     }
 
-    let existing_contracts = program.signature_contracts(existing.contracts).to_vec();
-    let mut merged_contracts =
-        Vec::with_capacity(existing_contracts.len() + incoming_contracts.len());
+    let merged_contracts = {
+        let existing_contracts = program.signature_contracts(existing.contracts);
+        let mut merged_refs: Vec<&crate::source_resolved::signature::SignatureContract> =
+            Vec::with_capacity(existing_contracts.len() + incoming_contracts.len());
 
-    // Preconditions: a selection must accept every caller's precondition.
-    // An unconstrained use weakens `requires` to empty.
-    let existing_requires: Vec<_> = existing_contracts
-        .iter()
-        .filter(|contract| matches!(contract.kind, SignatureContractKind::Requires))
-        .cloned()
-        .collect();
-    let incoming_requires: Vec<_> = incoming_contracts
-        .iter()
-        .filter(|contract| matches!(contract.kind, SignatureContractKind::Requires))
-        .cloned()
-        .collect();
-    match (existing_requires.is_empty(), incoming_requires.is_empty()) {
-        (true, _) => {}
-        (false, true) => {
-            changed = true;
-        }
-        (false, false) => {
-            let same_requires = existing_requires.len() == incoming_requires.len()
-                && existing_requires
-                    .iter()
-                    .zip(incoming_requires.iter())
-                    .all(|(left, right)| {
-                        program.proof_facts(left.facts) == program.proof_facts(right.facts)
-                    });
-            if !same_requires {
-                return Err(error(
-                    source,
-                    format!(
-                        "inferred callable parameter `{destination_name}` has uses with different structural preconditions"
-                    ),
-                ));
+        // Preconditions: a selection must accept every caller's precondition.
+        // An unconstrained use weakens `requires` to empty.
+        let existing_requires: Vec<_> = existing_contracts
+            .iter()
+            .filter(|contract| matches!(contract.kind, SignatureContractKind::Requires))
+            .collect();
+        let incoming_requires: Vec<_> = incoming_contracts
+            .iter()
+            .filter(|contract| matches!(contract.kind, SignatureContractKind::Requires))
+            .collect();
+        match (existing_requires.is_empty(), incoming_requires.is_empty()) {
+            (true, _) => {}
+            (false, true) => {
+                changed = true;
             }
-            merged_contracts.extend(existing_requires);
+            (false, false) => {
+                let same_requires = existing_requires.len() == incoming_requires.len()
+                    && existing_requires.iter().zip(incoming_requires.iter()).all(
+                        |(left, right)| {
+                            program.proof_facts(left.facts) == program.proof_facts(right.facts)
+                        },
+                    );
+                if !same_requires {
+                    return Err(error(
+                        source,
+                        format!(
+                            "inferred callable parameter `{destination_name}` has uses with different structural preconditions"
+                        ),
+                    ));
+                }
+                merged_refs.extend(existing_requires);
+            }
         }
-    }
 
-    // Postconditions: a selection must guarantee every use's ensures clauses.
-    let existing_ensures: Vec<_> = existing_contracts
-        .iter()
-        .filter(|contract| {
+        // Postconditions: a selection must guarantee every use's ensures clauses.
+        let existing_ensures: Vec<_> = existing_contracts
+            .iter()
+            .filter(|contract| {
+                matches!(
+                    contract.kind,
+                    SignatureContractKind::Ensures
+                        | SignatureContractKind::EnsuresForResultCase { .. }
+                )
+            })
+            .collect();
+        merged_refs.extend(existing_ensures.iter().copied());
+        for contract in incoming_contracts.iter().filter(|contract| {
             matches!(
                 contract.kind,
                 SignatureContractKind::Ensures | SignatureContractKind::EnsuresForResultCase { .. }
             )
-        })
-        .cloned()
-        .collect();
-    merged_contracts.extend(existing_ensures.iter().cloned());
-    for contract in incoming_contracts.iter().filter(|contract| {
-        matches!(
-            contract.kind,
-            SignatureContractKind::Ensures | SignatureContractKind::EnsuresForResultCase { .. }
-        )
-    }) {
-        let already_present = existing_ensures.iter().any(|prior| {
-            prior.kind == contract.kind
-                && program.proof_facts(prior.facts) == program.proof_facts(contract.facts)
-        });
-        if !already_present {
-            merged_contracts.push(contract.clone());
-            changed = true;
-        }
-    }
-
-    // Crashes: Open meets Closed as Closed; Closed meets Closed as intersection.
-    let existing_crashes: Vec<_> = existing_contracts
-        .iter()
-        .filter(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }))
-        .cloned()
-        .collect();
-    let incoming_crashes: Vec<_> = incoming_contracts
-        .iter()
-        .filter(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }))
-        .cloned()
-        .collect();
-    match (
-        combined.contract_axes.crashes,
-        incoming.contract_axes.crashes,
-    ) {
-        (CrashAxis::Open, CrashAxis::Open) => {}
-        (CrashAxis::Closed(_), CrashAxis::Open) => {
-            merged_contracts.extend(existing_crashes);
-        }
-        (CrashAxis::Open, CrashAxis::Closed(bound)) => {
-            combined.contract_axes.crashes = CrashAxis::Closed(bound);
-            merged_contracts.extend(incoming_crashes);
-            changed = true;
-        }
-        (CrashAxis::Closed(_), CrashAxis::Closed(_)) => {
-            let kept: Vec<_> = existing_crashes
-                .iter()
-                .filter(|left| incoming_crashes.iter().any(|right| right.kind == left.kind))
-                .cloned()
-                .collect();
-            let next_axis = if kept.is_empty() {
-                CrashAxis::Closed(CrashClauseBound::None)
-            } else {
-                CrashAxis::Closed(CrashClauseBound::Routes)
-            };
-            if kept.len() != existing_crashes.len() || next_axis != combined.contract_axes.crashes {
-                combined.contract_axes.crashes = next_axis;
+        }) {
+            let already_present = existing_ensures.iter().any(|prior| {
+                prior.kind == contract.kind
+                    && program.proof_facts(prior.facts) == program.proof_facts(contract.facts)
+            });
+            if !already_present {
+                merged_refs.push(contract);
                 changed = true;
             }
-            merged_contracts.extend(kept);
         }
-    }
 
-    if changed {
+        // Crashes: Open meets Closed as Closed; Closed meets Closed as intersection.
+        let existing_crashes: Vec<_> = existing_contracts
+            .iter()
+            .filter(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }))
+            .collect();
+        let incoming_crashes: Vec<_> = incoming_contracts
+            .iter()
+            .filter(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }))
+            .collect();
+        match (
+            combined.contract_axes.crashes,
+            incoming.contract_axes.crashes,
+        ) {
+            (CrashAxis::Open, CrashAxis::Open) => {}
+            (CrashAxis::Closed(_), CrashAxis::Open) => {
+                merged_refs.extend(existing_crashes);
+            }
+            (CrashAxis::Open, CrashAxis::Closed(bound)) => {
+                combined.contract_axes.crashes = CrashAxis::Closed(bound);
+                merged_refs.extend(incoming_crashes);
+                changed = true;
+            }
+            (CrashAxis::Closed(_), CrashAxis::Closed(_)) => {
+                let kept: Vec<_> = existing_crashes
+                    .iter()
+                    .copied()
+                    .filter(|left| incoming_crashes.iter().any(|right| right.kind == left.kind))
+                    .collect();
+                let next_axis = if kept.is_empty() {
+                    CrashAxis::Closed(CrashClauseBound::None)
+                } else {
+                    CrashAxis::Closed(CrashClauseBound::Routes)
+                };
+                if kept.len() != existing_crashes.len()
+                    || next_axis != combined.contract_axes.crashes
+                {
+                    combined.contract_axes.crashes = next_axis;
+                    changed = true;
+                }
+                merged_refs.extend(kept);
+            }
+        }
+
+        changed.then(|| merged_refs.into_iter().cloned().collect::<Vec<_>>())
+    };
+
+    if let Some(merged_contracts) = merged_contracts {
         combined.contracts = program
             .tables
             .declarations
@@ -877,10 +911,13 @@ fn collect_use(
     source: SourceSpan,
     uses: &mut Vec<Use>,
 ) -> Result<(), Diagnostic> {
-    if !arguments
-        .iter()
-        .any(|argument| parameters.inferred(argument.symbol).is_some())
-    {
+    let mut inferred_count = 0usize;
+    for argument in arguments {
+        if parameters.inferred(argument.symbol).is_some() {
+            inferred_count += 1;
+        }
+    }
+    if inferred_count == 0 {
         return Ok(());
     }
     let selected = target.is_valid().then(|| program.symbols.get(target));
@@ -951,6 +988,7 @@ fn collect_use(
             }
         }
     }
+    let mut remaining = inferred_count;
     for (formal, actual) in formals.iter().zip(arguments) {
         let Some(forwarded) = parameters.inferred(actual.symbol) else {
             continue;
@@ -970,11 +1008,20 @@ fn collect_use(
                 "an inferred callable use lost its exact receiving parameter",
             )
         })?;
+        remaining -= 1;
+        let (use_arguments, use_selections) = if remaining == 0 {
+            (
+                std::mem::take(&mut substitutions),
+                std::mem::take(&mut selections),
+            )
+        } else {
+            (substitutions.clone(), selections.clone())
+        };
         uses.push(Use {
             receiving,
             forwarded,
-            arguments: substitutions.clone(),
-            selections: selections.clone(),
+            arguments: use_arguments,
+            selections: use_selections,
             source,
         });
     }
@@ -1036,21 +1083,14 @@ fn same_type_arguments(
     right: HandleSpan<TypeReference>,
     source: SourceSpan,
 ) -> Result<bool, Diagnostic> {
-    same_type_values(
+    same_type_refs_in_binders(
         program,
-        program.child_type_references(left).to_vec(),
-        program.child_type_references(right).to_vec(),
+        program.child_type_references(left).iter(),
+        program.child_type_references(right).iter(),
+        &[],
+        &[],
         source,
     )
-}
-
-pub(crate) fn same_type_values(
-    program: &SymbolResolvedTrees,
-    left: Vec<TypeReference>,
-    right: Vec<TypeReference>,
-    source: SourceSpan,
-) -> Result<bool, Diagnostic> {
-    same_type_values_in_binders(program, left, right, &[], &[], source)
 }
 
 /// Types in separate declarations can name corresponding local binders.
@@ -1059,6 +1099,24 @@ pub(super) fn same_type_values_in_binders(
     program: &SymbolResolvedTrees,
     left: Vec<TypeReference>,
     right: Vec<TypeReference>,
+    left_binders: &[TypeParameter],
+    right_binders: &[TypeParameter],
+    source: SourceSpan,
+) -> Result<bool, Diagnostic> {
+    same_type_refs_in_binders(
+        program,
+        left.iter(),
+        right.iter(),
+        left_binders,
+        right_binders,
+        source,
+    )
+}
+
+fn same_type_refs_in_binders<'a>(
+    program: &'a SymbolResolvedTrees,
+    left: impl ExactSizeIterator<Item = &'a TypeReference>,
+    right: impl ExactSizeIterator<Item = &'a TypeReference>,
     left_binders: &[TypeParameter],
     right_binders: &[TypeParameter],
     source: SourceSpan,
@@ -1074,10 +1132,10 @@ pub(super) fn same_type_values_in_binders(
     {
         return Ok(false);
     }
-    let mut pending = left.into_iter().zip(right).collect::<Vec<_>>();
-    fn span(
-        pending: &mut Vec<(TypeReference, TypeReference)>,
-        program: &SymbolResolvedTrees,
+    let mut pending: Vec<(&'a TypeReference, &'a TypeReference)> = left.zip(right).collect();
+    fn span<'a>(
+        pending: &mut Vec<(&'a TypeReference, &'a TypeReference)>,
+        program: &'a SymbolResolvedTrees,
         left: HandleSpan<TypeReference>,
         right: HandleSpan<TypeReference>,
     ) -> bool {
@@ -1086,38 +1144,47 @@ pub(super) fn same_type_values_in_binders(
         if left.len() != right.len() {
             return false;
         }
-        pending.extend(left.iter().cloned().zip(right.iter().cloned()));
+        pending.extend(left.iter().zip(right.iter()));
         true
     }
-    while let Some((left, right)) = pending.pop() {
-        let owner = |reference: &TypeReference| -> Result<Option<SymbolHandle>, Diagnostic> {
-            let owner = reference.supplied_operand_owner();
-            if !owner.is_valid() {
-                return Ok(None);
-            }
-            let declaration = program
-                .tables
-                .types
-                .operand_lifetime_owners
-                .get(owner)
-                .declaration;
-            if !declaration.is_valid() {
-                return Err(error(
-                    source,
-                    "an inferred nominal type operand lost its supplied lifetime owner",
-                ));
-            }
-            Ok(Some(declaration))
-        };
-        if owner(&left)? != owner(&right)? {
+    let owner = |reference: &TypeReference| -> Result<Option<SymbolHandle>, Diagnostic> {
+        let owner = reference.supplied_operand_owner();
+        if !owner.is_valid() {
+            return Ok(None);
+        }
+        let declaration = program
+            .tables
+            .types
+            .operand_lifetime_owners
+            .get(owner)
+            .declaration;
+        if !declaration.is_valid() {
             return Err(error(
                 source,
-                "comparing distinct supplied lifetime contexts during callable type inference is not implemented",
+                "an inferred nominal type operand lost its supplied lifetime owner",
             ));
         }
+        Ok(Some(declaration))
+    };
+    while let Some((mut left, mut right)) = pending.pop() {
+        loop {
+            if owner(left)? != owner(right)? {
+                return Err(error(
+                    source,
+                    "comparing distinct supplied lifetime contexts during callable type inference is not implemented",
+                ));
+            }
+            if let TypeReference::AliasUse { expansion, .. } = left {
+                left = expansion;
+                continue;
+            }
+            if let TypeReference::AliasUse { expansion, .. } = right {
+                right = expansion;
+                continue;
+            }
+            break;
+        }
         match (left, right) {
-            (TypeReference::AliasUse { expansion, .. }, right) => pending.push((*expansion, right)),
-            (left, TypeReference::AliasUse { expansion, .. }) => pending.push((left, *expansion)),
             (
                 TypeReference::Named { symbol: left, .. },
                 TypeReference::Named { symbol: right, .. },
@@ -1133,7 +1200,7 @@ pub(super) fn same_type_values_in_binders(
                         .iter()
                         .zip(right_binders)
                         .any(|(required, supplied)| {
-                            required.symbol == left && supplied.symbol == right
+                            required.symbol == *left && supplied.symbol == *right
                         })
                 {
                     return Ok(false);
@@ -1164,14 +1231,12 @@ pub(super) fn same_type_values_in_binders(
                     .tables
                     .declarations
                     .child_type_references
-                    .get(left.element_type)
-                    .clone(),
+                    .get(left.element_type),
                 program
                     .tables
                     .declarations
                     .child_type_references
-                    .get(right.element_type)
-                    .clone(),
+                    .get(right.element_type),
             )),
             (TypeReference::Reference(left), TypeReference::Reference(right))
                 if left.lifetime.is_none() && right.lifetime.is_none() =>
@@ -1184,14 +1249,12 @@ pub(super) fn same_type_values_in_binders(
                         .tables
                         .declarations
                         .child_type_references
-                        .get(left.referee)
-                        .clone(),
+                        .get(left.referee),
                     program
                         .tables
                         .declarations
                         .child_type_references
-                        .get(right.referee)
-                        .clone(),
+                        .get(right.referee),
                 ));
             }
             (TypeReference::FixedArray(left), TypeReference::FixedArray(right)) => {
@@ -1213,14 +1276,12 @@ pub(super) fn same_type_values_in_binders(
                         .tables
                         .declarations
                         .child_type_references
-                        .get(left.element_type)
-                        .clone(),
+                        .get(left.element_type),
                     program
                         .tables
                         .declarations
                         .child_type_references
-                        .get(right.element_type)
-                        .clone(),
+                        .get(right.element_type),
                 ));
             }
             (
