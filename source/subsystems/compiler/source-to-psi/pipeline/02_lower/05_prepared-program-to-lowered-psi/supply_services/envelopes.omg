@@ -476,115 +476,163 @@ public machine compute_reaches_unranked_cycle(
     }
 }
 
-// --- Callback termination downgrade fixpoint ---
-
-machine downgrade_one_edge(
-    edge: CallbackCallEdge,
+// Mark before enqueueing so duplicate edges and cycles cannot requeue a caller.
+machine enqueue_downgrade(
+    caller: u64,
     n: u64,
-    has_binder_instance: @[u8],
-    authored_terminates: @[u8],
-    downgraded: @mutable [u8]
-) -> bool
-    requires n <= has_binder_instance.length
-    requires n <= authored_terminates.length
-    requires n <= downgraded.length
+    downgraded: @mutable [u8],
+    pending: @mutable [u64],
+    tail: u64
+) -> u64
+    requires n <= downgraded.length && n <= pending.length
+    requires tail <= n
+    ensures result <= n
 {
-    match edge.caller < n && edge.callee < n {
-        false -> false,
-        true ->
-            match downgraded[edge.caller] != 0u8 || has_binder_instance[edge.caller] == 0u8 {
-                true -> false,
-                false -> {
-                    let triggers: bool = match edge.is_static_binding {
-                        true -> authored_terminates[edge.callee] == 0u8 || downgraded[edge.callee] != 0u8,
-                        false -> edge.has_forwarded_binders && downgraded[edge.callee] != 0u8
-                    };
-                    match triggers {
-                        false -> false,
-                        true -> {
-                            downgraded[edge.caller] = 1u8;
-                            true
+    match caller < n && tail < n && downgraded[caller] == 0u8 {
+        false -> tail,
+        true -> {
+            downgraded[caller] = 1u8;
+            pending[tail] = caller;
+            tail + 1u64
+        }
+    }
+}
+
+// A missing static callback supplies no termination guarantee. Forwarding
+// only propagates a downgrade from an existing callee. A link is the edge
+// position plus one, and zero ends the list.
+machine index_callback_edges(
+    n: u64,
+    binders: @[u8],
+    authored_terminates: @[u8],
+    edges: @[CallbackCallEdge],
+    position: u64,
+    first_edge: @mutable [u64],
+    previous: @mutable [u64],
+    downgraded: @mutable [u8],
+    pending: @mutable [u64],
+    tail: u64
+) -> u64
+    requires n <= binders.length && n <= authored_terminates.length
+    requires n <= first_edge.length && n <= downgraded.length && n <= pending.length
+    requires position <= edges.length && edges.length <= previous.length
+    requires tail <= n
+    ensures result <= n
+    terminates by edges.length - position
+{
+    transition position < edges.length {
+        false -> tail,
+        true -> {
+            let edge: CallbackCallEdge = edges[position];
+            let next_tail: u64 = match edge.caller < n && binders[edge.caller] != 0u8 {
+                false -> tail,
+                true -> {
+                    let direct: bool = edge.is_static_binding && (edge.callee >= n || authored_terminates[edge.callee] == 0u8);
+                    match direct {
+                        true -> enqueue_downgrade(edge.caller, n, downgraded, pending, tail),
+                        false -> {
+                            match (edge.is_static_binding || edge.has_forwarded_binders) && edge.callee < n && binders[edge.callee] != 0u8 {
+                                true -> {
+                                    previous[position] = first_edge[edge.callee];
+                                    first_edge[edge.callee] = position + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            tail
                         }
                     }
                 }
-            }
-    }
-}
-
-machine downgrade_pass_loop(
-    edges: @[CallbackCallEdge],
-    edge_count: u64,
-    pos: u64,
-    n: u64,
-    has_binder_instance: @[u8],
-    authored_terminates: @[u8],
-    downgraded: @mutable [u8],
-    changed: bool
-) -> bool
-    requires edge_count <= edges.length
-    requires pos <= edge_count
-    requires n <= has_binder_instance.length
-    requires n <= authored_terminates.length
-    requires n <= downgraded.length
-    terminates by edge_count - pos
-{
-    match pos >= edge_count {
-        true -> changed,
-        false -> {
-            let flipped: bool = downgrade_one_edge(edges[pos], n, has_binder_instance, authored_terminates, downgraded);
-            downgrade_pass_loop(edges, edge_count, pos + 1u64, n, has_binder_instance, authored_terminates, downgraded, changed || flipped)
+            };
+            index_callback_edges(n, binders, authored_terminates, edges, position + 1u64, first_edge, previous, downgraded, pending, next_tail)
         }
     }
 }
 
-machine downgrade_fixpoint_loop(
-    edges: @[CallbackCallEdge],
-    edge_count: u64,
+machine enqueue_callers(
     n: u64,
-    has_binder_instance: @[u8],
-    authored_terminates: @[u8],
+    edges: @[CallbackCallEdge],
+    previous: @[u64],
+    link: u64,
     downgraded: @mutable [u8],
-    rounds_left: u64
+    pending: @mutable [u64],
+    tail: u64
 ) -> u64
-    requires edge_count <= edges.length
-    requires n <= has_binder_instance.length
-    requires n <= authored_terminates.length
-    requires n <= downgraded.length
-    terminates by rounds_left
+    requires edges.length <= previous.length
+    requires n <= downgraded.length && n <= pending.length
+    requires tail <= n
+    ensures result <= n
+    terminates by link
 {
-    match rounds_left == 0u64 {
-        true -> 0u64,
-        false -> {
-            let changed: bool = downgrade_pass_loop(edges, edge_count, 0u64, n, has_binder_instance, authored_terminates, downgraded, false);
-            match changed {
-                false -> rounds_left,
-                true -> downgrade_fixpoint_loop(edges, edge_count, n, has_binder_instance, authored_terminates, downgraded, rounds_left - 1u64)
+    transition link > 0u64 && link <= edges.length {
+        false -> tail,
+        true -> {
+            let position: u64 = link - 1u64;
+            let next_tail: u64 = enqueue_downgrade(edges[position].caller, n, downgraded, pending, tail);
+            let next_link: u64 = previous[position];
+            transition next_link < link {
+                true -> enqueue_callers(n, edges, previous, next_link, downgraded, pending, next_tail),
+                false -> next_tail
             }
         }
     }
 }
 
-// Settle callback termination downgrades across binder-instantiated machines.
-// Skips the fixpoint completely when no machine has a binder instance.
+machine propagate_downgrades(
+    n: u64,
+    edges: @[CallbackCallEdge],
+    first_edge: @[u64],
+    previous: @[u64],
+    downgraded: @mutable [u8],
+    pending: @mutable [u64],
+    head: u64,
+    tail: u64
+)
+    requires edges.length <= previous.length
+    requires n <= first_edge.length && n <= downgraded.length && n <= pending.length
+    requires head <= n && tail <= n
+    terminates by n - head
+{
+    transition head < tail {
+        false -> {
+        },
+        true -> {
+            let callee: u64 = pending[head];
+            let next_tail: u64 = match callee < n {
+                true -> enqueue_callers(n, edges, previous, first_edge[callee], downgraded, pending, tail),
+                false -> tail
+            };
+            propagate_downgrades(n, edges, first_edge, previous, downgraded, pending, head + 1u64, next_tail)
+        }
+    }
+}
+
+// The queue holds at most n machines. Clearing the list heads makes
+// the previous links unreachable until their slots are overwritten.
 public machine compute_callback_downgrades(
     n: u64,
     has_binder_instance: @[u8],
     authored_terminates: @[u8],
     edges: @[CallbackCallEdge],
     edge_count: u64,
+    first_edge: @mutable [u64],
+    previous: @mutable [u64],
+    pending: @mutable [u64],
     downgraded: @mutable [u8]
 )
-    requires n <= has_binder_instance.length
-    requires n <= authored_terminates.length
-    requires edge_count <= edges.length
-    requires n <= downgraded.length
+    requires n <= has_binder_instance.length && n <= authored_terminates.length
+    requires edge_count <= edges.length && edge_count <= previous.length
+    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length
 {
-    let _z: u64 = fill_u8_loop(downgraded, n, 0u8, 0u64);
+    _ = fill_u8_loop(downgraded, n, 0u8, 0u64);
     match any_nonzero_u8_loop(has_binder_instance, n, 0u64) {
         false -> {
         },
         true -> {
-            let _rem: u64 = downgrade_fixpoint_loop(edges, edge_count, n, has_binder_instance, authored_terminates, downgraded, n);
+            _ = fill_u64_loop(first_edge, n, 0u64, 0u64);
+            let active: @[CallbackCallEdge] = @edges[0u64..edge_count];
+            let tail: u64 = index_callback_edges(n, has_binder_instance, authored_terminates, active, 0u64, first_edge, previous, downgraded, pending, 0u64);
+            propagate_downgrades(n, active, @first_edge[..], @previous[..], downgraded, pending, 0u64, tail)
         }
     }
 }
