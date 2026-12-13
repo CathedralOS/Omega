@@ -156,8 +156,7 @@ machine package_opening(
                                 true -> {
                                     state.rows_constructed = state.rows_constructed + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             state.slot_present[source.slot] = true;
                             state.slot_handles[source.slot] = source.handle_id;
@@ -240,8 +239,7 @@ public machine package_projection_site(
                                 true -> {
                                     state.descriptor_len = descriptor_val;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             0u64
                         }
@@ -268,5 +266,348 @@ public machine package_invocation_site(
                 }
             }
         }
+    }
+}
+
+// 1:1 mirror of Stage 05 `read/storage/field_openings.rs::FieldOpenings`:
+// inline-16 consistency table spilling into a power-of-two open-addressed
+// slot table for O(1) lookup and consistency recording.
+
+public const FIELD_OPENING_INLINE_LIMIT: u64 = 16u64;
+public const FIELD_OPENING_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data FieldOpeningKey [copy] {
+    member_id: u64;
+    expression_arena_index: u32;
+    expression_generation: u32;
+}
+
+public data FieldOpeningRecord [copy] {
+    opening_key: FieldOpeningKey;
+    opening_handle_id: u64;
+    witness_hash: u64;
+}
+
+public data FieldOpeningLookup [copy] {
+    found: bool;
+    opening_handle_id: u64;
+    witness_hash: u64;
+}
+
+public data FieldOpeningTable [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_field_opening_table(
+) -> FieldOpeningTable {
+    FieldOpeningTable { entry_count: 0u64, using_open_slots: false }
+}
+
+machine field_opening_keys_equal(
+    left_key: FieldOpeningKey,
+    right_key: FieldOpeningKey
+) -> bool {
+    left_key.member_id == right_key.member_id && left_key.expression_arena_index == right_key.expression_arena_index && left_key.expression_generation == right_key.expression_generation
+}
+
+machine field_opening_values_equal(
+    left_record: FieldOpeningRecord,
+    right_record: FieldOpeningRecord
+) -> bool {
+    left_record.opening_handle_id == right_record.opening_handle_id && left_record.witness_hash == right_record.witness_hash
+}
+
+machine field_opening_key_hash(
+    opening_key: FieldOpeningKey
+) -> u64 {
+    let arena_bits: u64 = opening_key.expression_arena_index as u64;
+    let generation_bits: u64 = opening_key.expression_generation as u64;
+    let step_one: u64 = opening_key.member_id ^ ((arena_bits & 4294967295u64) << 17u64) ^ ((generation_bits & 4294967295u64) << 29u64) ^ (opening_key.member_id >> 13u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_field_opening_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = FIELD_OPENING_EMPTY_SLOT;
+            clear_field_opening_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_field_opening_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == FIELD_OPENING_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_field_opening_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_field_opening_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[FieldOpeningRecord],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = field_opening_key_hash(entries[entry_index].opening_key) % slot_count;
+            _ = place_field_opening_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_field_opening_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine find_field_opening_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[FieldOpeningRecord],
+    opening_key: FieldOpeningKey
+) -> u64
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> FIELD_OPENING_EMPTY_SLOT,
+        false ->
+            match field_opening_keys_equal(entries[entry_index].opening_key, opening_key) {
+                true -> entry_index,
+                false -> find_field_opening_inline_step(entry_index + 1u64, entry_limit, entries, opening_key)
+            }
+    }
+}
+
+machine find_field_opening_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[FieldOpeningRecord],
+    slots: @[u64],
+    opening_key: FieldOpeningKey
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FIELD_OPENING_EMPTY_SLOT,
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == FIELD_OPENING_EMPTY_SLOT {
+                true -> FIELD_OPENING_EMPTY_SLOT,
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match field_opening_keys_equal(entries[stored_entry_index].opening_key, opening_key) {
+                                true -> stored_entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_field_opening_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, opening_key)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_field_opening_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, opening_key)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data FieldOpeningInsertOutcome [copy] {
+    consistent: bool;
+    next_count: u64;
+}
+
+machine record_field_opening_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @mutable [FieldOpeningRecord],
+    slots: @mutable [u64],
+    incoming: FieldOpeningRecord
+) -> FieldOpeningInsertOutcome
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FieldOpeningInsertOutcome { consistent: false, next_count: entry_limit },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == FIELD_OPENING_EMPTY_SLOT {
+                true ->
+                    match entry_limit < entries.length {
+                        true -> {
+                            entries[entry_limit] = incoming;
+                            slots[slot_index] = entry_limit;
+                            FieldOpeningInsertOutcome { consistent: true, next_count: entry_limit + 1u64 }
+                        },
+                        false -> FieldOpeningInsertOutcome { consistent: false, next_count: entry_limit }
+                    },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match field_opening_keys_equal(entries[stored_entry_index].opening_key, incoming.opening_key) {
+                                true ->
+                                    FieldOpeningInsertOutcome {
+                                        consistent: field_opening_values_equal(entries[stored_entry_index], incoming),
+                                        next_count: entry_limit
+                                    },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    record_field_opening_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, incoming)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            record_field_opening_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, incoming)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine record_consistent_field_opening(
+    table: @mutable FieldOpeningTable,
+    entries: @mutable [FieldOpeningRecord],
+    slots: @mutable [u64],
+    incoming: FieldOpeningRecord
+) -> bool
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false -> {
+            let existing_index: u64 = find_field_opening_inline_step(0u64, entry_limit, @entries[..], incoming.opening_key);
+            match existing_index < entry_limit && existing_index < entries.length {
+                true -> field_opening_values_equal(entries[existing_index], incoming),
+                false ->
+                    match entry_limit < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[entry_limit] = incoming;
+                            let next_count: u64 = entry_limit + 1u64;
+                            table.entry_count = next_count;
+                            match next_count > FIELD_OPENING_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_field_opening_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_field_opening_slots_step(0u64, next_count, slot_count, @entries[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+            }
+        },
+        true -> {
+            let start_slot: u64 = field_opening_key_hash(incoming.opening_key) % slot_count;
+            let outcome: FieldOpeningInsertOutcome = record_field_opening_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, incoming);
+            table.entry_count = outcome.next_count;
+            outcome.consistent
+        }
+    }
+}
+
+public machine lookup_field_opening(
+    table: FieldOpeningTable,
+    entries: @[FieldOpeningRecord],
+    slots: @[u64],
+    opening_key: FieldOpeningKey
+) -> FieldOpeningLookup
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    let found_index: u64 = match table.using_open_slots {
+        false -> find_field_opening_inline_step(0u64, entry_limit, entries, opening_key),
+        true -> {
+            let start_slot: u64 = field_opening_key_hash(opening_key) % slot_count;
+            find_field_opening_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, opening_key)
+        }
+    };
+    match found_index < entry_limit && found_index < entries.length {
+        true -> FieldOpeningLookup {
+                found: true,
+                opening_handle_id: entries[found_index].opening_handle_id,
+                witness_hash: entries[found_index].witness_hash
+            },
+        false -> FieldOpeningLookup { found: false, opening_handle_id: 0u64, witness_hash: 0u64 }
     }
 }
