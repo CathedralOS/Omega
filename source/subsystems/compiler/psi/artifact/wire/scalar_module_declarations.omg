@@ -790,9 +790,9 @@ machine bind_machines(
                 row.decl.machine != tables.machines[index].body.machine_id || start >= end || end > bytes.length -> false,
                 !envelope.present || envelope.owner_id != row.decl.machine || envelope.envelope.service_reach_count != 0 || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
                     false,
-                behavior.machine_id != row.decl.machine || behavior.operation_count != row.call_count || behavior.end > bytes.length -> false,
+                behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count || behavior.end > bytes.length -> false,
                 row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
-                !invocation_rows(@bytes[0..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0) || p.offset != behavior.end ->
+                !behavior_rows(@bytes[0..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0, behavior.operation_count) || p.offset != behavior.end ->
                     false,
                 _ -> {
                     graph.rows[index].decl.machine_start = start;
@@ -805,33 +805,53 @@ machine bind_machines(
     }
 }
 
-machine invocation_rows(
+machine behavior_rows(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
     site_index: u64,
     end: u64,
-    previous: u64
+    previous: u64,
+    remaining: u64
 ) -> bool
     requires site_index <= end
-    terminates by end - site_index
+    terminates by remaining
 {
     transition {
-        site_index == end -> true,
-        site_index >= graph.sites.length || !byte_is(bytes, p, 0) -> false,
+        remaining == 0 -> (site_index == end),
         _ -> {
-            let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
-            transition !block.ok || block.value == 0 || !byte_is(bytes, p, 0) {
-                true -> false,
-                _ -> {
-                    let operation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
-                    graph.sites[site_index].block = block.value;
-                    graph.sites[site_index].operation = operation.value;
-                    transition operation.ok && operation.value > previous && id_is(bytes, p, graph.sites[site_index].callee) {
-                        true -> invocation_rows(bytes, p, graph, site_index + 1, end, operation.value),
+            let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, p);
+            transition {
+                !tag.ok -> false,
+                tag.value == 0 -> {
+                    transition site_index >= end || site_index >= graph.sites.length {
+                        true -> false,
+                        _ -> {
+                            let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                            transition !block.ok || block.value == 0 || !byte_is(bytes, p, 0) {
+                                true -> false,
+                                _ -> {
+                                    let operation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                                    graph.sites[site_index].block = block.value;
+                                    graph.sites[site_index].operation = operation.value;
+                                    transition operation.ok && operation.value > previous && id_is(bytes, p, graph.sites[site_index].callee) {
+                                        true -> behavior_rows(bytes, p, graph, site_index + 1, end, operation.value, remaining - 1),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                tag.value == 3 -> {
+                    let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                    let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, p);
+                    transition block.ok && block.value != 0 && cause.ok && cause.value <= 1 {
+                        true -> behavior_rows(bytes, p, graph, site_index, end, previous, remaining - 1),
                         _ -> false
                     }
-                }
+                },
+                _ -> false
             }
         }
     }
