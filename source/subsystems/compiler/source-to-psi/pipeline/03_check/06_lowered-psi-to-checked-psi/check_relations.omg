@@ -3938,6 +3938,15 @@ public machine set_bounds_from_prior_field_reads(
                         let nlo: |cint|::SmInt = |cint|::sm_max(lo, |cint|::SmInt { neg: cs.val_lo_neg[pv], mag: cs.val_lo[pv] });
                         let nhi: |cint|::SmInt = |cint|::sm_min(hi, |cint|::SmInt { neg: cs.val_hi_neg[pv], mag: cs.val_hi[pv] });
                         let ok: bool = |cint|::sm_le(nlo, nhi);
+                        // A field without an individual slot can still carry
+                        // a relation to another value. Only reuse an exact
+                        // live projection of the unchanged parameter. An
+                        // overlapping indexed read contributes bounds only.
+                        match ok && ki.op == want_op && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && cs.place_ver[pid] == 0
+                                && |cint|::is_interval_int_ty(ty) {
+                            true -> record_val_alias(dst, pv, cs),
+                            _ -> {}
+                        };
                         scan(
                             prog,
                             ir,

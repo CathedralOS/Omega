@@ -8087,6 +8087,38 @@ machine check_ranked_field_bounds(
     require_true(!compile_and_check_mono(unchanged_rank, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_wide_field_preconditions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The same field is read in the guard and again when proving the call.
+    let scalar: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= x { true -> g(p,x), _ -> 0 } }";
+    require_true(compile_and_check_mono(scalar, ts, prog, mono, ir, cs));
+    let difference: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> g(p,x), _ -> 0 } }";
+    require_true(compile_and_check_mono(difference, ts, prog, mono, ir, cs));
+    let strict: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count < 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> g(p,x), _ -> 0 } }";
+    require_true(!compile_and_check_mono(strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrong_field: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.f0 <= 127 - x { true -> g(p,x), _ -> 0 } }";
+    require_true(!compile_and_check_mono(wrong_field, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let other_owner: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(q:@mutable T,p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> g(q,x), _ -> 0 } }";
+    require_true(!compile_and_check_mono(other_owner, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let changed: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> { p.count = 127; g(p,x) }, _ -> 0 } }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let conditional: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> { match x == 1 { true -> { p.count = 127; }, _ -> {} }; g(p,x) }, _ -> 0 } }";
+    require_true(!compile_and_check_mono(conditional, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let mutated: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> { change(p); g(p,x) }, _ -> 0 } } machine change(p:@mutable T) { p.count = 127; }";
+    require_true(!compile_and_check_mono(mutated, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let through_loan: @[u8] = "data T { count:u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64) -> u64 requires x <= 127, p.count <= 127 - x { 1 } machine f(p:@mutable T,x:u64) -> u64 { transition x <= 127 && p.count <= 127 - x { true -> { change(@mutable p.count); g(p,x) }, _ -> 0 } } machine change(field:@mutable u64) { $field = 127; }";
+    require_true(!compile_and_check_mono(through_loan, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_wide_field_relations(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
