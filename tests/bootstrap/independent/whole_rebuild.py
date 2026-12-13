@@ -127,15 +127,19 @@ def previous_compiler(previous, directory):
 
     # Never run a supplied executable from the prior directory. Stamp both
     # tapes with the verified local seed and check the observed runner hashes.
+    # macOS ad hoc signing derives the identifier from the executable name.
+    # Recreate both names in isolation so the new build can reuse them.
     with TemporaryDirectory(dir=directory) as temporary:
-        initial = executable(Path(temporary), "initial", first)
-        producer = executable(directory, "previous-omega", second)
+        initial = executable(Path(temporary), "omega-1", first)
+        producer = executable(Path(temporary), "omega-2", second)
         for number, runner in enumerate((initial, producer), 1):
             require_fields(builds[number - 1], {
                 "stage": f"omega-{number}-self-build", "runner_sha256": digest(runner.read_bytes()),
                 "input_sha256": packet, "exit": 0, "stdout_bytes": len(second),
                 "stdout_sha256": digest(second), "stderr_bytes": 0, "stderr_sha256": digest(b""),
             }, "predecessor self-build")
+        producer.with_suffix(".tape").replace(directory / "previous-omega.tape")
+        producer = producer.replace(directory / "previous-omega")
     return producer, {"previous_report_sha256": digest(receipt), "previous_input_sha256": packet,
                       "previous_tape_sha256": digest(second), "runner_sha256": builds[-1]["runner_sha256"]}
 

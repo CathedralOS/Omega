@@ -1303,6 +1303,11 @@ a successful run and identical second and third tapes. It stamps the first
 two tapes with the verified local Alpha seed and checks both recorded
 self-builds against those executables, the earlier input digest, exit
 statuses and output bytes. This requires the same seed as the earlier run.
+On macOS, the executable name contributes to the ad hoc signature. The
+verifier stamps `omega-1` and `omega-2` in a temporary directory under
+their original names. After both hashes match, it moves the second runner
+and its tape to `previous-omega` and `previous-omega.tape`, leaving the
+generation names available for the new build.
 The verifier executes the freshly stamped second compiler on the new input
 and compares the next two generations as usual. Add the shared suites
 supported by the new deployment, including `--compiler-cases cast_operands`,
