@@ -5,8 +5,6 @@ public const BINDING_FUNCTION_FIELD: u8 = 0u8;
 public const BINDING_IMPORT: u8 = 1u8;
 public const BINDING_SYSCALL: u8 = 2u8;
 public const BINDING_COMPILER_INTRINSIC: u8 = 3u8;
-public const BINDING_VTABLE_SLOT: u8 = 4u8;
-public const BINDING_TABLE_FIELD: u8 = 5u8;
 public const BINDING_CHECKED_ADAPTER: u8 = 6u8;
 
 // Plan validation statuses (`plans/validation.rs`).
@@ -402,32 +400,24 @@ public machine validate_provider_plan_rows(
                     false -> PLAN_OK
                 },
             false ->
-                match row.binding_kind == BINDING_VTABLE_SLOT {
+                match row.binding_kind == BINDING_COMPILER_INTRINSIC {
                     true ->
-                        match row.numeric_arg < 0i64 {
+                        match row.machine_id == 0u64 {
                             true -> PLAN_ERR_INVALID_BINDING,
                             false -> PLAN_OK
                         },
                     false ->
-                        match row.binding_kind == BINDING_COMPILER_INTRINSIC {
+                        match row.binding_kind == BINDING_CHECKED_ADAPTER {
                             true ->
-                                match row.machine_id == 0u64 {
+                                match row.machine_id == 0u64 || !has_ptype {
                                     true -> PLAN_ERR_INVALID_BINDING,
-                                    false -> PLAN_OK
+                                    false ->
+                                        match row.machine_pkg_id != origin_pkg {
+                                            true -> PLAN_ERR_ADAPTER_PKG_MISMATCH,
+                                            false -> PLAN_OK
+                                        }
                                 },
-                            false ->
-                                match row.binding_kind == BINDING_CHECKED_ADAPTER {
-                                    true ->
-                                        match row.machine_id == 0u64 || !has_ptype {
-                                            true -> PLAN_ERR_INVALID_BINDING,
-                                            false ->
-                                                match row.machine_pkg_id != origin_pkg {
-                                                    true -> PLAN_ERR_ADAPTER_PKG_MISMATCH,
-                                                    false -> PLAN_OK
-                                                }
-                                        },
-                                    false -> PLAN_OK
-                                }
+                            false -> PLAN_OK
                         }
                 }
         }

@@ -1,24 +1,18 @@
 // 1:1 Omega port of
 // source-rust/subsystems/compiler/psi/artifact/wire/src/semantic_module/external_provider_wire.rs
 //
-// Encodes and decodes ExternalBindingIdentity (tags 2..=6, rejecting retired
-// tags 0/1), ExternalRequirementSchema, ExternalProviderOwner headers, and
+// Encodes and decodes ExternalBindingIdentity (tags 2..=3, rejecting retired
+// tags 0/1/4/5/6), ExternalRequirementSchema, ExternalProviderOwner headers, and
 // fail-fast ExternalNumeric presence flags.
 
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
 public const ERR_UNEXPECTED_END: u32 = 2u32;
 public const ERR_INVALID_TAG: u32 = 3u32;
-public const ERR_STRING_TOO_LONG: u32 = 4u32;
 public const ERR_INVALID_EXTERNAL_NUMERIC: u32 = 5u32;
-
-public const MAX_FIELD_NAME_BYTES: u64 = 1048576u64;
 
 public const TAG_BINDING_SYSCALL: u8 = 2u8;
 public const TAG_BINDING_COMPILER_INTRINSIC: u8 = 3u8;
-public const TAG_BINDING_VTABLE_SLOT: u8 = 4u8;
-public const TAG_BINDING_VTABLE_FIELD: u8 = 5u8;
-public const TAG_BINDING_TABLE_FUNCTION: u8 = 6u8;
 
 public data WireCursor [copy] {
     code: u32;
@@ -58,8 +52,6 @@ public data DecodeRequirementSchema [copy] {
 public data ExternalBindingRecord [copy] {
     tag: u8;
     signed_bits: u64;
-    field_start: u64;
-    field_len: u32;
 }
 
 public data DecodeExternalBinding [copy] {
@@ -241,13 +233,12 @@ public machine encode_external_binding(
     buf: @mutable [u8],
     offset: u64,
     tag: u8,
-    signed_bits: u64,
-    field_name: @[u8]
+    signed_bits: u64
 ) -> WireCursor {
     match tag == TAG_BINDING_COMPILER_INTRINSIC {
         true -> write_u8(buf, offset, TAG_BINDING_COMPILER_INTRINSIC),
         false ->
-            match tag == TAG_BINDING_SYSCALL || tag == TAG_BINDING_VTABLE_SLOT {
+            match tag == TAG_BINDING_SYSCALL {
                 true -> {
                     let r0: WireCursor = write_u8(buf, offset, tag);
                     match r0.code == OK {
@@ -255,27 +246,7 @@ public machine encode_external_binding(
                         true -> write_u64_le(buf, r0.offset, signed_bits)
                     }
                 },
-                false ->
-                    match tag == TAG_BINDING_VTABLE_FIELD || tag == TAG_BINDING_TABLE_FUNCTION {
-                        false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-                        true ->
-                            match field_name.length > MAX_FIELD_NAME_BYTES {
-                                true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
-                                false -> {
-                                    let r0: WireCursor = write_u8(buf, offset, tag);
-                                    match r0.code == OK {
-                                        false -> r0,
-                                        true -> {
-                                            let r1: WireCursor = write_u32_le(buf, r0.offset, field_name.length as u32);
-                                            match r1.code == OK {
-                                                false -> r1,
-                                                true -> copy_bytes_loop(buf, r1.offset, field_name, 0u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
+                false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
             }
     }
 }
@@ -284,12 +255,7 @@ public machine decode_external_binding(
     buf: @[u8],
     offset: u64
 ) -> DecodeExternalBinding {
-    let fallback: ExternalBindingRecord = ExternalBindingRecord {
-        tag: 0u8,
-        signed_bits: 0u64,
-        field_start: 0u64,
-        field_len: 0u32
-    };
+    let fallback: ExternalBindingRecord = ExternalBindingRecord { tag: 0u8, signed_bits: 0u64 };
     let r0: ReadU8 = read_u8(buf, offset);
     match r0.code == OK {
         false -> DecodeExternalBinding { code: r0.code, offset: offset, value: fallback },
@@ -299,15 +265,10 @@ public machine decode_external_binding(
                     DecodeExternalBinding {
                         code: OK,
                         offset: r0.offset,
-                        value: ExternalBindingRecord {
-                            tag: TAG_BINDING_COMPILER_INTRINSIC,
-                            signed_bits: 0u64,
-                            field_start: 0u64,
-                            field_len: 0u32
-                        }
+                        value: ExternalBindingRecord { tag: TAG_BINDING_COMPILER_INTRINSIC, signed_bits: 0u64 }
                     },
                 false ->
-                    match r0.value == TAG_BINDING_SYSCALL || r0.value == TAG_BINDING_VTABLE_SLOT {
+                    match r0.value == TAG_BINDING_SYSCALL {
                         true -> {
                             let r1: ReadU64 = read_u64_le(buf, r0.offset);
                             match r1.code == OK {
@@ -316,51 +277,11 @@ public machine decode_external_binding(
                                     DecodeExternalBinding {
                                         code: OK,
                                         offset: r1.offset,
-                                        value: ExternalBindingRecord {
-                                            tag: r0.value,
-                                            signed_bits: r1.value,
-                                            field_start: 0u64,
-                                            field_len: 0u32
-                                        }
+                                        value: ExternalBindingRecord { tag: r0.value, signed_bits: r1.value }
                                     }
                             }
                         },
-                        false ->
-                            match r0.value == TAG_BINDING_VTABLE_FIELD || r0.value == TAG_BINDING_TABLE_FUNCTION {
-                                false -> DecodeExternalBinding { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                true -> {
-                                    let r_len: ReadU32 = read_u32_le(buf, r0.offset);
-                                    match r_len.code == OK {
-                                        false -> DecodeExternalBinding { code: r_len.code, offset: offset, value: fallback },
-                                        true -> {
-                                            let flen: u64 = r_len.value as u64;
-                                            let fstart: u64 = r_len.offset;
-                                            match flen > MAX_FIELD_NAME_BYTES {
-                                                true -> DecodeExternalBinding { code: ERR_STRING_TOO_LONG, offset: offset, value: fallback },
-                                                false ->
-                                                    match fstart > buf.length {
-                                                        true -> DecodeExternalBinding { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
-                                                        false ->
-                                                            match flen > buf.length - fstart {
-                                                                true -> DecodeExternalBinding { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
-                                                                false ->
-                                                                    DecodeExternalBinding {
-                                                                        code: OK,
-                                                                        offset: fstart +% flen,
-                                                                        value: ExternalBindingRecord {
-                                                                            tag: r0.value,
-                                                                            signed_bits: 0u64,
-                                                                            field_start: fstart,
-                                                                            field_len: r_len.value
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        false -> DecodeExternalBinding { code: ERR_INVALID_TAG, offset: offset, value: fallback }
                     }
             }
     }

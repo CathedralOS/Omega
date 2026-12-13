@@ -245,20 +245,10 @@ fn demanded_imports<'plan>(
             if !demanded_contains(demanded, demanded_is_sorted, requirement) {
                 continue;
             }
-            let locator = match &row.binding {
-                ProviderBinding::Import { evaluated } => Some(evaluated.locator()),
-                ProviderBinding::VtableField { .. }
-                | ProviderBinding::TableFunction { .. }
-                | ProviderBinding::VtableSlot { .. } => {
-                    return Err(diagnostics::error_in_context(
-                        "Terminal native proposal",
-                        format!(
-                            "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
-                        ),
-                    ));
-                }
-                _ => continue,
+            let ProviderBinding::Import { evaluated } = &row.binding else {
+                continue;
             };
+            let locator = Some(evaluated.locator());
             imports.push(DemandedImport {
                 plan,
                 requirement,

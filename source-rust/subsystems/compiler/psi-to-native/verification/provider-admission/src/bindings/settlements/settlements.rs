@@ -14,8 +14,7 @@ actually demands.
 /*
 We keep physical settlement separated by transport role:
 - `rejoin_normalized_foreign_call`: joins same-stack custody, external calling
-  application, and an evaluated import locator (`Import`). Legacy table forms
-  (`VtableField` / `TableFunction` / `VtableSlot`) are retired; function-table
+  application, and an evaluated import locator (`Import`). Function-table
   bindings settle exclusively through Build-owned `FunctionFieldBinding` in
   `native_binding_settlements`.
 - `rejoin_component_call`: joins an already checked cross-artifact call,
@@ -425,16 +424,6 @@ fn rejoin_normalized_foreign_call(
     };
     let application = external_calling_application(external, selected_plan, abi)?;
     let boundary_entry_plan = application.plan.plan();
-    if matches!(
-        selected_row.binding,
-        build_providers::plans::ProviderBinding::VtableField { .. }
-            | build_providers::plans::ProviderBinding::TableFunction { .. }
-            | build_providers::plans::ProviderBinding::VtableSlot { .. }
-    ) {
-        return Err(vec![Diagnostic::error(format!(
-            "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
-        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
-    }
     let (
         build_providers::plans::ProviderBinding::Import {
             evaluated: selected_import,

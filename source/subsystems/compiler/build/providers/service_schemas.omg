@@ -20,9 +20,6 @@ public const SCHEMA_ERR_EMPTY_PLAN_EVIDENCE: u8 = 3u8;
 public const BIND_IMPORT: u8 = 0u8;
 public const BIND_SYSCALL: u8 = 2u8;
 public const BIND_INTRINSIC: u8 = 3u8;
-public const BIND_VTABLE_SLOT: u8 = 4u8;
-public const BIND_VTABLE_FIELD: u8 = 5u8;
-public const BIND_TABLE_FUNCTION: u8 = 6u8;
 public const BIND_CHECKED_ADAPTER: u8 = 7u8;
 public const BIND_FUNCTION_FIELD: u8 = 8u8;
 
@@ -294,7 +291,7 @@ public machine encode_provider_binding_summary(
     binding: @ProviderBindingSummary
 ) {
     |dde|::dde_byte(enc, binding.kind);
-    match binding.kind == BIND_SYSCALL || binding.kind == BIND_VTABLE_SLOT {
+    match binding.kind == BIND_SYSCALL {
         true -> |dde|::dde_i64(enc, binding.number_or_slot),
         _ ->
             match binding.kind == BIND_CHECKED_ADAPTER {

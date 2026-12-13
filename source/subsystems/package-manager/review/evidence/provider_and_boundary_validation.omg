@@ -25,9 +25,6 @@ public const BINDING_FUNCTION_FIELD: u8 = 0u8;
 public const BINDING_IMPORT: u8 = 1u8;
 public const BINDING_SYSCALL: u8 = 2u8;
 public const BINDING_COMPILER_INTRINSIC: u8 = 3u8;
-public const BINDING_VTABLE_SLOT: u8 = 4u8;
-public const BINDING_VTABLE_FIELD: u8 = 5u8;
-public const BINDING_TABLE_FUNCTION: u8 = 6u8;
 public const BINDING_CHECKED_ADAPTER: u8 = 7u8;
 
 // Boundary application realization kinds matching `PackagePolicyBoundaryRealization`.
@@ -88,7 +85,6 @@ public data ProviderRowSummary [copy] {
     reach_resolved_start: u64;
     reach_resolved_len: u64;
     binding_syscall_number: i64;
-    binding_vtable_slot: i64;
     binding_adapter_pkg: u64;
     requirement_owner_kind: u8;
     has_realization: bool;
@@ -302,21 +298,6 @@ public machine validate_provider_row_binding(
                     }
                 },
                 3u8 ->
-                    match row.binding_nonempty {
-                        true -> PROV_OK,
-                        false -> PROV_ERR_BINDING_INVALID
-                    },
-                4u8 ->
-                    match row.binding_vtable_slot >= 0i64 {
-                        true -> PROV_OK,
-                        false -> PROV_ERR_BINDING_INVALID
-                    },
-                5u8 ->
-                    match row.binding_nonempty {
-                        true -> PROV_OK,
-                        false -> PROV_ERR_BINDING_INVALID
-                    },
-                6u8 ->
                     match row.binding_nonempty {
                         true -> PROV_OK,
                         false -> PROV_ERR_BINDING_INVALID

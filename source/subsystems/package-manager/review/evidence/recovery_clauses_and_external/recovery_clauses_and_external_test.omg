@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -73,15 +72,30 @@ public machine test_retired_vocabulary_external_and_contract_recovery()
     crashes? Trap
 {
     mutable buf: [u8; 64];
-    // 1. External binding tag 0 is retired; 6 (NormalizedImport) & locator 4 (WasmImport) succeed.
+    // 1. External binding v80 tags 0, 1, 5, 6 succeed; retired tags 2, 3, 4 and unknown 7 reject; locator 4 succeeds and 5 rejects.
     buf[0u64] = 0u8;
-    buf[1u64] = 6u8;
-    buf[2u64] = 4u8;
-    buf[3u64] = 5u8;
-    mutable ext_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 4u64);
-    assert_true(|rce|::decode_external_binding_tag(@mutable ext_cur).status == |rce|::REC_RETIRED_VOCABULARY);
+    buf[1u64] = 1u8;
+    buf[2u64] = 5u8;
+    buf[3u64] = 6u8;
+    buf[4u64] = 2u8;
+    buf[5u64] = 3u8;
+    buf[6u64] = 4u8;
+    buf[7u64] = 7u8;
+    buf[8u64] = 4u8;
+    buf[9u64] = 5u8;
+    mutable ext_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 10u64);
+    let b0: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag(@mutable ext_cur);
+    assert_true(b0.status == |rce|::REC_OK && b0.tag == |rce|::BIND_SYSCALL);
+    let b1: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag(@mutable ext_cur);
+    assert_true(b1.status == |rce|::REC_OK && b1.tag == |rce|::BIND_COMPILER_INTRINSIC);
+    let b5: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag(@mutable ext_cur);
+    assert_true(b5.status == |rce|::REC_OK && b5.tag == |rce|::BIND_NORMALIZED_IMPORT);
     let b6: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag(@mutable ext_cur);
-    assert_true(b6.status == |rce|::REC_OK && b6.tag == |rce|::BIND_NORMALIZED_IMPORT);
+    assert_true(b6.status == |rce|::REC_OK && b6.tag == |rce|::BIND_NORMALIZED_SYSCALL);
+    assert_true(|rce|::decode_external_binding_tag(@mutable ext_cur).status == |rce|::REC_INVALID_TAG);
+    assert_true(|rce|::decode_external_binding_tag(@mutable ext_cur).status == |rce|::REC_INVALID_TAG);
+    assert_true(|rce|::decode_external_binding_tag(@mutable ext_cur).status == |rce|::REC_INVALID_TAG);
+    assert_true(|rce|::decode_external_binding_tag(@mutable ext_cur).status == |rce|::REC_INVALID_TAG);
     let l4: |rce|::TagDecodeResult = |rce|::decode_foreign_locator_tag(@mutable ext_cur);
     assert_true(l4.status == |rce|::REC_OK && l4.tag == |rce|::LOC_WASM_IMPORT);
     assert_true(|rce|::decode_foreign_locator_tag(@mutable ext_cur).status == |rce|::REC_INVALID_TAG);

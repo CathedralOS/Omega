@@ -601,7 +601,6 @@ public machine test_provider_plans_families_and_foreign_locators(
         binding_target: |pbv|::TARGET_LINUX_X64,
         binding_syscall_number: 0i64,
         binding_has_evaluated: false,
-        binding_vtable_slot: 0i64,
         binding_nonempty: true,
         binding_adapter_has_pkg: true,
         binding_adapter_pkg: 7u64
@@ -629,7 +628,6 @@ public machine test_provider_plans_families_and_foreign_locators(
         binding_target: |pbv|::TARGET_LINUX_X64,
         binding_syscall_number: 0i64,
         binding_has_evaluated: false,
-        binding_vtable_slot: 0i64,
         binding_nonempty: true,
         binding_adapter_has_pkg: false,
         binding_adapter_pkg: 0u64
@@ -710,7 +708,7 @@ public machine test_terminal_permissions_and_boundary_applications(
     assert_true(|pbv|::validate_terminal_permissions(@services_one[..], @method_reqs[..], @perms_bad[..]) == |pbv|::PROV_ERR_TERM_DETACHED_PERM);
 
     // Boundary applications: valid demand + intrinsic realization + binder-order refusal.
-    let rows: [|pbv|::ProviderRowSummary; 1] = [|pbv|::ProviderRowSummary { requirement_owner_kind: |bv|::OWNER_KIND_PACKAGE, requirement_owner_pkg: 7u64, requirement_id: 200u64, method_name_hash: 22u64, has_realization: false, realization_owner_kind: |bv|::OWNER_KIND_TOOLCHAIN, realization_owner_pkg: 0u64, realization_id: 0u64, has_native_build: false, native_build_pkg: 0u64, has_intrinsic_exec: true, intrinsic_exec_id: 55u64, has_lifetime_partition: false, has_installation_reach: false, reach_upper_start: 0u64, reach_upper_len: 0u64, reach_resolved_start: 0u64, reach_resolved_len: 0u64, binding_kind: |pbv|::BINDING_COMPILER_INTRINSIC, binding_target: |pbv|::TARGET_LINUX_X64, binding_syscall_number: 0i64, binding_has_evaluated: false, binding_vtable_slot: 0i64, binding_nonempty: true, binding_adapter_has_pkg: false, binding_adapter_pkg: 0u64 }];
+    let rows: [|pbv|::ProviderRowSummary; 1] = [|pbv|::ProviderRowSummary { requirement_owner_kind: |bv|::OWNER_KIND_PACKAGE, requirement_owner_pkg: 7u64, requirement_id: 200u64, method_name_hash: 22u64, has_realization: false, realization_owner_kind: |bv|::OWNER_KIND_TOOLCHAIN, realization_owner_pkg: 0u64, realization_id: 0u64, has_native_build: false, native_build_pkg: 0u64, has_intrinsic_exec: true, intrinsic_exec_id: 55u64, has_lifetime_partition: false, has_installation_reach: false, reach_upper_start: 0u64, reach_upper_len: 0u64, reach_resolved_start: 0u64, reach_resolved_len: 0u64, binding_kind: |pbv|::BINDING_COMPILER_INTRINSIC, binding_target: |pbv|::TARGET_LINUX_X64, binding_syscall_number: 0i64, binding_has_evaluated: false, binding_nonempty: true, binding_adapter_has_pkg: false, binding_adapter_pkg: 0u64 }];
     let plans: [|pbv|::ProviderPlanSummary; 1] = [|pbv|::ProviderPlanSummary { plan_order_key: 1u64, has_realizing_pkg: false, realizing_pkg: 0u64, has_provider_decl: false, provider_decl_id: 0u64, has_provider_app: false, schema_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE, schema_decl_owner_pkg: 7u64, schema_decl_id: 99u64, target: |pbv|::TARGET_LINUX_X64, plan_name_nonempty: true, method_start: 0u64, method_len: 1u64, row_start: 0u64, row_len: 1u64 }];
     let demands: [|pbv|::BoundaryDemandSummary; 1] = [|pbv|::BoundaryDemandSummary { order_key: 1u64, producer_owner_kind: |bv|::OWNER_KIND_PACKAGE, producer_owner_pkg: 7u64, arg_start: 0u64, arg_len: 2u64 }];
     let ords_ok: [u32; 2] = [0u32, 1u32];

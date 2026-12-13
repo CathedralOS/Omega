@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -24,31 +23,36 @@ public machine test_external_bindings_and_retired_tags()
     crashes? Trap
 {
     mutable buf: [u8; 64];
-    let empty: [u8; 0] = [];
-    let fname: [u8; 4] = [119u8, 114u8, 105u8, 116u8];
 
-    // Syscall (tag 2, 9 bytes), CompilerIntrinsic (tag 3, 1 byte), VtableField (tag 5, 1 + 4 + 4 bytes).
-    let w0: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 0u64, |epw|::TAG_BINDING_SYSCALL, 60u64, @empty[..]);
+    // Syscall (tag 2, 9 bytes) and CompilerIntrinsic (tag 3, 1 byte).
+    let w0: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 0u64, |epw|::TAG_BINDING_SYSCALL, 60u64);
     assert_true(w0.code == |epw|::OK && w0.offset == 9u64);
     let d0: |epw|::DecodeExternalBinding = |epw|::decode_external_binding(@buf[..], 0u64);
     assert_true(d0.code == |epw|::OK && d0.offset == 9u64 && d0.value.tag == 2u8 && d0.value.signed_bits == 60u64);
 
-    let w1: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 9u64, |epw|::TAG_BINDING_COMPILER_INTRINSIC, 0u64, @empty[..]);
+    let w1: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 9u64, |epw|::TAG_BINDING_COMPILER_INTRINSIC, 0u64);
     assert_true(w1.code == |epw|::OK && w1.offset == 10u64);
     let d1: |epw|::DecodeExternalBinding = |epw|::decode_external_binding(@buf[..], 9u64);
     assert_true(d1.code == |epw|::OK && d1.value.tag == 3u8);
 
-    let w2: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 10u64, |epw|::TAG_BINDING_VTABLE_FIELD, 0u64, @fname[..]);
-    assert_true(w2.code == |epw|::OK && w2.offset == 19u64);
-    let d2: |epw|::DecodeExternalBinding = |epw|::decode_external_binding(@buf[..], 10u64);
-    assert_true(d2.code == |epw|::OK && d2.offset == 19u64 && d2.value.tag == 5u8 && d2.value.field_len == 4u32);
-
-    // Retired tags 0, 1 and unknown tag 7 reject on both encode and decode.
-    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 1u8, 0u64, @empty[..]).code == |epw|::ERR_INVALID_TAG);
-    _ = |epw|::write_u8(@mutable buf[..], 20u64, 1u8);
+    // Retired tags 0, 1, 4, 5, 6 and unknown tag 7 reject on both encode and decode.
+    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 0u8, 0u64).code == |epw|::ERR_INVALID_TAG);
+    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 1u8, 0u64).code == |epw|::ERR_INVALID_TAG);
+    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 4u8, 0u64).code == |epw|::ERR_INVALID_TAG);
+    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 5u8, 0u64).code == |epw|::ERR_INVALID_TAG);
+    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 6u8, 0u64).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 20u64, 0u8);
     assert_true(|epw|::decode_external_binding(@buf[..], 20u64).code == |epw|::ERR_INVALID_TAG);
-    _ = |epw|::write_u8(@mutable buf[..], 21u64, 7u8);
+    _ = |epw|::write_u8(@mutable buf[..], 21u64, 1u8);
     assert_true(|epw|::decode_external_binding(@buf[..], 21u64).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 22u64, 4u8);
+    assert_true(|epw|::decode_external_binding(@buf[..], 22u64).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 23u64, 5u8);
+    assert_true(|epw|::decode_external_binding(@buf[..], 23u64).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 24u64, 6u8);
+    assert_true(|epw|::decode_external_binding(@buf[..], 24u64).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 25u64, 7u8);
+    assert_true(|epw|::decode_external_binding(@buf[..], 25u64).code == |epw|::ERR_INVALID_TAG);
 }
 
 public machine test_requirement_schema_and_fail_fast_external_numeric()

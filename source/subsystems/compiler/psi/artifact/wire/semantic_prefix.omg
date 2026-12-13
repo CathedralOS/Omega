@@ -11,7 +11,7 @@ use {wire}/fnv1a.omg as fnv;
 use loading_and_sections.omg as loading;
 
 const SEMANTIC_MAGIC: [u8; 8] = "PSITERM\0";
-const SEMANTIC_MARKERS: u32 = 323u32 | (143u32 << 16u32);
+const SEMANTIC_MARKERS: u32 = 324u32 | (143u32 << 16u32);
 
 public data CallableEntry [copy] {
     case None;

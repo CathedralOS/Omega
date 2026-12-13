@@ -126,23 +126,18 @@ fn exact_local_rows_share_a_schema_without_sharing_bindings() {
         |row| row.declared_requirement == "Boundary::consume(opaque)"
             && row.calling_signature.is_some()
     ));
-    for binding in [
-        ProviderBinding::CompilerIntrinsic {
-            machine: "Unrelated::operation".into(),
-        },
-        ProviderBinding::VtableSlot { index: 0 },
-    ] {
-        let mut changed = plan.clone();
-        changed.rows[0].binding = binding;
-        assert!(!changed.validate_candidate_against_schema().is_empty());
-        assert!(
-            ProviderPlanInput::read(
-                &changed.identity_preimage(),
-                changed.identity_digest().as_bytes()
-            )
-            .is_err()
-        );
-    }
+    let mut changed = plan.clone();
+    changed.rows[0].binding = ProviderBinding::CompilerIntrinsic {
+        machine: "Unrelated::operation".into(),
+    };
+    assert!(!changed.validate_candidate_against_schema().is_empty());
+    assert!(
+        ProviderPlanInput::read(
+            &changed.identity_preimage(),
+            changed.identity_digest().as_bytes()
+        )
+        .is_err()
+    );
     let mut wrong_declaration = plan.clone();
     wrong_declaration.rows[0].declared_requirement_identity = wrong_declaration
         .identities

@@ -11,10 +11,6 @@ impl ProviderPlanDigestEncoder {
         self.raw(&[value]);
     }
 
-    fn bool(&mut self, value: bool) {
-        self.byte(u8::from(value));
-    }
-
     pub(super) fn len(&mut self, value: usize) {
         self.raw(&(value as u64).to_le_bytes());
     }
@@ -177,30 +173,6 @@ impl ProviderPlanDigestEncoder {
                 self.byte(3);
                 self.string(machine);
             }
-            ProviderBinding::VtableSlot { index } => {
-                self.byte(4);
-                self.i64(*index);
-            }
-            ProviderBinding::VtableField {
-                table,
-                field,
-                storage,
-            } => {
-                self.byte(5);
-                self.string(table);
-                self.string(field);
-                self.table_field_storage(storage);
-            }
-            ProviderBinding::TableFunction {
-                table,
-                field,
-                storage,
-            } => {
-                self.byte(6);
-                self.string(table);
-                self.string(field);
-                self.table_field_storage(storage);
-            }
             ProviderBinding::CheckedAdapter {
                 machine_identity,
                 machine_package_identity,
@@ -209,17 +181,6 @@ impl ProviderPlanDigestEncoder {
                 self.string(identities.text(*machine_identity));
                 self.package_identity(*machine_package_identity);
             }
-        }
-    }
-
-    fn table_field_storage(&mut self, storage: &Result<super::TableFieldStorage, String>) {
-        self.bool(storage.is_ok());
-        match storage {
-            Ok(storage) => {
-                self.string(&storage.table_application);
-                self.string(&storage.field_declaration);
-            }
-            Err(reason) => self.string(reason),
         }
     }
 }

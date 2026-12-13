@@ -47,9 +47,6 @@ wire_enum! {
     Binding: ExternalBindingIdentity, "external provider binding" {
         2 => Syscall { number: I64 },
         3 => CompilerIntrinsic,
-        4 => VtableSlot { index: I64 },
-        5 => VtableField { field: Text },
-        6 => TableFunction { field: Text },
     }
 }
 

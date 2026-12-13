@@ -479,10 +479,6 @@ fn direct_leaves(
                     direct_boundary_bindings::DirectBoundaryExecution::Foreign(execution),
                 )
             }
-            _ if reached.contains(&declaration.id) => {
-                return Err("reached native table leaf needs its exact evaluated storage/calling realization".into());
-            }
-            _ => continue,
         };
         let original = ProviderPlan {
             name: format!("direct-source:{target}:{callable}"),

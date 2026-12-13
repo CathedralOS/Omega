@@ -51,13 +51,6 @@ fn external_provider_satisfaction_round_trips_all_mechanisms_without_source() {
     for binding in [
         ExternalBindingIdentity::CompilerIntrinsic,
         ExternalBindingIdentity::Syscall { number: 14 },
-        ExternalBindingIdentity::VtableSlot { index: 9 },
-        ExternalBindingIdentity::VtableField {
-            field: "read".into(),
-        },
-        ExternalBindingIdentity::TableFunction {
-            field: "allocate".into(),
-        },
     ] {
         let mut module = module();
         module.interfaces.external_providers[0].binding = binding;
@@ -90,7 +83,7 @@ fn external_provider_satisfaction_survives_without_an_executable_boundary_call()
 
 #[test]
 fn external_provider_satisfaction_rejects_missing_coordinates_and_duplicate_edges() {
-    for mutation in 0..6 {
+    for mutation in 0..5 {
         let mut module = module();
         let candidate = &mut module.interfaces.external_providers[0];
         match mutation {
@@ -101,15 +94,10 @@ fn external_provider_satisfaction_rejects_missing_coordinates_and_duplicate_edge
                 .push(TerminalIdentityIndex(99)),
             2 => candidate.provider.as_mut().unwrap().identity = TerminalIdentityIndex(99),
             3 => {
-                candidate.binding = ExternalBindingIdentity::TableFunction {
-                    field: String::new(),
-                }
-            }
-            4 => {
                 let duplicate = candidate.clone();
                 module.interfaces.external_providers.push(duplicate);
             }
-            5 => candidate.target = Some(String::new()),
+            4 => candidate.target = Some(String::new()),
             _ => unreachable!(),
         }
         let bytes = encode_raw(&module).unwrap();
@@ -140,5 +128,35 @@ fn external_provider_satisfaction_binds_declaration_package_owner_and_mechanism(
             _ => unreachable!(),
         }
         assert_ne!(semantic_fingerprint(&changed).unwrap(), fingerprint);
+    }
+}
+
+#[test]
+fn retired_external_provider_binding_tags_are_refused() {
+    let intrinsic_module = module();
+    let intrinsic_bytes = encode_module(&intrinsic_module).unwrap();
+
+    let mut syscall_module = module();
+    syscall_module.interfaces.external_providers[0].binding =
+        ExternalBindingIdentity::Syscall { number: 14 };
+    let syscall_bytes = encode_module(&syscall_module).unwrap();
+
+    let tag_offset = intrinsic_bytes
+        .iter()
+        .zip(syscall_bytes.iter())
+        .position(|(left, right)| left != right)
+        .expect("external binding tag offset must differ between intrinsic and syscall");
+    assert_eq!(intrinsic_bytes[tag_offset], 3);
+    assert_eq!(syscall_bytes[tag_offset], 2);
+
+    for retired_tag in [0u8, 1u8, 4u8, 5u8, 6u8, 7u8] {
+        for base in [&intrinsic_bytes, &syscall_bytes] {
+            let mut mutated = base.clone();
+            mutated[tag_offset] = retired_tag;
+            assert_eq!(
+                decode_module(&mutated).unwrap_err(),
+                crate::CodecError::InvalidTag("external provider binding", retired_tag)
+            );
+        }
     }
 }

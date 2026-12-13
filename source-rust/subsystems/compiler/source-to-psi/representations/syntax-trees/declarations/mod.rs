@@ -80,9 +80,6 @@ impl Item {
 pub enum ExternalBinding {
     Syscall { number: i64 },
     CompilerIntrinsic,
-    VtableSlot { index: i64 },
-    VtableField { field: Identifier },
-    TableFunction { field: Identifier },
 }
 
 impl Default for ExternalBinding {

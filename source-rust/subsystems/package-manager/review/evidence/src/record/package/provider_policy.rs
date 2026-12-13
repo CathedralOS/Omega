@@ -233,21 +233,6 @@ pub enum PackagePolicyProviderBinding {
     CompilerIntrinsic {
         machine: String,
     },
-    VtableSlot {
-        index: i64,
-    },
-    VtableField {
-        table: String,
-        field: String,
-        table_declaration: PackageReviewNominalIdentity,
-        storage: Result<build_providers::plans::TableFieldStorage, String>,
-    },
-    TableFunction {
-        table: String,
-        field: String,
-        table_declaration: PackageReviewNominalIdentity,
-        storage: Result<build_providers::plans::TableFieldStorage, String>,
-    },
     CheckedAdapter {
         machine_identity: String,
         machine_package_identity: Option<PackageKeyIdentity>,

@@ -13,14 +13,11 @@ public const REC_INVALID_TAG: u8 = 3u8;
 public const REC_INVALID_VALUE: u8 = 4u8;
 public const REC_RETIRED_VOCABULARY: u8 = 5u8;
 
-// External binding kinds (`external::binding`).
-public const BIND_SYSCALL: u8 = 1u8;
-public const BIND_COMPILER_INTRINSIC: u8 = 2u8;
-public const BIND_VTABLE_SLOT: u8 = 3u8;
-public const BIND_VTABLE_FIELD: u8 = 4u8;
-public const BIND_TABLE_FUNCTION: u8 = 5u8;
-public const BIND_NORMALIZED_IMPORT: u8 = 6u8;
-public const BIND_NORMALIZED_SYSCALL: u8 = 7u8;
+// External binding kinds (`external::binding`, v80 tags 0, 1, 5, 6; retired tags 2, 3, 4 reject).
+public const BIND_SYSCALL: u8 = 0u8;
+public const BIND_COMPILER_INTRINSIC: u8 = 1u8;
+public const BIND_NORMALIZED_IMPORT: u8 = 5u8;
+public const BIND_NORMALIZED_SYSCALL: u8 = 6u8;
 
 // Foreign locator kinds (`external::locator`).
 public const LOC_PE_BY_NAME: u8 = 0u8;
@@ -282,7 +279,7 @@ public machine decode_integer_binary_tag(
     }
 }
 
-// 1:1 port of `external.rs::binding` tag classification (tag 0 retired).
+// 1:1 port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
 public machine decode_external_binding_tag(
     c: @mutable ByteCursor
 ) -> TagDecodeResult
@@ -297,14 +294,10 @@ public machine decode_external_binding_tag(
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
             match tag {
-                0u8 -> TagDecodeResult { status: REC_RETIRED_VOCABULARY, tag: 0u8 },
-                1u8 -> TagDecodeResult { status: REC_OK, tag: BIND_SYSCALL },
-                2u8 -> TagDecodeResult { status: REC_OK, tag: BIND_COMPILER_INTRINSIC },
-                3u8 -> TagDecodeResult { status: REC_OK, tag: BIND_VTABLE_SLOT },
-                4u8 -> TagDecodeResult { status: REC_OK, tag: BIND_VTABLE_FIELD },
-                5u8 -> TagDecodeResult { status: REC_OK, tag: BIND_TABLE_FUNCTION },
-                6u8 -> TagDecodeResult { status: REC_OK, tag: BIND_NORMALIZED_IMPORT },
-                7u8 -> TagDecodeResult { status: REC_OK, tag: BIND_NORMALIZED_SYSCALL },
+                0u8 -> TagDecodeResult { status: REC_OK, tag: BIND_SYSCALL },
+                1u8 -> TagDecodeResult { status: REC_OK, tag: BIND_COMPILER_INTRINSIC },
+                5u8 -> TagDecodeResult { status: REC_OK, tag: BIND_NORMALIZED_IMPORT },
+                6u8 -> TagDecodeResult { status: REC_OK, tag: BIND_NORMALIZED_SYSCALL },
                 _ -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 }
             }
     }

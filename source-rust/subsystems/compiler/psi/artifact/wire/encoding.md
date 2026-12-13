@@ -71,6 +71,10 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 324 retires external provider binding tags 4, 5, and 6 (legacy indirect
+table bindings). Only binding tags 2 (syscall) and 3 (compiler intrinsic) remain
+valid; retired tags fail closed with `InvalidTag`.
+
 Marker 323 adds CpuSupports operation 159 and proposition 30. Both encode the same architecture and feature tags.
 
 Marker 322 adds operation tag 158 for a bounded native slice borrow. The
@@ -2929,10 +2933,9 @@ declaration, optional realization package digest, optional selecting owner
 and the structural external binding. Package digests are 32 bytes with a
 presence Boolean; owners likewise have a presence Boolean. Binding tags retain
 the language vocabulary: 2 = syscall followed by an i64 number, 3 = compiler
-intrinsic with no payload, 4 = vtable slot followed by an i64 index, 5 = vtable
-field and 6 = table function, each followed by a counted field string.
+intrinsic with no payload (tags 4, 5, and 6 are retired and reject).
 Rows are strictly ordered and unique. Referenced declarations and signatures
-must exist; checked commitments, target membership and field names must be
+must exist; checked commitments and target membership must be
 nonempty. Numeric meaning agrees with any corresponding callable boundary.
 These are checked satisfaction edges, not provider choices or external execution
 grants. Retained target applicability is exact declaration data, not a
@@ -3826,7 +3829,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 323 | yes |
+| semantic module | `PSITERM\0` | 324 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

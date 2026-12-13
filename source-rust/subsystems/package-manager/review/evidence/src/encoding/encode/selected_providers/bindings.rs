@@ -1,28 +1,8 @@
-// Canonical encoding for selected provider binding mechanisms and table-field storage correspondence.
+// Canonical encoding for selected provider binding mechanisms.
 
 use super::{Encoder, PackageReviewEncodingError};
-use crate::encoding::encode::values::{
-    external_policy::{encode_locator, encode_producer},
-    identity::encode_nominal,
-};
+use crate::encoding::encode::values::external_policy::{encode_locator, encode_producer};
 use crate::record::PackagePolicyProviderBinding;
-
-fn encode_table_field_storage(
-    encoder: &mut Encoder,
-    storage: &Result<build_providers::plans::TableFieldStorage, String>,
-) -> Result<(), PackageReviewEncodingError> {
-    encoder.field("storage", |encoder| match storage {
-        Ok(storage) => {
-            encoder.tag("checked", 0);
-            encoder.string_field("table_application", &storage.table_application)?;
-            encoder.string_field("field_declaration", &storage.field_declaration)
-        }
-        Err(reason) => {
-            encoder.tag("unavailable", 1);
-            encoder.string_field("reason", reason)
-        }
-    })
-}
 
 pub(in crate::encoding) fn binding(
     encoder: &mut Encoder,
@@ -98,34 +78,6 @@ pub(in crate::encoding) fn binding(
         PackagePolicyProviderBinding::CompilerIntrinsic { machine } => {
             encoder.tag("compiler_intrinsic", 1);
             encoder.field("machine", |encoder| encoder.string(machine))?;
-        }
-        PackagePolicyProviderBinding::VtableSlot { index } => {
-            encoder.tag("vtable_slot", 2);
-            encoder.i64_field("index", *index)?;
-        }
-        PackagePolicyProviderBinding::VtableField {
-            table,
-            field,
-            table_declaration,
-            storage,
-        } => {
-            encoder.tag("vtable_field", 3);
-            encoder.field("table", |encoder| encoder.string(table))?;
-            encoder.field("field", |encoder| encoder.string(field))?;
-            encoder.field_by("table_declaration", table_declaration, encode_nominal)?;
-            encode_table_field_storage(encoder, storage)?;
-        }
-        PackagePolicyProviderBinding::TableFunction {
-            table,
-            field,
-            table_declaration,
-            storage,
-        } => {
-            encoder.tag("table_function", 4);
-            encoder.field("table", |encoder| encoder.string(table))?;
-            encoder.field("field", |encoder| encoder.string(field))?;
-            encoder.field_by("table_declaration", table_declaration, encode_nominal)?;
-            encode_table_field_storage(encoder, storage)?;
         }
         PackagePolicyProviderBinding::CheckedAdapter {
             machine_identity,

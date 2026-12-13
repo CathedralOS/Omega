@@ -250,16 +250,12 @@ public machine test_source_imports_happy_and_bindings()
     bad_method.plan_rows[0].declared_requirement_id = 888;
     require_true(|si|::derive_source_evaluated_mechanisms(@bad_method).status == |si|::SI_ERR_DECL_ABI_METHOD_MISMATCH);
 
-    // 5. Multiple selected rows, legacy vtable binding, invalid syscall, missing external contract
+    // 5. Multiple selected rows, invalid syscall, missing external contract
     mutable multi_sel: |si|::SourceImportsInput = make_valid_source_imports_input();
     multi_sel.plan_rows[2].plan_fingerprint = 77;
     require_true(|si|::derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR);
     multi_sel.callback_count = 0;
     require_true(|si|::derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_MULTIPLE_SELECTED_ROWS);
-
-    mutable legacy_vt: |si|::SourceImportsInput = make_valid_source_imports_input();
-    legacy_vt.plan_rows[0].binding_kind = |si|::BIND_LEGACY_VTABLE;
-    require_true(|si|::derive_source_evaluated_mechanisms(@legacy_vt).status == |si|::SI_ERR_LEGACY_TABLE_BINDING);
 
     mutable bad_sys: |si|::SourceImportsInput = make_valid_source_imports_input();
     bad_sys.plan_rows[0].syscall_ok = false;
