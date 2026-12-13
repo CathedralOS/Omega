@@ -15,12 +15,31 @@ public machine record_site(
     transition {
         site.end != 0 || first >= |lex|::TOK_CAP || first > ts.count || first < 3 || base > length -> {},
         _ -> {
-            let before: u16 = |tokens|::tok_kind(ts, first - 3);
+            // Check the position of the entire invocation. Acknowledgements
+            // precede its name, in suspension then blocking order. They do
+            // not contribute arguments or supply evidence of descent.
+            let blocking: u64 = before_marker(ts, first - 3, |lex|::TOK_BLOCKS);
+            let boundary: u64 = before_marker(ts, blocking, |lex|::TOK_SUSPENDS);
+            let before: u16 = |tokens|::tok_kind(ts, boundary);
             let start: u64 = ts.tokens[first].start;
-            match (first == 3 || before == |lex|::TOK_LBRACE || before == |lex|::TOK_SEMI || before == |lex|::TOK_ARROW) && start <= length - base {
+            match (boundary == 0 || before == |lex|::TOK_LBRACE || before == |lex|::TOK_SEMI || before == |lex|::TOK_ARROW) && start <= length - base {
                 true -> close(ts, base, start, first, length, site),
                 _ -> {}
             };
+        }
+    }
+    machine before_marker(
+        ts: @|lex|::TokenStream,
+        last: u64,
+        marker: u16
+    ) -> u64 {
+        let keyword: u64 = match last > 0 && |tokens|::tok_kind(ts, last) == |lex|::TOK_QUESTION {
+            true -> last - 1,
+            _ -> last
+        };
+        match keyword > 0 && |tokens|::tok_kind(ts, keyword) == marker {
+            true -> keyword - 1,
+            _ -> last
         }
     }
     // Nested calls get their own graph edges. This site can supply a
