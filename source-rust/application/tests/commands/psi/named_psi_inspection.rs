@@ -383,6 +383,112 @@ fn saved_generic_trait_defaults_keep_the_declared_method_arity() {
     );
 }
 
+// Source declarations survive target selection. Use OMEGA_HOSTED_CLI to
+// include the separately built source/application CLI in this comparison.
+#[test]
+fn published_source_declarations_survive_target_selection() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
+        .map(std::fs::canonicalize)
+        .transpose()
+        .expect("resolve OMEGA_HOSTED_CLI");
+    let rust = Path::new(env!("CARGO_BIN_EXE_omega"));
+    for (main, callee, imported) in [
+        (
+            "machine f(x: u13, y: i64) -> u13 { x <<% y }\nmachine main() { _ = f(3u13, 15i64); }\n",
+            "main.omg::f",
+            None,
+        ),
+        (
+            "machine main() { _ = f(3u17, 15i64); }\nmachine f(x: u17, y: i64) -> u17 reaches none { x <<% y }\n",
+            "main.omg::f",
+            None,
+        ),
+        (
+            "use foo/math.omg as math;\nmachine main() { _ = |math|::step(3u32); }\n",
+            "foo/math.omg::step",
+            Some("public machine step(x: u32) -> u32 { x }\n"),
+        ),
+    ] {
+        let scratch = TemporaryDirectory::create("hosted-psi-declarations", false).unwrap();
+        let source = scratch.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        let entry = source.join("main.omg");
+        std::fs::write(&entry, main).unwrap();
+        if let Some(body) = imported {
+            std::fs::create_dir(source.join("foo")).unwrap();
+            std::fs::write(source.join("foo/math.omg"), body).unwrap();
+        }
+        let publish = |compiler: &Path, target: &str| {
+            let artifact = scratch.path().join("output.psi");
+            let output = Command::new(compiler)
+                .current_dir(&root)
+                .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+                .args(["--no-opt", "--target", target, "--emit-psi"])
+                .arg(&artifact)
+                .arg(&entry)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{compiler:?} on {main}: {output:?}"
+            );
+            let bytes = std::fs::read(&artifact).unwrap();
+            std::fs::remove_file(&artifact).unwrap();
+            CanonicalTerminalArtifact::from_bytes(&bytes).unwrap()
+        };
+        let reference = publish(rust, "linux_x86_64");
+        let mut subjects = vec![(rust, "linux_arm64")];
+        if let Some(cli) = hosted.as_deref() {
+            subjects.extend([(cli, "linux_x86_64"), (cli, "linux_arm64")]);
+        }
+        for (compiler, target) in subjects {
+            let actual = publish(compiler, target);
+            let expected = reference.semantic_module();
+            let observed = actual.semantic_module();
+            // Machine numbers and interned offsets belong to a single product.
+            // Rust also publishes toolchain machines alongside the source ones.
+            for path in ["main.omg::main", callee] {
+                let suffix = format!("path({path}))");
+                let declaration = expected
+                    .machines
+                    .iter()
+                    .filter_map(|m| m.declaration.as_ref())
+                    .find(|decl| {
+                        expected
+                            .identities
+                            .text(decl.machine.identity())
+                            .is_some_and(|name| name.ends_with(&suffix))
+                    })
+                    .unwrap_or_else(|| panic!("missing Rust declaration for {path}"));
+                let mut matches = observed.machines.iter().filter(|machine| {
+                    machine.declaration.as_ref().is_some_and(|candidate| {
+                        declaration.same_identity_as(
+                            &expected.identities,
+                            candidate,
+                            &observed.identities,
+                        )
+                    })
+                });
+                let matched = matches
+                .next()
+                .unwrap_or_else(|| panic!("missing or changed declaration for {path} in {main} from {compiler:?} for {target}"));
+                assert!(matches.next().is_none(), "duplicate declaration for {path}");
+                if path == "main.omg::main" {
+                    assert_eq!(
+                        observed.entry,
+                        Some(TargetMachineCallable::Machine(matched.id))
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn named_inspection_publishes_the_requested_reference_machine() {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
