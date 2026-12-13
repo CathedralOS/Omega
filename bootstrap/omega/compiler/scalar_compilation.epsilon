@@ -9773,7 +9773,23 @@ machine OmegaScalarCompiler::prove_bound(
     machine difference(row: OmegaBinaryExpressionSyntax) {
         transition minimum <= 0 {
             true -> difference_upper(row, self.interval_literal(row.right))
+            _ -> difference_floor(row)
+        }
+    }
+    // For checked unsigned subtraction, right < left proves a floor of one.
+    // Use the guard at the read, including for an immutable initializer.
+    // A finite ceiling remains a separate obligation.
+    machine difference_floor(row: OmegaBinaryExpressionSyntax) {
+        transition (minimum == 1) && (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) &&
+            (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, guard, truth, 1) == 1) {
+            true -> difference_ceiling(row)
             _ -> difference_shifted(row, self.interval_literal(row.right))
+        }
+    }
+    machine difference_ceiling(row: OmegaBinaryExpressionSyntax) {
+        transition maximum < 0 {
+            true -> return 1
+            _ -> difference_upper(row, self.interval_literal(row.right))
         }
     }
     machine difference_shifted(row: OmegaBinaryExpressionSyntax, amount: i32) {

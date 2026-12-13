@@ -36,3 +36,9 @@ shared-field-progress	exit	42
 shared-field-stalled	refuse	2	0	walk(input, pkg)
 shared-field-other-limit	refuse	2	0	walk(input, pkg + 1)
 shared-field-swapped	refuse	2	0	walk(other, input, pkg + 1)
+difference-step	exit	42
+difference-may-stall	refuse	2	0	walk(start, end, remaining - count)
+difference-stale	refuse	2	0	walk(remaining - count)
+difference-inline	exit	42
+difference-contract	exit	42
+difference-ceiling	refuse	2	0	use_count(end - start)
