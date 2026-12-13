@@ -1265,6 +1265,7 @@ public machine run_os_argv(
     let is_sc: bool = is_scan_argv(av);
     match is_sc {
         true -> {
+            |cli_spec|::reset_spec_cli_plan(@mutable plan);
             plan.cmd = |lr_hlp|::SCMD_LOCAL_SCAN;
             plan.input_start = av.arg_start[1];
             plan.input_len = av.arg_len[1];
