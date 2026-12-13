@@ -75,14 +75,13 @@ public machine lookup(
 ) -> Lookup
     blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    terminates?
 {
     let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open("/proc/self/environ" as + |paths|::Path);
     transition opened {
         |filesystem|::OpenResult::Ok { file } -> {
             mutable cursor: Cursor;
             mutable chunk: [u8; 4096];
-            let found: Lookup = blocks? read(file, prefix, output, @mutable cursor, @mutable chunk);
+            let found: Lookup = blocks? read(file, prefix, output, @mutable cursor, @mutable chunk, 18446744073709551615u64);
             _ = blocks? |filesystem|::Filesystem::close(file);
             found
         },
@@ -94,11 +93,12 @@ public machine lookup(
         prefix: @[u8],
         output: @mutable [u8],
         cursor: @mutable Cursor,
-        chunk: @mutable [u8; 4096]
+        chunk: @mutable [u8; 4096],
+        remaining_reads: u64
     ) -> Lookup
         blocks?
         reaches |authority|::FilesystemContentRead
-        terminates?
+        terminates by remaining_reads
     {
         let result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable chunk[..], 4096);
         transition result {
@@ -106,10 +106,10 @@ public machine lookup(
                 match {
                     count == 0 && !cursor.skipping && cursor.matched == prefix.length -> Lookup::Invalid,
                     count == 0 -> Lookup::Missing,
-                    count <= 4096 -> {
+                    count <= 4096 && remaining_reads > 0 -> {
                         let parsed: Lookup = scan(prefix, @chunk[..count], cursor, output);
                         transition parsed {
-                            Lookup::Missing -> blocks? read(file, prefix, output, cursor, chunk),
+                            Lookup::Missing -> blocks? read(file, prefix, output, cursor, chunk, remaining_reads - 1),
                             _ -> parsed
                         }
                     },
