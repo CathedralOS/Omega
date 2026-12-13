@@ -1415,3 +1415,241 @@ public machine insert_reaching_equation_open(
     let start_slot: u64 = reaching_key_summary_hash(key) % table_len;
     insert_reaching_key_open_loop(slot_occupied, slot_keys, slot_addresses, table_len, start_slot, key, equation_address, table_len)
 }
+
+public data PositionBucketPair [copy] {
+    block_id: u64;
+    position_ordinal: u32;
+    loan_index: u64;
+}
+
+public data PositionBucketKey [copy] {
+    block_id: u64;
+    position_ordinal: u32;
+}
+
+public data PositionBucketMeta [copy] {
+    position_count: u64;
+    index_count: u64;
+}
+
+machine position_key_less(
+    left_block: u64,
+    left_ord: u32,
+    right_block: u64,
+    right_ord: u32
+) -> bool {
+    match left_block != right_block {
+        true -> left_block < right_block,
+        false -> left_ord < right_ord
+    }
+}
+
+machine position_pair_less(
+    left: PositionBucketPair,
+    right: PositionBucketPair
+) -> bool {
+    match left.block_id != right.block_id {
+        true -> left.block_id < right.block_id,
+        false ->
+            match left.position_ordinal != right.position_ordinal {
+                true -> left.position_ordinal < right.position_ordinal,
+                false -> left.loan_index < right.loan_index
+            }
+    }
+}
+
+machine shift_position_pair_down(
+    idx: u64,
+    key: PositionBucketPair,
+    pairs: @mutable [PositionBucketPair]
+)
+    requires idx < pairs.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            pairs[0u64] = key;
+        },
+        false ->
+            match position_pair_less(key, pairs[idx - 1u64]) {
+                true -> {
+                    pairs[idx] = pairs[idx - 1u64];
+                    shift_position_pair_down(idx - 1u64, key, pairs)
+                },
+                false -> {
+                    pairs[idx] = key;
+                }
+            }
+    }
+}
+
+machine sort_position_pairs_loop(
+    i: u64,
+    count: u64,
+    pairs: @mutable [PositionBucketPair]
+)
+    requires i <= count && count <= pairs.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            let key: PositionBucketPair = pairs[i];
+            shift_position_pair_down(i, key, pairs);
+            sort_position_pairs_loop(i + 1u64, count, pairs)
+        }
+    }
+}
+
+machine pack_position_bucket_csr_loop(
+    read_idx: u64,
+    count: u64,
+    pos_count: u64,
+    idx_count: u64,
+    pairs: @[PositionBucketPair],
+    out_positions: @mutable [PositionBucketKey],
+    out_offsets: @mutable [u64],
+    out_indices: @mutable [u64]
+) -> PositionBucketMeta
+    requires read_idx <= count && count <= pairs.length
+    requires pos_count <= read_idx && idx_count <= read_idx
+    requires count <= out_positions.length && count < out_offsets.length && count <= out_indices.length
+    ensures result.position_count <= count && result.index_count <= count
+    terminates by count - read_idx
+{
+    match read_idx >= count {
+        true -> {
+            out_offsets[pos_count] = idx_count;
+            PositionBucketMeta { position_count: pos_count, index_count: idx_count }
+        },
+        false -> {
+            let row: PositionBucketPair = pairs[read_idx];
+            let is_dup: bool = match read_idx > 0u64 {
+                true -> {
+                    let prev: PositionBucketPair = pairs[read_idx - 1u64];
+                    prev.block_id == row.block_id && prev.position_ordinal == row.position_ordinal && prev.loan_index == row.loan_index
+                },
+                false -> false
+            };
+            match is_dup {
+                true -> pack_position_bucket_csr_loop(read_idx + 1u64, count, pos_count, idx_count, pairs, out_positions, out_offsets, out_indices),
+                false -> {
+                    let is_new_pos: bool = match pos_count == 0u64 {
+                        true -> true,
+                        false -> {
+                            let last_pos: PositionBucketKey = out_positions[pos_count - 1u64];
+                            last_pos.block_id != row.block_id || last_pos.position_ordinal != row.position_ordinal
+                        }
+                    };
+                    let next_pos_count: u64 = match is_new_pos {
+                        true -> {
+                            out_offsets[pos_count] = idx_count;
+                            out_positions[pos_count] = PositionBucketKey {
+                                block_id: row.block_id,
+                                position_ordinal: row.position_ordinal
+                            };
+                            pos_count + 1u64
+                        },
+                        false -> pos_count
+                    };
+                    out_indices[idx_count] = row.loan_index;
+                    pack_position_bucket_csr_loop(read_idx + 1u64, count, next_pos_count, idx_count + 1u64, pairs, out_positions, out_offsets, out_indices)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `loans/site_effects.rs::PositionBucketCsr::build`.
+public machine build_position_bucket_csr(
+    pairs: @mutable [PositionBucketPair],
+    pair_count: u64,
+    out_positions: @mutable [PositionBucketKey],
+    out_offsets: @mutable [u64],
+    out_indices: @mutable [u64]
+) -> PositionBucketMeta
+    requires pair_count <= pairs.length
+    requires pair_count <= out_positions.length && pair_count < out_offsets.length && pair_count <= out_indices.length
+    ensures result.position_count <= pair_count && result.index_count <= pair_count
+{
+    match pair_count == 0u64 {
+        true -> {
+            out_offsets[0u64] = 0u64;
+            PositionBucketMeta { position_count: 0u64, index_count: 0u64 }
+        },
+        false -> {
+            match pair_count > 1u64 {
+                true -> sort_position_pairs_loop(1u64, pair_count, pairs),
+                false -> {}
+            };
+            pack_position_bucket_csr_loop(0u64, pair_count, 0u64, 0u64, pairs, out_positions, out_offsets, out_indices)
+        }
+    }
+}
+
+machine bsearch_position_bucket(
+    positions: @[PositionBucketKey],
+    target_block: u64,
+    target_ord: u32,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= positions.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    let mid: PositionBucketKey = positions[mid_index];
+                    match position_key_less(mid.block_id, mid.position_ordinal, target_block, target_ord) {
+                        true -> bsearch_position_bucket(positions, target_block, target_ord, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> bsearch_position_bucket(positions, target_block, target_ord, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `loans/site_effects.rs::PositionBucketCsr::indices_at`.
+public machine lookup_position_bucket_range(
+    positions: @[PositionBucketKey],
+    offsets: @[u64],
+    position_count: u64,
+    target_block: u64,
+    target_ord: u32
+) -> SliceRange
+    requires position_count <= positions.length && position_count < offsets.length
+{
+    match position_count == 0u64 {
+        true -> SliceRange { start: 0u64, end: 0u64 },
+        false -> {
+            let pos: u64 = bsearch_position_bucket(positions, target_block, target_ord, 0u64, position_count, position_count);
+            match pos < position_count && positions[pos].block_id == target_block && positions[pos].position_ordinal == target_ord {
+                true -> SliceRange { start: offsets[pos], end: offsets[pos + 1u64] },
+                false -> SliceRange { start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `loans/site_effects.rs::cleanup_site_slot_hash`.
+public machine cleanup_site_slot_hash(
+    edge_id: u64,
+    action_ordinal: u32
+) -> u64 {
+    let low: u64 = edge_id & 4294967295u64;
+    let high: u64 = edge_id >> 32u64;
+    let ord: u64 = action_ordinal as u64;
+    let mixed_a: u64 = edge_id ^ (low << 17u64) ^ (high << 23u64) ^ (ord << 13u64) ^ (ord >> 5u64);
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
