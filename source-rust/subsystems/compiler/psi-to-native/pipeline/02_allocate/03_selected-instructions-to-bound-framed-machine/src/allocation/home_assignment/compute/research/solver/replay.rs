@@ -419,7 +419,13 @@ fn captured_cost_gaps_have_legal_minimizers() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/allocation_research/positive/structure/gaps.csv"
     ));
-    for row in fixtures.lines().skip(1) {
+    // The production exchange test has a stronger contract on the original
+    // fixtures. These new witnesses establish gaps still open in the study.
+    let interactions = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/allocation_research/positive/structure/interaction_gaps.csv"
+    ));
+    for row in fixtures.lines().skip(1).chain(interactions.lines().skip(1)) {
         let fields = row.split(',').collect::<Vec<_>>();
         let (instance, production) = problem(&fields[2..10]);
         let expected = (fields[10].parse().unwrap(), fields[11].parse().unwrap());
