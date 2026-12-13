@@ -262,6 +262,34 @@ fn copies_need_a_common_unique_literal_producer() {
 }
 
 #[test]
+fn singleton_extensions_need_the_same_independent_operation() {
+    let registers = (0..=7)
+        .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
+        .collect::<String>();
+    let check = |bits: u32, extension: &str, second: usize, edges: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,b1,b2,b3,b4,b5,p6,t7, {registers}!MaterializeI64{{value:Unsigned({bits})}}~~0,~;CopyI64~0,~3,~;{extension}~3,~4,~;{extension}~3,~5,~;CopyI64~4,~1,~;CopyI64~{second},~2,~;WrappingSubtractI64~1,2,~7,~;~~~;!u7,{edges}"
+        ));
+        let witness = SUBTRACT.replacen("0~", "6~", 1);
+        coverage.read(&format!(
+            "DAGBYTES4 X86_64 1 0 6 1 {witness} keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|Const(992)~1@5;input~0@0;input~0@0"
+        ));
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    check(992, "ZeroExtendU32", 4, "");
+    for (bits, instruction, second, edges) in [
+        (993, "ZeroExtendU32", 4, ""),
+        (992, "ZeroExtendU8", 4, ""),
+        (992, "ZeroExtendU32", 5, ""),
+        (992, "ZeroExtendU32", 4, "d3,"),
+        (992, "ZeroExtendU32", 4, "d4,"),
+    ] {
+        assert!(std::panic::catch_unwind(|| check(bits, instruction, second, edges)).is_err());
+    }
+}
+
+#[test]
 fn a_shift_needs_a_proved_entry_range_to_remove_an_extension() {
     let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[]~;";
     let graph = "rewrite 10 7 0,0/,0 0 ShlImm(_,8)~1@7,1|input~0@0";
