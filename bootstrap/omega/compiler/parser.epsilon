@@ -4435,6 +4435,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.assembly_name.start = self.scan.token_start;
         self.assembly_name.end = self.scan.token_end;
         self.assembly_first_operand = self.expression_count;
+        self.assembly_first_unary = self.unary_expression_count;
         transition true { true -> assembly_next(209) }
     }
     machine assembly_first_token() {
@@ -4442,6 +4443,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine assembly_empty() {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::Dollar -> assembly_reference()
             OmegaPunctuationKind::Semicolon -> assembly_result()
             OmegaPunctuationKind::RightBrace -> assembly_result()
             _ -> operand_error()
@@ -4450,8 +4452,52 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine assembly_operand() {
         transition self.scan.token_kind {
             OmegaTokenKind::Integer -> assembly_immediate()
+            OmegaTokenKind::Punctuation -> assembly_prefix()
             _ -> assembly_place_start()
         }
+    }
+    machine assembly_prefix() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Dollar -> assembly_reference()
+            _ -> operand_error()
+        }
+    }
+    machine assembly_reference() {
+        transition (self.expression_count < 16384) && (self.unary_expression_count < 16384) {
+            true -> reference_name(self.scan.token_start, self.scan.token_end)
+            _ -> assembly_expressions_full()
+        }
+    }
+    machine reference_name(start: i32, end: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> reference_token(start, end)
+            OmegaParserScanResult::End -> assembly_eof()
+            _ -> internal_failure()
+        }
+    }
+    machine reference_token(start: i32, end: i32) {
+        transition self.ordinary_name_token() {
+            1 -> reference_member(start, end)
+            _ -> operand_error()
+        }
+    }
+    machine reference_member(start: i32, end: i32) {
+        transition self.path_rows_fit(1) {
+            1 -> write_reference(start, end)
+            _ -> path_rows_exhausted(1)
+        }
+    }
+    // Keep instruction operands contiguous. Until the list closes, a
+    // dereference points at its sole member. Then write the path children
+    // after the list and replace each member index with its expression ID.
+    machine write_reference(start: i32, end: i32) {
+        self.expression_result = self.member_count;
+        self.members[self.member_count].start = self.scan.token_start;
+        self.members[self.member_count].end = self.scan.token_end;
+        self.member_count = self.member_count + 1;
+        self.append_unary_expression(OmegaUnaryOperatorKind::Dereference, start, end);
+        transition true { true -> assembly_delimiter() }
     }
     machine assembly_immediate() {
         transition self.expression_count < 16384 {
@@ -4467,6 +4513,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine write_assembly_integer() {
         self.write_numeric_node(OmegaExpressionKind::Integer);
+        transition true { true -> assembly_delimiter() }
+    }
+    machine assembly_delimiter() {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> immediate_delimiter()
@@ -4540,17 +4589,35 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine assembly_statement_capacity() {
         transition self.statement_count < 16384 {
-            true -> append_assembly_result(self.expression_count)
+            true -> assembly_children(self.assembly_first_unary, self.expression_count)
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
         }
     }
-    machine append_assembly_result(value: i32) {
+    machine assembly_children(index: i32, end: i32) {
+        transition self.expression_count < 16384 {
+            true -> assembly_child(index, end)
+            _ -> assembly_expressions_full()
+        }
+    }
+    machine assembly_child(index: i32, end: i32) {
+        transition index < self.unary_expression_count {
+            true -> reference_path(index, end)
+            _ -> append_assembly_result(self.expression_count, end)
+        }
+    }
+    machine reference_path(index: i32, end: i32) {
+        self.write_path_expression(self.unary_expressions[index].operand, 1, OmegaPathExpressionKind::Name, 0, 1);
+        self.unary_expressions[index].operand = self.expression_count;
+        self.expression_count = self.expression_count + 1;
+        transition true { true -> assembly_children(index + 1, end) }
+    }
+    machine append_assembly_result(value: i32, end: i32) {
         let instruction: OmegaExpressionSyntax = self.expressions[value];
         instruction.kind = OmegaExpressionKind::AssemblyInstruction;
         instruction.payload0 = self.assembly_name.start;
         instruction.payload1 = self.assembly_name.end;
         instruction.payload2 = self.assembly_first_operand;
-        instruction.payload3 = value - self.assembly_first_operand;
+        instruction.payload3 = end - self.assembly_first_operand;
         self.expressions[value] = instruction;
         self.expression_count = value + 1;
         self.statements[self.statement_count].kind = OmegaStatementKind::Assembly;

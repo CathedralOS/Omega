@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    mutable dest: [u8; 16];
+    mutable src: [u8; 16];
+    asm { vpaddb dest, $src, src }
+    42
+}

@@ -71,8 +71,15 @@ machine OmegaScalarCompiler::select_packed_instruction(@mutable self, source: @[
     machine operand(cursor: i32, end: i32, operation: OmegaCheckedValueKind, value: OmegaExpressionSyntax) {
         transition value.kind {
             OmegaExpressionKind::Path -> place_operands(cursor + 1, end, operation)
+            OmegaExpressionKind::Unary -> reference(cursor, end, operation, self.parser.unary_expressions[value.payload0])
             OmegaExpressionKind::Integer -> wrong(value.payload0)
             _ -> missing(self.parser.expressions[expression].payload0)
+        }
+    }
+    machine reference(cursor: i32, end: i32, operation: OmegaCheckedValueKind, row: OmegaUnaryExpressionSyntax) {
+        transition row.operator {
+            OmegaUnaryOperatorKind::Dereference -> place_operands(cursor + 1, end, operation)
+            _ -> missing(row.operator_start)
         }
     }
     machine retain(operation: OmegaCheckedValueKind) { self.value_kinds[expression] = operation; return 1; }

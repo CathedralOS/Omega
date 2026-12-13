@@ -8203,15 +8203,9 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine type(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 400000) && (kind < 404096) {
-            true -> referent(row, kind - 300000, 0)
-            _ -> mutable_reference(row, kind)
-        }
-    }
-    machine mutable_reference(row: OmegaExpressionSyntax, kind: i32) {
         transition omega_slice_element(kind) > 0 {
             true -> slice(row, kind)
-            _ -> record_reference(row, kind)
+            _ -> reference(row, kind, omega_reference_target(kind))
         }
     }
     machine slice(row: OmegaExpressionSyntax, kind: i32) {
@@ -8240,16 +8234,23 @@ machine OmegaScalarCompiler::check_place(
         self.place_writable[expression] = 0;
         transition true { true -> retain(64) }
     }
-    machine record_reference(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 500000) && (kind < 504096) {
-            true -> referent(row, kind - 400000, 1)
-            _ -> scalar_reference(row, kind)
+    // A bare array parameter can forward the reference itself. Only an
+    // explicit dereference here selects all the bytes of its backing.
+    machine reference(row: OmegaExpressionSyntax, kind: i32, target: i32) {
+        transition (target > 0) && (omega_array_reference_row(kind) >= 0) {
+            true -> array(row, kind, target)
+            _ -> ordinary_target(row, kind, target)
         }
     }
-    machine scalar_reference(row: OmegaExpressionSyntax, kind: i32) {
-        let scalar: i32 = omega_scalar_referent(kind);
-        transition scalar > 0 {
-            true -> referent(row, scalar, kind / 100000 - 4)
+    machine array(row: OmegaExpressionSyntax, kind: i32, target: i32) {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Unary -> referenced_fields(row, target, kind / 100000 - 4)
+            _ -> owned(row, kind)
+        }
+    }
+    machine ordinary_target(row: OmegaExpressionSyntax, kind: i32, target: i32) {
+        transition target > 0 {
+            true -> referent(row, target, kind / 100000 - 4)
             _ -> owned(row, kind)
         }
     }
