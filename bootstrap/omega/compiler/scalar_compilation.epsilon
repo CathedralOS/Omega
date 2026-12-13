@@ -6992,7 +6992,9 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
         _ -> return -1
     }
     machine local_or_retained(row: i32) {
-        transition (row < self.parser.type_reference_count) || ((self.construction.active == 1) &&
+        transition ((row < 16384) && (row < self.parser.type_reference_count)) ||
+            ((self.parser.build_type_pool_active == 1) && (row >= 16384) &&
+            (row - 16384 < self.parser.build_array_count)) || ((self.construction.active == 1) &&
             (row >= 16384) && (row < 86016)) || ((row >= 65536) && (row < 69632)) {
             true -> return row
             _ -> return -1
@@ -7000,9 +7002,23 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     }
 }
 
-// Pooled Build signatures have local syntax rows below 65536. Rows at and
-// above 65536 still include synthetic shapes. In a per-file Product directory,
-// rows at and above 16384 select its retained array shape.
+// Only a fixed array needs a scalar handle. Keep the ordinary syntax
+// prefix unchanged. Build arrays above it have a dense reverse index so
+// even a very large syntax row fits in both array and reference carriers.
+machine OmegaScalarCompiler::array_handle(@mutable self, syntax: i32) -> i32 {
+    transition syntax < 16384 {
+        true -> return syntax
+        _ -> return self.parser.type_references[syntax].payload3
+    }
+}
+
+machine OmegaScalarCompiler::array_syntax(@mutable self, handle: i32) -> i32 {
+    transition handle < 16384 {
+        true -> return handle
+        _ -> return self.parser.build_array_types[handle - 16384]
+    }
+}
+
 machine OmegaScalarCompiler::uses_stored_array_shape(@mutable self, row: i32) -> i32 {
     return (row >= 16384) && ((self.parser.build_type_pool_active == 0) || (row >= 65536));
 }
@@ -7010,14 +7026,14 @@ machine OmegaScalarCompiler::uses_stored_array_shape(@mutable self, row: i32) ->
 machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {
     transition self.uses_stored_array_shape(array) {
         true -> return self.construction.arrays[array - 16384].element
-        _ -> return self.scalar_type(source, self.parser.type_references[array].payload0)
+        _ -> return self.scalar_type(source, self.parser.type_references[self.array_syntax(array)].payload0)
     }
 }
 
 machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i32) -> i32 {
     transition self.uses_stored_array_shape(array) {
         true -> return self.construction.arrays[array - 16384].count
-        _ -> length_span(self.parser.type_references[array])
+        _ -> length_span(self.parser.type_references[self.array_syntax(array)])
     }
     machine length_span(row: OmegaTypeReferenceSyntax) {
         transition (row.payload1 < row.payload2) && (source[row.payload1] >= '0') && (source[row.payload1] <= '9') {
@@ -7026,7 +7042,7 @@ machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i3
         }
     }
     machine named_const(const_idx: i32) {
-        transition (const_idx >= 0) && (self.const_states[const_idx] == 2) &&
+        transition (const_idx >= 0) && (const_idx < 4096) && (self.const_states[const_idx] == 2) &&
             ((self.const_types[const_idx] == 8) || (self.const_types[const_idx] == 32) || (self.const_types[const_idx] == 64)) &&
             (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
             true -> return self.const_lows[const_idx]
@@ -7064,7 +7080,7 @@ machine OmegaScalarCompiler::scalar_type(
             OmegaTypeReferenceKind::Named -> record(row)
             OmegaTypeReferenceKind::Unit -> return 2
             OmegaTypeReferenceKind::Reference -> reference(row)
-            OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(type_index, 0)
+            OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(self.array_handle(type_index), 0)
             OmegaTypeReferenceKind::Constrained -> qualified(row)
             _ -> return 0
         }
@@ -7094,7 +7110,7 @@ machine OmegaScalarCompiler::scalar_type(
     }
     machine array_base(row: OmegaTypeReferenceSyntax) {
         transition self.parser.type_references[row.payload0].kind {
-            OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(row.payload0, 1)
+            OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(self.array_handle(row.payload0), 1)
             _ -> return 0
         }
     }
@@ -7109,15 +7125,15 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine referent(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition target.kind {
             OmegaTypeReferenceKind::Named -> reference_name(row, target)
-            OmegaTypeReferenceKind::FixedArray -> array_reference(row)
+            OmegaTypeReferenceKind::FixedArray -> array_reference(row, self.array_handle(row.payload0))
             OmegaTypeReferenceKind::Slice -> slice(row, target)
             _ -> return 0
         }
     }
-    machine array_reference(row: OmegaTypeReferenceSyntax) {
-        let element: i32 = self.array_element_kind(source, row.payload0);
-        transition (element > 0) && (element != 2) && (element < 104096) && (self.array_count(source, row.payload0) >= 0) {
-            true -> return omega_array_reference(row.payload0, row.payload1)
+    machine array_reference(row: OmegaTypeReferenceSyntax, handle: i32) {
+        let element: i32 = self.array_element_kind(source, handle);
+        transition (element > 0) && (element != 2) && (element < 104096) && (self.array_count(source, handle) >= 0) {
+            true -> return omega_array_reference(handle, row.payload1)
             _ -> return 0
         }
     }

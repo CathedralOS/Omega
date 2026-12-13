@@ -40,7 +40,58 @@ machine Main::main(@mutable self) {
     self.compiler.parser.build_type_pool_active = 1;
     self.compiler.parser.type_reference_count = 65535;
     self.compiler.parser.append_unit(source, 0);
-    assert self.compiler.parser.resource_limit == 65536;
-    assert self.compiler.parser.resource_requested == 65537;
+    self.complete();
+    assert self.compiler.parser.type_aliases[0].target == 65536;
+    let kind: i32 = self.compiler.scalar_type(source, 65536);
+    let handle: i32 = self.compiler.fixed_array_row(kind);
+    assert handle == 16384;
+    assert self.compiler.array_count(source, handle) == 42;
+    assert self.compiler.array_count(source, 65536) == 7;
+
+    // A reference to a late array must stay in the shared-reference band.
+    let borrowed: @[u8] = "machine read(a:@[u8;8]){}";
+    self.compiler.parser.sources.single(borrowed.len);
+    self.compiler.parser.type_reference_count = 131069;
+    self.compiler.parser.append_unit(borrowed, 0);
+    self.complete();
+    assert self.compiler.parser.type_reference_count == 131072;
+    let reference: i32 = self.compiler.scalar_type(borrowed, self.compiler.parser.machine_parameters[0].type_reference);
+    let second: i32 = omega_array_reference_row(reference);
+    assert second == 16385;
+    assert self.compiler.array_count(borrowed, second) == 8;
+    assert self.compiler.array_element_kind(borrowed, second) == 8;
+    assert self.compiler.array_count(source, handle) == 42;
+
     self.compiler.parser.reset_syntax();
+    self.compiler.parser.build_type_pool_active = 1;
+    self.compiler.parser.type_reference_count = 131071;
+    self.compiler.parser.append_unit(source, 0);
+    assert self.compiler.parser.resource_limit == 131072;
+    assert self.compiler.parser.resource_requested == 131073;
+
+    self.compiler.parser.reset_syntax();
+    self.compiler.parser.build_type_pool_active = 1;
+    self.compiler.parser.type_reference_count = 100000;
+    self.compiler.parser.build_array_count = 49151;
+    let mark: OmegaDeferredExpressionMark = self.compiler.parser.capture_deferred_expression_mark();
+    self.compiler.parser.append_unit(source, 0);
+    self.complete();
+    assert self.compiler.array_count(source, 65535) == 42;
+    self.compiler.parser.apply_deferred_expression_mark(mark);
+    assert self.compiler.parser.build_array_count == 49151;
+    self.compiler.parser.append_unit(source, 0);
+    self.complete();
+    self.compiler.parser.append_unit(source, 0);
+    assert self.compiler.parser.resource_limit == 49152;
+    assert self.compiler.parser.resource_requested == 49153;
+    self.compiler.parser.reset_syntax();
+    assert self.compiler.parser.build_array_count == 0;
+    self.console.exit_process(42);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
 }

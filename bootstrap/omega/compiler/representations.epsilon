@@ -585,6 +585,7 @@ data OmegaTypeArrayKind {
 // Constrained uses payload0 for its carrier and payload1 for its last domain term.
 // Callable uses payload0 for its complete structural signature.
 // FixedArray uses payload0 for its element and payload1/payload2 for its length.
+// In pooled Build rows from 16384 onward, payload3 is its compact array handle.
 // Slice uses payload0 for its element.
 // Reference uses payload0 for its referee, payload1 for access (0 shared,
 // 1 mutable, 2 write-only), payload2 as has-lifetime, and payload3/payload4 for
@@ -1571,6 +1572,7 @@ data OmegaDeferredExpressionMark {
     active: i32;
     member_count: i32;
     type_reference_count: i32;
+    build_array_count: i32;
     type_domain_count: i32;
     static_machine_argument_count: i32;
     expression_count: i32;
@@ -1675,7 +1677,7 @@ data OmegaParser {
     // machine has at least one state, even with its body deferred.
     machine_items: [OmegaMachineSyntax; 16384];
     machine_states: [OmegaMachineStateSyntax; 16384];
-    machine_parameters: [OmegaMachineParameterSyntax; 65536];
+    machine_parameters: [OmegaMachineParameterSyntax; 131072];
     reach_operands: [OmegaReachOperand; 16384];
     reach_operand_count: i32;
     machine_first_reach_operand: i32;
@@ -1720,12 +1722,15 @@ data OmegaParser {
     data_fields: [OmegaDataFieldSyntax; 16384];
     // Every machine parameter and payload field owns at least one type row.
     // Their sparse backing tables cover the same pooled Build row interval.
-    data_payload_fields: [OmegaDataFieldSyntax; 65536];
+    data_payload_fields: [OmegaDataFieldSyntax; 131072];
     data_cases: [OmegaDataCaseSyntax; 16384];
     type_domains: [OmegaTypeDomainSyntax; 16384];
     // A Build can retain distinct, source-anchored type rows across files.
-    // Row 65536 starts the scalar checker's reserved array metadata.
-    type_references: [OmegaTypeReferenceSyntax; 65536];
+    type_references: [OmegaTypeReferenceSyntax; 131072];
+    // Array handles 16384..65535 can name fixed arrays anywhere in the
+    // Build pool. Synthetic array shapes still start at handle 65536.
+    build_array_types: [i32; 49152];
+    build_array_count: i32;
     type_array_first: i32;
     type_array_frames: [OmegaTypeArrayFrame; 128];
     suspended_expression_frames: [OmegaSuspendedExpressionFrame; 128];

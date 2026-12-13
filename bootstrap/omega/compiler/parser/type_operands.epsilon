@@ -202,6 +202,8 @@ machine OmegaParser::ends_equality_token(@mutable self, source: @[u8], initial: 
 machine OmegaParser::commit_type_operand_syntax(@mutable self, trial: OmegaParser) {
     self.type_references = trial.type_references;
     self.type_reference_count = trial.type_reference_count;
+    self.build_array_types = trial.build_array_types;
+    self.build_array_count = trial.build_array_count;
     self.members = trial.members;
     self.member_count = trial.member_count;
     self.expressions = trial.expressions;
