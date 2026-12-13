@@ -429,6 +429,7 @@ pub(crate) fn check_identity_table(
         format!("mathematical kernel refused the machine's Identity table: {error:?}")
     })?;
     let mut licenses: Vec<License> = Vec::new();
+    let mut license_slot_by_decl: Vec<Option<usize>> = vec![None; declarations.signature.len()];
     let mut distributions: Vec<Distribution> = Vec::new();
     let mut unit_laws: Vec<TermHandle> = Vec::new();
     let mut declaration_suppliers: Vec<Option<(u32, u32)>> =
@@ -497,37 +498,45 @@ pub(crate) fn check_identity_table(
             use terminal_check_tables::mathematics::OperandLaw;
             match shape {
                 OperandLaw::Commutes => {
-                    if let Some(existing) = licenses.iter_mut().find(|l| {
-                        declarations
-                            .arena
-                            .structurally_equal(l.operation, operation)
-                    }) {
-                        existing.commutes.get_or_insert(law_term);
+                    if let Some(license_index) = license_slot_by_decl
+                        .get(operation_decl as usize)
+                        .copied()
+                        .flatten()
+                    {
+                        licenses[license_index].commutes.get_or_insert(law_term);
                     } else {
+                        let license_index = licenses.len();
                         licenses.push(License {
                             operation,
                             carrier,
                             associates: None,
                             commutes: Some(law_term),
                         });
+                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize) {
+                            *slot = Some(license_index);
+                        }
                     }
                 }
                 OperandLaw::Associates { left_nested_first } => {
-                    if let Some(existing) = licenses.iter_mut().find(|l| {
-                        declarations
-                            .arena
-                            .structurally_equal(l.operation, operation)
-                    }) {
-                        existing
+                    if let Some(license_index) = license_slot_by_decl
+                        .get(operation_decl as usize)
+                        .copied()
+                        .flatten()
+                    {
+                        licenses[license_index]
                             .associates
                             .get_or_insert((law_term, left_nested_first));
                     } else {
+                        let license_index = licenses.len();
                         licenses.push(License {
                             operation,
                             carrier,
                             associates: Some((law_term, left_nested_first)),
                             commutes: None,
                         });
+                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize) {
+                            *slot = Some(license_index);
+                        }
                     }
                 }
                 OperandLaw::Distributes {
