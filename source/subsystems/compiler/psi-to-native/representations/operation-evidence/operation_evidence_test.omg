@@ -212,3 +212,263 @@ public machine test_proposition_tightening_and_contradiction(
     let idx20: u64 = |vr|::proved_ranges_find_machine_idx(@bufs.proved, 20u64);
     require_true(idx20 == 1u64);
 }
+
+public machine test_value_range_comparisons_and_saturating_word_overflow(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let zero: |vr|::ValueRange = |vr|::value_range_from_signed(0i64);
+    let byte_range: |vr|::ValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(255i64)).value;
+    let signed_range: |vr|::ValueRange = |vr|::value_range_new(|vr|::i128_from_i64(-10i64), |vr|::i128_from_i64(255i64)).value;
+    let high_range: |vr|::ValueRange = |vr|::value_range_new(|vr|::i128_from_i64(256i64), |vr|::i128_from_i64(512i64)).value;
+    let point_255: |vr|::ValueRange = |vr|::value_range_from_signed(255i64);
+
+    require_true(|vr|::value_range_is_non_negative(byte_range));
+    require_true(|vr|::value_range_is_non_negative(zero));
+    require_true(!|vr|::value_range_is_non_negative(signed_range));
+
+    require_true(|vr|::value_range_compare_less_than(byte_range, zero) == |vr|::ORDER_DECISION_FALSE);
+    require_true(|vr|::value_range_compare_less_or_equal(zero, byte_range) == |vr|::ORDER_DECISION_TRUE);
+    require_true(|vr|::value_range_compare_less_than(signed_range, zero) == |vr|::ORDER_DECISION_NONE);
+    require_true(|vr|::value_range_compare_less_or_equal(zero, signed_range) == |vr|::ORDER_DECISION_NONE);
+
+    require_true(|vr|::value_range_compare_less_than(point_255, byte_range) == |vr|::ORDER_DECISION_FALSE);
+    require_true(|vr|::value_range_compare_less_or_equal(byte_range, point_255) == |vr|::ORDER_DECISION_TRUE);
+    require_true(|vr|::value_range_compare_less_than(byte_range, high_range) == |vr|::ORDER_DECISION_TRUE);
+    require_true(|vr|::value_range_compare_equal(byte_range, high_range) == |vr|::ORDER_DECISION_FALSE);
+    require_true(|vr|::value_range_compare_equal(zero, zero) == |vr|::ORDER_DECISION_TRUE);
+    require_true(|vr|::value_range_compare_equal(byte_range, point_255) == |vr|::ORDER_DECISION_NONE);
+
+    // Mirrors Rust `saturating_ranges_keep_word_overflow_at_the_correct_endpoint`.
+    let unsigned_carrier: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8).value;
+    let signed_carrier: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8).value;
+    let umax_point: |vr|::ValueRange = |vr|::value_range_from_unsigned(18446744073709551615u64);
+    let umax_sq: |vr|::ValueRange = |vr|::value_range_saturating_mul(umax_point, umax_point, unsigned_carrier);
+    require_true(|vr|::value_range_eq(umax_sq, umax_point));
+
+    let imin_point: |vr|::ValueRange = |vr|::ValueRange { min: signed_carrier.min, max: signed_carrier.min };
+    let imax_point: |vr|::ValueRange = |vr|::ValueRange { min: signed_carrier.max, max: signed_carrier.max };
+    let neg_one: |vr|::ValueRange = |vr|::value_range_from_signed(-1i64);
+    let two_point: |vr|::ValueRange = |vr|::value_range_from_signed(2i64);
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_div(imin_point, neg_one, signed_carrier), imax_point));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_rem(imin_point, neg_one, signed_carrier), zero));
+    require_true(|vr|::value_range_eq(|vr|::value_range_saturating_mul(imin_point, two_point, signed_carrier), imin_point));
+
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_empty);
+    require_true(|vr|::machine_ranges_is_empty(@bufs.m_ranges_empty));
+}
+
+public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrity(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let full_u64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8).value;
+    let machine_id: u64 = 1u64;
+    let length_id: u64 = 1u64;
+    let index_id: u64 = 2u64;
+    let other_id: u64 = 3u64;
+
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_a);
+    require_true(|vr|::machine_ranges_push_param(@mutable bufs.m_ranges_a, index_id, full_u64));
+    require_true(|vr|::machine_ranges_push_param(@mutable bufs.m_ranges_a, length_id, full_u64));
+    |vr|::machine_ranges_sort_params(@mutable bufs.m_ranges_a);
+
+    // index <= length && !(length == index) && index < other (non-formal `other` is ignored).
+    let order_constraints: [|vr|::ParameterOrderConstraint; 3] = [
+        |vr|::ParameterOrderConstraint {
+            op: |vr|::CMP_LE,
+            negated: false,
+            left_value_id: index_id,
+            right_value_id: length_id
+        },
+        |vr|::ParameterOrderConstraint {
+            op: |vr|::CMP_EQ,
+            negated: true,
+            left_value_id: length_id,
+            right_value_id: index_id
+        },
+        |vr|::ParameterOrderConstraint {
+            op: |vr|::CMP_LT,
+            negated: false,
+            left_value_id: index_id,
+            right_value_id: other_id
+        }
+    ];
+    mutable orders: [|vr|::ParameterOrder; 8];
+    mutable order_count: u64 = 0u64;
+    require_true(|vr|::apply_parameter_order_constraints(machine_id, @bufs.m_ranges_a, @order_constraints[..], @mutable orders[..], @mutable order_count));
+    require_true(order_count == 2u64);
+
+    let dedup_count: u64 = |vr|::canonicalize_parameter_orders(@mutable orders[..], order_count);
+    require_true(dedup_count == 1u64);
+
+    let forward_opt: |vr|::OptValueOrder = |vr|::parameter_order_lookup(@orders[..], dedup_count, machine_id, index_id, length_id);
+    let reverse_opt: |vr|::OptValueOrder = |vr|::parameter_order_lookup(@orders[..], dedup_count, machine_id, length_id, index_id);
+    require_true(forward_opt.some && reverse_opt.some);
+    require_true(|vr|::value_order_decides(forward_opt.value, |vr|::value_order_less()) == |vr|::ORDER_DECISION_TRUE);
+    require_true(|vr|::value_order_decides(forward_opt.value, |vr|::value_order_equal()) == |vr|::ORDER_DECISION_FALSE);
+    require_true(|vr|::value_order_decides(reverse_opt.value, |vr|::value_order_less_or_equal()) == |vr|::ORDER_DECISION_FALSE);
+    require_true(!|vr|::parameter_order_lookup(@orders[..], dedup_count, machine_id, index_id, other_id).some);
+    require_true(!|vr|::parameter_order_lookup(@orders[..], dedup_count, 2u64, index_id, length_id).some);
+
+    // Ambiguous and contradictory orders never decide equality.
+    let possible: |vr|::ValueOrder = |vr|::value_order_union(|vr|::value_order_less(), |vr|::value_order_equal());
+    let impossible: |vr|::ValueOrder = |vr|::value_order_intersect(|vr|::value_order_less(), |vr|::value_order_equal());
+    require_true(|vr|::value_order_decides(possible, |vr|::value_order_equal()) == |vr|::ORDER_DECISION_NONE);
+    require_true(|vr|::value_order_decides(impossible, |vr|::value_order_equal()) == |vr|::ORDER_DECISION_NONE);
+    require_true(|vr|::value_order_decides(possible, |vr|::value_order_less_or_equal()) == |vr|::ORDER_DECISION_TRUE);
+    require_true(|vr|::value_order_negated(possible).bits == |vr|::value_order_reversed(|vr|::value_order_less()).bits);
+
+    // SealedIndexOrder canonical sorting and O(log N) machine span lookup.
+    let zero_fact: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let non_zero_fact: [u8; 32] = [
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable sealed: [|vr|::SealedIndexOrder; 3] = [
+        |vr|::SealedIndexOrder {
+            machine_id: 20u64,
+            operation_id: 9u64,
+            obligation_id: 1u64,
+            accepted_fact: non_zero_fact,
+            index_value_id: 2u64,
+            length_value_id: 1u64
+        },
+        |vr|::SealedIndexOrder {
+            machine_id: 5u64,
+            operation_id: 4u64,
+            obligation_id: 2u64,
+            accepted_fact: non_zero_fact,
+            index_value_id: 3u64,
+            length_value_id: 4u64
+        },
+        |vr|::SealedIndexOrder {
+            machine_id: 20u64,
+            operation_id: 2u64,
+            obligation_id: 1u64,
+            accepted_fact: non_zero_fact,
+            index_value_id: 2u64,
+            length_value_id: 1u64
+        }
+    ];
+    |vr|::canonicalize_sealed_index_orders(@mutable sealed[..], 3u64);
+    require_true(sealed[0].machine_id == 5u64 && sealed[1].machine_id == 20u64 && sealed[1].operation_id == 2u64);
+    let span20: |vr|::OrderSpan = |vr|::sealed_index_orders_span(@sealed[..], 3u64, 20u64);
+    require_true(span20.start_index == 1u64 && span20.count == 2u64);
+    let span99: |vr|::OrderSpan = |vr|::sealed_index_orders_span(@sealed[..], 3u64, 99u64);
+    require_true(span99.count == 0u64);
+
+    // Transport integrity checks: clean pass + duplicate machine + duplicate param + invalid ranges + invalid sealed order.
+    let valid_rows: [|vr|::MachineRangesRow; 1] = [|vr|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a }];
+    |vr|::proved_ranges_from_entries(@valid_rows[..], @mutable bufs.proved);
+    let ok_check: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(ok_check.status == |vr|::TRANSPORT_INTEGRITY_OK);
+
+    // Duplicate machine ID.
+    bufs.proved.rows[1] = |vr|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a };
+    bufs.proved.count = 2u64;
+    let dup_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(dup_m.status == |vr|::TRANSPORT_INTEGRITY_DUPLICATE_MACHINE && dup_m.machine_id == 1u64);
+
+    // Duplicate parameter ID.
+    bufs.proved.count = 1u64;
+    bufs.proved.rows[0].ranges.params[1].value_id = bufs.proved.rows[0].ranges.params[0].value_id;
+    let dup_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(dup_p.status == |vr|::TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER);
+
+    // Inverted parameter range.
+    bufs.proved.rows[0].ranges.params[1].value_id = index_id;
+    bufs.proved.rows[0].ranges.params[1].range = |vr|::ValueRange {
+        min: |vr|::i128_from_i64(10i64),
+        max: |vr|::i128_from_i64(2i64)
+    };
+    let bad_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(bad_p.status == |vr|::TRANSPORT_INTEGRITY_INVALID_PARAMETER_RANGE && bad_p.value_id == index_id);
+
+    // Inverted return range.
+    bufs.proved.rows[0].ranges.params[1].range = full_u64;
+    bufs.proved.rows[0].ranges.has_return_range = true;
+    bufs.proved.rows[0].ranges.return_range = |vr|::ValueRange {
+        min: |vr|::i128_from_i64(5i64),
+        max: |vr|::i128_from_i64(1i64)
+    };
+    let bad_ret: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(bad_ret.status == |vr|::TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE);
+
+    // Invalid sealed index order (zero digest, then equal index & length).
+    bufs.proved.rows[0].ranges.has_return_range = false;
+    sealed[0].accepted_fact = zero_fact;
+    let bad_s0: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(bad_s0.status == |vr|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s0.machine_id == 5u64);
+    sealed[0].accepted_fact = non_zero_fact;
+    sealed[0].index_value_id = 4u64;
+    let bad_s1: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(bad_s1.status == |vr|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s1.operation_id == 4u64);
+}

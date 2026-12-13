@@ -1767,3 +1767,876 @@ public machine value_order_decides(
         }
     }
 }
+
+public machine value_range_from_signed(
+    value: i64
+) -> ValueRange {
+    let point: I128 = i128_from_i64(value);
+    ValueRange { min: point, max: point }
+}
+
+public machine value_range_from_unsigned(
+    value: u64
+) -> ValueRange {
+    let point: I128 = i128_from_u64(value);
+    ValueRange { min: point, max: point }
+}
+
+// Statically decides `left == right` when the two intervals are identical
+// singletons (`ORDER_DECISION_TRUE`) or disjoint (`ORDER_DECISION_FALSE`).
+public machine value_range_compare_equal(
+    left: ValueRange,
+    right: ValueRange
+) -> u8 {
+    match i128_eq(left.min, left.max) && i128_eq(right.min, right.max) && i128_eq(left.min, right.min) {
+        true -> ORDER_DECISION_TRUE,
+        _ ->
+            match i128_lt(left.max, right.min) || i128_lt(right.max, left.min) {
+                true -> ORDER_DECISION_FALSE,
+                _ -> ORDER_DECISION_NONE
+            }
+    }
+}
+
+// Statically decides `left < right`.
+public machine value_range_compare_less_than(
+    left: ValueRange,
+    right: ValueRange
+) -> u8 {
+    match i128_lt(left.max, right.min) {
+        true -> ORDER_DECISION_TRUE,
+        _ ->
+            match !i128_lt(left.min, right.max) {
+                true -> ORDER_DECISION_FALSE,
+                _ -> ORDER_DECISION_NONE
+            }
+    }
+}
+
+// Statically decides `left <= right`.
+public machine value_range_compare_less_or_equal(
+    left: ValueRange,
+    right: ValueRange
+) -> u8 {
+    match i128_le(left.max, right.min) {
+        true -> ORDER_DECISION_TRUE,
+        _ ->
+            match i128_gt(left.min, right.max) {
+                true -> ORDER_DECISION_FALSE,
+                _ -> ORDER_DECISION_NONE
+            }
+    }
+}
+
+public data OptValueOrder [copy] {
+    some: bool;
+    value: ValueOrder;
+}
+
+public data ParameterOrderConstraint [copy] {
+    op: u8;
+    negated: bool;
+    left_value_id: u64;
+    right_value_id: u64;
+}
+
+public data OrderSpan [copy] {
+    start_index: u64;
+    count: u64;
+}
+
+public const TRANSPORT_INTEGRITY_OK: u8 = 0u8;
+public const TRANSPORT_INTEGRITY_DUPLICATE_MACHINE: u8 = 1u8;
+public const TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER: u8 = 2u8;
+public const TRANSPORT_INTEGRITY_INVALID_PARAMETER_RANGE: u8 = 3u8;
+public const TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE: u8 = 4u8;
+public const TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER: u8 = 5u8;
+
+public data TransportIntegrityCheck [copy] {
+    status: u8;
+    machine_id: u64;
+    value_id: u64;
+    operation_id: u64;
+    obligation_id: u64;
+}
+
+public machine value_order_ordered(
+    machine_id: u64,
+    order: ValueOrder,
+    left_value_id: u64,
+    right_value_id: u64
+) -> ParameterOrder {
+    match left_value_id <= right_value_id {
+        true -> ParameterOrder {
+                machine_id: machine_id,
+                left_value_id: left_value_id,
+                right_value_id: right_value_id,
+                order: order
+            },
+        _ -> ParameterOrder {
+                machine_id: machine_id,
+                left_value_id: right_value_id,
+                right_value_id: left_value_id,
+                order: value_order_reversed(order)
+            }
+    }
+}
+
+machine machine_ranges_has_param(
+    ranges: @MachineValueRanges,
+    target_value_id: u64
+) -> bool {
+    let param_count: u64 = ranges.param_count;
+    match param_count <= VR_MAX_PARAMS {
+        true -> search(ranges, target_value_id, 0u64, param_count, 64u64),
+        _ -> false
+    }
+
+    machine search(
+        ranges: @MachineValueRanges,
+        target_value_id: u64,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> bool
+        requires low_index <= high_index && high_index <= VR_MAX_PARAMS
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let mid_value_id: u64 = ranges.params[mid_index].value_id;
+                match mid_value_id == target_value_id {
+                    true -> true,
+                    _ ->
+                        match mid_value_id < target_value_id {
+                            true -> search(ranges, target_value_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                            _ -> search(ranges, target_value_id, low_index, mid_index, steps_remaining - 1u64)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Extracts canonical parameter-pair ordering facts from checked contract
+// comparisons when both operands are distinct formal parameters of `ranges`.
+// Returns `false` if `out_orders` runs out of capacity.
+public machine apply_parameter_order_constraints(
+    machine_id: u64,
+    ranges: @MachineValueRanges,
+    constraints: @[ParameterOrderConstraint],
+    out_orders: @mutable [ParameterOrder],
+    out_count: @mutable u64
+) -> bool {
+    loop_constraints(machine_id, ranges, constraints, out_orders, out_count, 0u64)
+
+    machine order_for_op(
+        op: u8,
+        negated: bool
+    ) -> OptValueOrder {
+        let base_bits: u8 = match op {
+            0u8 -> VALUE_ORDER_LESS,
+            1u8 -> VALUE_ORDER_LESS_OR_EQUAL,
+            2u8 -> VALUE_ORDER_EQUAL,
+            _ -> VALUE_ORDER_NONE
+        };
+        match base_bits == VALUE_ORDER_NONE {
+            true -> OptValueOrder { some: false, value: ValueOrder { bits: VALUE_ORDER_NONE } },
+            _ -> {
+                let base_order: ValueOrder = ValueOrder { bits: base_bits };
+                let final_order: ValueOrder = match negated {
+                    true -> value_order_negated(base_order),
+                    _ -> base_order
+                };
+                OptValueOrder { some: true, value: final_order }
+            }
+        }
+    }
+
+    machine loop_constraints(
+        machine_id: u64,
+        ranges: @MachineValueRanges,
+        constraints: @[ParameterOrderConstraint],
+        out_orders: @mutable [ParameterOrder],
+        out_count: @mutable u64,
+        constraint_index: u64
+    ) -> bool
+        requires constraint_index <= constraints.length
+        terminates by constraints.length - constraint_index
+    {
+        transition constraint_index < constraints.length {
+            true -> {
+                let constraint: ParameterOrderConstraint = constraints[constraint_index];
+                let opt_order: OptValueOrder = order_for_op(constraint.op, constraint.negated);
+                match opt_order.some && constraint.left_value_id != constraint.right_value_id && machine_ranges_has_param(ranges, constraint.left_value_id)
+                        && machine_ranges_has_param(ranges, constraint.right_value_id) {
+                    true -> {
+                        let write_index: u64 = $out_count;
+                        match write_index < out_orders.length {
+                            true -> {
+                                out_orders[write_index] = value_order_ordered(machine_id, opt_order.value, constraint.left_value_id, constraint.right_value_id);
+                                $out_count = write_index + 1u64;
+                                loop_constraints(machine_id, ranges, constraints, out_orders, out_count, constraint_index + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> loop_constraints(machine_id, ranges, constraints, out_orders, out_count, constraint_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine parameter_order_key_lt(
+    left: ParameterOrder,
+    right: ParameterOrder
+) -> bool {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.left_value_id < right.left_value_id || (left.left_value_id == right.left_value_id
+        && left.right_value_id < right.right_value_id)))
+}
+
+machine parameter_order_key_eq(
+    left: ParameterOrder,
+    right: ParameterOrder
+) -> bool {
+    left.machine_id == right.machine_id && left.left_value_id == right.left_value_id && left.right_value_id == right.right_value_id
+}
+
+// Sorts `orders[0..order_count]` in O(N log N) by `(machine_id, left_value_id, right_value_id)`
+// and deduplicates identical keys in-place by intersecting their `ValueOrder` bitsets.
+// Returns the deduplicated count.
+public machine canonicalize_parameter_orders(
+    orders: @mutable [ParameterOrder],
+    order_count: u64
+) -> u64 {
+    let limit: u64 = match order_count <= orders.length {
+        true -> order_count,
+        _ -> orders.length
+    };
+    match limit <= 1u64 {
+        true -> limit,
+        _ -> {
+            build_heap(orders, limit, limit / 2u64);
+            drain_heap(orders, limit);
+            dedup_sorted(orders, limit, 1u64, 0u64)
+        }
+    }
+
+    machine sift_down(
+        orders: @mutable [ParameterOrder],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= orders.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < orders.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < orders.length {
+                            true ->
+                                match parameter_order_key_lt(orders[left_child], orders[right_child]) {
+                                    true -> right_child,
+                                    _ -> left_child
+                                },
+                            _ -> left_child
+                        };
+                        match best_child < orders.length && parameter_order_key_lt(orders[root_index], orders[best_child]) {
+                            true -> {
+                                let saved_root: ParameterOrder = orders[root_index];
+                                orders[root_index] = orders[best_child];
+                                orders[best_child] = saved_root;
+                                sift_down(orders, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_heap(
+        orders: @mutable [ParameterOrder],
+        heap_count: u64,
+        cursor: u64
+    )
+        requires heap_count <= orders.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            true -> {
+                let next_root: u64 = cursor - 1u64;
+                sift_down(orders, heap_count, next_root, 64u64);
+                build_heap(orders, heap_count, next_root)
+            },
+            _ -> {}
+        }
+    }
+
+    machine drain_heap(
+        orders: @mutable [ParameterOrder],
+        remaining: u64
+    )
+        requires remaining <= orders.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let max_entry: ParameterOrder = orders[0];
+                orders[0] = orders[last_index];
+                orders[last_index] = max_entry;
+                sift_down(orders, last_index, 0u64, 64u64);
+                drain_heap(orders, last_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dedup_sorted(
+        orders: @mutable [ParameterOrder],
+        total_count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires total_count <= orders.length && write_index < total_count && read_index <= total_count
+        terminates by total_count - read_index
+    {
+        transition read_index < total_count {
+            true -> {
+                let current_entry: ParameterOrder = orders[read_index];
+                let prev_entry: ParameterOrder = orders[write_index];
+                match parameter_order_key_eq(prev_entry, current_entry) {
+                    true -> {
+                        orders[write_index] = ParameterOrder {
+                            machine_id: prev_entry.machine_id,
+                            left_value_id: prev_entry.left_value_id,
+                            right_value_id: prev_entry.right_value_id,
+                            order: value_order_intersect(prev_entry.order, current_entry.order)
+                        };
+                        dedup_sorted(orders, total_count, read_index + 1u64, write_index)
+                    },
+                    _ -> {
+                        let next_write: u64 = write_index + 1u64;
+                        match next_write < total_count {
+                            true -> {
+                                orders[next_write] = current_entry;
+                                dedup_sorted(orders, total_count, read_index + 1u64, next_write)
+                            },
+                            _ -> {
+                                write_index + 1u64
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                write_index + 1u64
+            }
+        }
+    }
+}
+
+// O(log N) binary search over canonicalized `orders[0..order_count]`.
+// Reverses the stored order when `left_value_id > right_value_id`.
+public machine parameter_order_lookup(
+    orders: @[ParameterOrder],
+    order_count: u64,
+    machine_id: u64,
+    left_value_id: u64,
+    right_value_id: u64
+) -> OptValueOrder {
+    let limit: u64 = match order_count <= orders.length {
+        true -> order_count,
+        _ -> orders.length
+    };
+    let reversed: bool = left_value_id > right_value_id;
+    let query_key: ParameterOrder = value_order_ordered(machine_id, value_order_any(), left_value_id, right_value_id);
+    search(orders, query_key, reversed, 0u64, limit, 64u64)
+
+    machine search(
+        orders: @[ParameterOrder],
+        query_key: ParameterOrder,
+        reversed: bool,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> OptValueOrder
+        requires low_index <= high_index && high_index <= orders.length
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let mid_entry: ParameterOrder = orders[mid_index];
+                match parameter_order_key_eq(mid_entry, query_key) {
+                    true -> {
+                        let oriented: ValueOrder = match reversed {
+                            true -> value_order_reversed(mid_entry.order),
+                            _ -> mid_entry.order
+                        };
+                        OptValueOrder { some: true, value: oriented }
+                    },
+                    _ ->
+                        match parameter_order_key_lt(mid_entry, query_key) {
+                            true -> search(orders, query_key, reversed, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                            _ -> search(orders, query_key, reversed, low_index, mid_index, steps_remaining - 1u64)
+                        }
+                }
+            },
+            _ -> OptValueOrder { some: false, value: ValueOrder { bits: VALUE_ORDER_NONE } }
+        }
+    }
+}
+
+machine digest32_compare(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> u8 {
+    compare_bytes(left, right, 0u64)
+
+    machine compare_bytes(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                let lb: u8 = left[byte_index];
+                let rb: u8 = right[byte_index];
+                match lb < rb {
+                    true -> 1u8,
+                    _ ->
+                        match lb > rb {
+                            true -> 2u8,
+                            _ -> compare_bytes(left, right, byte_index + 1u64)
+                        }
+                }
+            },
+            _ -> 0u8
+        }
+    }
+}
+
+machine digest32_is_zero(
+    digest: @[u8; 32]
+) -> bool {
+    check_bytes(digest, 0u64)
+
+    machine check_bytes(
+        digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true ->
+                match digest[byte_index] != 0u8 {
+                    true -> false,
+                    _ -> check_bytes(digest, byte_index + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+machine sealed_index_order_lt(
+    left: SealedIndexOrder,
+    right: SealedIndexOrder
+) -> bool {
+    match left.machine_id != right.machine_id {
+        true -> left.machine_id < right.machine_id,
+        _ ->
+            match left.operation_id != right.operation_id {
+                true -> left.operation_id < right.operation_id,
+                _ ->
+                    match left.obligation_id != right.obligation_id {
+                        true -> left.obligation_id < right.obligation_id,
+                        _ -> {
+                            let fact_cmp: u8 = digest32_compare(@left.accepted_fact, @right.accepted_fact);
+                            match fact_cmp != 0u8 {
+                                true -> fact_cmp == 1u8,
+                                _ ->
+                                    match left.index_value_id != right.index_value_id {
+                                        true -> left.index_value_id < right.index_value_id,
+                                        _ -> left.length_value_id < right.length_value_id
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Sorts `orders[0..order_count]` in O(N log N) into canonical `SealedIndexOrder` order.
+public machine canonicalize_sealed_index_orders(
+    orders: @mutable [SealedIndexOrder],
+    order_count: u64
+) {
+    let limit: u64 = match order_count <= orders.length {
+        true -> order_count,
+        _ -> orders.length
+    };
+    match limit > 1u64 {
+        true -> {
+            build_heap(orders, limit, limit / 2u64);
+            drain_heap(orders, limit);
+        },
+        _ -> {}
+    };
+
+    machine sift_down(
+        orders: @mutable [SealedIndexOrder],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= orders.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < orders.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < orders.length {
+                            true ->
+                                match sealed_index_order_lt(orders[left_child], orders[right_child]) {
+                                    true -> right_child,
+                                    _ -> left_child
+                                },
+                            _ -> left_child
+                        };
+                        match best_child < orders.length && sealed_index_order_lt(orders[root_index], orders[best_child]) {
+                            true -> {
+                                let saved_root: SealedIndexOrder = orders[root_index];
+                                orders[root_index] = orders[best_child];
+                                orders[best_child] = saved_root;
+                                sift_down(orders, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_heap(
+        orders: @mutable [SealedIndexOrder],
+        heap_count: u64,
+        cursor: u64
+    )
+        requires heap_count <= orders.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            true -> {
+                let next_root: u64 = cursor - 1u64;
+                sift_down(orders, heap_count, next_root, 64u64);
+                build_heap(orders, heap_count, next_root)
+            },
+            _ -> {}
+        }
+    }
+
+    machine drain_heap(
+        orders: @mutable [SealedIndexOrder],
+        remaining: u64
+    )
+        requires remaining <= orders.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let max_entry: SealedIndexOrder = orders[0];
+                orders[0] = orders[last_index];
+                orders[last_index] = max_entry;
+                sift_down(orders, last_index, 0u64, 64u64);
+                drain_heap(orders, last_index)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// O(log N) partition lookup returning the contiguous `[start_index, start_index + count)`
+// range of canonicalized `SealedIndexOrder` entries belonging to `machine_id`.
+public machine sealed_index_orders_span(
+    orders: @[SealedIndexOrder],
+    order_count: u64,
+    machine_id: u64
+) -> OrderSpan {
+    let limit: u64 = match order_count <= orders.length {
+        true -> order_count,
+        _ -> orders.length
+    };
+    let start_index: u64 = lower_bound(orders, machine_id, 0u64, limit, 64u64);
+    let end_index: u64 = upper_bound(orders, machine_id, start_index, limit, 64u64);
+    OrderSpan {
+        start_index: start_index,
+        count: match end_index >= start_index {
+            true -> end_index - start_index,
+            _ -> 0u64
+        }
+    }
+
+    machine lower_bound(
+        orders: @[SealedIndexOrder],
+        machine_id: u64,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= orders.length
+        ensures result <= high_index
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match orders[mid_index].machine_id < machine_id {
+                    true -> lower_bound(orders, machine_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                    _ -> lower_bound(orders, machine_id, low_index, mid_index, steps_remaining - 1u64)
+                }
+            },
+            _ -> low_index
+        }
+    }
+
+    machine upper_bound(
+        orders: @[SealedIndexOrder],
+        machine_id: u64,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= orders.length
+        ensures result <= high_index
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match orders[mid_index].machine_id <= machine_id {
+                    true -> upper_bound(orders, machine_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                    _ -> upper_bound(orders, machine_id, low_index, mid_index, steps_remaining - 1u64)
+                }
+            },
+            _ -> low_index
+        }
+    }
+}
+
+// Mirrors Rust `ProvedValueRanges::verify_transport_integrity` (range & sealed-order checks).
+public machine verify_proved_ranges_transport_integrity(
+    proved: @ProvedValueRanges,
+    sealed_orders: @[SealedIndexOrder],
+    sealed_count: u64
+) -> TransportIntegrityCheck {
+    let machine_count: u64 = match proved.count <= VR_MAX_MACHINES {
+        true -> proved.count,
+        _ -> VR_MAX_MACHINES
+    };
+    let dup_machine: TransportIntegrityCheck = check_duplicate_machines(proved, machine_count, 0u64);
+    match dup_machine.status != TRANSPORT_INTEGRITY_OK {
+        true -> dup_machine,
+        _ -> {
+            let machine_check: TransportIntegrityCheck = check_machines(proved, machine_count, 0u64);
+            match machine_check.status != TRANSPORT_INTEGRITY_OK {
+                true -> machine_check,
+                _ -> {
+                    let sealed_limit: u64 = match sealed_count <= sealed_orders.length {
+                        true -> sealed_count,
+                        _ -> sealed_orders.length
+                    };
+                    check_sealed_orders(sealed_orders, sealed_limit, 0u64)
+                }
+            }
+        }
+    }
+
+    machine ok_check(
+    ) -> TransportIntegrityCheck {
+        TransportIntegrityCheck {
+            status: TRANSPORT_INTEGRITY_OK,
+            machine_id: 0u64,
+            value_id: 0u64,
+            operation_id: 0u64,
+            obligation_id: 0u64
+        }
+    }
+
+    machine check_duplicate_machines(
+        proved: @ProvedValueRanges,
+        machine_count: u64,
+        row_index: u64
+    ) -> TransportIntegrityCheck
+        requires machine_count <= VR_MAX_MACHINES && row_index <= machine_count
+        terminates by machine_count - row_index
+    {
+        transition row_index + 1u64 < machine_count {
+            true -> {
+                let first_id: u64 = proved.rows[row_index].machine_id;
+                let second_id: u64 = proved.rows[row_index + 1u64].machine_id;
+                match first_id == second_id {
+                    true ->
+                        TransportIntegrityCheck {
+                            status: TRANSPORT_INTEGRITY_DUPLICATE_MACHINE,
+                            machine_id: first_id,
+                            value_id: 0u64,
+                            operation_id: 0u64,
+                            obligation_id: 0u64
+                        },
+                    _ -> check_duplicate_machines(proved, machine_count, row_index + 1u64)
+                }
+            },
+            _ -> ok_check()
+        }
+    }
+
+    machine check_duplicate_params(
+        ranges: @MachineValueRanges,
+        machine_id: u64,
+        param_count: u64,
+        param_index: u64
+    ) -> TransportIntegrityCheck
+        requires param_count <= VR_MAX_PARAMS && param_index <= param_count
+        terminates by param_count - param_index
+    {
+        transition param_index + 1u64 < param_count {
+            true -> {
+                let first_val: u64 = ranges.params[param_index].value_id;
+                let second_val: u64 = ranges.params[param_index + 1u64].value_id;
+                match first_val == second_val {
+                    true ->
+                        TransportIntegrityCheck {
+                            status: TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER,
+                            machine_id: machine_id,
+                            value_id: first_val,
+                            operation_id: 0u64,
+                            obligation_id: 0u64
+                        },
+                    _ -> check_duplicate_params(ranges, machine_id, param_count, param_index + 1u64)
+                }
+            },
+            _ -> ok_check()
+        }
+    }
+
+    machine check_param_ranges(
+        ranges: @MachineValueRanges,
+        machine_id: u64,
+        param_count: u64,
+        param_index: u64
+    ) -> TransportIntegrityCheck
+        requires param_count <= VR_MAX_PARAMS && param_index <= param_count
+        terminates by param_count - param_index
+    {
+        transition param_index < param_count {
+            true -> {
+                let entry: ParamRangeEntry = ranges.params[param_index];
+                match entry.has_range && i128_gt(entry.range.min, entry.range.max) {
+                    true ->
+                        TransportIntegrityCheck {
+                            status: TRANSPORT_INTEGRITY_INVALID_PARAMETER_RANGE,
+                            machine_id: machine_id,
+                            value_id: entry.value_id,
+                            operation_id: 0u64,
+                            obligation_id: 0u64
+                        },
+                    _ -> check_param_ranges(ranges, machine_id, param_count, param_index + 1u64)
+                }
+            },
+            _ -> ok_check()
+        }
+    }
+
+    machine check_machines(
+        proved: @ProvedValueRanges,
+        machine_count: u64,
+        row_index: u64
+    ) -> TransportIntegrityCheck
+        requires machine_count <= VR_MAX_MACHINES && row_index <= machine_count
+        terminates by machine_count - row_index
+    {
+        transition row_index < machine_count {
+            true -> {
+                let row: MachineRangesRow = proved.rows[row_index];
+                let param_count: u64 = match row.ranges.param_count <= VR_MAX_PARAMS {
+                    true -> row.ranges.param_count,
+                    _ -> VR_MAX_PARAMS
+                };
+                let dup_param: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, param_count, 0u64);
+                match dup_param.status != TRANSPORT_INTEGRITY_OK {
+                    true -> dup_param,
+                    _ -> {
+                        let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, param_count, 0u64);
+                        match invalid_param.status != TRANSPORT_INTEGRITY_OK {
+                            true -> invalid_param,
+                            _ ->
+                                match row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
+                                    true ->
+                                        TransportIntegrityCheck {
+                                            status: TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE,
+                                            machine_id: row.machine_id,
+                                            value_id: 0u64,
+                                            operation_id: 0u64,
+                                            obligation_id: 0u64
+                                        },
+                                    _ -> check_machines(proved, machine_count, row_index + 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> ok_check()
+        }
+    }
+
+    machine check_sealed_orders(
+        sealed_orders: @[SealedIndexOrder],
+        sealed_limit: u64,
+        order_index: u64
+    ) -> TransportIntegrityCheck
+        requires sealed_limit <= sealed_orders.length && order_index <= sealed_limit
+        terminates by sealed_limit - order_index
+    {
+        transition order_index < sealed_limit {
+            true -> {
+                let order: SealedIndexOrder = sealed_orders[order_index];
+                match digest32_is_zero(@order.accepted_fact) || order.index_value_id == order.length_value_id {
+                    true ->
+                        TransportIntegrityCheck {
+                            status: TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER,
+                            machine_id: order.machine_id,
+                            value_id: 0u64,
+                            operation_id: order.operation_id,
+                            obligation_id: order.obligation_id
+                        },
+                    _ -> check_sealed_orders(sealed_orders, sealed_limit, order_index + 1u64)
+                }
+            },
+            _ -> ok_check()
+        }
+    }
+}
