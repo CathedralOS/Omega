@@ -539,54 +539,90 @@ machine shift_roots_right(
     }
 }
 
+machine root_eq(
+    left: CallableInvocationRootSlice,
+    right: CallableInvocationRootSlice
+) -> bool {
+    left.caller_machine_id == right.caller_machine_id && left.operation_id == right.operation_id
+}
+
+machine lower_bound_root_slice(
+    arr: @[CallableInvocationRootSlice],
+    item: CallableInvocationRootSlice,
+    low_index: u64,
+    high_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires low_index <= high_index && high_index <= arr.length
+    ensures result <= high_index
+    terminates by steps_remaining
+{
+    transition low_index < high_index && steps_remaining > 0u64 {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match root_lt(arr[mid_index], item) {
+                true -> lower_bound_root_slice(arr, item, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                _ -> lower_bound_root_slice(arr, item, low_index, mid_index, steps_remaining - 1u64)
+            }
+        },
+        _ -> low_index
+    }
+}
+
 machine insert_sorted_root_reject_dup(
     arr: @mutable [CallableInvocationRootSlice],
     count: @mutable u64,
-    item: CallableInvocationRootSlice,
-    i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
-{
+    item: CallableInvocationRootSlice
+) -> u8 {
     let n: u64 = $count;
-    transition n > arr.length || i > n {
+    match n > arr.length {
         true -> PE_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
-                true -> {
-                    let cur: CallableInvocationRootSlice = arr[i];
-                    transition cur.caller_machine_id == item.caller_machine_id && cur.operation_id == item.operation_id {
+        _ ->
+            match n == 0u64 {
+                true ->
+                    match arr.length > 0u64 {
+                        true -> {
+                            arr[0u64] = item;
+                            $count = 1u64;
+                            PE_OK
+                        },
+                        _ -> PE_ERR_CAPACITY
+                    },
+                _ -> {
+                    let tail_item: CallableInvocationRootSlice = arr[n - 1u64];
+                    match root_eq(tail_item, item) {
                         true -> PE_ERR_AMBIGUOUS_REGISTRAR,
-                        _ -> {
-                            transition root_lt(item, cur) {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> PE_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_roots_right(arr, n, i);
-                                            arr[i] = item;
+                        _ ->
+                            match root_lt(tail_item, item) {
+                                true ->
+                                    match n < arr.length {
+                                        true -> {
+                                            arr[n] = item;
                                             $count = n + 1u64;
                                             PE_OK
-                                        }
+                                        },
+                                        _ -> PE_ERR_CAPACITY
+                                    },
+                                _ -> {
+                                    let insert_at: u64 = lower_bound_root_slice(arr, item, 0u64, n, 64u64);
+                                    match insert_at < n && root_eq(arr[insert_at], item) {
+                                        true -> PE_ERR_AMBIGUOUS_REGISTRAR,
+                                        _ ->
+                                            match n < arr.length {
+                                                true -> {
+                                                    shift_roots_right(arr, n, insert_at);
+                                                    arr[insert_at] = item;
+                                                    $count = n + 1u64;
+                                                    PE_OK
+                                                },
+                                                _ -> PE_ERR_CAPACITY
+                                            }
                                     }
-                                },
-                                _ -> insert_sorted_root_reject_dup(arr, count, item, i + 1u64)
+                                }
                             }
-                        }
-                    }
-                },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> PE_ERR_CAPACITY,
-                        _ -> {
-                            arr[n] = item;
-                            $count = n + 1u64;
-                            PE_OK
-                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -690,7 +726,7 @@ machine collect_machine_op_roots_loop(
                                                                         entries_start: f_start,
                                                                         entries_len: sorted_ec
                                                                     };
-                                                                    let ins_st: u8 = insert_sorted_root_reject_dup(out_roots, out_root_count, root_item, 0u64);
+                                                                    let ins_st: u8 = insert_sorted_root_reject_dup(out_roots, out_root_count, root_item);
                                                                     transition ins_st != PE_OK {
                                                                         true -> ins_st,
                                                                         _ ->

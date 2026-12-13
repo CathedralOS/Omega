@@ -573,49 +573,97 @@ machine checked_body_equal(
     left_body.boundary_identifier == right_body.boundary_identifier && left_body.machine_identifier == right_body.machine_identifier
 }
 
-machine insert_sorted_unique_body_shift(
+machine shift_checked_bodies_right(
     output: @mutable [CheckedBoundaryBodyRow],
-    position: u64,
-    candidate: CheckedBoundaryBodyRow
+    write_index: u64,
+    insert_index: u64
 )
-    requires position < output.length
-    terminates by position
+    requires write_index < output.length && insert_index <= write_index
+    terminates by write_index - insert_index
 {
-    transition position > 0u64 {
-        false -> {
-            output[0u64] = candidate;
-        },
+    transition write_index > insert_index {
+        false -> {},
         _ -> {
-            let prior_body: CheckedBoundaryBodyRow = output[position - 1u64];
-            match checked_body_less_than(candidate, prior_body) {
-                true -> {
-                    output[position] = prior_body;
-                    insert_sorted_unique_body_shift(output, position - 1u64, candidate)
-                },
-                _ -> {
-                    output[position] = candidate;
-                }
-            }
+            output[write_index] = output[write_index - 1u64];
+            shift_checked_bodies_right(output, write_index - 1u64, insert_index)
         }
     }
 }
 
-machine checked_body_present_loop(
+machine lower_bound_checked_body(
     output: @[CheckedBoundaryBodyRow],
-    written_count: u64,
     candidate: CheckedBoundaryBodyRow,
-    cursor: u64
-) -> bool
-    requires written_count <= output.length && cursor <= written_count
-    terminates by written_count - cursor
+    low_index: u64,
+    high_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires low_index <= high_index && high_index <= output.length
+    ensures result <= high_index
+    terminates by steps_remaining
 {
-    transition cursor < written_count {
-        false -> false,
-        _ ->
-            match checked_body_equal(output[cursor], candidate) {
-                true -> true,
-                _ -> checked_body_present_loop(output, written_count, candidate, cursor + 1u64)
+    transition low_index < high_index && steps_remaining > 0u64 {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match checked_body_less_than(output[mid_index], candidate) {
+                true -> lower_bound_checked_body(output, candidate, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                _ -> lower_bound_checked_body(output, candidate, low_index, mid_index, steps_remaining - 1u64)
             }
+        },
+        _ -> low_index
+    }
+}
+
+// Inserts `candidate` into sorted `output[0..written_count]` with O(1)
+// ascending-tail fast path and O(log N) binary search.
+machine insert_sorted_unique_checked_body(
+    output: @mutable [CheckedBoundaryBodyRow],
+    written_count: u64,
+    candidate: CheckedBoundaryBodyRow
+) -> CheckedBoundaryBodiesResult
+    requires written_count <= output.length
+    ensures result.body_count <= output.length
+{
+    match written_count == 0u64 {
+        true ->
+            match output.length > 0u64 {
+                true -> {
+                    output[0u64] = candidate;
+                    CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: 1u64 }
+                },
+                _ -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 }
+            },
+        _ -> {
+            let tail_body: CheckedBoundaryBodyRow = output[written_count - 1u64];
+            match checked_body_equal(tail_body, candidate) {
+                true -> CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count },
+                _ ->
+                    match checked_body_less_than(tail_body, candidate) {
+                        true ->
+                            match written_count < output.length {
+                                true -> {
+                                    output[written_count] = candidate;
+                                    CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count + 1u64 }
+                                },
+                                _ -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 }
+                            },
+                        _ -> {
+                            let insert_at: u64 = lower_bound_checked_body(@output[..], candidate, 0u64, written_count, 64u64);
+                            match insert_at < written_count && checked_body_equal(output[insert_at], candidate) {
+                                true -> CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count },
+                                _ ->
+                                    match written_count < output.length {
+                                        true -> {
+                                            shift_checked_bodies_right(output, written_count, insert_at);
+                                            output[insert_at] = candidate;
+                                            CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count + 1u64 }
+                                        },
+                                        _ -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -676,8 +724,10 @@ machine collect_checked_boundary_bodies_loop(
                                         boundary_identifier: call_row.boundary_identifier,
                                         machine_identifier: call_row.expected_callee
                                     };
-                                    match checked_body_present_loop(@output[..], written_count, candidate, 0u64) {
-                                        true ->
+                                    let insert_outcome: CheckedBoundaryBodiesResult = insert_sorted_unique_checked_body(output, written_count, candidate);
+                                    match insert_outcome.status == AUDIT_OK {
+                                        false -> insert_outcome,
+                                        _ ->
                                             collect_checked_boundary_bodies_loop(
                                                 calls,
                                                 call_count,
@@ -687,26 +737,8 @@ machine collect_checked_boundary_bodies_loop(
                                                 source_count,
                                                 output,
                                                 cursor + 1u64,
-                                                written_count
-                                            ),
-                                        _ ->
-                                            match written_count < output.length {
-                                                false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
-                                                _ -> {
-                                                    insert_sorted_unique_body_shift(output, written_count, candidate);
-                                                    collect_checked_boundary_bodies_loop(
-                                                        calls,
-                                                        call_count,
-                                                        module_machines,
-                                                        machine_count,
-                                                        source_calls,
-                                                        source_count,
-                                                        output,
-                                                        cursor + 1u64,
-                                                        written_count + 1u64
-                                                    )
-                                                }
-                                            }
+                                                insert_outcome.body_count
+                                            )
                                     }
                                 }
                             }
