@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable data_out: [u8; 16];
+    asm { vpaddb data_out, data_out, 7 }
+    42
+}

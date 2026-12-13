@@ -55,7 +55,25 @@ machine OmegaScalarCompiler::select_packed_instruction(@mutable self, source: @[
         }
     }
     machine select(row: OmegaExpressionSyntax, count: i32, operation: OmegaCheckedValueKind) {
-        transition row.payload3 == count { true -> retain(operation) _ -> wrong(row.payload0) }
+        transition row.payload3 == count {
+            true -> place_operands(row.payload2, row.payload2 + count, operation)
+            _ -> wrong(row.payload0)
+        }
+    }
+    // The packed byte operations all require places. An integer operand
+    // stores a byte offset in payload0, never a member-table index.
+    machine place_operands(cursor: i32, end: i32, operation: OmegaCheckedValueKind) {
+        transition cursor < end {
+            true -> operand(cursor, end, operation, self.parser.expressions[cursor])
+            _ -> retain(operation)
+        }
+    }
+    machine operand(cursor: i32, end: i32, operation: OmegaCheckedValueKind, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Path -> place_operands(cursor + 1, end, operation)
+            OmegaExpressionKind::Integer -> wrong(value.payload0)
+            _ -> missing(self.parser.expressions[expression].payload0)
+        }
     }
     machine retain(operation: OmegaCheckedValueKind) { self.value_kinds[expression] = operation; return 1; }
     machine wrong(at: i32) { self.record_reject(-1, 4, at); return 0; }

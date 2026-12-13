@@ -255,6 +255,34 @@ machine Main::check_subject_after_guard(@mutable self) {
     }
 }
 
+machine Main::check_immediate_operands(@mutable self) {
+    let text: @[u8] = "machine f() { asm { vpsrld tmp, wb.w1, 7; sample left, 0u64, right } }";
+    self.parser.parse_view(text);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> operands(text)
+        _ -> self.console.exit_process(43)
+    }
+    machine operands(source: @[u8]) {
+        assert self.parser.statement_count == 2;
+        let first: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[0].item_index];
+        let second: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[1].item_index];
+        assert first.payload3 == 3;
+        assert second.payload3 == 3;
+        self.check_integer(source, self.parser.expressions[first.payload2 + 2], "7");
+        self.check_integer(source, self.parser.expressions[second.payload2 + 1], "0u64");
+    }
+}
+
+machine Main::check_integer(@mutable self, source: @[u8], row: OmegaExpressionSyntax, text: @[u8]) {
+    transition row.kind {
+        OmegaExpressionKind::Integer -> check(source, row, text)
+        _ -> self.console.exit_process(44)
+    }
+    machine check(bytes: @[u8], literal: OmegaExpressionSyntax, expected: @[u8]) {
+        assert self.parser.scan.span_equals(bytes, literal.payload0, literal.payload1, expected) == 1;
+    }
+}
+
 machine Main::main(@mutable self) {
     self.check_real_product_units();
     self.check_streaming_ceilings();
@@ -262,5 +290,6 @@ machine Main::main(@mutable self) {
     self.check_qualified_indices();
     self.check_static_domains();
     self.check_subject_after_guard();
+    self.check_immediate_operands();
     self.console.write_byte(80);
 }

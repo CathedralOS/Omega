@@ -1002,7 +1002,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             189 -> trait_parent_end()
             190 -> assembly_open()
             191 -> assembly_instruction()
-            192 -> assembly_operand_name()
+            192 -> assembly_operand()
             209 -> assembly_first_token()
             210 -> callback_name()
             211 -> callback_from()
@@ -4434,7 +4434,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> assembly_next(209) }
     }
     machine assembly_first_token() {
-        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_empty() _ -> assembly_operand_name() }
+        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_empty() _ -> assembly_operand() }
     }
     machine assembly_empty() {
         transition self.scan.punctuation {
@@ -4443,7 +4443,48 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             _ -> operand_error()
         }
     }
-    machine assembly_operand_name() {
+    machine assembly_operand() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> assembly_immediate()
+            _ -> assembly_place_start()
+        }
+    }
+    machine assembly_immediate() {
+        transition self.expression_count < 16384 {
+            true -> assembly_digits()
+            _ -> assembly_expressions_full()
+        }
+    }
+    machine assembly_digits() {
+        transition self.scan.numeric_empty_digits == 0 {
+            true -> write_assembly_integer()
+            _ -> operand_error()
+        }
+    }
+    machine write_assembly_integer() {
+        self.write_numeric_node(OmegaExpressionKind::Integer);
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> immediate_delimiter()
+            OmegaParserScanResult::End -> assembly_eof()
+            _ -> internal_failure()
+        }
+    }
+    machine immediate_delimiter() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> immediate_separator()
+            _ -> operand_error()
+        }
+    }
+    machine immediate_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> assembly_next(192)
+            OmegaPunctuationKind::Semicolon -> assembly_result()
+            OmegaPunctuationKind::RightBrace -> assembly_result()
+            _ -> operand_error()
+        }
+    }
+    machine assembly_place_start() {
         self.assembly_first_member = self.member_count;
         transition true { true -> assembly_member() }
     }
