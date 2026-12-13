@@ -4588,7 +4588,7 @@ machine check_large_contract_groups(
 {
     // The first sixteen spans fill the 32-conjunct group. The last span
     // must still check the final write. The five-write capacity witnesses
-    // in tests/fixtures/oversized_contracts run through the product checker.
+    // in tests/fixtures/contracts/{pass,fail}/oversized_contracts exercise the product checker.
     mutable source: [u8; 855] = "data Grid [copy] requires self.board[0] >= 0 && self.board[0] <= 1, self.board[1] >= 0 && self.board[1] <= 1, self.board[2] >= 0 && self.board[2] <= 1, self.board[3] >= 0 && self.board[3] <= 1, self.board[4] >= 0 && self.board[4] <= 1, self.board[5] >= 0 && self.board[5] <= 1, self.board[6] >= 0 && self.board[6] <= 1, self.board[7] >= 0 && self.board[7] <= 1, self.board[8] >= 0 && self.board[8] <= 1, self.board[9] >= 0 && self.board[9] <= 1, self.board[10] >= 0 && self.board[10] <= 1, self.board[11] >= 0 && self.board[11] <= 1, self.board[12] >= 0 && self.board[12] <= 1, self.board[13] >= 0 && self.board[13] <= 1, self.board[14] >= 0 && self.board[14] <= 1, self.board[15] >= 0 && self.board[15] <= 1, self.next[15] <= 1 { board: [i32; 16]; next: [i32; 16];  } data Main { g: Grid; } machine fill(context: @mutable Main) {context.g.next[15] = 1; }";
     require_true(compile_and_check_mono(@source[..], tokens, program, mono, body, state) && state.ok && !body.sequential_contract);
     require_true(source[851] == 49);
