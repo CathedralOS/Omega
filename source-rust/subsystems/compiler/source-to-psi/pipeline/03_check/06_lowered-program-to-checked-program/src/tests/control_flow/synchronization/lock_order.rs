@@ -3444,117 +3444,203 @@ terminates?
 fn omega_compiler_sync_model_mirror_proof_checks() {
     let sync_model_src = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/sync_model.omg"
+        "/../../../../../../../source/subsystems/compiler/psi/semantics/sync-model/sync_model.omg"
     ));
     let harness = format!(
         r#"{sync_model_src}
 
 public machine verify_sync_model_mirror() -> bool reaches none terminates? {{
-    let claim_pred: ValuePredicate = ValuePredicate {{ kind: PRED_MASK_EQ, mask: 1, value: 1 }};
-    let good_wake: WriteEffect = WriteEffect {{ kind: EFF_FETCH_OR_CONST, value: 1 }};
-    let bad_wake: WriteEffect = WriteEffect {{ kind: EFF_FETCH_OR_CONST, value: 2 }};
-    let xor_wake: WriteEffect = WriteEffect {{ kind: EFF_UNKNOWN, value: 0 }};
+    let claim_pred: ValuePredicateRow = ValuePredicateRow {{ kind: PRED_MASK_EQ, mask: 1u64, value: 1u64 }};
+    let good_wake: WriteEffectRow = WriteEffectRow {{ kind: EFF_FETCH_OR_CONST, value: 1u64 }};
+    let bad_wake: WriteEffectRow = WriteEffectRow {{ kind: EFF_FETCH_OR_CONST, value: 2u64 }};
+    let xor_wake: WriteEffectRow = WriteEffectRow {{ kind: EFF_UNKNOWN, value: 0u64 }};
+
+    mutable cfg_color: [u64; 8];
+    mutable cfg_snode: [u64; 8];
+    mutable cfg_sedge: [u64; 8];
 
     // Positive CFG: consumed wake self-edge + unmasked sleep back-edge.
-    mutable cfg: MaskedCfg;
-    cfg.node_count = 3;
-    cfg.edge_count = 4;
-    cfg.reachable[0] = true;
-    cfg.reachable[1] = true;
-    cfg.reachable[2] = true;
-    cfg.edges[0] = MaskedCfgEdge {{ from: 0, to: 1, must_unmask: false, consumed_wake_edge: false }};
-    cfg.edges[1] = MaskedCfgEdge {{ from: 1, to: 2, must_unmask: false, consumed_wake_edge: false }};
-    cfg.edges[2] = MaskedCfgEdge {{ from: 1, to: 1, must_unmask: false, consumed_wake_edge: true }};
-    cfg.edges[3] = MaskedCfgEdge {{ from: 2, to: 1, must_unmask: true, consumed_wake_edge: false }};
+    let cfg_reach: [bool; 3] = [true, true, true];
+    let cfg_edges: [MaskedCfgEdgeRow; 4] = [
+        MaskedCfgEdgeRow {{ from_block: 0u64, to_block: 1u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 1u64, to_block: 2u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 1u64, to_block: 1u64, must_unmask: false, consumed_wake_edge: true }},
+        MaskedCfgEdgeRow {{ from_block: 2u64, to_block: 1u64, must_unmask: true, consumed_wake_edge: false }}
+    ];
+    let cfg_ok: bool = masked_subgraph_is_acyclic(
+        3u64,
+        @cfg_reach[..],
+        @cfg_edges[..],
+        @mutable cfg_color[..],
+        @mutable cfg_snode[..],
+        @mutable cfg_sedge[..]
+    );
 
     // Negative CFG (R11_02): masked inner sub-cycle 1 -> 2 -> 3 -> 1 alongside unmasked 1 -> 4 -> 1.
-    mutable bad_cfg: MaskedCfg;
-    bad_cfg.node_count = 5;
-    bad_cfg.edge_count = 6;
-    bad_cfg.reachable[0] = true;
-    bad_cfg.reachable[1] = true;
-    bad_cfg.reachable[2] = true;
-    bad_cfg.reachable[3] = true;
-    bad_cfg.reachable[4] = true;
-    bad_cfg.edges[0] = MaskedCfgEdge {{ from: 0, to: 1, must_unmask: false, consumed_wake_edge: false }};
-    bad_cfg.edges[1] = MaskedCfgEdge {{ from: 1, to: 2, must_unmask: false, consumed_wake_edge: false }};
-    bad_cfg.edges[2] = MaskedCfgEdge {{ from: 2, to: 3, must_unmask: false, consumed_wake_edge: false }};
-    bad_cfg.edges[3] = MaskedCfgEdge {{ from: 3, to: 1, must_unmask: false, consumed_wake_edge: false }};
-    bad_cfg.edges[4] = MaskedCfgEdge {{ from: 1, to: 4, must_unmask: false, consumed_wake_edge: false }};
-    bad_cfg.edges[5] = MaskedCfgEdge {{ from: 4, to: 1, must_unmask: true, consumed_wake_edge: false }};
+    let bad_cfg_reach: [bool; 5] = [true, true, true, true, true];
+    let bad_cfg_edges: [MaskedCfgEdgeRow; 6] = [
+        MaskedCfgEdgeRow {{ from_block: 0u64, to_block: 1u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 1u64, to_block: 2u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 2u64, to_block: 3u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 3u64, to_block: 1u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 1u64, to_block: 4u64, must_unmask: false, consumed_wake_edge: false }},
+        MaskedCfgEdgeRow {{ from_block: 4u64, to_block: 1u64, must_unmask: true, consumed_wake_edge: false }}
+    ];
+    let bad_cfg_ok: bool = !masked_subgraph_is_acyclic(
+        5u64,
+        @bad_cfg_reach[..],
+        @bad_cfg_edges[..],
+        @mutable cfg_color[..],
+        @mutable cfg_snode[..],
+        @mutable cfg_sedge[..]
+    );
 
     // Lock graphs: acyclic diamond vs 3-lock cycle vs self-reentrant lock.
-    mutable lg: LockGraph;
-    lg.node_count = 4;
-    lg.edge_count = 4;
-    lg.edges[0] = LockEdge {{ before: 0, after: 1 }};
-    lg.edges[1] = LockEdge {{ before: 0, after: 2 }};
-    lg.edges[2] = LockEdge {{ before: 1, after: 3 }};
-    lg.edges[3] = LockEdge {{ before: 2, after: 3 }};
+    mutable lock_color: [u64; 4];
+    mutable lock_snode: [u64; 4];
+    mutable lock_sedge: [u64; 4];
+    mutable lock_salias: [u64; 4];
+    mutable conflicts4: [bool; 16];
+    mutable conflicts3: [bool; 9];
+    mutable conflicts1: [bool; 1];
 
-    mutable cycle_lg: LockGraph;
-    cycle_lg.node_count = 3;
-    cycle_lg.edge_count = 3;
-    cycle_lg.edges[0] = LockEdge {{ before: 0, after: 1 }};
-    cycle_lg.edges[1] = LockEdge {{ before: 1, after: 2 }};
-    cycle_lg.edges[2] = LockEdge {{ before: 2, after: 0 }};
+    let lg_edges: [LockOrderEdgeRow; 4] = [
+        LockOrderEdgeRow {{ before_node: 0u64, after_node: 1u64, machine_id: 1u64, operation_id: 1u64 }},
+        LockOrderEdgeRow {{ before_node: 0u64, after_node: 2u64, machine_id: 1u64, operation_id: 2u64 }},
+        LockOrderEdgeRow {{ before_node: 1u64, after_node: 3u64, machine_id: 2u64, operation_id: 3u64 }},
+        LockOrderEdgeRow {{ before_node: 2u64, after_node: 3u64, machine_id: 3u64, operation_id: 4u64 }}
+    ];
+    let lg_ok: bool = check_lock_order_acyclic(
+        4u64,
+        @conflicts4[..],
+        @lg_edges[..],
+        @mutable lock_color[..],
+        @mutable lock_snode[..],
+        @mutable lock_sedge[..],
+        @mutable lock_salias[..]
+    ).cause == CAUSE_OK;
 
-    mutable self_lg: LockGraph;
-    self_lg.node_count = 1;
-    self_lg.edge_count = 1;
-    self_lg.edges[0] = LockEdge {{ before: 0, after: 0 }};
+    let cycle_edges: [LockOrderEdgeRow; 3] = [
+        LockOrderEdgeRow {{ before_node: 0u64, after_node: 1u64, machine_id: 1u64, operation_id: 1u64 }},
+        LockOrderEdgeRow {{ before_node: 1u64, after_node: 2u64, machine_id: 2u64, operation_id: 2u64 }},
+        LockOrderEdgeRow {{ before_node: 2u64, after_node: 0u64, machine_id: 3u64, operation_id: 3u64 }}
+    ];
+    let cycle_ok: bool = check_lock_order_acyclic(
+        3u64,
+        @conflicts3[..],
+        @cycle_edges[..],
+        @mutable lock_color[..],
+        @mutable lock_snode[..],
+        @mutable lock_sedge[..],
+        @mutable lock_salias[..]
+    ).cause == CAUSE_LOCK_ORDER_CYCLE;
+
+    let self_edges: [LockOrderEdgeRow; 1] = [
+        LockOrderEdgeRow {{ before_node: 0u64, after_node: 0u64, machine_id: 1u64, operation_id: 1u64 }}
+    ];
+    let self_ok: bool = check_lock_order_acyclic(
+        1u64,
+        @conflicts1[..],
+        @self_edges[..],
+        @mutable lock_color[..],
+        @mutable lock_snode[..],
+        @mutable lock_sedge[..],
+        @mutable lock_salias[..]
+    ).cause == CAUSE_DEADLOCK;
 
     // Wait systems: valid 2-stage chain vs circular wait vs partial multi-wait vs diverging waker.
-    mutable ws: WaitSystem;
-    ws.participant_count = 2;
-    ws.wait_count = 2;
-    ws.write_count = 1;
-    ws.initial_write_count = 1;
-    ws.initial_writes[0] = MustWrite {{ participant: 0, cell: 1, effect: good_wake }};
-    ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
-    ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: WriteEffect {{ kind: EFF_STORE_CONST, value: 1 }} }};
-    ws.waits[1] = WaitObligation {{ participant: 1, cell: 2, predicate: ValuePredicate {{ kind: PRED_EQ, mask: 0, value: 1 }} }};
+    let no_writes: [MustWriteRow; 0] = [];
+    mutable unblocked: [bool; 2];
 
-    mutable circular_ws: WaitSystem;
-    circular_ws.participant_count = 2;
-    circular_ws.wait_count = 2;
-    circular_ws.write_count = 2;
-    circular_ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
-    circular_ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: good_wake }};
-    circular_ws.waits[1] = WaitObligation {{ participant: 1, cell: 2, predicate: claim_pred }};
-    circular_ws.writes[1] = MustWrite {{ participant: 1, cell: 1, effect: good_wake }};
+    let ws_init: [MustWriteRow; 1] = [
+        MustWriteRow {{ resource_id: 1u64, exact_path: true, effect: good_wake }}
+    ];
+    let ws_waits: [WaitObligationRow; 2] = [
+        WaitObligationRow {{ resource_id: 1u64, exact_path: true, predicate: claim_pred, machine_id: 0u64, operation_id: 1u64 }},
+        WaitObligationRow {{ resource_id: 2u64, exact_path: true, predicate: ValuePredicateRow {{ kind: PRED_EQ, mask: 0u64, value: 1u64 }}, machine_id: 1u64, operation_id: 2u64 }}
+    ];
+    let ws_writes: [MustWriteRow; 1] = [
+        MustWriteRow {{ resource_id: 2u64, exact_path: true, effect: WriteEffectRow {{ kind: EFF_STORE_CONST, value: 1u64 }} }}
+    ];
+    let ws_parts: [WaitParticipantRow; 2] = [
+        WaitParticipantRow {{ wait_start: 0u64, wait_len: 1u64, write_start: 0u64, write_len: 1u64, may_diverge: false, may_crash: false, has_unknown_call: false }},
+        WaitParticipantRow {{ wait_start: 1u64, wait_len: 1u64, write_start: 1u64, write_len: 0u64, may_diverge: false, may_crash: false, has_unknown_call: false }}
+    ];
+    let ws_ok: bool = check_wait_discharge(
+        @ws_init[..],
+        @ws_parts[..],
+        @ws_waits[..],
+        @ws_writes[..],
+        @mutable unblocked[..]
+    ).cause == CAUSE_OK;
 
-    mutable partial_ws: WaitSystem;
-    partial_ws.participant_count = 2;
-    partial_ws.wait_count = 3;
-    partial_ws.write_count = 1;
-    partial_ws.initial_write_count = 1;
-    partial_ws.initial_writes[0] = MustWrite {{ participant: 0, cell: 1, effect: good_wake }};
-    partial_ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
-    partial_ws.waits[1] = WaitObligation {{ participant: 0, cell: 3, predicate: claim_pred }};
-    partial_ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: good_wake }};
-    partial_ws.waits[2] = WaitObligation {{ participant: 1, cell: 2, predicate: claim_pred }};
+    let circ_waits: [WaitObligationRow; 2] = [
+        WaitObligationRow {{ resource_id: 1u64, exact_path: true, predicate: claim_pred, machine_id: 0u64, operation_id: 1u64 }},
+        WaitObligationRow {{ resource_id: 2u64, exact_path: true, predicate: claim_pred, machine_id: 1u64, operation_id: 2u64 }}
+    ];
+    let circ_writes: [MustWriteRow; 2] = [
+        MustWriteRow {{ resource_id: 2u64, exact_path: true, effect: good_wake }},
+        MustWriteRow {{ resource_id: 1u64, exact_path: true, effect: good_wake }}
+    ];
+    let circ_parts: [WaitParticipantRow; 2] = [
+        WaitParticipantRow {{ wait_start: 0u64, wait_len: 1u64, write_start: 0u64, write_len: 1u64, may_diverge: false, may_crash: false, has_unknown_call: false }},
+        WaitParticipantRow {{ wait_start: 1u64, wait_len: 1u64, write_start: 1u64, write_len: 1u64, may_diverge: false, may_crash: false, has_unknown_call: false }}
+    ];
+    let circ_ok: bool = check_wait_discharge(
+        @no_writes[..],
+        @circ_parts[..],
+        @circ_waits[..],
+        @circ_writes[..],
+        @mutable unblocked[..]
+    ).cause == CAUSE_UNPROVED;
 
-    mutable unsafe_ws: WaitSystem;
-    unsafe_ws.participant_count = 2;
-    unsafe_ws.disqualified[0] = true;
-    unsafe_ws.wait_count = 1;
-    unsafe_ws.write_count = 1;
-    unsafe_ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: good_wake }};
-    unsafe_ws.waits[0] = WaitObligation {{ participant: 1, cell: 2, predicate: claim_pred }};
+    let partial_waits: [WaitObligationRow; 3] = [
+        WaitObligationRow {{ resource_id: 1u64, exact_path: true, predicate: claim_pred, machine_id: 0u64, operation_id: 1u64 }},
+        WaitObligationRow {{ resource_id: 3u64, exact_path: true, predicate: claim_pred, machine_id: 0u64, operation_id: 2u64 }},
+        WaitObligationRow {{ resource_id: 2u64, exact_path: true, predicate: claim_pred, machine_id: 1u64, operation_id: 3u64 }}
+    ];
+    let partial_writes: [MustWriteRow; 1] = [
+        MustWriteRow {{ resource_id: 2u64, exact_path: true, effect: good_wake }}
+    ];
+    let partial_parts: [WaitParticipantRow; 2] = [
+        WaitParticipantRow {{ wait_start: 0u64, wait_len: 2u64, write_start: 0u64, write_len: 1u64, may_diverge: false, may_crash: false, has_unknown_call: false }},
+        WaitParticipantRow {{ wait_start: 2u64, wait_len: 1u64, write_start: 1u64, write_len: 0u64, may_diverge: false, may_crash: false, has_unknown_call: false }}
+    ];
+    let partial_ok: bool = check_wait_discharge(
+        @ws_init[..],
+        @partial_parts[..],
+        @partial_waits[..],
+        @partial_writes[..],
+        @mutable unblocked[..]
+    ).cause == CAUSE_UNPROVED;
+
+    let unsafe_waits: [WaitObligationRow; 1] = [
+        WaitObligationRow {{ resource_id: 2u64, exact_path: true, predicate: claim_pred, machine_id: 1u64, operation_id: 1u64 }}
+    ];
+    let unsafe_parts: [WaitParticipantRow; 2] = [
+        WaitParticipantRow {{ wait_start: 0u64, wait_len: 0u64, write_start: 0u64, write_len: 1u64, may_diverge: true, may_crash: false, has_unknown_call: false }},
+        WaitParticipantRow {{ wait_start: 0u64, wait_len: 1u64, write_start: 1u64, write_len: 0u64, may_diverge: false, may_crash: false, has_unknown_call: false }}
+    ];
+    let unsafe_ok: bool = check_wait_discharge(
+        @no_writes[..],
+        @unsafe_parts[..],
+        @unsafe_waits[..],
+        @partial_writes[..],
+        @mutable unblocked[..]
+    ).cause == CAUSE_UNPROVED;
 
     write_effect_implies(good_wake, claim_pred)
         && !write_effect_implies(bad_wake, claim_pred)
         && !write_effect_implies(xor_wake, claim_pred)
-        && masked_subgraph_is_acyclic(@cfg)
-        && !masked_subgraph_is_acyclic(@bad_cfg)
-        && lock_order_is_acyclic(@lg)
-        && !lock_order_is_acyclic(@cycle_lg)
-        && !lock_order_is_acyclic(@self_lg)
-        && wait_system_is_discharged(@ws)
-        && !wait_system_is_discharged(@circular_ws)
-        && !wait_system_is_discharged(@partial_ws)
-        && !wait_system_is_discharged(@unsafe_ws)
+        && cfg_ok
+        && bad_cfg_ok
+        && lg_ok
+        && cycle_ok
+        && self_ok
+        && ws_ok
+        && circ_ok
+        && partial_ok
+        && unsafe_ok
 }}
 "#
     );

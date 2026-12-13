@@ -1,6 +1,6 @@
 use pipeline/03_check/06_lowered-program-to-checked-program/private_progress.omg as progress;
 use pipeline/03_check/06_lowered-program-to-checked-program/sync_extract.omg;
-use pipeline/03_check/06_lowered-program-to-checked-program/sync_model.omg;
+use {sync_model}/sync_model.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -1401,50 +1401,122 @@ machine check_cycle_graph_limits(
     crashes? Trap
     terminates?
 {
-    mutable control: |sync_model|::MaskedCfg;
-    control.node_count = 256;
-    control.edge_count = 512;
+    mutable reachable: [bool; 256];
+    mutable edges: [|sync_model|::MaskedCfgEdgeRow; 512];
+    mutable color: [u64; 256];
+    mutable stack_node: [u64; 256];
+    mutable stack_edge: [u64; 256];
     // Node zero is unreachable, so unused rows cannot add a self-loop.
-    control.reachable[2] = true;
-    control.reachable[3] = true;
-    control.reachable[1] = true;
-    control.reachable[255] = true;
-    control.edges[0] = |sync_model|::MaskedCfgEdge {
-        from: 3,
-        to: 2,
+    reachable[1] = true;
+    reachable[2] = true;
+    reachable[3] = true;
+    reachable[255] = true;
+    edges[0] = |sync_model|::MaskedCfgEdgeRow {
+        from_block: 3u64,
+        to_block: 2u64,
         must_unmask: false,
         consumed_wake_edge: false
     };
-    control.edges[1] = |sync_model|::MaskedCfgEdge {
-        from: 255,
-        to: 1,
+    edges[1] = |sync_model|::MaskedCfgEdgeRow {
+        from_block: 255u64,
+        to_block: 1u64,
         must_unmask: false,
         consumed_wake_edge: false
     };
-    control.edges[2] = |sync_model|::MaskedCfgEdge {
-        from: 3,
-        to: 255,
+    edges[2] = |sync_model|::MaskedCfgEdgeRow {
+        from_block: 3u64,
+        to_block: 255u64,
         must_unmask: false,
         consumed_wake_edge: false
     };
-    control.edges[511] = |sync_model|::MaskedCfgEdge { from: 1, to: 3, must_unmask: true, consumed_wake_edge: false };
-    require_true(|sync_model|::masked_subgraph_is_acyclic(@control));
-    control.edges[511].must_unmask = false;
-    require_true(!|sync_model|::masked_subgraph_is_acyclic(@control));
-    control.edges[511].consumed_wake_edge = true;
-    require_true(|sync_model|::masked_subgraph_is_acyclic(@control));
-    control.edges[0].to = 3;
-    require_true(!|sync_model|::masked_subgraph_is_acyclic(@control));
+    edges[511] = |sync_model|::MaskedCfgEdgeRow {
+        from_block: 1u64,
+        to_block: 3u64,
+        must_unmask: true,
+        consumed_wake_edge: false
+    };
+    require_true(|sync_model|::masked_subgraph_is_acyclic(
+        256u64,
+        @reachable[..],
+        @edges[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ));
+    edges[511].must_unmask = false;
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(
+        256u64,
+        @reachable[..],
+        @edges[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ));
+    edges[511].consumed_wake_edge = true;
+    require_true(|sync_model|::masked_subgraph_is_acyclic(
+        256u64,
+        @reachable[..],
+        @edges[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ));
+    edges[0].to_block = 3u64;
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(
+        256u64,
+        @reachable[..],
+        @edges[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ));
 
-    mutable locks: |sync_model|::LockGraph;
-    locks.node_count = 256;
-    locks.edge_count = 3;
-    locks.edges[0] = |sync_model|::LockEdge { before: 0, after: 255 };
-    locks.edges[1] = |sync_model|::LockEdge { before: 255, after: 1 };
-    locks.edges[2] = |sync_model|::LockEdge { before: 0, after: 1 };
-    require_true(|sync_model|::lock_order_is_acyclic(@locks));
-    locks.edges[2] = |sync_model|::LockEdge { before: 1, after: 0 };
-    require_true(!|sync_model|::lock_order_is_acyclic(@locks));
+    // CSR lock-order graph over 256 nodes: 0 -> 255, 0 -> 1, 255 -> 1 (acyclic),
+    // then 0 -> 255, 255 -> 1, 1 -> 0 (cycle).
+    mutable offsets: [u64; 257];
+    fill_offsets(@mutable offsets[..], 1u64, 256u64, 2u64);
+    offsets[256] = 3u64;
+    mutable targets: [|sync_model|::CsrLockTargetRow; 3] = [
+        |sync_model|::CsrLockTargetRow { target_node: 255u64, machine_id: 1u64, operation_id: 1u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 2u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 2u64, operation_id: 3u64 }
+    ];
+    require_true(|sync_model|::check_lock_order_acyclic_csr(
+        256u64,
+        @offsets[..],
+        @targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ).cause == |sync_model|::CAUSE_OK);
+    offsets[1] = 1u64;
+    targets[1].target_node = 0u64;
+    require_true(|sync_model|::check_lock_order_acyclic_csr(
+        256u64,
+        @offsets[..],
+        @targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ).cause == |sync_model|::CAUSE_LOCK_ORDER_CYCLE);
+
+    machine fill_offsets(
+        buf: @mutable [u64],
+        idx: u64,
+        end: u64,
+        val: u64
+    )
+        requires idx <= end, end <= buf.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                buf[idx] = val;
+                fill_offsets(buf, idx + 1u64, end, val)
+            },
+            false -> {}
+        }
+    }
 }
 
 // A save followed by restore can leave an initially masked loop masked.
