@@ -344,7 +344,135 @@ data SpanEntry [copy] {
     mask: u64;
 }
 
-machine insert_span_sorted(
+machine span_less_than(
+    left: SpanEntry,
+    right: SpanEntry
+) -> bool {
+    match left.offset != right.offset {
+        true -> left.offset < right.offset,
+        false -> left.end < right.end
+    }
+}
+
+machine is_sorted_spans(
+    spans: @[SpanEntry; 64],
+    span_count: u64,
+    span_index: u64
+) -> bool
+    requires span_count <= MAX_ENVELOPE_RELOCS
+    requires span_index >= 1u64 && span_index <= span_count
+    terminates by span_count - span_index
+{
+    match span_index < span_count {
+        false -> true,
+        true ->
+            match !span_less_than(spans[span_index], spans[span_index - 1u64]) {
+                true -> is_sorted_spans(spans, span_count, span_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_span(
+    spans: @mutable [SpanEntry; 64],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= MAX_ENVELOPE_RELOCS
+    requires root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < MAX_ENVELOPE_RELOCS {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < MAX_ENVELOPE_RELOCS {
+                        true ->
+                            match span_less_than(spans[left_child], spans[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match span_less_than(spans[root_index], spans[best_child]) {
+                        true -> {
+                            let saved: SpanEntry = spans[root_index];
+                            spans[root_index] = spans[best_child];
+                            spans[best_child] = saved;
+                            sift_down_span(spans, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_spans(
+    spans: @mutable [SpanEntry; 64],
+    span_count: u64,
+    next_cursor: u64
+)
+    requires span_count <= MAX_ENVELOPE_RELOCS
+    requires next_cursor <= span_count
+    terminates by next_cursor
+{
+    match next_cursor == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_span(spans, span_count, root_index, 64u64);
+            heapify_spans(spans, span_count, root_index)
+        }
+    }
+}
+
+machine extract_spans(
+    spans: @mutable [SpanEntry; 64],
+    heap_count: u64
+)
+    requires heap_count <= MAX_ENVELOPE_RELOCS
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: SpanEntry = spans[0u64];
+            spans[0u64] = spans[last_index];
+            spans[last_index] = saved;
+            sift_down_span(spans, last_index, 0u64, 64u64);
+            extract_spans(spans, last_index)
+        }
+    }
+}
+
+machine sort_spans_heapsort(
+    spans: @mutable [SpanEntry; 64],
+    span_count: u64
+)
+    requires span_count <= MAX_ENVELOPE_RELOCS
+{
+    match span_count <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted_spans(spans, span_count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_spans(spans, span_count, span_count / 2u64);
+                    extract_spans(spans, span_count)
+                }
+            }
+    }
+}
+
+machine append_span(
     spans: @mutable [SpanEntry; 64],
     count: u64,
     entry: SpanEntry
@@ -353,56 +481,9 @@ machine insert_span_sorted(
 {
     match count < MAX_ENVELOPE_RELOCS {
         false -> MAX_ENVELOPE_RELOCS + 1u64,
-        _ ->
-            match count == 0u64 || spans[count - 1u64].offset <= entry.offset {
-                true -> {
-                    spans[count] = entry;
-                    count + 1u64
-                },
-                _ -> {
-                    let slot: u64 = find_pos(spans, 0u64, count, entry.offset);
-                    shift_right(spans, slot, count);
-                    spans[slot] = entry;
-                    count + 1u64
-                }
-            }
-    }
-
-    machine find_pos(
-        spans: @[SpanEntry; 64],
-        i: u64,
-        n: u64,
-        offset: u64
-    ) -> u64
-        requires n <= MAX_ENVELOPE_RELOCS && i <= n
-        ensures result <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true ->
-                match spans[i].offset <= offset {
-                    true -> find_pos(spans, i + 1u64, n, offset),
-                    _ -> i
-                },
-            _ -> n
-        }
-    }
-
-    machine shift_right(
-        spans: @mutable [SpanEntry; 64],
-        slot: u64,
-        pos: u64
-    )
-        requires slot <= pos && pos < MAX_ENVELOPE_RELOCS
-        terminates by pos - slot
-    {
-        transition pos > slot {
-            true -> {
-                spans[pos] = spans[pos - 1u64];
-                shift_right(spans, slot, pos - 1u64)
-            },
-            _ -> {
-            }
+        true -> {
+            spans[count] = entry;
+            count + 1u64
         }
     }
 }
@@ -422,7 +503,10 @@ public machine validate_final_initialized_data_relocation_envelope(
                 true -> col.status,
                 _ ->
                     match col.count <= MAX_ENVELOPE_RELOCS {
-                        true -> verify_data_spans(encoded, final_bytes, @spans, 0u64, col.count, 0u64),
+                        true -> {
+                            sort_spans_heapsort(@mutable spans, col.count);
+                            verify_data_spans(encoded, final_bytes, @spans, 0u64, col.count, 0u64)
+                        },
                         _ -> REL_ERR_RANGE
                     }
             }
@@ -454,7 +538,7 @@ public machine validate_final_initialized_data_relocation_envelope(
                                         match r.offset <= sec_len && sec_len - r.offset >= 8u64 {
                                             false -> CollectRes { status: REL_ERR_OOB, count: count },
                                             _ -> {
-                                                let next_c: u64 = insert_span_sorted(
+                                                let next_c: u64 = append_span(
                                                     spans,
                                                     count,
                                                     SpanEntry {
@@ -534,7 +618,10 @@ public machine validate_final_text_relocation_envelope(
                 true -> col.status,
                 _ ->
                     match col.count <= MAX_ENVELOPE_RELOCS {
-                        true -> verify_text_spans(encoded, final_prefix, @spans, 0u64, col.count, 0u64),
+                        true -> {
+                            sort_spans_heapsort(@mutable spans, col.count);
+                            verify_text_spans(encoded, final_prefix, @spans, 0u64, col.count, 0u64)
+                        },
                         _ -> REL_ERR_RANGE
                     }
             }
@@ -564,7 +651,7 @@ public machine validate_final_text_relocation_envelope(
                                 match r.offset <= sec_len && sec_len - r.offset >= geom.byte_width {
                                     false -> CollectRes { status: REL_ERR_OOB, count: count },
                                     _ -> {
-                                        let next_c: u64 = insert_span_sorted(
+                                        let next_c: u64 = append_span(
                                             spans,
                                             count,
                                             SpanEntry {

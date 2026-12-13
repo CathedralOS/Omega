@@ -104,50 +104,121 @@ public machine selected_callable_machine(
     }
 }
 
-machine insert_qual_sorted_step(
-    quals: @mutable [u32],
-    pos: u64,
-    key: u32
-)
-    requires pos < quals.length
-    terminates by pos
+machine is_sorted_quals(
+    quals: @[u32],
+    qual_count: u64,
+    qual_index: u64
+) -> bool
+    requires qual_count <= quals.length
+    requires qual_index >= 1u64 && qual_index <= qual_count
+    terminates by qual_count - qual_index
 {
-    transition pos == 0u64 {
+    match qual_index < qual_count {
+        false -> true,
+        true ->
+            match quals[qual_index - 1u64] <= quals[qual_index] {
+                true -> is_sorted_quals(quals, qual_count, qual_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_qual(
+    quals: @mutable [u32],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= quals.length
+    requires root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            quals[0u64] = key;
-        },
-        false -> {
-            let prev: u32 = quals[pos - 1u64];
-            transition prev <= key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < quals.length {
+                false -> {},
                 true -> {
-                    quals[pos] = key;
-                },
-                false -> {
-                    quals[pos] = prev;
-                    insert_qual_sorted_step(quals, pos - 1u64, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < quals.length {
+                        true ->
+                            match quals[left_child] < quals[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match quals[root_index] < quals[best_child] {
+                        true -> {
+                            let saved: u32 = quals[root_index];
+                            quals[root_index] = quals[best_child];
+                            quals[best_child] = saved;
+                            sift_down_qual(quals, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_quals_step(
+machine heapify_quals(
     quals: @mutable [u32],
-    idx: u64,
-    len: u64
+    qual_count: u64,
+    next_cursor: u64
 )
-    requires idx <= len
-    requires len <= quals.length
-    terminates by len - idx
+    requires qual_count <= quals.length
+    requires next_cursor <= qual_count
+    terminates by next_cursor
 {
-    transition idx == len {
-        true -> {
-        },
+    match next_cursor == 0u64 {
+        true -> {},
         false -> {
-            let key: u32 = quals[idx];
-            insert_qual_sorted_step(quals, idx, key);
-            sort_quals_step(quals, idx + 1u64, len)
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_qual(quals, qual_count, root_index, 64u64);
+            heapify_quals(quals, qual_count, root_index)
         }
+    }
+}
+
+machine extract_quals(
+    quals: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= quals.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: u32 = quals[0u64];
+            quals[0u64] = quals[last_index];
+            quals[last_index] = saved;
+            sift_down_qual(quals, last_index, 0u64, 64u64);
+            extract_quals(quals, last_index)
+        }
+    }
+}
+
+machine sort_quals_heapsort(
+    quals: @mutable [u32],
+    qual_count: u64
+)
+    requires qual_count <= quals.length
+{
+    match qual_count <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted_quals(@quals[..], qual_count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_quals(quals, qual_count, qual_count / 2u64);
+                    extract_quals(quals, qual_count)
+                }
+            }
     }
 }
 
@@ -196,7 +267,7 @@ public machine absorb_qualifications(
     let new_len: u64 = absorb_loop_step(target, target_len, source, 0u64, source_len);
     transition new_len > 1u64 && new_len <= target.length {
         true -> {
-            sort_quals_step(target, 1u64, new_len);
+            sort_quals_heapsort(target, new_len);
             new_len
         },
         false -> new_len

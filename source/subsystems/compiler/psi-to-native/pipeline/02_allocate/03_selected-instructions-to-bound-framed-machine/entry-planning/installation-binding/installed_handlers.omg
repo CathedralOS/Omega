@@ -77,49 +77,140 @@ public data MeasuredHandlerResult [copy] {
     row: |ib|::HandlerRow;
 }
 
-machine insert_u64_sorted_step(
-    buf: @mutable [u64],
-    insert_pos: u64,
-    val: u64
+machine copy_u64_into_step(
+    source_values: @[u64],
+    destination_values: @mutable [u64],
+    entry_index: u64
 )
-    requires insert_pos < buf.length
-    terminates by insert_pos
+    requires source_values.length <= destination_values.length
+    requires entry_index <= source_values.length
+    terminates by source_values.length - entry_index
 {
-    match insert_pos == 0u64 {
+    match entry_index < source_values.length {
+        false -> {},
         true -> {
-            buf[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = buf[insert_pos - 1u64];
-            match val < prev {
+            destination_values[entry_index] = source_values[entry_index];
+            copy_u64_into_step(source_values, destination_values, entry_index + 1u64)
+        }
+    }
+}
+
+machine is_sorted_u64(
+    values: @[u64],
+    value_count: u64,
+    entry_index: u64
+) -> bool
+    requires value_count <= values.length
+    requires entry_index >= 1u64 && entry_index <= value_count
+    terminates by value_count - entry_index
+{
+    match entry_index < value_count {
+        false -> true,
+        true ->
+            match values[entry_index - 1u64] <= values[entry_index] {
+                true -> is_sorted_u64(values, value_count, entry_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_u64(
+    values: @mutable [u64],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= values.length
+    requires root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    buf[insert_pos] = prev;
-                    insert_u64_sorted_step(buf, insert_pos - 1u64, val)
-                },
-                false -> {
-                    buf[insert_pos] = val;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        true -> {
+                            let saved: u64 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved;
+                            sift_down_u64(values, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_into_step(
-    src: @[u64],
-    dst: @mutable [u64],
-    entry_index: u64
+machine heapify_u64(
+    values: @mutable [u64],
+    value_count: u64,
+    next_cursor: u64
 )
-    requires src.length <= dst.length
-    requires entry_index <= src.length
-    terminates by src.length - entry_index
+    requires value_count <= values.length
+    requires next_cursor <= value_count
+    terminates by next_cursor
 {
-    match entry_index < src.length {
+    match next_cursor == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            insert_u64_sorted_step(dst, entry_index, src[entry_index]);
-            sort_u64_into_step(src, dst, entry_index + 1u64)
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_u64(values, value_count, root_index, 64u64);
+            heapify_u64(values, value_count, root_index)
         }
+    }
+}
+
+machine extract_u64(
+    values: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = saved;
+            sift_down_u64(values, last_index, 0u64, 64u64);
+            extract_u64(values, last_index)
+        }
+    }
+}
+
+machine sort_u64_into(
+    source_values: @[u64],
+    destination_values: @mutable [u64]
+)
+    requires source_values.length <= destination_values.length
+{
+    copy_u64_into_step(source_values, destination_values, 0u64);
+    match source_values.length <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted_u64(@destination_values[..], source_values.length, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_u64(destination_values, source_values.length, source_values.length / 2u64);
+                    extract_u64(destination_values, source_values.length)
+                }
+            }
     }
 }
 
@@ -291,8 +382,8 @@ public machine plan_fault_exclusion(
                                 failing_inst: 0u64
                             },
                         false -> {
-                            sort_u64_into_step(selected_machines, scratch_selected, 0u64);
-                            sort_u64_into_step(physical_machines, scratch_physical, 0u64);
+                            sort_u64_into(selected_machines, scratch_selected);
+                            sort_u64_into(physical_machines, scratch_physical);
                             match !check_unique_equal_rosters_step(scratch_selected, scratch_physical, selected_machines.length, 0u64) {
                                 true ->
                                     FaultExclusionResult {
