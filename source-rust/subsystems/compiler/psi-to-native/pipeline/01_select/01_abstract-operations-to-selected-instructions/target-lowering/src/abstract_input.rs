@@ -86,18 +86,86 @@ use operation_evidence::value_ranges::SealedIndexOrder;
 use optimization_unit::{AcceptedObligationFact, PsiOptimizationUnit};
 use verified_optimization_input::VerifiedPsiOptimizationInput;
 
-fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_none_or(|last| *last < value) {
-        values.push(value);
-        return true;
-    }
-    match values.binary_search(&value) {
-        Ok(_) => false,
-        Err(index) => {
-            values.insert(index, value);
-            true
+const OBLIGATION_COORDINATE_INLINE_LIMIT: usize = 16;
+
+type ObligationCoordinate = (
+    optimization_unit::AcceptedObligationOwner,
+    semantic_vocabulary::ObligationId,
+);
+
+#[derive(Default)]
+struct ObligationCoordinateSet {
+    entries: Vec<ObligationCoordinate>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl ObligationCoordinateSet {
+    fn insert(&mut self, coordinate: ObligationCoordinate) -> bool {
+        if self.slots.is_none() {
+            if self.entries.contains(&coordinate) {
+                return false;
+            }
+            if self.entries.len() < OBLIGATION_COORDINATE_INLINE_LIMIT {
+                self.entries.push(coordinate);
+                return true;
+            }
+            self.rebuild_slots(64);
+        } else if (self.entries.len() + 1) * 4
+            >= self.slots.as_ref().map_or(0, |slots| slots.len()) * 3
+        {
+            let next_capacity = self.slots.as_ref().map_or(64, |slots| slots.len() * 2);
+            self.rebuild_slots(next_capacity);
+        }
+        let slots = self
+            .slots
+            .as_mut()
+            .expect("open-addressed obligation coordinate table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_obligation_coordinate(coordinate) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(coordinate);
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+                Some(entry_index) if self.entries[entry_index] == coordinate => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
         }
     }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &entry_coordinate) in self.entries.iter().enumerate() {
+            let mut slot_position =
+                (mix_obligation_coordinate(entry_coordinate) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[inline]
+fn mix_obligation_coordinate((owner, obligation): ObligationCoordinate) -> u64 {
+    let (owner_tag, owner_raw) = match owner {
+        optimization_unit::AcceptedObligationOwner::Operation(id) => (1u64, id.get()),
+        optimization_unit::AcceptedObligationOwner::Edge(id) => (2u64, id.get()),
+        optimization_unit::AcceptedObligationOwner::Terminator(id) => (3u64, id.get()),
+    };
+    let mut state = owner_raw.wrapping_mul(0x9e3779b97f4a7c15)
+        ^ obligation.get().wrapping_mul(0xbf58476d1ce4e5b9)
+        ^ owner_tag;
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58476d1ce4e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d049bb133111eb);
+    state ^ (state >> 31)
 }
 
 /// Builds the optimization unit and carries validated site facts in the plan.
@@ -379,7 +447,7 @@ fn source_checked_obligation_facts(
         whole_reps.sort_unstable_by_key(|(key, _)| *key);
         receiving_nodes.sort_unstable_by_key(|(key, _)| *key);
 
-        let mut coordinates = Vec::new();
+        let mut coordinates = ObligationCoordinateSet::default();
         let mut facts = Vec::new();
         let mut index_orders = Vec::new();
         for fact in &function.facts {
@@ -391,7 +459,7 @@ fn source_checked_obligation_facts(
                 continue;
             };
             let owner = optimization_unit::AcceptedObligationOwner::Operation(*support);
-            if insert_unique_sorted(&mut coordinates, (owner, *obligation)) {
+            if coordinates.insert((owner, *obligation)) {
                 let key = (*support, *obligation);
                 let window = window_goals.binary_search_by_key(&key, |(k, _)| *k).ok();
                 let proposition = if let Some(index) = window {
@@ -592,7 +660,7 @@ fn source_checked_obligation_facts(
                         .iter()
                         .filter_map(terminal_psi::StructuralPathSegment::runtime_index)
                     {
-                        if !insert_unique_sorted(&mut coordinates, (owner, obligation)) {
+                        if !coordinates.insert((owner, obligation)) {
                             continue;
                         }
                         let fingerprint = if sealed {
@@ -941,4 +1009,31 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
         admit(&[stale]),
         Err(AbstractInputError::EvidenceSealMismatch { .. })
     ));
+}
+
+#[test]
+fn obligation_coordinate_set_promotes_and_rejects_duplicates() {
+    use optimization_unit::AcceptedObligationOwner;
+    use semantic_vocabulary::{EdgeId, ObligationId, OperationId};
+
+    let mut seen = ObligationCoordinateSet::default();
+    for step in (1..=48u64).rev() {
+        let owner = if step % 2 == 0 {
+            AcceptedObligationOwner::Operation(OperationId::new(step).unwrap())
+        } else {
+            AcceptedObligationOwner::Edge(EdgeId::new(step).unwrap())
+        };
+        let obligation = ObligationId::new(step * 3).unwrap();
+        assert!(seen.insert((owner, obligation)));
+    }
+    assert!(seen.slots.is_some());
+    for step in [1u64, 16, 17, 32, 48] {
+        let owner = if step % 2 == 0 {
+            AcceptedObligationOwner::Operation(OperationId::new(step).unwrap())
+        } else {
+            AcceptedObligationOwner::Edge(EdgeId::new(step).unwrap())
+        };
+        let obligation = ObligationId::new(step * 3).unwrap();
+        assert!(!seen.insert((owner, obligation)));
+    }
 }
