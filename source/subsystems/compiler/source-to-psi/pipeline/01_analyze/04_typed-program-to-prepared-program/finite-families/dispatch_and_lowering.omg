@@ -718,3 +718,157 @@ public machine can_rewrite_machine_value_entry(
 ) -> bool {
     is_machine_value && has_callable_contract && is_lowered_family
 }
+
+public machine identity_u64_slot_hash(
+    identity_key: u64
+) -> u64 {
+    let low: u64 = identity_key & 4294967295u64;
+    let high: u64 = identity_key >> 32u64;
+    let mixed_a: u64 = identity_key ^ (low << 17u64) ^ (low >> 7u64) ^ (high << 23u64) ^ (high >> 5u64);
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
+
+public data IdentitySlotProbe [copy] {
+    found: bool;
+    record_index: u32;
+    empty_slot: u64;
+}
+
+machine probe_identity_slot_loop(
+    slot_occupied: @[bool],
+    slot_keys: @[u64],
+    slot_records: @[u32],
+    table_len: u64,
+    slot_index: u64,
+    target_key: u64,
+    remaining_probes: u64
+) -> IdentitySlotProbe
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_records.length
+    requires slot_index < table_len
+    ensures result.empty_slot < table_len
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> IdentitySlotProbe { found: false, record_index: 0u32, empty_slot: slot_index },
+        false ->
+            match slot_occupied[slot_index] {
+                false -> IdentitySlotProbe { found: false, record_index: 0u32, empty_slot: slot_index },
+                true ->
+                    match slot_keys[slot_index] == target_key {
+                        true -> IdentitySlotProbe {
+                                found: true,
+                                record_index: slot_records[slot_index],
+                                empty_slot: slot_index
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_identity_slot_loop(slot_occupied, slot_keys, slot_records, table_len, next_slot, target_key, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+machine dedup_identity_open_loop(
+    identities: @[u64],
+    cursor: u64,
+    slot_occupied: @mutable [bool],
+    slot_keys: @mutable [u64],
+    slot_records: @mutable [u32],
+    table_len: u64,
+    unique_count: u64,
+    reused_hits: u64,
+    out_record_indices: @mutable [u32]
+) -> IdentityPoolSummary
+    requires identities.length <= 4096u64
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_records.length
+    requires identities.length <= out_record_indices.length
+    requires cursor <= identities.length
+    requires unique_count <= cursor
+    requires reused_hits <= cursor
+    terminates by identities.length - cursor
+{
+    transition cursor == identities.length {
+        true -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits },
+        false -> {
+            let key: u64 = identities[cursor];
+            let start_slot: u64 = identity_u64_slot_hash(key) % table_len;
+            let probe: IdentitySlotProbe = probe_identity_slot_loop(
+                @slot_occupied[..],
+                @slot_keys[..],
+                @slot_records[..],
+                table_len,
+                start_slot,
+                key,
+                table_len
+            );
+            match probe.found {
+                true -> {
+                    out_record_indices[cursor] = probe.record_index;
+                    dedup_identity_open_loop(
+                        identities,
+                        cursor + 1u64,
+                        slot_occupied,
+                        slot_keys,
+                        slot_records,
+                        table_len,
+                        unique_count,
+                        reused_hits + 1u64,
+                        out_record_indices
+                    )
+                },
+                false ->
+                    match !slot_occupied[probe.empty_slot] {
+                        true -> {
+                            slot_occupied[probe.empty_slot] = true;
+                            slot_keys[probe.empty_slot] = key;
+                            slot_records[probe.empty_slot] = unique_count as u32;
+                            out_record_indices[cursor] = unique_count as u32;
+                            dedup_identity_open_loop(
+                                identities,
+                                cursor + 1u64,
+                                slot_occupied,
+                                slot_keys,
+                                slot_records,
+                                table_len,
+                                unique_count + 1u64,
+                                reused_hits,
+                                out_record_indices
+                            )
+                        },
+                        false -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `finite_families.rs::IdentityRecordIndex` open-addressed O(1)
+// identity-to-record deduplication.
+public machine dedup_identity_record_pool_open(
+    identities: @[u64],
+    slot_occupied: @mutable [bool],
+    slot_keys: @mutable [u64],
+    slot_records: @mutable [u32],
+    table_len: u64,
+    out_record_indices: @mutable [u32]
+) -> IdentityPoolSummary
+    requires identities.length <= 4096u64
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_records.length
+    requires identities.length <= out_record_indices.length
+{
+    dedup_identity_open_loop(identities, 0u64, slot_occupied, slot_keys, slot_records, table_len, 0u64, 0u64, out_record_indices)
+}
