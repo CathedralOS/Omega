@@ -5,12 +5,34 @@ import subprocess
 import tempfile
 import struct
 import unittest
+from unittest.mock import patch
 
 import construct
 from replay_hosted_build import missing_import, selected_product_packet
 
 
 class ConstructionInputTests(unittest.TestCase):
+    def test_deployment_purposes_keep_the_same_guest_and_roots(self):
+        import whole_request
+        from independent.process_domain import epsilon_literal
+
+        wire, manifest = construct.compiler_input(with_build_sources=True)
+        roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
+        arguments = epsilon_literal(wire) + b', ' + epsilon_literal(roots) + b');'
+        # Exercise the real embedding without requiring a built xtask for this adapter test.
+        with patch.object(whole_request, 'pack', return_value=b''):
+            for options, call in [
+                ({}, b'self.construct_deployment('),
+                ({'plan_target': 'macos_arm64'}, b'self.verify_plan("macos_arm64", '),
+                ({'probe_target': 'macos_arm64'}, b'self.probe_deployment("macos_arm64", '),
+            ]:
+                with self.subTest(options=options):
+                    source = whole_request.deployment_constructor(Path('.'), wire, manifest, **options)
+                    self.assertEqual(source.count(call + arguments), 1)
+            with self.assertRaises(ValueError):
+                whole_request.deployment_constructor(Path('.'), wire, manifest,
+                                                     plan_target='macos_arm64', probe_target='linux_arm64')
+
     def test_withheld_import_matches_exact_target_with_optional_binding(self):
         relative = 'nested/unit.omg'
         for target in (relative, relative + ' as unit_2'):

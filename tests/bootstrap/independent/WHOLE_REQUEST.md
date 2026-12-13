@@ -766,6 +766,34 @@ a profile without an entry slot or a changed invocation refuses with exit 3.
 Planning stops before Product admission, provider execution, optimization
 or tape publication. Omit `--plan-target` for ordinary Alpha construction.
 
+### Find the first Product refusal after hosted Build replay
+
+Use the same deployment with `--probe-target` to continue through service
+admission and compile the entry resolved by Build. The embedding chooses
+the target and compares the entire guest packet before reading its header.
+The probe uses the ordinary construction compiler and never publishes a tape.
+
+```sh
+tools=tests/bootstrap/independent
+revision=$(git rev-parse f4b4eede2a25)
+python3 "$tools/whole_request.py" "$work/probe" --product-cli \
+  --deployment-revision "$revision" --probe-target macos_arm64
+```
+
+Follow [the deployment compilation steps](#compile-epsilon-on-the-deployment-input-profile)
+with `$work/probe/whole.epsilon` and feed the compiled constructor
+`$work/probe/product.bin`. Keep the constructor's output in `probe.out`.
+Use [construction_observation](construct.py) with the packet and its
+`product.json` manifest to map a refusal coordinate to the owning Product
+or Build source, line and byte column. The guest reports 1 for invalid
+source, 2 for unsupported features and 3 for resource limits. A framing
+failure reports 3 without a coordinate.
+
+Success (`00 2a 00 00 00`) means the subset reached the publication step.
+An unsupported optimization selection still reports Incomplete after
+Product checking. A probe does not execute hosted providers, emit a native
+image or establish an optimized self-rebuild.
+
 ### Publish a constructor for the selected hosted Product
 
 The ordinary planner first runs on both source trees. After their source and
