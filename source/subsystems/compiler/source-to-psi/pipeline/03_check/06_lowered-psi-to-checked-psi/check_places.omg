@@ -4663,25 +4663,26 @@ public machine check_deref_read_inst(
         requires place < |psi|::MAX_PLACES
     {
         let descriptor: u64 = |cint|::shared_view_binding(ir, state, place, before);
-        let recast: u64 = |psi|::defining_inst(ir, descriptor, before);
-        transition ir.places[place].name_len == 0 && before > 1 && before < |psi|::MAX_INSTS && (ir.inst_flags[before - 1] & |psi|::INST_ERASED) != 0
-                && descriptor > 0 && descriptor < |psi|::MAX_VALS && recast > 0 && recast < |psi|::MAX_INSTS && ir.insts[recast].op == |psi|::OP_RECAST
-                && ir.insts[recast].imm == |psi|::ACCESS_SHARED {
-            true -> checked_source_loan(state, descriptor, ir.insts[recast].arg0),
-            _ -> 0
-        }
-    }
-    machine checked_source_loan(
-        state: @|cst|::CheckState,
-        descriptor: u64,
-        source: u64
-    ) -> u64
-        requires descriptor < |psi|::MAX_VALS
-    {
-        let loan: u64 = state.val_loan_id[descriptor] as u64;
-        transition loan > 0 && loan < 32 && source > 0 && (state.loan_val[loan] as u64) == source && state.loan_active[loan] == |cst|::LOAN_ACTIVE
-                && state.loan_kind[loan] == (|psi|::ACCESS_SHARED as u8) {
-            true -> loan,
+        let definition: u64 = |psi|::defining_inst(ir, descriptor, before);
+        transition ir.places[place].name_len == 0 && before > 1 && before < |psi|::MAX_INSTS && descriptor > 0 && descriptor < |psi|::MAX_VALS
+                && definition > 0 && definition < |psi|::MAX_INSTS {
+            true -> {
+                let producer: |psi|::Inst = ir.insts[definition];
+                let loan: u64 = state.val_loan_id[descriptor] as u64;
+                transition loan > 0 && loan < 32 && state.loan_active[loan] == |cst|::LOAN_ACTIVE && state.loan_kind[loan] == (|psi|::ACCESS_SHARED as u8) {
+                    true ->
+                        match {
+                            producer.op == |psi|::OP_RECAST && producer.imm == |psi|::ACCESS_SHARED && (ir.inst_flags[before - 1] & |psi|::INST_ERASED) != 0 && producer.arg0 > 0 && (state.loan_val[loan] as u64) == producer.arg0 ->
+                                loan,
+                            // A call may return the loan still carried by its argument.
+                            // The proof binding observes the result without moving it.
+                            producer.op == |psi|::OP_CALL && producer.type_id == |psi|::TY_BORROW && state.place_state[place] == |cst|::PSTATE_INIT && state.val_known[descriptor] == 1 && (ir.place_flags[place] & |psi|::PLACE_ERASED) != 0 && ir.val_elem_types[descriptor] == ir.places[place].elem_type && ir.insts[before].type_id == ir.places[place].elem_type ->
+                                loan,
+                            _ -> 0
+                        },
+                    _ -> 0
+                }
+            },
             _ -> 0
         }
     }

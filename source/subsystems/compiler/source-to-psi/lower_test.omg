@@ -1292,7 +1292,7 @@ machine test_wave8b_contracts_and_indexing(
         prog,
         ir,
         @mutable cs
-    );
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
 
     // 2. Parameterized domain membership `b in Mark<Tag>` in contract (positive + negative twin).
     let dm_pos: [u8; 127] = "data Tag {} data Box { x: u64; } domain<T> Box::Mark<T>; machine ok(b: Box in Mark<Tag>) -> u64 requires b in Mark<Tag> { b.x }";
@@ -2445,7 +2445,7 @@ machine lower_projected_borrow_result_contract(
     require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
     require_true(|index|::scan_file(@invalid[..], ts, prog));
     let invalid_did: u64 = find_last_machine_did(prog);
-    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
 machine lower_dereferenced_borrow_result_contract(
@@ -2466,7 +2466,7 @@ machine lower_dereferenced_borrow_result_contract(
     require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
     require_true(|index|::scan_file(@invalid[..], ts, prog));
     let invalid_did: u64 = find_last_machine_did(prog);
-    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
 machine lower_imported_index_constant(

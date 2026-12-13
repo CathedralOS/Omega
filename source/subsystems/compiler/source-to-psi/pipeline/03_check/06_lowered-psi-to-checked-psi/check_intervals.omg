@@ -1840,7 +1840,12 @@ public machine shared_view_binding(
     place: u64,
     before: u64
 ) -> u64 {
-    let first: u64 = |psi|::block_start(ir, before, 1);
+    // Formation clauses are a linear instruction range outside the CFG.
+    let clause: u64 = ir.formation.first_clause as u64;
+    let first: u64 = match clause > ir.inst_count && before >= clause && before < ir.formation.clause_end as u64 {
+        true -> clause,
+        _ -> |psi|::block_start(ir, before, 1)
+    };
     transition place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_LOCAL && ir.places[place].type_id == |psi|::TY_BORROW
             && state.place_ver[place] == 1 && first > 0 && before > first && before < |psi|::MAX_INSTS {
         true -> {
