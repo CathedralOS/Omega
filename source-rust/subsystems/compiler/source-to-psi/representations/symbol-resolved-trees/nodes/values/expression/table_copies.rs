@@ -10,6 +10,16 @@ use crate::source_resolved::values::expression::{
 use arena::{Handle, HandleSpan};
 
 const SMALL_COPY_MAP_INLINE: usize = 16;
+const SMALL_COPY_MAP_SPILL_INITIAL_SLOTS: usize = 64;
+
+#[inline]
+fn handle_slot_hash(arena_index: u32, generation: u32) -> u64 {
+    let low = arena_index as u64;
+    let gen_part = generation as u64;
+    let mixed_a = low ^ (low << 17) ^ (low >> 7) ^ (gen_part << 29) ^ (gen_part >> 3);
+    let mixed_b = mixed_a ^ (mixed_a >> 33);
+    mixed_b ^ (mixed_b >> 16)
+}
 
 trait HandleOrder: Copy + Eq {
     fn order_key(self) -> (u32, u32);
@@ -27,7 +37,10 @@ enum SmallHandleMap<H> {
         entries: [(H, H); SMALL_COPY_MAP_INLINE],
         len: usize,
     },
-    Spilled(Vec<(H, H)>),
+    Spilled {
+        slots: Vec<Option<(H, H)>>,
+        count: usize,
+    },
 }
 
 impl<H: HandleOrder> SmallHandleMap<H> {
@@ -43,11 +56,54 @@ impl<H: HandleOrder> SmallHandleMap<H> {
             Self::Inline { entries, len } => entries[..*len]
                 .iter()
                 .find_map(|(original, copied)| (*original == key).then_some(*copied)),
-            Self::Spilled(entries) => entries
-                .binary_search_by_key(&key.order_key(), |&(original, _)| original.order_key())
-                .ok()
-                .map(|slot| entries[slot].1),
+            Self::Spilled { slots, .. } => {
+                let (arena_index, generation) = key.order_key();
+                let mask = slots.len() - 1;
+                let mut slot_index = (handle_slot_hash(arena_index, generation) as usize) & mask;
+                loop {
+                    let (original, copied) = slots[slot_index]?;
+                    if original == key {
+                        return Some(copied);
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
         }
+    }
+
+    fn upsert_into_slots(slots: &mut [Option<(H, H)>], key: H, value: H) -> bool {
+        let (arena_index, generation) = key.order_key();
+        let mask = slots.len() - 1;
+        let mut slot_index = (handle_slot_hash(arena_index, generation) as usize) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some((key, value));
+                    return true;
+                }
+                Some((existing_key, _)) if existing_key == key => {
+                    slots[slot_index] = Some((key, value));
+                    return false;
+                }
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash_slots(slots: &mut Vec<Option<(H, H)>>, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for (key, value) in slots.drain(..).flatten() {
+            let (arena_index, generation) = key.order_key();
+            let mut slot_index = (handle_slot_hash(arena_index, generation) as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some((key, value));
+        }
+        *slots = next_slots;
     }
 
     fn insert(&mut self, key: H, value: H) {
@@ -63,33 +119,26 @@ impl<H: HandleOrder> SmallHandleMap<H> {
                     entries[*len] = (key, value);
                     *len += 1;
                 } else {
-                    let mut spilled = Vec::with_capacity(SMALL_COPY_MAP_INLINE * 2);
-                    spilled.extend_from_slice(&entries[..*len]);
-                    spilled.push((key, value));
-                    spilled.sort_unstable_by_key(|&(original, _)| original.order_key());
-                    *self = Self::Spilled(spilled);
+                    let mut slots = vec![None; SMALL_COPY_MAP_SPILL_INITIAL_SLOTS];
+                    let mut count = 0usize;
+                    for &(existing_key, existing_value) in &entries[..*len] {
+                        if Self::upsert_into_slots(&mut slots, existing_key, existing_value) {
+                            count += 1;
+                        }
+                    }
+                    if Self::upsert_into_slots(&mut slots, key, value) {
+                        count += 1;
+                    }
+                    *self = Self::Spilled { slots, count };
                 }
             }
-            Self::Spilled(entries) => {
-                let target_key = key.order_key();
-                if let Some((last_original, last_value)) = entries.last_mut() {
-                    match last_original.order_key().cmp(&target_key) {
-                        std::cmp::Ordering::Less => {
-                            entries.push((key, value));
-                            return;
-                        }
-                        std::cmp::Ordering::Equal => {
-                            *last_value = value;
-                            return;
-                        }
-                        std::cmp::Ordering::Greater => {}
-                    }
+            Self::Spilled { slots, count } => {
+                if (*count + 1) * 2 > slots.len() {
+                    let next_len = slots.len() * 2;
+                    Self::rehash_slots(slots, next_len);
                 }
-                match entries
-                    .binary_search_by_key(&target_key, |&(original, _)| original.order_key())
-                {
-                    Ok(slot) => entries[slot].1 = value,
-                    Err(slot) => entries.insert(slot, (key, value)),
+                if Self::upsert_into_slots(slots, key, value) {
+                    *count += 1;
                 }
             }
         }
@@ -925,5 +974,46 @@ impl ExpressionTable {
                 span
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod small_handle_map_tests {
+    use super::{ExpressionHandle, SMALL_COPY_MAP_INLINE, SmallHandleMap};
+    use arena::Handle;
+
+    #[test]
+    fn small_handle_map_spills_to_open_addressed_table_and_overwrites_cleanly() {
+        let mut map: SmallHandleMap<ExpressionHandle> = SmallHandleMap::new(Handle::invalid());
+        for i in 1..=(SMALL_COPY_MAP_INLINE as u32) {
+            let k = Handle::from_parts(i, 1);
+            let v = Handle::from_parts(i * 10, 1);
+            map.insert(k, v);
+            assert_eq!(map.get(k), Some(v));
+        }
+        assert!(matches!(map, SmallHandleMap::Inline { .. }));
+
+        // Spill and force multiple rehashes.
+        for i in 1..=80u32 {
+            let k = Handle::from_parts(100 + i, 2);
+            let v = Handle::from_parts(1000 + i, 2);
+            map.insert(k, v);
+            assert_eq!(map.get(k), Some(v));
+        }
+        assert!(matches!(
+            map,
+            SmallHandleMap::Spilled { count, ref slots } if count == SMALL_COPY_MAP_INLINE + 80 && slots.len() >= 256
+        ));
+
+        // Overwrite an existing spilled entry without growing count.
+        let existing_key = Handle::from_parts(1, 1);
+        let updated_val = Handle::from_parts(9999, 3);
+        map.insert(existing_key, updated_val);
+        assert_eq!(map.get(existing_key), Some(updated_val));
+        assert!(matches!(
+            map,
+            SmallHandleMap::Spilled { count, .. } if count == SMALL_COPY_MAP_INLINE + 80
+        ));
+        assert_eq!(map.get(Handle::from_parts(999, 9)), None);
     }
 }
