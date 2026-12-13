@@ -24,14 +24,29 @@ public data HandlePair [copy] {
     replacement: u32;
 }
 
+public const INLINE_HANDLE_MAP_LIMIT: u64 = 16u64;
+
 public data HandleKey [copy] {
     arena_index: u32;
     generation: u32;
 }
 
-public data SortedCopyEntry [copy] {
+public data HandleMapEntry [copy] {
     key: HandleKey;
     copied: u32;
+}
+
+public data HandleMapSlot [copy] {
+    occupied: bool;
+    key: HandleKey;
+    copied: u32;
+}
+
+public data SmallHandleMap [copy] {
+    inline_entries: [HandleMapEntry; 16];
+    inline_count: u64;
+    spilled: bool;
+    occupied_count: u64;
 }
 
 public data SortedOriginEntry [copy] {
@@ -112,102 +127,257 @@ public machine remap_symbol_handle(
 }
 
 /*
-    O(log N) binary search lower bound on a sorted copy table.
+    1:1 mirror of `SmallHandleMap<T>` in `symbol_copies.rs`:
+    16-entry inline fast path that spills into an open-addressed table keyed by
+    `(arena_index, generation)`, preserving first-entry semantics without O(N^2) shifts.
 */
-machine lower_bound_copy_step(
-    entries: @[SortedCopyEntry],
-    limit: u64,
+public machine handle_key_hash(
+    key: HandleKey
+) -> u64 {
+    let arena_wide: u64 = key.arena_index as u64;
+    let generation_wide: u64 = key.generation as u64;
+    let step_0: u64 = arena_wide ^ (generation_wide << 17u64);
+    let step_1: u64 = step_0 ^ (step_0 >> 16u64);
+    let low_bits: u64 = step_1 & 4294967295u64;
+    let step_2: u64 = step_1 ^ (low_bits << 11u64);
+    step_2 ^ (step_2 >> 19u64)
+}
+
+public machine small_handle_map_new(
+) -> SmallHandleMap {
+    let empty_entry: HandleMapEntry = HandleMapEntry {
+        key: HandleKey { arena_index: 0u32, generation: 0u32 },
+        copied: INVALID_HANDLE
+    };
+    SmallHandleMap {
+        inline_entries: [
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry
+        ],
+        inline_count: 0u64,
+        spilled: false,
+        occupied_count: 0u64
+    }
+}
+
+machine find_inline_handle_loop(
+    entries: @[HandleMapEntry],
+    count: u64,
     target: HandleKey,
-    lo: u64,
-    hi: u64,
-    remaining: u64
-) -> u64
-    requires limit <= entries.length
-    requires lo <= hi
-    requires hi <= limit
-    ensures result <= limit
-    terminates by remaining
+    entry_index: u64
+) -> LookupResult
+    requires count <= entries.length && entry_index <= count
+    terminates by count - entry_index
 {
-    match remaining == 0u64 || lo >= hi {
-        true -> lo,
+    match entry_index < count {
+        false -> LookupResult { found: false, value: INVALID_HANDLE },
+        true -> {
+            let entry: HandleMapEntry = entries[entry_index];
+            match handle_key_equal(entry.key, target) {
+                true -> LookupResult { found: true, value: entry.copied },
+                false -> find_inline_handle_loop(entries, count, target, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_open_handle_slot_loop(
+    slots: @[HandleMapSlot],
+    target: HandleKey,
+    slot_index: u64,
+    remaining_probes: u64
+) -> LookupResult
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> LookupResult { found: false, value: INVALID_HANDLE },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
-                false -> lo,
+            let current: HandleMapSlot = slots[slot_index];
+            match current.occupied {
+                false -> LookupResult { found: false, value: INVALID_HANDLE },
                 true ->
-                    match handle_key_less(entries[mid].key, target) {
-                        true -> lower_bound_copy_step(entries, limit, target, mid + 1u64, hi, remaining - 1u64),
-                        false -> lower_bound_copy_step(entries, limit, target, lo, mid, remaining - 1u64)
+                    match handle_key_equal(current.key, target) {
+                        true -> LookupResult { found: true, value: current.copied },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            lookup_open_handle_slot_loop(slots, target, next_slot, remaining_probes - 1u64)
+                        }
                     }
             }
         }
     }
 }
 
-public machine lookup_sorted_copy(
-    entries: @[SortedCopyEntry],
-    len: u64,
+public machine small_handle_map_get(
+    handle_map: @SmallHandleMap,
+    overflow_slots: @[HandleMapSlot],
     target: HandleKey
 ) -> LookupResult
-    requires len <= entries.length
+    requires overflow_slots.length > 0u64
 {
-    let pos: u64 = lower_bound_copy_step(entries, len, target, 0u64, len, len);
-    match pos < len {
-        false -> LookupResult { found: false, value: INVALID_HANDLE },
+    match handle_map.spilled {
+        false -> {
+            let current_inline: u64 = match handle_map.inline_count <= INLINE_HANDLE_MAP_LIMIT {
+                true -> handle_map.inline_count,
+                false -> INLINE_HANDLE_MAP_LIMIT
+            };
+            find_inline_handle_loop(@handle_map.inline_entries[..], current_inline, target, 0u64)
+        },
         true -> {
-            let entry: SortedCopyEntry = entries[pos];
-            match handle_key_equal(entry.key, target) {
-                true -> LookupResult { found: true, value: entry.copied },
-                false -> LookupResult { found: false, value: INVALID_HANDLE }
+            let slot_count: u64 = overflow_slots.length;
+            let start_slot: u64 = handle_key_hash(target) % slot_count;
+            lookup_open_handle_slot_loop(overflow_slots, target, start_slot, slot_count)
+        }
+    }
+}
+
+machine insert_open_handle_slot_loop(
+    slots: @mutable [HandleMapSlot],
+    key: HandleKey,
+    copied: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false -> {
+            let current: HandleMapSlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = HandleMapSlot { occupied: true, key: key, copied: copied };
+                    true
+                },
+                true ->
+                    match handle_key_equal(current.key, key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            insert_open_handle_slot_loop(slots, key, copied, next_slot, remaining_probes - 1u64)
+                        }
+                    }
             }
         }
     }
 }
 
-machine shift_copy_entries_right(
-    entries: @mutable [SortedCopyEntry],
-    pos: u64,
-    cursor: u64
-)
-    requires pos <= cursor
-    requires cursor < entries.length
-    terminates by cursor - pos
+machine insert_open_handle_slot_if_absent(
+    slots: @mutable [HandleMapSlot],
+    key: HandleKey,
+    copied: u32
+) -> bool
+    requires slots.length > 0u64
 {
-    match cursor > pos {
-        false -> {
-        },
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = handle_key_hash(key) % slot_count;
+    insert_open_handle_slot_loop(slots, key, copied, start_slot, slot_count)
+}
+
+machine spill_inline_handles_loop(
+    entries: @[HandleMapEntry],
+    count: u64,
+    slots: @mutable [HandleMapSlot],
+    entry_index: u64
+)
+    requires slots.length > 0u64 && count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
         true -> {
-            entries[cursor] = entries[cursor - 1u64];
-            shift_copy_entries_right(entries, pos, cursor - 1u64)
+            let entry: HandleMapEntry = entries[entry_index];
+            let ignored: bool = insert_open_handle_slot_if_absent(slots, entry.key, entry.copied);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_handles_loop(entries, count, slots, entry_index + 1u64)
         }
     }
 }
 
-/*
-    Insert `(key, copied)` into a sorted copy table only if `key` is absent,
-    preserving first-entry semantics matching `SymbolCopy::type_span`.
-*/
-public machine insert_sorted_copy_if_absent(
-    entries: @mutable [SortedCopyEntry],
-    len: u64,
+public machine small_handle_map_insert_if_absent(
+    handle_map: @mutable SmallHandleMap,
+    overflow_slots: @mutable [HandleMapSlot],
     key: HandleKey,
     copied: u32
-) -> u64
-    requires len < entries.length
-    ensures result <= len + 1u64
-    ensures result <= entries.length
+) -> bool
+    requires overflow_slots.length > 0u64
 {
-    let pos: u64 = lower_bound_copy_step(entries, len, key, 0u64, len, len);
-    let exists: bool = match pos < len {
-        true -> handle_key_equal(entries[pos].key, key),
-        false -> false
-    };
-    match exists {
-        true -> len,
+    match handle_map.spilled {
         false -> {
-            shift_copy_entries_right(entries, pos, len);
-            entries[pos] = SortedCopyEntry { key: key, copied: copied };
-            len + 1u64
+            let current_inline: u64 = match handle_map.inline_count <= INLINE_HANDLE_MAP_LIMIT {
+                true -> handle_map.inline_count,
+                false -> INLINE_HANDLE_MAP_LIMIT
+            };
+            let existing: LookupResult = find_inline_handle_loop(@handle_map.inline_entries[..], current_inline, key, 0u64);
+            match existing.found {
+                true -> false,
+                false ->
+                    match current_inline < INLINE_HANDLE_MAP_LIMIT {
+                        true -> {
+                            handle_map.inline_entries[current_inline] = HandleMapEntry { key: key, copied: copied };
+                            handle_map.inline_count = current_inline + 1u64;
+                            handle_map.occupied_count = handle_map.inline_count;
+                            true
+                        },
+                        false -> {
+                            spill_inline_handles_loop(@handle_map.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            handle_map.spilled = true;
+                            let inserted: bool = insert_open_handle_slot_if_absent(overflow_slots, key, copied);
+                            match inserted {
+                                true -> {
+                                    match handle_map.occupied_count < 18446744073709551615u64 {
+                                        true -> {
+                                            handle_map.occupied_count = handle_map.occupied_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            inserted
+                        }
+                    }
+            }
+        },
+        true -> {
+            let inserted: bool = insert_open_handle_slot_if_absent(overflow_slots, key, copied);
+            match inserted {
+                true -> {
+                    match handle_map.occupied_count < 18446744073709551615u64 {
+                        true -> {
+                            handle_map.occupied_count = handle_map.occupied_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            inserted
         }
     }
 }

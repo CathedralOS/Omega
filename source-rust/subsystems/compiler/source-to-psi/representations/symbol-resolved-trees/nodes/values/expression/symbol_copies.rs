@@ -6,8 +6,7 @@ use crate::source_resolved::expression::{
     ExpressionHandle, ExpressionNode, MatchPattern, StaticMachineArgument,
 };
 use crate::source_resolved::types::{
-    FixedArrayLength, GenericApplicationOrigin, OperandLifetimeOwner, OperandLifetimeOwnerHandle,
-    TypeConstraint, TypeReference,
+    FixedArrayLength, GenericApplicationOrigin, OperandLifetimeOwner, TypeConstraint, TypeReference,
 };
 use arena::{Handle, HandleSpan};
 use symbols::SymbolHandle;
@@ -203,35 +202,114 @@ fn handle_order_key<T>(handle: Handle<T>) -> (u32, u32) {
     (handle.arena_index(), handle.generation())
 }
 
-fn lookup_sorted_copy<T>(entries: &[(Handle<T>, Handle<T>)], key: Handle<T>) -> Option<Handle<T>> {
-    entries
-        .binary_search_by_key(&handle_order_key(key), |&(original, _)| {
-            handle_order_key(original)
-        })
-        .ok()
-        .map(|slot| entries[slot].1)
+const INLINE_HANDLE_MAP_LIMIT: usize = 16;
+
+fn handle_hash<T>(handle: Handle<T>) -> usize {
+    let mut mixed = (handle.arena_index() as u64) ^ ((handle.generation() as u64) << 17);
+    mixed ^= mixed >> 16;
+    let low = mixed & 4_294_967_295u64;
+    mixed ^= low << 11;
+    mixed ^= mixed >> 19;
+    mixed as usize
 }
 
-fn insert_sorted_copy_if_absent<T>(
-    entries: &mut Vec<(Handle<T>, Handle<T>)>,
-    key: Handle<T>,
-    value: Handle<T>,
-) {
-    let target_key = handle_order_key(key);
-    if let Some(&(last_original, _)) = entries.last() {
-        match handle_order_key(last_original).cmp(&target_key) {
-            std::cmp::Ordering::Less => {
-                entries.push((key, value));
-                return;
-            }
-            std::cmp::Ordering::Equal => return,
-            std::cmp::Ordering::Greater => {}
+enum SmallHandleMap<T> {
+    Inline {
+        entries: [(Handle<T>, Handle<T>); INLINE_HANDLE_MAP_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<Option<(Handle<T>, Handle<T>)>>,
+        occupied_count: usize,
+    },
+}
+
+impl<T> SmallHandleMap<T> {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [(Handle::invalid(), Handle::invalid()); INLINE_HANDLE_MAP_LIMIT],
+            count: 0,
         }
     }
-    if let Err(slot) =
-        entries.binary_search_by_key(&target_key, |&(original, _)| handle_order_key(original))
-    {
-        entries.insert(slot, (key, value));
+
+    fn get(&self, key: Handle<T>) -> Option<Handle<T>> {
+        match self {
+            Self::Inline { entries, count } => entries[..*count]
+                .iter()
+                .find_map(|&(original, copied)| (original == key).then_some(copied)),
+            Self::Spilled { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = handle_hash(key) & mask;
+                loop {
+                    match slots[slot_index] {
+                        None => return None,
+                        Some((original, copied)) if original == key => return Some(copied),
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+            }
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: Handle<T>, value: Handle<T>) {
+        match self {
+            Self::Inline { entries, count } => {
+                for &(original, _) in &entries[..*count] {
+                    if original == key {
+                        return;
+                    }
+                }
+                if *count < INLINE_HANDLE_MAP_LIMIT {
+                    entries[*count] = (key, value);
+                    *count += 1;
+                    return;
+                }
+                let mut slots = vec![None; 64];
+                for &(original, copied) in &entries[..*count] {
+                    insert_handle_slot_if_absent(&mut slots, original, copied);
+                }
+                let inserted = insert_handle_slot_if_absent(&mut slots, key, value);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for (original, copied) in slots.iter().copied().flatten() {
+                        insert_handle_slot_if_absent(&mut grown, original, copied);
+                    }
+                    *slots = grown;
+                }
+                if insert_handle_slot_if_absent(slots, key, value) {
+                    *occupied_count += 1;
+                }
+            }
+        }
+    }
+}
+
+fn insert_handle_slot_if_absent<T>(
+    slots: &mut [Option<(Handle<T>, Handle<T>)>],
+    key: Handle<T>,
+    value: Handle<T>,
+) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = handle_hash(key) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some((key, value));
+                return true;
+            }
+            Some((original, _)) if original == key => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
     }
 }
 
@@ -239,12 +317,9 @@ struct SymbolCopy<'program, 'substitutions> {
     program: &'program mut SymbolResolvedTrees,
     substitutions: &'substitutions [(SymbolHandle, SymbolHandle)],
     type_arguments: &'substitutions [(SymbolHandle, TypeReference)],
-    types: Vec<(Handle<TypeReference>, Handle<TypeReference>)>,
-    callables: Vec<(
-        crate::source_resolved::callable_values::RuntimeCallableContractHandle,
-        crate::source_resolved::callable_values::RuntimeCallableContractHandle,
-    )>,
-    lifetime_owners: Vec<(OperandLifetimeOwnerHandle, OperandLifetimeOwnerHandle)>,
+    types: SmallHandleMap<TypeReference>,
+    callables: SmallHandleMap<crate::source_resolved::callable_values::RuntimeCallableContract>,
+    lifetime_owners: SmallHandleMap<OperandLifetimeOwner>,
     generic_origins: Option<Vec<((u32, u32), Handle<TypeReference>)>>,
     visited_payloads: Vec<ExpressionHandle>,
 }
@@ -259,9 +334,9 @@ impl<'program, 'substitutions> SymbolCopy<'program, 'substitutions> {
             program,
             substitutions,
             type_arguments,
-            types: Vec::new(),
-            callables: Vec::new(),
-            lifetime_owners: Vec::new(),
+            types: SmallHandleMap::new(),
+            callables: SmallHandleMap::new(),
+            lifetime_owners: SmallHandleMap::new(),
             generic_origins: None,
             visited_payloads: Vec::new(),
         }
@@ -953,7 +1028,7 @@ impl SymbolCopy<'_, '_> {
         if !source.is_valid() {
             return source;
         }
-        if let Some(copied) = lookup_sorted_copy(&self.types, source) {
+        if let Some(copied) = self.types.get(source) {
             return copied;
         }
         let reference = self
@@ -967,7 +1042,7 @@ impl SymbolCopy<'_, '_> {
             .declarations_mut()
             .child_type_references
             .insert(TypeReference::Unit);
-        insert_sorted_copy_if_absent(&mut self.types, source, copied);
+        self.types.insert_if_absent(source, copied);
         let reference = self.type_payload(reference);
         *self
             .program
@@ -1057,7 +1132,8 @@ impl SymbolCopy<'_, '_> {
             .insert_many(references.iter().map(|_| TypeReference::Unit));
         for position in 0..source.count() {
             let original = source.handle_at(position);
-            insert_sorted_copy_if_absent(&mut self.types, original, copied.handle_at(position));
+            self.types
+                .insert_if_absent(original, copied.handle_at(position));
         }
         for (position, reference) in (0..source.count()).zip(references) {
             let destination = copied.handle_at(position);
@@ -1092,7 +1168,7 @@ impl SymbolCopy<'_, '_> {
                 .declaration;
             let copied = self.symbol(declaration);
             if copied != declaration {
-                let owner = match lookup_sorted_copy(&self.lifetime_owners, owner) {
+                let owner = match self.lifetime_owners.get(owner) {
                     Some(copied) => copied,
                     None => {
                         let copied = self.program.tables.types.operand_lifetime_owners.insert(
@@ -1100,7 +1176,7 @@ impl SymbolCopy<'_, '_> {
                                 declaration: copied,
                             },
                         );
-                        insert_sorted_copy_if_absent(&mut self.lifetime_owners, owner, copied);
+                        self.lifetime_owners.insert_if_absent(owner, copied);
                         copied
                     }
                 };
@@ -1179,7 +1255,7 @@ impl SymbolCopy<'_, '_> {
         &mut self,
         source: crate::source_resolved::callable_values::RuntimeCallableContractHandle,
     ) -> crate::source_resolved::callable_values::RuntimeCallableContractHandle {
-        if let Some(copied) = lookup_sorted_copy(&self.callables, source) {
+        if let Some(copied) = self.callables.get(source) {
             return copied;
         }
         let mut declaration = self
@@ -1195,7 +1271,7 @@ impl SymbolCopy<'_, '_> {
             .declarations
             .runtime_callable_contracts
             .append(Default::default());
-        insert_sorted_copy_if_absent(&mut self.callables, source, copied);
+        self.callables.insert_if_absent(source, copied);
         declaration.lexical_owner = self.symbol(declaration.lexical_owner);
         declaration.signature = self.signature(&declaration.signature);
         *self
@@ -1586,5 +1662,31 @@ mod tests {
                 .copy_expression_with_symbols(ExpressionHandle::invalid(), &[])
                 .is_valid()
         );
+    }
+
+    #[test]
+    fn small_handle_map_preserves_first_entry_across_inline_spill_and_growth() {
+        let mut handle_map: SmallHandleMap<TypeReference> = SmallHandleMap::new();
+        for arena_index in (0u32..80).rev() {
+            let key = Handle::from_parts(arena_index, 1);
+            let first_value = Handle::from_parts(arena_index + 1000, 1);
+            let duplicate_value = Handle::from_parts(arena_index + 9000, 1);
+            handle_map.insert_if_absent(key, first_value);
+            handle_map.insert_if_absent(key, duplicate_value);
+            assert_eq!(handle_map.get(key), Some(first_value));
+        }
+        // Same arena_index with a different generation is distinct.
+        for arena_index in 0u32..80 {
+            let key_gen1 = Handle::from_parts(arena_index, 1);
+            let key_gen2 = Handle::from_parts(arena_index, 2);
+            let value_gen2 = Handle::from_parts(arena_index + 2000, 2);
+            assert_eq!(handle_map.get(key_gen2), None);
+            handle_map.insert_if_absent(key_gen2, value_gen2);
+            assert_eq!(handle_map.get(key_gen2), Some(value_gen2));
+            assert_eq!(
+                handle_map.get(key_gen1),
+                Some(Handle::from_parts(arena_index + 1000, 1))
+            );
+        }
     }
 }
