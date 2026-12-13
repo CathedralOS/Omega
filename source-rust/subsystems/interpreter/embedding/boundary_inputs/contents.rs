@@ -365,15 +365,21 @@ impl TerminalExecution<'_> {
                     ..
                 } => {
                     let start = partition_point_sorted(values, |value| value.path < leaf.path);
-                    let values = values[start..]
-                        .iter()
-                        .take_while(|value| value.path.starts_with(&leaf.path))
-                        .map(|value| match &value.contents {
-                            TerminalStorageContents::Scalar { value, .. } => Ok(value.clone()),
+                    // The validated paths are canonical, so all elements of
+                    // this array occupy one contiguous span after the lower bound.
+                    let tail = &values[start..];
+                    let length =
+                        partition_point_sorted(tail, |value| value.path.starts_with(&leaf.path));
+                    staged.stage_array_from(
+                        self,
+                        *structural_type,
+                        &tail[..length],
+                        destination,
+                        |element| match &element.contents {
+                            TerminalStorageContents::Scalar { value, .. } => Ok(value),
                             _ => Err(invalid("byte array element is not a scalar")),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    staged.stage_array(self, *structural_type, &values, destination)?;
+                        },
+                    )?;
                 }
                 StorageLeafKind::EmptyScalarArray {
                     destination,
@@ -656,6 +662,98 @@ mod tests {
         check(&leaves);
     }
 
+    fn declaration(id: StructuralTypeId, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(0),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+        }
+    }
+
+    #[test]
+    fn entry_byte_array_spans_keep_adjacent_rows_separate() {
+        use crate::storage::primitive_storage::encoding::{
+            byte_integer_type, unsigned_byte_scalar,
+        };
+        let byte = StructuralTypeId::new(1).unwrap();
+        let row = StructuralTypeId::new(2).unwrap();
+        let matrix = StructuralTypeId::new(3).unwrap();
+        let scalar = semantic_vocabulary::ScalarType::Integer(byte_integer_type().unwrap());
+        let array = |element, length| StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        };
+        let mut program = empty_program();
+        Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut()
+            .types
+            .structural_types
+            .extend([
+                declaration(byte, StructuralTypeShape::PrimitiveScalar(scalar)),
+                declaration(row, array(byte, 3)),
+                declaration(matrix, array(row, 2)),
+            ]);
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let root = crate::TerminalStructuralValue::minted(44, matrix, Vec::new());
+        let mut values = [0, 1, 255, 128, 7, 9]
+            .into_iter()
+            .enumerate()
+            .map(|(index, byte)| {
+                let index = index as u64;
+                TerminalBoundaryStorageValue {
+                    path: vec![Path::FixedIndex(index / 3), Path::FixedIndex(index % 3)],
+                    contents: TerminalStorageContents::Scalar {
+                        value: unsigned_byte_scalar(byte).unwrap(),
+                        stored_scalar: scalar,
+                    },
+                }
+            })
+            .collect::<Vec<_>>();
+        let stage = |values: &[TerminalBoundaryStorageValue]| {
+            let mut staged = ConstructorStorage::new(None);
+            execution.stage_structural_result_contents(
+                PlaceId::new(1).unwrap(),
+                &root,
+                values,
+                &mut staged,
+                &mut None,
+            )?;
+            Ok::<_, TerminalInterpretError>(staged)
+        };
+        assert!(stage(&values[..5]).is_err());
+        let staged = stage(&values).unwrap();
+        values[3].contents = TerminalStorageContents::Scalar {
+            value: crate::TerminalScalarValue::Boolean(true),
+            stored_scalar: scalar,
+        };
+        assert!(stage(&values).is_err());
+        staged.publish(&mut execution).unwrap();
+        for (index, expected) in [(0, [0, 1, 255]), (1, [128, 7, 9])] {
+            let mut place = StructuralRuntimePlace::from(&root);
+            place.path.push(StructuralPathSegment::FixedIndex(index));
+            let stored = execution.structural_byte_storage.get(&place).unwrap();
+            assert_eq!(stored.local_view().unwrap().bytes(), expected);
+        }
+    }
+
     #[test]
     fn immutable_contents_keep_qualified_siblings_and_refuse_overlapping_memberships() {
         let record = StructuralTypeId::new(1).unwrap();
@@ -664,21 +762,6 @@ mod tests {
         let field = StructuralFieldId::new(2).unwrap();
         let domain = StructuralDomainId::new(1).unwrap();
         for control in 0..5 {
-            let declaration = |id, shape| StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                id,
-                identity: TerminalIdentityIndex(0),
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape,
-                scalar_restriction: None,
-            };
             let carrier = ByteSequenceCarrier::BorrowedView {
                 access: Some(StructuralAccess::SharedBorrow),
             };
