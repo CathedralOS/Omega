@@ -4,7 +4,7 @@ use register_model::RegisterOperandAccess;
 use selected_instructions::{
     LocalStorageSlotId, SelectedCasePayloadTransport, SelectedInstruction,
     SelectedLocalStorageSlot, SelectedStructuralTransport, SelectedValueTransport, VirtualRegister,
-    VirtualRegisterId,
+    VirtualRegisterId, VirtualRegisterOrigin,
 };
 
 use super::{
@@ -620,6 +620,19 @@ pub(crate) fn apply_runtime_spill(
                             &mut next_instruction,
                             &mut next_register,
                         )?;
+                        // An indirect result pointer arrives in a fixed ABI register.
+                        // Its first copy can disappear when this store takes over
+                        // the same spill slot. Keep the pointer's place and offset
+                        // anchored to the instruction that now reads it.
+                        if allow_same_slot_elision
+                            && definition.register == register
+                            && let VirtualRegisterOrigin::AbiTransport { instruction, .. } =
+                                &mut virtual_registers[register.0 as usize].origin
+                            && admitted.assignment.elided_instructions.iter()
+                                .any(|&(_, removed)| removed == *instruction)
+                        {
+                            *instruction = store.store.id;
+                        }
                         let (registers, sequence) = store.into_streams();
                         if store_slot != private_slot {
                             let entry = slot_entries_mut(&mut reused_boundaries, store_slot);
