@@ -686,8 +686,106 @@ public machine lower_nested_match(
     requires i < 4088
     terminates?
 {
-    mutable frames: [NestedMatchFrame; 16];
-    step_chain(src, prog, mono, prov, ts, i, 0, expected_ty, @mutable frames, 0, 0, 0, base, ir)
+    lower_nested_value(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+}
+
+// An arm can contain a second match after an operator. Keep its expression
+// cursor alive while the nested block walker lowers each requested arm.
+machine lower_nested_value(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires i < 4088
+    terminates?
+{
+    let kind: u16 = |lcor|::tok_kind(ts, i);
+    transition {
+        kind == |lex|::TOK_MATCH || kind == |lex|::TOK_TRANSITION -> {
+            mutable frames: [NestedMatchFrame; 16];
+            step_chain(src, prog, mono, prov, ts, i, 0, expected_ty, @mutable frames, 0, 0, 0, base, ir)
+        },
+        kind == |lex|::TOK_SUSPEND || kind == |lex|::TOK_SUSPENDS -> lower_pratt_or_ack(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+        _ -> {
+            mutable expr: |lprt|::Expression;
+            let first: |lcor|::ExprResult = |lprt|::start_expression(src, prog, mono, prov, ts, i, base, expected_ty, @mutable expr, ir);
+            finish_operands(src, prog, mono, prov, ts, base, first, @mutable expr, ir)
+        }
+    }
+
+    machine finish_operands(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        base: u64,
+        result: |lcor|::ExprResult,
+        expr: @mutable |lprt|::Expression,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let token: u64 = expr.block_token;
+        transition {
+            token == 0 -> result,
+            token < 4094 -> {
+                let pos: u64 = |lcor|::tok_abs_start(ts, token, base);
+                let saved: u64 = ir.place_count;
+                let arm: |lcor|::ExprResult = lower_nested_blk_arm(src, prog, mono, prov, ts, token, base, expr.block_type, pos, ir);
+                let block: |lcor|::ExprResult = match arm.val_id == 0 && arm.next_tok > token {
+                    true -> finish_deferred_tail(src, prog, mono, prov, ts, arm.next_tok, base, expr.block_type, saved, pos, ir),
+                    _ -> arm
+                };
+                transition block.val_id > 0 && block.next_tok > token {
+                    true -> {
+                        let next: |lcor|::ExprResult = |lprt|::resume_expression(src, prog, mono, prov, ts, block, base, expr, ir);
+                        finish_operands(src, prog, mono, prov, ts, base, next, expr, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 177, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 177, base)
+        }
+    }
+
+    // A block ending in a match retains its locals until that child joins.
+    // Here the expression cursor replaces the parent NestedMatchFrame.
+    machine finish_deferred_tail(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        start: u64,
+        base: u64,
+        ty: u16,
+        saved: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        mutable frames: [NestedMatchFrame; 16];
+        let tail: |lcor|::ExprResult = step_chain(src, prog, mono, prov, ts, start, 0, ty, @mutable frames, 0, 0, 0, base, ir);
+        let cleaned: bool = tail.val_id == 0 || tail.type_id == |psi|::TY_NEVER || |lcst|::retire_expression_locals(src, prog, saved, pos, ir);
+        |lcor|::hide_scoped_places(saved, ir);
+        let end: u64 = tail.next_tok;
+        transition cleaned && tail.val_id > 0 && end < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end) == |lex|::TOK_RBRACE {
+            true -> |lcor|::ExprResult {
+                    val_id: tail.val_id,
+                    type_id: tail.type_id,
+                    next_tok: end + 1
+                },
+            _ -> |lcor|::err_expr_d(ir, 176, pos)
+        }
+    }
 
     machine step_chain(
         src: @[u8],
@@ -2398,9 +2496,11 @@ public machine lower_block_expr(
                 let local: |binding|::Local = |binding|::prepare(src, prog, mono, ts, cur, base, ir);
                 let init: u64 = local.initializer;
                 let ty: u16 = local.type_info.type_id;
-                let after: u64 = match ty != |psi|::TY_NONE && init > 0 && init < 4088 && |lcor|::tok_kind(ts, init) == |lex|::TOK_MATCH {
+                let kind: u16 = |lcor|::tok_kind(ts, init);
+                let after: u64 = match ty != |psi|::TY_NONE && local.length > 0 && init > 0 && init < 4088 && (kind == |lex|::TOK_MATCH || (ty != |psi|::TY_ARRAY
+                        && kind != |lex|::TOK_TRANSITION)) {
                     true -> {
-                        let rhs: |lcor|::ExprResult = lower_nested_match(src, prog, mono, prov, ts, init, base, ty, ir);
+                        let rhs: |lcor|::ExprResult = lower_nested_value(src, prog, mono, prov, ts, init, base, ty, ir);
                         |binding|::store(src, prog, ts, local, rhs, ir)
                     },
                     _ -> lower_local(src, prog, mono, prov, ts, local, base, ir)
@@ -3771,9 +3871,8 @@ public machine lower_block_expr(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let tail: |lcor|::ExprResult = match (|lcor|::tok_kind(ts, cur) == |lex|::TOK_MATCH || |lcor|::tok_kind(ts, cur) == |lex|::TOK_TRANSITION)
-                && cur < 4088 {
-            true -> lower_nested_match(src, prog, mono, prov, ts, cur, base, expected_ty, ir),
+        let tail: |lcor|::ExprResult = match cur < 4088 {
+            true -> lower_nested_value(src, prog, mono, prov, ts, cur, base, expected_ty, ir),
             _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, cur, base, expected_ty, ir)
         };
         // A diverging final statement supplies any arm result. Preserve Never

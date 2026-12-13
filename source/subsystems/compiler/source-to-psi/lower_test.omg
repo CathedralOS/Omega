@@ -2368,6 +2368,38 @@ machine lower_embedded_match_blocks(
     require_true(!accepts_last_machine(bare, ts, prog, mono, ir));
 }
 
+machine lower_nested_arm_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let statement: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && match b { true -> { let v:bool = id(b); v }, _ -> false }; r }, _ -> false } }";
+    require_true(accepts_last_machine(statement, ts, prog, mono, ir));
+    let outer: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { let x:bool = id(true) && match id(true) { true -> { let r:bool = id(true) && match b { true -> { let v:bool = id(b); v }, _ -> false }; r }, _ -> false }; x }";
+    require_true(accepts_last_machine(outer, ts, prog, mono, ir));
+    let tailmatch: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && match b { true -> { let c:bool = b; match c { true -> true, _ -> false } }, _ -> false }; r }, _ -> false } }";
+    require_true(accepts_last_machine(tailmatch, ts, prog, mono, ir));
+    let chain: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && match b { true -> { id(true) }, _ -> false } && match b { true -> { id(b) }, _ -> false }; r }, _ -> false } }";
+    require_true(accepts_last_machine(chain, ts, prog, mono, ir));
+    let numeric: @[u8] = "machine id(x:bool) -> bool { x } machine num(x:u64) -> u64 { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:u64 = num(3) +% match b { true -> { let n:u64 = num(2); n }, _ -> 1u64 }; r == 5 }, _ -> false } }";
+    require_true(accepts_last_machine(numeric, ts, prog, mono, ir));
+    let value: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { id(true) && match b { true -> { id(b) }, _ -> false } && id(b) }, _ -> false } }";
+    require_true(accepts_last_machine(value, ts, prog, mono, ir));
+    let escaped: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && match b { true -> { let x:bool=b; id(x) }, _ -> false }; x }, _ -> false } }";
+    require_true(!accepts_last_machine(escaped, ts, prog, mono, ir));
+    let sibling: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && match b { true -> { let x:bool=b; id(x) }, _ -> x }; r }, _ -> false } }";
+    require_true(!accepts_last_machine(sibling, ts, prog, mono, ir));
+    let plainblock: @[u8] = "machine id(x:bool) -> bool { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && { id(b) }; r }, _ -> false } }";
+    require_true(!accepts_last_machine(plainblock, ts, prog, mono, ir));
+    let wrong: @[u8] = "machine id(x:bool) -> bool { x } machine num(x:u64) -> u64 { x } machine test(b:bool) -> bool { match id(true) { true -> { let r:bool = id(true) && match b { true -> { num(2) }, _ -> false }; r }, _ -> false } }";
+    require_true(!accepts_last_machine(wrong, ts, prog, mono, ir));
+}
+
 machine lower_matches_in_call_arguments(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
