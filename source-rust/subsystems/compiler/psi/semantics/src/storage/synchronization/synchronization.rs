@@ -13,7 +13,6 @@ mod private_cells;
 #[path = "progress/progress.rs"]
 mod progress;
 mod selected;
-mod slot_worklist;
 #[path = "spin/spin.rs"]
 mod spin;
 pub mod sync_executable;

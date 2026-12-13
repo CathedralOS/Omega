@@ -529,10 +529,6 @@ fn viewed_source_is_total(
             source,
         );
     }
-    let total_scalar = |scalar: ScalarType| {
-        matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
-            || matches!(scalar, ScalarType::IeeeFloat(_))
-    };
     match crate::runtime_read_projection_tip(types, source, path) {
         Some(crate::Position::Declared(ty)) => {
             all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, ty)
@@ -593,32 +589,12 @@ fn all_field_bit_patterns_are_valid_indexed(
     let StructuralTypeShape::Record { fields: stored, .. } = &declaration.shape else {
         return Ok(false);
     };
-    let total_scalar = |scalar: ScalarType| {
-        matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
-            || matches!(scalar, ScalarType::IeeeFloat(_))
-    };
-    let check_qualifications = !qualifications.fields.is_empty();
-    for field in stored.iter().filter(|field| !field.relevance.is_erased()) {
-        if check_qualifications
-            && qualifications.fields.iter().any(|row| {
-                row.field == field.id
-                    && row.value_type.qualifications
-                        != semantic_vocabulary::ScalarQualificationSetId::ZERO
-            })
-        {
-            return Ok(false);
-        }
-        match field.field_type {
-            terminal_psi::StructuralFieldType::Structural(child) => {
-                if !all_bit_patterns_are_valid_indexed(types, qualifications, child)? {
-                    return Ok(false);
-                }
-            }
-            terminal_psi::StructuralFieldType::Scalar(scalar) if total_scalar(scalar) => {}
-            _ => return Ok(false),
-        }
-    }
-    Ok(true)
+    check_bit_patterns(
+        types.types(),
+        |identity| types.position(identity),
+        qualifications,
+        ValidityRoot::DeferredFields(stored),
+    )
 }
 
 /// Whether arbitrary storage bits establish this declaration and its fields.
@@ -627,8 +603,18 @@ pub fn all_bit_patterns_are_valid(
     qualifications: &terminal_psi::ScalarQualificationCatalog,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
-    let types = StructuralTypeIndex::new(declarations);
-    all_bit_patterns_are_valid_indexed(&types, qualifications, root)
+    // Published declarations are ordered. A one-off query needs no descriptor
+    // inventories. Retain first-match lookup for unordered, unfinished catalogs.
+    if !declarations.is_sorted_by_key(|declaration| declaration.id) {
+        let types = StructuralTypeIndex::new(declarations);
+        return all_bit_patterns_are_valid_indexed(&types, qualifications, root);
+    }
+    check_bit_patterns(
+        declarations,
+        |identity| terminal_psi::types::structural_type_position(declarations, identity),
+        qualifications,
+        ValidityRoot::Declaration(root),
+    )
 }
 
 fn all_bit_patterns_are_valid_indexed(
@@ -636,25 +622,75 @@ fn all_bit_patterns_are_valid_indexed(
     qualifications: &terminal_psi::ScalarQualificationCatalog,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
-    let mut pending = vec![root];
-    let mut visited = IdSet::<StructuralTypeId>::new();
-    let check_qualifications = !qualifications.fields.is_empty();
-    let mut fields = Vec::new();
-    let total_scalar = |scalar: ScalarType| {
-        matches!(scalar,
-        ScalarType::Integer(integer) if !integer.is_address())
-            || matches!(scalar, ScalarType::IeeeFloat(_))
+    check_bit_patterns(
+        types.types(),
+        |identity| types.position(identity),
+        qualifications,
+        ValidityRoot::Declaration(root),
+    )
+}
+
+enum ValidityRoot<'a> {
+    Declaration(StructuralTypeId),
+    DeferredFields(&'a [terminal_psi::StructuralFieldDeclaration]),
+}
+
+fn total_scalar(scalar: ScalarType) -> bool {
+    matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
+        || matches!(scalar, ScalarType::IeeeFloat(_))
+}
+
+fn check_bit_patterns(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    position: impl Fn(StructuralTypeId) -> Option<usize>,
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
+    root: ValidityRoot<'_>,
+) -> Result<bool, &'static str> {
+    use crate::slot_worklist::SlotWorklist;
+    use terminal_psi::StructuralFieldType;
+
+    let mut pending = SlotWorklist::default();
+    let enqueue = |pending: &mut SlotWorklist, identity| -> Result<(), &'static str> {
+        let slot = position(identity).ok_or("representation validity lost its declaration")?;
+        pending.enqueue_slot(slot);
+        Ok(())
     };
-    while let Some(current) = pending.pop() {
-        if !visited.insert(current) {
-            continue;
+    let mut fields = Vec::new();
+    let mut check_fields = |pending: &mut SlotWorklist,
+                            stored: &[terminal_psi::StructuralFieldDeclaration]|
+     -> Result<bool, &'static str> {
+        for field in stored.iter().filter(|field| !field.relevance.is_erased()) {
+            // Qualifications belong to each field, even for a repeated child.
+            if !qualifications.fields.is_empty() {
+                fields.push(field.id);
+            }
+            match field.field_type {
+                StructuralFieldType::Structural(child) => enqueue(pending, child)?,
+                StructuralFieldType::Scalar(scalar) if total_scalar(scalar) => {}
+                _ => return Ok(false),
+            }
         }
-        let declaration = types
-            .find(current)
-            .ok_or("representation validity lost its declaration")?;
+        Ok(true)
+    };
+
+    match root {
+        ValidityRoot::Declaration(identity) => enqueue(&mut pending, identity)?,
+        // Only the outer record may defer its requirements. A backedge to
+        // that record must still visit it as an ordinary nested declaration.
+        ValidityRoot::DeferredFields(stored) => {
+            if !check_fields(&mut pending, stored)? {
+                return Ok(false);
+            }
+        }
+    }
+    while let Some(slot) = pending.pop() {
+        let declaration = &declarations[slot];
         if matches!(declaration.shape, StructuralTypeShape::Sum { .. })
-            && terminal_psi::sum_zero_sentinel_total_integer_by(|id| types.find(id), declaration)
-                .is_some()
+            && terminal_psi::sum_zero_sentinel_total_integer_by(
+                |identity| position(identity).map(|slot| &declarations[slot]),
+                declaration,
+            )
+            .is_some()
         {
             continue;
         }
@@ -666,18 +702,10 @@ fn all_bit_patterns_are_valid_indexed(
         }
         match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) if total_scalar(*scalar) => {}
-            StructuralTypeShape::FixedArray { element, .. } => pending.push(*element),
+            StructuralTypeShape::FixedArray { element, .. } => enqueue(&mut pending, *element)?,
             StructuralTypeShape::Record { fields: stored, .. } => {
-                for field in stored.iter().filter(|field| !field.relevance.is_erased()) {
-                    if check_qualifications {
-                        fields.push(field.id);
-                    }
-                    match field.field_type {
-                        terminal_psi::StructuralFieldType::Structural(child) => pending.push(child),
-                        terminal_psi::StructuralFieldType::Scalar(scalar)
-                            if total_scalar(scalar) => {}
-                        _ => return Ok(false),
-                    }
+                if !check_fields(&mut pending, stored)? {
+                    return Ok(false);
                 }
             }
             _ => return Ok(false),
@@ -906,6 +934,71 @@ mod tests {
                 Ok(expected)
             );
         }
+    }
+
+    #[test]
+    fn repeated_fields_share_a_sparse_child_but_keep_their_qualifications() {
+        let child = 1_000_003;
+        let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let mut declarations = [
+            declaration(
+                1,
+                StructuralTypeShape::Record {
+                    fields: (1..=130)
+                        .map(|identity| StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralFieldId::new(identity).unwrap(),
+                            identity: TerminalIdentityIndex(identity as u32),
+                            field_type: StructuralFieldType::Structural(ty(child)),
+                            storage: None,
+                            inline_carrier: None,
+                            relevance: BindingRelevance::Relevant,
+                        })
+                        .collect(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            declaration(child, StructuralTypeShape::PrimitiveScalar(scalar)),
+        ];
+        let mut qualifications = terminal_psi::ScalarQualificationCatalog::default();
+        assert_eq!(
+            all_bit_patterns_are_valid(&declarations, &qualifications, ty(1)),
+            Ok(true)
+        );
+        qualifications
+            .fields
+            .push(terminal_psi::ScalarFieldQualification {
+                field: StructuralFieldId::new(130).unwrap(),
+                value_type: semantic_vocabulary::QualifiedScalarType {
+                    scalar_type: scalar,
+                    qualifications: semantic_vocabulary::ScalarQualificationSetId::new(1),
+                },
+            });
+        assert_eq!(
+            all_bit_patterns_are_valid(&declarations, &qualifications, ty(1)),
+            Ok(false)
+        );
+        qualifications.fields.clear();
+        declarations[0]
+            .requires
+            .push(semantic_vocabulary::Proposition::Truth);
+        let deferred = |declarations: &[StructuralTypeDeclaration]| {
+            all_field_bit_patterns_are_valid_indexed(
+                &StructuralTypeIndex::new(declarations),
+                &qualifications,
+                ty(1),
+            )
+        };
+        assert_eq!(deferred(&declarations), Ok(true));
+        declarations[1].shape = StructuralTypeShape::FixedArray {
+            element: ty(1),
+            length: ArrayExtent::Literal(1),
+        };
+        assert_eq!(deferred(&declarations), Ok(false));
+        assert_eq!(
+            deferred(&declarations[..1]),
+            Err("representation validity lost its declaration")
+        );
     }
 
     fn two_target_record_module() -> TerminalModule {

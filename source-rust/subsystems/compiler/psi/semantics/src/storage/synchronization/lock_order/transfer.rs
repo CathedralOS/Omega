@@ -342,7 +342,7 @@ pub(super) fn structural_type_is_purely_owned(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    use crate::storage::synchronization::slot_worklist::SlotWorklist;
+    use crate::slot_worklist::SlotWorklist;
     use terminal_psi::{ByteSequenceCarrier, StructuralFieldType, StructuralTypeShape};
     let catalog = &module.types.structural_types;
     let mut worklist = SlotWorklist::default();

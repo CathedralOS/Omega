@@ -144,6 +144,76 @@ public machine test_view_sources_targets_and_bit_totality()
     require_true(r_qual.status == |rg|::ERR_OK && !r_qual.is_total);
 }
 
+public machine test_repeated_fields_schedule_one_child_and_check_each_qualification()
+    satisfies RepresentationGeometryTests::run
+    crashes? Trap
+{
+    mutable types: [|rg|::TypeRow; 3];
+    types[0].shape = |rg|::SHAPE_RECORD;
+    types[0].field_len = 130;
+    types[1].shape = |rg|::SHAPE_PRIMITIVE_TOTAL;
+    types[2].shape = |rg|::SHAPE_PRIMITIVE_NONTOTAL;
+    mutable fields: [|rg|::FieldRow; 130];
+    repeated_fields(@mutable fields[..], 0);
+    mutable pending: [u64; 2];
+    mutable visited: [bool; 3];
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, true);
+    // Reuse the same scratch. A repeated type does not erase a field's own qualification.
+    fields[129].has_nonzero_qual = true;
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, false);
+    fields[129].is_erased = true;
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, true);
+    fields[128].child_type = 2;
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, false);
+    types[2].shape = |rg|::SHAPE_PRIMITIVE_TOTAL;
+    check(@types[..], @fields[..], @mutable pending[..1], @mutable visited[..], |rg|::ERR_OK, false);
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, true);
+    types[2].shape = |rg|::SHAPE_PRIMITIVE_NONTOTAL;
+    fields[128].child_type = 3;
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_MISSING_TYPE, false);
+    fields[128].child_type = 1;
+    types[1].shape = |rg|::SHAPE_FIXED_ARRAY;
+    types[1].child_type = 0;
+    check(@types[..], @fields[..], @mutable pending[..1], @mutable visited[..], |rg|::ERR_OK, true);
+    types[1].child_type = 2;
+    check(@types[..], @fields[..], @mutable pending[..1], @mutable visited[..], |rg|::ERR_OK, false);
+    types[0].field_start = 18446744073709551615u64;
+    check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, false);
+
+    machine repeated_fields(
+        fields: @mutable [|rg|::FieldRow],
+        index: u64
+    )
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        match index < fields.length {
+            true -> {
+                fields[index].id = index + 1u64;
+                fields[index].kind = |rg|::FIELD_STRUCTURAL;
+                fields[index].child_type = 1;
+                repeated_fields(fields, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check(
+        types: @[|rg|::TypeRow],
+        fields: @[|rg|::FieldRow],
+        pending: @mutable [u64],
+        visited: @mutable [bool],
+        status: u64,
+        total: bool
+    )
+        requires pending.length > 0u64
+        crashes? Trap
+    {
+        let result: |rg|::TotalCheckResult = |rg|::all_bit_patterns_are_valid(types, fields, 0, pending, visited, types.length);
+        require_true(result.status == status && result.is_total == total);
+    }
+}
+
 public machine test_view_layouts_and_resident_references()
     satisfies RepresentationGeometryTests::run
     crashes? Trap
