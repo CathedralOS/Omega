@@ -2,6 +2,8 @@
 // against the semantic identity and the recorded bytes of each seal. A caller
 // still has to establish site ownership and goal equality before attachment.
 use {wire}/cursor.omg;
+use {wire}/fnv1a.omg as fnv;
+use semantic_prefix.omg as prefix;
 use {wire}/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -15,9 +17,13 @@ public data Receipt {
     case Intact(seal_count: u64);
 }
 
+// One slot per seal admits arbitrary ordering. Extra slots (up to twice
+// the count) reduce collisions. Ordered keys need no scratch.
 public machine read(
     bytes: @[u8],
-    module: |loading|::TerminalPsiIdentity
+    module: |loading|::TerminalPsiIdentity,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    work: @mutable |loading|::LoadAccount
 ) -> Receipt {
     mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
@@ -31,7 +37,22 @@ public machine read(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable enc: |digest|::DomainDigestEncoder;
-            let status: u8 = read_seals(bytes, @mutable reader, @mutable enc, count.value);
+            let size: u64 = match count.value <= scratch.length {
+                false -> 0,
+                true ->
+                    match count.value <= |wire|::U32_MAX_U64 && count.value <= scratch.length / 2 {
+                        true -> count.value * 2,
+                        false -> scratch.length
+                    }
+            };
+            mutable previous: |prefix|::IdentitySlot;
+            let status: u8 = match size <= scratch.length && charge(work, size) {
+                true -> {
+                    |prefix|::clear_slots(@mutable scratch[..size], 0);
+                    read_seals(bytes, @mutable reader, @mutable enc, @mutable scratch[..size], @mutable previous, work, count.value)
+                },
+                false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
+            };
             transition {
                 status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count.value },
                 status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
@@ -53,6 +74,9 @@ machine read_seals(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
     enc: @mutable |digest|::DomainDigestEncoder,
+    slots: @mutable [|prefix|::IdentitySlot],
+    previous: @mutable |prefix|::IdentitySlot,
+    work: @mutable |loading|::LoadAccount,
     remaining: u64
 ) -> u8
     terminates by remaining
@@ -62,7 +86,7 @@ machine read_seals(
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
         remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
         _ -> {
-            let status: u8 = read_parts(reader, bytes);
+            let status: u8 = read_parts(reader, bytes, slots, previous, work);
             let end: u64 = reader.offset;
             transition {
                 status != |codec|::CODEC_OK -> status,
@@ -77,7 +101,7 @@ machine read_seals(
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
                             reader.offset = end + 32;
-                            read_seals(bytes, reader, enc, remaining - 1)
+                            read_seals(bytes, reader, enc, slots, previous, work, remaining - 1)
                         }
                     }
                 }
@@ -88,7 +112,10 @@ machine read_seals(
 
 machine read_parts(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    slots: @mutable [|prefix|::IdentitySlot],
+    previous: @mutable |prefix|::IdentitySlot,
+    work: @mutable |loading|::LoadAccount
 ) -> u8 {
     let owner: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -96,7 +123,11 @@ machine read_parts(
         owner.status != |codec|::CODEC_OK -> owner.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
         _ -> {
-            let goal: u8 = |contracts|::decode_proposition_stream(reader, bytes);
+            let key: u8 = remember(slots, previous, owner.value, obligation.value, work);
+            let goal: u8 = match key == |codec|::CODEC_OK {
+                true -> |contracts|::decode_proposition_stream(reader, bytes),
+                false -> key
+            };
             let assumptions: u8 = match goal == |codec|::CODEC_OK {
                 true -> |contracts|::decode_propositions_list(reader, bytes).status,
                 false -> goal
@@ -111,4 +142,75 @@ machine read_parts(
             }
         }
     }
+}
+
+// Index full-width pairs in the prefix reader's retired hash slots.
+// Empty owner zero is impossible on the wire. When scratch is too small
+// for an index, a strictly increasing stream still proves uniqueness.
+machine remember(
+    slots: @mutable [|prefix|::IdentitySlot],
+    previous: @mutable |prefix|::IdentitySlot,
+    owner: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> u8 {
+    transition {
+        slots.length == 0 -> {
+            transition {
+                owner == previous.start && obligation == previous.end -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                owner < previous.start || (owner == previous.start && obligation < previous.end) -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                _ -> {
+                    previous.start = owner;
+                    previous.end = obligation;
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        _ -> {
+            mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+            |fnv|::fnv1a_u64(@mutable hash, owner);
+            |fnv|::fnv1a_u64(@mutable hash, obligation);
+            let capacity: u64 = slots.length;
+            let index: u64 = |fnv|::fnv1a_finish(hash) % capacity;
+            insert(slots, owner, obligation, index, capacity, work)
+        }
+    }
+
+    machine insert(
+        slots: @mutable [|prefix|::IdentitySlot],
+        owner: u64,
+        obligation: u64,
+        index: u64,
+        remaining: u64,
+        work: @mutable |loading|::LoadAccount
+    ) -> u8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || index >= slots.length -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+            !charge(work, 1) -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+            slots[index].start == 0 -> {
+                slots[index].start = owner;
+                slots[index].end = obligation;
+                |codec|::CODEC_OK
+            },
+            slots[index].start == owner && slots[index].end == obligation -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+            _ -> {
+                let next: u64 = match index + 1 == slots.length {
+                    true -> 0,
+                    false -> index + 1
+                };
+                insert(slots, owner, obligation, next, remaining - 1, work)
+            }
+        }
+    }
+}
+
+machine charge(
+    work: @mutable |loading|::LoadAccount,
+    units: u64
+) -> bool {
+    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
+    $work = charged.account;
+    charged.status == |loading|::LOAD_OK
 }
