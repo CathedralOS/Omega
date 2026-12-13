@@ -423,6 +423,51 @@ fn alternatives_reject_changed_backedge_storage() {
 }
 
 #[test]
+fn residency_claims_require_one_event_per_claimed_operation() {
+    let block = BlockId::new(1).unwrap();
+    let AbstractOperation::AtomicEvent { event, .. } =
+        operation(AtomicResidencyEdge::InitialResidency)
+    else {
+        unreachable!();
+    };
+    let row = |number, position| AtomicEventInfo {
+        psi_operation: OperationId::new(number).unwrap(),
+        block,
+        position,
+        event: &event,
+    };
+    let first = row(2, 1);
+    let middle = row(3, 2);
+    let last = row(4, 0);
+    let mut scratch = ReachingWritesScratch::default();
+    scratch.reached.extend([
+        ReachingWrite::Atomic(block, 0),
+        ReachingWrite::Atomic(block, 1),
+    ]);
+    let edge = AtomicResidencyEdge::PathAlternatives {
+        sources: [first, last]
+            .map(|writer| AtomicResidencySource::Write {
+                operation: writer.psi_operation,
+            })
+            .into(),
+    };
+    let mut check = |events: &[AtomicEventInfo<'_>]| {
+        residency_edge_violation(&event, &edge, block, 3, events, &mut scratch, &|_, _| false)
+    };
+    let unresolved = |writer: AtomicEventInfo<'_>| {
+        Some(AtomicEdgeViolation::Unresolved {
+            claimed: writer.psi_operation,
+        })
+    };
+    assert_eq!(check(&[first, middle, middle, last]), None);
+    assert_eq!(check(&[first, first, last]), unresolved(first));
+    assert_eq!(check(&[first, last, last]), unresolved(last));
+    assert_eq!(check(&[middle, last]), unresolved(first));
+    assert_eq!(check(&[first, middle]), unresolved(last));
+    assert_eq!(check(&[first, row(5, 3)]), unresolved(last));
+}
+
+#[test]
 fn residency_claims_cover_the_exact_reaching_set_across_word_boundaries() {
     let block = BlockId::new(1).unwrap();
     let AbstractOperation::AtomicEvent { event, .. } =
@@ -431,7 +476,12 @@ fn residency_claims_cover_the_exact_reaching_set_across_word_boundaries() {
         unreachable!();
     };
     let writer = OperationId::new(2).unwrap();
-    let events = [(writer, (block, 0, &event))];
+    let events = [AtomicEventInfo {
+        psi_operation: writer,
+        block,
+        position: 0,
+        event: &event,
+    }];
     let mut scratch = ReachingWritesScratch::default();
     let check = |scratch: &mut ReachingWritesScratch, sources| {
         residency_edge_violation(
