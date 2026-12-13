@@ -97,3 +97,52 @@ machine explicit_build_input_view()
         3
     ) == |capture|::MAX_FILES);
 }
+
+// The selector follows enough inventory arguments to cross both the old
+// position mask and the old byte limit. The input path follows it.
+machine inventory_before_test_selection()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable args: |command|::CliArgv;
+    mutable plan: |command|::SpecCliPlan;
+    |command|::argv_reset(@mutable args);
+    |fix|::require_true(|command|::argv_push(@mutable args, "build") && |command|::argv_push(@mutable args, "--compare-tests") && add_inputs(@mutable args, 0)
+        && |command|::argv_push(@mutable args, "--group") && |command|::argv_push(@mutable args, "Suite::check") && |command|::argv_push(
+        @mutable args,
+        "build.omg"
+    ));
+    |fix|::require_true(|command|::parse_spec_cli(@args, @mutable plan) == |command|::EXIT_COMPLETE && plan.build_inputs.count == 80 && plan.test_groups.count == 1
+        && plan.test_groups.positions[0] == 163 && plan.input_start == args.arg_start[164] && plan.input_start > 2048 && |command|::argv_slice(
+        @args,
+        plan.test_groups.positions[0] as u64
+    ).length == 12);
+    // Reuse the same storage to check that no selection survives reset.
+    |command|::argv_reset(@mutable args);
+    |fix|::require_true(|command|::argv_push(@mutable args, "--check") && |command|::argv_push(@mutable args, "main.omg") && |command|::parse_spec_cli(
+        @args,
+        @mutable plan
+    ) == |command|::EXIT_COMPLETE && plan.build_inputs.count == 0 && !|command|::has_test_selectors(@plan));
+
+    machine add_inputs(
+        args: @mutable |command|::CliArgv,
+        i: u64
+    ) -> bool
+        requires i <= 80
+        terminates by 80 - i
+    {
+        transition i < 80 {
+            true -> {
+                mutable name: [u8; 10] = "file00.omg";
+                name[4] = (48 + i / 10) as u8;
+                name[5] = (48 + i % 10) as u8;
+                transition |command|::argv_push(args, "--optional-build-input") && |command|::argv_push(args, @name[..]) {
+                    true -> add_inputs(args, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

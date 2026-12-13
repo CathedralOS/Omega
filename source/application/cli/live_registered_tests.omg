@@ -99,23 +99,6 @@ machine src_slice(
     }
 }
 
-machine argv_slice(
-    argv: @|cli_spec|::CliArgv,
-    arg_index: u64
-) -> @[u8] {
-    match arg_index < argv.argc && arg_index < 32 {
-        true -> {
-            let start: u64 = argv.arg_start[arg_index] as u64;
-            let length: u64 = argv.arg_len[arg_index] as u64;
-            match start <= 2048 && length <= 2048 - start {
-                true -> @argv.buf[start..start + length],
-                false -> @argv.buf[0..0]
-            }
-        },
-        false -> @argv.buf[0..0]
-    }
-}
-
 // A qualified requirement can omit the file alias used by its registration.
 machine requirement_matches(
     edge: @[u8],
@@ -729,9 +712,9 @@ public machine validate_and_select_test_groups(
 ) -> bool
     reaches |process_authority|::StandardError
 {
-    let groups_ok: bool = validate_group_mask(argv, plan.test_groups_mask, pool, 0, true);
-    let tags_ok: bool = validate_tag_mask(argv, plan.test_tags_mask, "--tag", pool, 0, true);
-    let exclude_ok: bool = validate_tag_mask(argv, plan.excluded_test_tags_mask, "--exclude-tag", pool, 0, true);
+    let groups_ok: bool = validate_groups(argv, @plan.test_groups, pool, 0, true);
+    let tags_ok: bool = validate_tags(argv, @plan.test_tags, "--tag", pool, 0, true);
+    let exclude_ok: bool = validate_tags(argv, @plan.excluded_test_tags, "--exclude-tag", pool, 0, true);
     let all_valid: bool = groups_ok && tags_ok && exclude_ok;
     match all_valid {
         true -> select_test_groups(argv, plan, pool, selected),
@@ -739,78 +722,66 @@ public machine validate_and_select_test_groups(
     };
     all_valid
 
-    machine validate_group_mask(
+    machine validate_groups(
         argv: @|cli_spec|::CliArgv,
-        mask: u32,
+        selectors: @|cli_spec|::ArgumentList,
         pool: @|pl_pool|::ProjectPool,
-        bit_index: u64,
+        index: u64,
         all_ok: bool
     ) -> bool
-        requires bit_index <= 32
+        requires index <= |cli_spec|::ARG_CAP
         reaches |process_authority|::StandardError
-        terminates by 32 - bit_index
+        terminates by |cli_spec|::ARG_CAP - index
     {
-        transition bit_index < 32 {
+        transition index < selectors.count && index < |cli_spec|::ARG_CAP {
             true -> {
-                let bit: u32 = 1u32 << (bit_index as u32);
-                let step_ok: bool = match (mask & bit) != 0u32 {
-                    true -> {
-                        let requested: @[u8] = argv_slice(argv, bit_index);
-                        match any_group_named(pool, requested) {
-                            true -> true,
-                            false -> {
-                                |stderr_svc|::ErrorConsole::write("error: unknown test group `");
-                                |stderr_svc|::ErrorConsole::write(requested);
-                                |stderr_svc|::ErrorConsole::write("` for --group; available groups: ");
-                                write_available_groups(pool);
-                                |stderr_svc|::ErrorConsole::write_line("");
-                                false
-                            }
-                        }
-                    },
-                    false -> true
+                let requested: @[u8] = |cli_spec|::argv_slice(argv, selectors.positions[index] as u64);
+                let step_ok: bool = match any_group_named(pool, requested) {
+                    true -> true,
+                    false -> {
+                        |stderr_svc|::ErrorConsole::write("error: unknown test group `");
+                        |stderr_svc|::ErrorConsole::write(requested);
+                        |stderr_svc|::ErrorConsole::write("` for --group; available groups: ");
+                        write_available_groups(pool);
+                        |stderr_svc|::ErrorConsole::write_line("");
+                        false
+                    }
                 };
-                validate_group_mask(argv, mask, pool, bit_index + 1, all_ok && step_ok)
+                validate_groups(argv, selectors, pool, index + 1, all_ok && step_ok)
             },
             false -> all_ok
         }
     }
 
-    machine validate_tag_mask(
+    machine validate_tags(
         argv: @|cli_spec|::CliArgv,
-        mask: u32,
+        selectors: @|cli_spec|::ArgumentList,
         flag_name: @[u8],
         pool: @|pl_pool|::ProjectPool,
-        bit_index: u64,
+        index: u64,
         all_ok: bool
     ) -> bool
-        requires bit_index <= 32
+        requires index <= |cli_spec|::ARG_CAP
         reaches |process_authority|::StandardError
-        terminates by 32 - bit_index
+        terminates by |cli_spec|::ARG_CAP - index
     {
-        transition bit_index < 32 {
+        transition index < selectors.count && index < |cli_spec|::ARG_CAP {
             true -> {
-                let bit: u32 = 1u32 << (bit_index as u32);
-                let step_ok: bool = match (mask & bit) != 0u32 {
-                    true -> {
-                        let requested: @[u8] = argv_slice(argv, bit_index);
-                        match any_tag_named(pool, requested) {
-                            true -> true,
-                            false -> {
-                                |stderr_svc|::ErrorConsole::write("error: unknown test tag `");
-                                |stderr_svc|::ErrorConsole::write(requested);
-                                |stderr_svc|::ErrorConsole::write("` for ");
-                                |stderr_svc|::ErrorConsole::write(flag_name);
-                                |stderr_svc|::ErrorConsole::write("; available tags: ");
-                                write_available_tags(pool);
-                                |stderr_svc|::ErrorConsole::write_line("");
-                                false
-                            }
-                        }
-                    },
-                    false -> true
+                let requested: @[u8] = |cli_spec|::argv_slice(argv, selectors.positions[index] as u64);
+                let step_ok: bool = match any_tag_named(pool, requested) {
+                    true -> true,
+                    false -> {
+                        |stderr_svc|::ErrorConsole::write("error: unknown test tag `");
+                        |stderr_svc|::ErrorConsole::write(requested);
+                        |stderr_svc|::ErrorConsole::write("` for ");
+                        |stderr_svc|::ErrorConsole::write(flag_name);
+                        |stderr_svc|::ErrorConsole::write("; available tags: ");
+                        write_available_tags(pool);
+                        |stderr_svc|::ErrorConsole::write_line("");
+                        false
+                    }
                 };
-                validate_tag_mask(argv, mask, flag_name, pool, bit_index + 1, all_ok && step_ok)
+                validate_tags(argv, selectors, flag_name, pool, index + 1, all_ok && step_ok)
             },
             false -> all_ok
         }
@@ -827,45 +798,43 @@ public machine select_test_groups(
 ) {
     evaluate_selections(argv, plan, pool, selected, 0)
 
-    machine mask_matches_group_name(
+    machine selector_matches_group_name(
         argv: @|cli_spec|::CliArgv,
-        mask: u32,
+        selectors: @|cli_spec|::ArgumentList,
         group_name: @[u8],
-        bit_index: u64
+        index: u64
     ) -> bool
-        requires bit_index <= 32
-        terminates by 32 - bit_index
+        requires index <= |cli_spec|::ARG_CAP
+        terminates by |cli_spec|::ARG_CAP - index
     {
-        transition bit_index < 32 {
+        transition index < selectors.count && index < |cli_spec|::ARG_CAP {
             true -> {
-                let bit: u32 = 1u32 << (bit_index as u32);
-                let hit: bool = (mask & bit) != 0u32 && slices_equal(argv_slice(argv, bit_index), group_name);
+                let hit: bool = slices_equal(|cli_spec|::argv_slice(argv, selectors.positions[index] as u64), group_name);
                 transition hit {
                     true -> true,
-                    false -> mask_matches_group_name(argv, mask, group_name, bit_index + 1)
+                    false -> selector_matches_group_name(argv, selectors, group_name, index + 1)
                 }
             },
             false -> false
         }
     }
 
-    machine mask_matches_group_tag(
+    machine selector_matches_group_tag(
         argv: @|cli_spec|::CliArgv,
-        mask: u32,
+        selectors: @|cli_spec|::ArgumentList,
         pool: @|pl_pool|::ProjectPool,
         group_index: u8,
-        bit_index: u64
+        index: u64
     ) -> bool
-        requires bit_index <= 32
-        terminates by 32 - bit_index
+        requires index <= |cli_spec|::ARG_CAP
+        terminates by |cli_spec|::ARG_CAP - index
     {
-        transition bit_index < 32 {
+        transition index < selectors.count && index < |cli_spec|::ARG_CAP {
             true -> {
-                let bit: u32 = 1u32 << (bit_index as u32);
-                let hit: bool = (mask & bit) != 0u32 && group_has_tag_bytes(pool, group_index, argv_slice(argv, bit_index));
+                let hit: bool = group_has_tag_bytes(pool, group_index, |cli_spec|::argv_slice(argv, selectors.positions[index] as u64));
                 transition hit {
                     true -> true,
-                    false -> mask_matches_group_tag(argv, mask, pool, group_index, bit_index + 1)
+                    false -> selector_matches_group_tag(argv, selectors, pool, group_index, index + 1)
                 }
             },
             false -> false
@@ -885,11 +854,11 @@ public machine select_test_groups(
         transition group_index < pool.test_group_count && group_index < 32 {
             true -> {
                 let name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
-                let group_ok: bool = plan.test_groups_mask == 0u32 || mask_matches_group_name(argv, plan.test_groups_mask, name, 0);
-                let tag_ok: bool = plan.test_tags_mask == 0u32 || mask_matches_group_tag(argv, plan.test_tags_mask, pool, group_index as u8, 0);
-                let excluded: bool = plan.excluded_test_tags_mask != 0u32 && mask_matches_group_tag(
+                let group_ok: bool = plan.test_groups.count == 0 || selector_matches_group_name(argv, @plan.test_groups, name, 0);
+                let tag_ok: bool = plan.test_tags.count == 0 || selector_matches_group_tag(argv, @plan.test_tags, pool, group_index as u8, 0);
+                let excluded: bool = plan.excluded_test_tags.count != 0 && selector_matches_group_tag(
                     argv,
-                    plan.excluded_test_tags_mask,
+                    @plan.excluded_test_tags,
                     pool,
                     group_index as u8,
                     0
