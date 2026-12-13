@@ -181,6 +181,9 @@ No result certifies elapsed time or discharges a proof obligation.
   records `WorkUsage` under that schedule. Debug spans are optional and
   runtime scalar declarations have IDs, types and qualifications, without
   source parameter names. Keep machine-local IDs in attribution.
+- See the [fact-rediscovery audit inventory](../fact_rediscovery.md) for the
+  complete audit of facts derived locally in `complexity` and `analysis` and
+  why each stays outside published Psi and the compiler TCB.
 
 ## Native memory and measured cases
 

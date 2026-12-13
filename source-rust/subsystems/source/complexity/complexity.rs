@@ -7,18 +7,320 @@ mod views;
 mod work;
 
 use inputs::{Facts, Number, Traversal};
-use semantic_vocabulary::{BlockId, MachineId, TargetMachineCallable};
-use std::fmt::Write;
+use semantic_vocabulary::{
+    BlockId, InvocationSite, MachineId, TargetMachineCallable, WorkScheduleIdentity,
+};
+use std::fmt::{self, Write};
 use terminal_psi::{TerminalMachine, TerminalModule};
 use terminal_work::WorkSchedule;
-use work::{Bound, Paths};
+use work::{Bound, InputOrigin, Paths};
 
 const SCHEDULE: WorkSchedule = WorkSchedule::CURRENT;
 const DEFAULT_LIMIT: u64 = 250_000;
 const INLINE_DEPTH: usize = 80;
 const MAX_DEPTH: usize = 512;
 const DEEP_STACK_BYTES: usize = 64 * 1024 * 1024;
-const NOTE_LIMIT: usize = 8192;
+const MAX_ATTRIBUTIONS: usize = 64;
+const MAX_PARTIAL_HELPERS: usize = 64;
+const MAX_ATTRIBUTION_ANCESTOR_NODES: usize = 2048;
+
+/// Resolved identity of the published entry or helper machine analyzed by a report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryIdentity {
+    pub machine: MachineId,
+    pub callable_path: String,
+}
+
+impl fmt::Display for EntryIdentity {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(output, "{}[m{}]", self.callable_path, self.machine.get())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallStep {
+    site: InvocationSite,
+    callee: EntryIdentity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallSite {
+    entry: EntryIdentity,
+    steps: Vec<CallStep>,
+}
+
+impl fmt::Display for CallSite {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(output, "{}", self.entry)?;
+        for step in &self.steps {
+            match step.site {
+                InvocationSite::Operation(operation) => {
+                    write!(output, " op {}", operation.get())?;
+                }
+                InvocationSite::Cleanup {
+                    edge,
+                    action_ordinal,
+                } => {
+                    write!(
+                        output,
+                        " cleanup edge {} action {action_ordinal}",
+                        edge.get()
+                    )?;
+                }
+                InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
+                    write!(output, " edge {}", edge.get())?;
+                }
+            }
+            write!(output, " → {}", step.callee)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Attribution {
+    CleanupCall {
+        site: CallSite,
+    },
+    Traversal {
+        site: CallSite,
+        block: BlockId,
+        extent: Bound,
+    },
+    TriangularVisits {
+        site: CallSite,
+        block: BlockId,
+        ancestors: Vec<Bound>,
+        outer: Bound,
+        maximum_pairs: Option<u64>,
+    },
+    FixedInnerTraversal {
+        site: CallSite,
+        block: BlockId,
+        ancestors: Vec<Bound>,
+        outer: Bound,
+        inner: Bound,
+        maximum_visits: Option<u64>,
+    },
+    RepeatedTraversal {
+        site: CallSite,
+        block: BlockId,
+        ancestors: Vec<Bound>,
+        outer: Bound,
+        inner: Bound,
+        maximum_visits: Option<u64>,
+    },
+}
+
+impl Attribution {
+    fn collect_origins(&self, origins: &mut Vec<InputOrigin>) {
+        match self {
+            Self::CleanupCall { .. } => {}
+            Self::Traversal { extent, .. } => extent.collect_origins(origins),
+            Self::TriangularVisits {
+                ancestors, outer, ..
+            } => {
+                for ancestor in ancestors {
+                    ancestor.collect_origins(origins);
+                }
+                outer.collect_origins(origins);
+            }
+            Self::FixedInnerTraversal {
+                ancestors,
+                outer,
+                inner,
+                ..
+            }
+            | Self::RepeatedTraversal {
+                ancestors,
+                outer,
+                inner,
+                ..
+            } => {
+                for ancestor in ancestors {
+                    ancestor.collect_origins(origins);
+                }
+                outer.collect_origins(origins);
+                inner.collect_origins(origins);
+            }
+        }
+    }
+}
+
+impl fmt::Display for Attribution {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CleanupCall { site } => write!(output, "cleanup call {site}"),
+            Self::Traversal {
+                site,
+                block,
+                extent,
+            } => {
+                write!(
+                    output,
+                    "traversal {site} block {} ≤ {extent} (maximum {})",
+                    block.get(),
+                    DisplayMaximum(extent.maximum)
+                )
+            }
+            Self::TriangularVisits {
+                site,
+                block,
+                ancestors,
+                outer,
+                maximum_pairs,
+            } => {
+                write!(
+                    output,
+                    "triangular visits at {site} block {} ≤ ",
+                    block.get()
+                )?;
+                for ancestor in ancestors {
+                    write!(output, "{} × ", ancestor.display_factor())?;
+                }
+                let visits = if ancestors.is_empty() {
+                    ""
+                } else {
+                    "visits to "
+                };
+                write!(
+                    output,
+                    "choose({outer}, 2) · maximum {} {visits}unordered distinct index pairs (separate from scheduled work)",
+                    DisplayMaximum(*maximum_pairs)
+                )
+            }
+            Self::FixedInnerTraversal {
+                site,
+                block,
+                ancestors,
+                outer,
+                inner,
+                maximum_visits,
+            } => {
+                write!(
+                    output,
+                    "fixed inner traversal at {site} block {} ≤ ",
+                    block.get()
+                )?;
+                for ancestor in ancestors {
+                    write!(output, "{} × ", ancestor.display_factor())?;
+                }
+                write!(
+                    output,
+                    "{} × {} (inner visit bound {inner} per outer iteration, maximum {} visits per site)",
+                    outer.display_factor(),
+                    inner.display_factor(),
+                    DisplayMaximum(*maximum_visits)
+                )
+            }
+            Self::RepeatedTraversal {
+                site,
+                block,
+                ancestors,
+                outer,
+                inner,
+                maximum_visits,
+            } => {
+                write!(
+                    output,
+                    "repeated traversal at {site} block {} ≤ ",
+                    block.get()
+                )?;
+                for ancestor in ancestors {
+                    write!(output, "{} × ", ancestor.display_factor())?;
+                }
+                write!(
+                    output,
+                    "{} × {} (maximum {} visits per site)",
+                    outer.display_factor(),
+                    inner.display_factor(),
+                    DisplayMaximum(*maximum_visits)
+                )
+            }
+        }
+    }
+}
+
+struct DisplayMaximum(Option<u64>);
+
+impl fmt::Display for DisplayMaximum {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(value) => write!(output, "{value}"),
+            None => output.write_str("unknown"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailureKind {
+    Depth,
+    Limit,
+    Overflow,
+    Unsupported,
+    External,
+    MissingSummary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IncompleteReason {
+    NoEntry,
+    UnresolvedTraversalInput,
+    AttributionTruncated,
+    Failure(FailureKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Completeness {
+    Complete,
+    Incomplete(IncompleteReason),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Evidence {
+    schedule: WorkScheduleIdentity,
+    entry: Option<EntryIdentity>,
+    budget: Option<u64>,
+    completeness: Completeness,
+    work_bound: Option<Bound>,
+    input_provenance: Vec<InputOrigin>,
+    attributions: Vec<Attribution>,
+    attribution_truncated: bool,
+}
+
+impl Evidence {
+    fn is_complete(&self) -> bool {
+        self.completeness == Completeness::Complete
+            && !self.attribution_truncated
+            && self.entry.is_some()
+            && self.work_bound.as_ref().is_some_and(|bound| bound.resolved)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PartialHelperOutcome {
+    Numeric(u64),
+    Symbolic(Bound),
+    UnresolvedInput,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PartialHelperSummary {
+    site: CallSite,
+    outcome: PartialHelperOutcome,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct RenderDetails {
+    estimate: Option<String>,
+    failure_message: Option<String>,
+    failure_site: Option<CallSite>,
+    partial_helpers: Vec<PartialHelperSummary>,
+    partial_helpers_truncated: bool,
+    steps_used: u64,
+    step_limit: u64,
+}
 
 #[derive(Debug)]
 enum Failure {
@@ -31,7 +333,18 @@ enum Failure {
 }
 
 impl Failure {
-    fn message(self) -> String {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Failure::Depth => FailureKind::Depth,
+            Failure::Limit => FailureKind::Limit,
+            Failure::Overflow => FailureKind::Overflow,
+            Failure::Unsupported(_) => FailureKind::Unsupported,
+            Failure::External(_) => FailureKind::External,
+            Failure::MissingSummary(_) => FailureKind::MissingSummary,
+        }
+    }
+
+    fn message(&self) -> String {
         match self {
             Failure::Depth => "Unknown: analysis nesting limit exhausted".into(),
             Failure::Limit => "Unknown: analysis limit exhausted".into(),
@@ -73,8 +386,10 @@ struct Analysis<'module> {
     depth_limit: usize,
     stack: Vec<MachineId>,
     summaries: summaries::Summaries,
-    chain: String,
-    notes: String,
+    entry_identity: EntryIdentity,
+    call_steps: Vec<CallStep>,
+    attributions: Vec<Attribution>,
+    attribution_truncated: bool,
     estimate: Option<String>,
     serial: usize,
     loops: Vec<(usize, Bound)>,
@@ -92,17 +407,25 @@ struct Frame<'module> {
 }
 
 impl Analysis<'_> {
-    fn name(&self, id: MachineId) -> String {
-        let name = display_path(self.module, id);
-        format!("{name}[m{}]", id.get())
+    fn entry_identity(&self, machine: MachineId) -> EntryIdentity {
+        EntryIdentity {
+            machine,
+            callable_path: display_path(self.module, machine),
+        }
     }
 
-    fn note(&mut self, message: &str) {
-        if self.notes.len() < NOTE_LIMIT {
-            let _ = writeln!(self.notes, "  {message}");
-            if self.notes.len() >= NOTE_LIMIT {
-                self.notes.push_str("  further attribution omitted\n");
-            }
+    fn current_call_site(&self) -> CallSite {
+        CallSite {
+            entry: self.entry_identity.clone(),
+            steps: self.call_steps.clone(),
+        }
+    }
+
+    fn record_attribution(&mut self, attribution: Attribution) {
+        if self.attributions.len() < MAX_ATTRIBUTIONS {
+            self.attributions.push(attribution);
+        } else {
+            self.attribution_truncated = true;
         }
     }
 
@@ -129,14 +452,15 @@ impl Analysis<'_> {
         if let Some((paths, traversed)) = self.summaries.get(context, arguments, lengths) {
             self.fuel.pay(1)?;
             // A path through a traversal still depends on the incoming facts.
-            // Keep it out of the context-free block suffix cache.
+            // Keep it out of the context-free block suffix table.
             if traversed {
                 self.serial += 1;
             }
             return Ok(paths);
         }
         let initial_serial = self.serial;
-        let initial_notes = self.notes.len();
+        let initial_attributions = self.attributions.len();
+        let initial_truncated = self.attribution_truncated;
         let machine = self
             .module
             .machine(id)
@@ -182,11 +506,23 @@ impl Analysis<'_> {
                 }
                 actual
             } else {
-                let label = format!("m{}.arg{}", id.get(), index + 1);
+                let argument_index = index + 1;
                 Number::new(if depth == 0 {
-                    Bound::input(label, maximum)
+                    Bound::input(
+                        InputOrigin::EntryScalar {
+                            machine: id,
+                            argument_index,
+                        },
+                        maximum,
+                    )
                 } else {
-                    Bound::unresolved(label, maximum)
+                    Bound::unresolved(
+                        InputOrigin::UnresolvedCalleeScalar {
+                            machine: id,
+                            argument_index,
+                        },
+                        maximum,
+                    )
                 })
             };
             number.transfer = None;
@@ -202,9 +538,12 @@ impl Analysis<'_> {
         };
         let result = self.walk(&mut frame, machine.entry, facts, depth + 1, false)?;
         self.stack.pop();
-        // Revisit attributed bodies until the report has no space for
-        // further sites. Once truncated, a report stays truncated.
-        if depth != 0 && initial_notes == self.notes.len() {
+        // Revisit attributed bodies until the report has reached its attribution
+        // limit. Once truncated, a report stays truncated.
+        if depth != 0
+            && initial_attributions == self.attributions.len()
+            && initial_truncated == self.attribution_truncated
+        {
             self.summaries.remember(
                 context,
                 arguments,
@@ -219,37 +558,32 @@ impl Analysis<'_> {
     fn describe(&mut self, traversal: &Traversal, block: BlockId) -> Result<(), Failure> {
         let extent = &traversal.count;
         self.unresolved_input |= !extent.resolved;
-        if self.notes.len() >= NOTE_LIMIT {
+        if self.attributions.len() >= MAX_ATTRIBUTIONS {
+            self.attribution_truncated = true;
             return Ok(());
         }
-        let at = format!("{} block {}", self.chain, block.get());
-        let maximum = |bound: &Bound| {
-            bound
-                .maximum
-                .map_or("unknown".into(), |value| value.to_string())
-        };
-        self.note(&format!(
-            "traversal {at} ≤ {extent} (maximum {})",
-            maximum(extent)
-        ));
+        let site = self.current_call_site();
+        self.record_attribution(Attribution::Traversal {
+            site: site.clone(),
+            block,
+            extent: extent.clone(),
+        });
         if let Some(((serial, outer), ancestors)) = self.loops.split_last() {
             // A site in a callee runs once per enclosing traversal path.
             // Keep the immediate pair separate for triangular counts.
             self.fuel.pay(ancestors.len())?;
-            let mut prefix = String::new();
+            let mut ancestor_bounds = Vec::with_capacity(ancestors.len());
+            let mut ancestor_nodes = 0usize;
             let mut multiplier = Some(1u64);
             for (_, ancestor) in ancestors {
                 self.fuel.pay(ancestor.storage_steps()?)?;
-                let _ = write!(prefix, "{} × ", ancestor.factor());
-                if prefix.len() > NOTE_LIMIT {
+                ancestor_nodes = ancestor_nodes.saturating_add(ancestor.node_count());
+                if ancestor_nodes > MAX_ATTRIBUTION_ANCESTOR_NODES {
                     return Err(Failure::Limit);
                 }
                 multiplier = multiply_maxima(multiplier, ancestor.maximum)?;
+                ancestor_bounds.push(ancestor.clone());
             }
-            let count = |value| -> Result<String, Failure> {
-                Ok(multiply_maxima(multiplier, value)?
-                    .map_or("unknown".into(), |total| total.to_string()))
-            };
             if traversal.parent == Some(*serial) && traversal.step == -1 {
                 let pairs = outer
                     .maximum
@@ -258,22 +592,35 @@ impl Analysis<'_> {
                         u64::try_from(product / 2).map_err(|_| Failure::Overflow)
                     })
                     .transpose()?;
-                let count = count(pairs)?;
-                let visits = if ancestors.is_empty() {
-                    ""
-                } else {
-                    "visits to "
-                };
-                self.note(&format!("triangular visits at {at} ≤ {prefix}choose({outer}, 2) · maximum {count} {visits}unordered distinct index pairs (separate from scheduled work)"));
+                let maximum_pairs = multiply_maxima(multiplier, pairs)?;
+                self.record_attribution(Attribution::TriangularVisits {
+                    site,
+                    block,
+                    ancestors: ancestor_bounds,
+                    outer: outer.clone(),
+                    maximum_pairs,
+                });
             } else {
-                let visits = count(multiply_maxima(outer.maximum, extent.maximum)?)?;
-                let factors = format!("{prefix}{} × {}", outer.factor(), extent.factor());
+                let maximum_visits =
+                    multiply_maxima(multiplier, multiply_maxima(outer.maximum, extent.maximum)?)?;
                 if extent.is_constant() {
-                    self.note(&format!("fixed inner traversal at {at} ≤ {factors} (inner visit bound {extent} per outer iteration, maximum {visits} visits per site)"));
+                    self.record_attribution(Attribution::FixedInnerTraversal {
+                        site,
+                        block,
+                        ancestors: ancestor_bounds,
+                        outer: outer.clone(),
+                        inner: extent.clone(),
+                        maximum_visits,
+                    });
                 } else {
-                    self.note(&format!(
-                        "repeated traversal at {at} ≤ {factors} (maximum {visits} visits per site)"
-                    ));
+                    self.record_attribution(Attribution::RepeatedTraversal {
+                        site,
+                        block,
+                        ancestors: ancestor_bounds,
+                        outer: outer.clone(),
+                        inner: extent.clone(),
+                        maximum_visits,
+                    });
                 }
             }
         }
@@ -287,41 +634,160 @@ fn multiply_maxima(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>,
         .transpose()
 }
 
+fn collect_input_provenance(
+    work_bound: Option<&Bound>,
+    attributions: &[Attribution],
+) -> Vec<InputOrigin> {
+    let mut origins = Vec::new();
+    if let Some(bound) = work_bound {
+        bound.collect_origins(&mut origins);
+    }
+    for attribution in attributions {
+        attribution.collect_origins(&mut origins);
+    }
+    origins.sort_unstable();
+    origins.dedup();
+    origins
+}
+
+fn render(evidence: &Evidence, details: &RenderDetails) -> String {
+    let mut output = format!(
+        "Advisory Psi logical work · schedule {} · units per invocation under checked entry requirements\n",
+        evidence.schedule.marker()
+    );
+    let Some(entry) = &evidence.entry else {
+        output.push_str("Unknown: no executable entry. Select --machine.\n");
+        return output;
+    };
+    let _ = writeln!(output, "Entry {entry}");
+    match &evidence.work_bound {
+        Some(bound) => {
+            for attribution in &evidence.attributions {
+                let _ = writeln!(output, "  {attribution}");
+            }
+            if evidence.attribution_truncated {
+                output.push_str("  further attribution omitted\n");
+            }
+            if matches!(
+                evidence.completeness,
+                Completeness::Incomplete(IncompleteReason::UnresolvedTraversalInput)
+            ) || !bound.resolved
+            {
+                output.push_str("Comparison incomplete: unresolved traversal input origin\n");
+            }
+            if let Some(maximum) = bound.maximum {
+                let _ = writeln!(
+                    output,
+                    "Work ceiling ≤ {bound} units (at maxima: {maximum})"
+                );
+                if let Some(budget) = evidence.budget {
+                    let comparison = if maximum <= budget {
+                        "covered by ceiling"
+                    } else {
+                        "ceiling above budget, overrun not established"
+                    };
+                    let _ = writeln!(output, "Budget {budget} units · {comparison}");
+                }
+            } else {
+                let _ = writeln!(
+                    output,
+                    "Unknown maximum: missing input bound or capacity. Symbolic work ≤ {bound} units"
+                );
+            }
+        }
+        None => {
+            if let Some(estimate) = &details.estimate {
+                let _ = writeln!(output, "{estimate}");
+            }
+            if let (Some(message), Some(site)) = (&details.failure_message, &details.failure_site) {
+                let _ = writeln!(output, "{message} at {site}");
+            }
+            for attribution in &evidence.attributions {
+                let _ = writeln!(output, "  {attribution}");
+            }
+            if evidence.attribution_truncated {
+                output.push_str("  further attribution omitted\n");
+            }
+            if !details.partial_helpers.is_empty() || details.partial_helpers_truncated {
+                output.push_str("Partial evidence · published helpers per independent invocation · reachability and call counts unknown\n");
+                for helper in &details.partial_helpers {
+                    match &helper.outcome {
+                        PartialHelperOutcome::Numeric(maximum) => {
+                            let _ = writeln!(output, "  {} ≤ {maximum} units", helper.site);
+                        }
+                        PartialHelperOutcome::Symbolic(bound) => {
+                            let _ = writeln!(
+                                output,
+                                "  {} symbolic ≤ {bound} units (missing input bound)",
+                                helper.site
+                            );
+                        }
+                        PartialHelperOutcome::UnresolvedInput => {
+                            let _ = writeln!(output, "  {} unknown traversal input", helper.site);
+                        }
+                        PartialHelperOutcome::Failed(message) => {
+                            let _ = writeln!(output, "  {} · {message}", helper.site);
+                        }
+                    }
+                }
+                if details.partial_helpers_truncated {
+                    output.push_str("  further helpers omitted\n");
+                }
+            }
+        }
+    }
+    let _ = writeln!(
+        output,
+        "Analysis steps {} of {}",
+        details.steps_used, details.step_limit
+    );
+    output
+}
+
 /// Analyze a published entry. The analysis limit pays for exploration, not Psi execution.
 pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Option<u64>) -> String {
     analyze(module, budget, analysis_limit).text
 }
 
-/// A rendered report with a comparison boundary before the exploration counter.
+/// A rendered report backed by structured evidence for comparison.
 /// Only complete evidence can compare unchanged. The schedule, selected entry,
-/// call sites, expression, maximum and optional budget all participate.
+/// call sites, expression, input provenance, maximum and optional budget all
+/// participate independently of rendered prose or exploration counters.
 pub struct Report {
+    evidence: Evidence,
     text: String,
-    evidence_end: usize,
-    conclusion: Conclusion,
-}
-
-#[derive(Clone, Copy)]
-enum Conclusion {
-    Numeric(u64),
-    Symbolic,
-    Incomplete,
 }
 
 impl Report {
+    fn from_evidence(evidence: Evidence, details: &RenderDetails) -> Self {
+        let text = render(&evidence, details);
+        Self { evidence, text }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    /// Return a review reason. This compares evidence, not elapsed time.
+    pub fn entry(&self) -> Option<&EntryIdentity> {
+        self.evidence.entry.as_ref()
+    }
+
+    /// Return a review reason. This compares structured evidence, not rendered text or elapsed time.
     pub fn review_against(&self, baseline: &Self) -> Option<&'static str> {
-        use Conclusion::*;
-        match (baseline.conclusion, self.conclusion) {
-            (Incomplete, _) | (_, Incomplete) => Some("incomplete analysis"),
-            (Numeric(before), Numeric(after)) if after > before => Some("work ceiling increased"),
-            (Numeric(before), Numeric(after)) if after < before => Some("work ceiling decreased"),
-            (Symbolic, Numeric(_)) | (Numeric(_), Symbolic) => Some("numeric coverage changed"),
-            _ if baseline.text[..baseline.evidence_end] != self.text[..self.evidence_end] => {
+        if !baseline.evidence.is_complete() || !self.evidence.is_complete() {
+            return Some("incomplete analysis");
+        }
+        let (Some(before_bound), Some(after_bound)) = (
+            baseline.evidence.work_bound.as_ref(),
+            self.evidence.work_bound.as_ref(),
+        ) else {
+            return Some("incomplete analysis");
+        };
+        match (before_bound.maximum, after_bound.maximum) {
+            (Some(before), Some(after)) if after > before => Some("work ceiling increased"),
+            (Some(before), Some(after)) if after < before => Some("work ceiling decreased"),
+            (None, Some(_)) | (Some(_), None) => Some("numeric coverage changed"),
+            _ if baseline.evidence != self.evidence => {
                 Some("entry, attribution or expression changed")
             }
             _ => None,
@@ -346,8 +812,8 @@ pub fn analyze_helper(
     budget: Option<u64>,
     analysis_limit: Option<u64>,
 ) -> Result<Report, String> {
-    let mut matches = module.machines.iter().filter(|m| {
-        let path = display_path(module, m.id);
+    let mut matches = module.machines.iter().filter(|machine| {
+        let path = display_path(module, machine.id);
         !path.is_empty()
             && (path == name
                 || path
@@ -377,40 +843,44 @@ fn analyze_entry(
     analysis_limit: Option<u64>,
 ) -> Report {
     let limit = analysis_limit.unwrap_or(DEFAULT_LIMIT).min(2_000_000);
-    let mut output = format!(
-        "Advisory Psi logical work · schedule {} · units per invocation under checked entry requirements\n",
-        SCHEDULE.identity().marker()
-    );
+    let schedule = SCHEDULE.identity();
     let Some(TargetMachineCallable::Machine(entry)) = root else {
-        output.push_str("Unknown: no executable entry. Select --machine.\n");
-        return Report {
-            text: output,
-            evidence_end: 0,
-            conclusion: Conclusion::Incomplete,
+        let evidence = Evidence {
+            schedule,
+            entry: None,
+            budget,
+            completeness: Completeness::Incomplete(IncompleteReason::NoEntry),
+            work_bound: None,
+            input_provenance: Vec::new(),
+            attributions: Vec::new(),
+            attribution_truncated: false,
         };
+        return Report::from_evidence(evidence, &RenderDetails::default());
     };
-    let start = |remaining, depth_limit| Analysis {
+    let start = |machine_id, remaining, depth_limit| Analysis {
         module,
         fuel: Fuel(remaining),
         depth_limit,
         stack: vec![],
         summaries: summaries::Summaries::default(),
-        chain: String::new(),
-        notes: String::new(),
+        entry_identity: EntryIdentity {
+            machine: machine_id,
+            callable_path: display_path(module, machine_id),
+        },
+        call_steps: vec![],
+        attributions: vec![],
+        attribution_truncated: false,
         estimate: None,
         serial: 0,
         loops: vec![],
         unresolved_input: false,
     };
-    let mut analysis = start(limit, INLINE_DEPTH);
-    analysis.chain = analysis.name(entry);
-    let _ = writeln!(output, "Entry {}", analysis.chain);
+    let mut analysis = start(entry, limit, INLINE_DEPTH);
     let mut result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
     if matches!(result, Err(Failure::Depth)) {
         // A single retry on a bounded stack. Drop all partial facts and
         // summaries. The first attempt has already spent part of the limit.
-        analysis = start(analysis.fuel.0, MAX_DEPTH);
-        analysis.chain = analysis.name(entry);
+        analysis = start(entry, analysis.fuel.0, MAX_DEPTH);
         result = std::thread::scope(|scope| {
             let worker = std::thread::Builder::new()
                 .stack_size(DEEP_STACK_BYTES)
@@ -423,102 +893,346 @@ fn analyze_entry(
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         });
     }
-    let conclusion = match &result {
-        Ok(bound) if !analysis.unresolved_input && analysis.notes.len() < NOTE_LIMIT => bound
-            .maximum
-            .map_or(Conclusion::Symbolic, Conclusion::Numeric),
-        _ => Conclusion::Incomplete,
-    };
-    match result {
-        Ok(bound) => {
-            output.push_str(&analysis.notes);
-            if analysis.unresolved_input {
-                output.push_str("Comparison incomplete: unresolved traversal input origin\n");
-            }
-            if let Some(maximum) = bound.maximum {
-                let _ = writeln!(
-                    output,
-                    "Work ceiling ≤ {bound} units (at maxima: {maximum})"
-                );
-                if let Some(budget) = budget {
-                    let comparison = if maximum <= budget {
-                        "covered by ceiling"
-                    } else {
-                        "ceiling above budget, overrun not established"
-                    };
-                    let _ = writeln!(output, "Budget {budget} units · {comparison}");
-                }
-            } else {
-                let _ = writeln!(
-                    output,
-                    "Unknown maximum: missing input bound or capacity. Symbolic work ≤ {bound} units"
-                );
-            }
+    let completeness = match &result {
+        Ok(bound) if analysis.unresolved_input || !bound.resolved => {
+            Completeness::Incomplete(IncompleteReason::UnresolvedTraversalInput)
         }
+        Ok(_) if analysis.attribution_truncated => {
+            Completeness::Incomplete(IncompleteReason::AttributionTruncated)
+        }
+        Ok(_) => Completeness::Complete,
+        Err(failure) => Completeness::Incomplete(IncompleteReason::Failure(failure.kind())),
+    };
+    let mut details = RenderDetails {
+        estimate: analysis.estimate.take(),
+        step_limit: limit,
+        ..RenderDetails::default()
+    };
+    let work_bound = match result {
+        Ok(bound) => Some(bound),
         Err(reason) => {
-            if let Some(estimate) = analysis.estimate {
-                let _ = writeln!(output, "{estimate}");
-            }
-            let message = reason.message();
-            let _ = writeln!(output, "{message} at {}", analysis.chain);
-            output.push_str(&analysis.notes);
+            details.failure_message = Some(reason.message());
+            details.failure_site = Some(analysis.current_call_site());
             // A failed walk can leave an active loop or caller on its stack.
             // Each helper gets fresh facts and a share of the *remaining*
             // entry fuel. No inferred reachability or invocation count.
-            let mut partial = String::new();
-            let mut left = module.machines.len().saturating_sub(1);
+            let mut remaining_helpers = module.machines.len().saturating_sub(1);
             for machine in &module.machines {
                 if machine.id == entry {
                     continue;
                 }
-                if analysis.fuel.pay(1).is_err() || partial.len() >= NOTE_LIMIT {
-                    partial.push_str("  further helpers omitted\n");
+                if analysis.fuel.pay(1).is_err()
+                    || details.partial_helpers.len() >= MAX_PARTIAL_HELPERS
+                {
+                    details.partial_helpers_truncated = true;
                     break;
                 }
-                let share = analysis.fuel.0 / (left.max(1) as u64);
-                left = left.saturating_sub(1);
-                let mut helper = start(share, INLINE_DEPTH);
-                helper.chain = helper.name(machine.id);
-                let bound = helper
+                let share = analysis.fuel.0 / (remaining_helpers.max(1) as u64);
+                remaining_helpers = remaining_helpers.saturating_sub(1);
+                let mut helper = start(machine.id, share, INLINE_DEPTH);
+                let helper_bound = helper
                     .invoke(machine.id, &[], &[], 0)
                     .and_then(Paths::total);
                 analysis.fuel.0 -= share - helper.fuel.0;
-                match bound {
-                    Ok(bound) if !helper.unresolved_input => match bound.maximum {
-                        Some(maximum) => {
-                            let _ = writeln!(partial, "  {} ≤ {maximum} units", helper.chain);
+                let outcome = match helper_bound {
+                    Ok(bound) if !helper.unresolved_input && bound.resolved => {
+                        match bound.maximum {
+                            Some(maximum) => PartialHelperOutcome::Numeric(maximum),
+                            None => PartialHelperOutcome::Symbolic(bound),
                         }
-                        None => {
-                            let _ = writeln!(
-                                partial,
-                                "  {} symbolic ≤ {bound} units (missing input bound)",
-                                helper.chain
-                            );
-                        }
-                    },
-                    Ok(_) => {
-                        let _ = writeln!(partial, "  {} unknown traversal input", helper.chain);
                     }
-                    Err(reason) => {
-                        let _ = writeln!(partial, "  {} · {}", helper.chain, reason.message());
-                    }
-                }
+                    Ok(_) => PartialHelperOutcome::UnresolvedInput,
+                    Err(helper_reason) => PartialHelperOutcome::Failed(helper_reason.message()),
+                };
+                details.partial_helpers.push(PartialHelperSummary {
+                    site: helper.current_call_site(),
+                    outcome,
+                });
             }
-            if !partial.is_empty() {
-                output.push_str("Partial evidence · published helpers per independent invocation · reachability and call counts unknown\n");
-                output.push_str(&partial);
-            }
+            None
+        }
+    };
+    details.steps_used = limit - analysis.fuel.0;
+    let input_provenance = collect_input_provenance(work_bound.as_ref(), &analysis.attributions);
+    let evidence = Evidence {
+        schedule,
+        entry: Some(analysis.entry_identity),
+        budget,
+        completeness,
+        work_bound,
+        input_provenance,
+        attributions: analysis.attributions,
+        attribution_truncated: analysis.attribution_truncated,
+    };
+    Report::from_evidence(evidence, &details)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::OperationId;
+
+    fn sample_entry() -> EntryIdentity {
+        EntryIdentity {
+            machine: MachineId::new(1).expect("machine id"),
+            callable_path: "main.omg::repeated".into(),
         }
     }
-    let evidence_end = output.len();
-    let _ = writeln!(
-        output,
-        "Analysis steps {} of {limit}",
-        limit - analysis.fuel.0
-    );
-    Report {
-        text: output,
-        evidence_end,
-        conclusion,
+
+    fn sample_bound(maximum: Option<u64>) -> Bound {
+        let origin = InputOrigin::EntryScalar {
+            machine: MachineId::new(1).expect("machine id"),
+            argument_index: 1,
+        };
+        Bound::input(origin, maximum)
+            .times(&Bound::units(4))
+            .expect("multiply")
+            .plus(&Bound::units(2))
+            .expect("add")
+    }
+
+    fn sample_evidence() -> Evidence {
+        let entry = sample_entry();
+        let bound = sample_bound(Some(10));
+        let attribution = Attribution::Traversal {
+            site: CallSite {
+                entry: entry.clone(),
+                steps: vec![CallStep {
+                    site: InvocationSite::Operation(OperationId::new(7).expect("operation id")),
+                    callee: EntryIdentity {
+                        machine: MachineId::new(2).expect("callee machine id"),
+                        callable_path: "main.omg::search".into(),
+                    },
+                }],
+            },
+            block: BlockId::new(2).expect("block id"),
+            extent: Bound::input(
+                InputOrigin::EntryScalar {
+                    machine: MachineId::new(1).expect("machine id"),
+                    argument_index: 1,
+                },
+                Some(10),
+            ),
+        };
+        let attributions = vec![attribution];
+        let input_provenance = collect_input_provenance(Some(&bound), &attributions);
+        Evidence {
+            schedule: SCHEDULE.identity(),
+            entry: Some(entry),
+            budget: Some(100),
+            completeness: Completeness::Complete,
+            work_bound: Some(bound),
+            input_provenance,
+            attributions,
+            attribution_truncated: false,
+        }
+    }
+
+    fn sample_details(steps_used: u64, step_limit: u64) -> RenderDetails {
+        RenderDetails {
+            steps_used,
+            step_limit,
+            ..RenderDetails::default()
+        }
+    }
+
+    #[test]
+    fn review_against_is_independent_of_rendered_text_and_exploration_steps() {
+        let evidence = sample_evidence();
+        let baseline = Report::from_evidence(evidence.clone(), &sample_details(12, 250_000));
+        let mut candidate = Report::from_evidence(evidence, &sample_details(9_999, 500_000));
+        assert_ne!(baseline.text(), candidate.text());
+        assert_eq!(candidate.review_against(&baseline), None);
+
+        candidate.text = "completely arbitrary presentation text\n".into();
+        assert_eq!(candidate.review_against(&baseline), None);
+        assert_eq!(baseline.review_against(&candidate), None);
+    }
+
+    #[test]
+    fn review_against_detects_every_structured_evidence_field_change() {
+        let base_evidence = sample_evidence();
+        let baseline = Report::from_evidence(base_evidence.clone(), &sample_details(10, 250_000));
+
+        // 1. schedule
+        let mut changed_schedule = base_evidence.clone();
+        changed_schedule.schedule = WorkScheduleIdentity::new(2).expect("schedule 2");
+        let report = Report::from_evidence(changed_schedule, &sample_details(10, 250_000));
+        assert_eq!(
+            report.review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        // 2. entry.machine and entry.callable_path
+        let mut changed_entry_machine = base_evidence.clone();
+        changed_entry_machine.entry.as_mut().expect("entry").machine =
+            MachineId::new(9).expect("machine 9");
+        let report = Report::from_evidence(changed_entry_machine, &sample_details(10, 250_000));
+        assert_eq!(
+            report.review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        let mut changed_entry_path = base_evidence.clone();
+        changed_entry_path
+            .entry
+            .as_mut()
+            .expect("entry")
+            .callable_path = "main.omg::other".into();
+        let report = Report::from_evidence(changed_entry_path, &sample_details(10, 250_000));
+        assert_eq!(
+            report.review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        // 3. budget
+        let mut changed_budget = base_evidence.clone();
+        changed_budget.budget = Some(200);
+        let report = Report::from_evidence(changed_budget, &sample_details(10, 250_000));
+        assert_eq!(
+            report.review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        // 4. work_bound: ceiling increased, decreased, numeric coverage changed, expression changed
+        let mut higher = base_evidence.clone();
+        higher.work_bound = Some(sample_bound(Some(20)));
+        assert_eq!(
+            Report::from_evidence(higher, &sample_details(10, 250_000)).review_against(&baseline),
+            Some("work ceiling increased")
+        );
+
+        let mut lower = base_evidence.clone();
+        lower.work_bound = Some(sample_bound(Some(5)));
+        assert_eq!(
+            Report::from_evidence(lower, &sample_details(10, 250_000)).review_against(&baseline),
+            Some("work ceiling decreased")
+        );
+
+        let mut symbolic = base_evidence.clone();
+        symbolic.work_bound = Some(sample_bound(None));
+        let symbolic_report = Report::from_evidence(symbolic, &sample_details(10, 250_000));
+        assert_eq!(
+            symbolic_report.review_against(&baseline),
+            Some("numeric coverage changed")
+        );
+        assert_eq!(
+            baseline.review_against(&symbolic_report),
+            Some("numeric coverage changed")
+        );
+
+        let mut different_expression = base_evidence.clone();
+        different_expression.work_bound = Some(
+            Bound::input(InputOrigin::EntryViewLength { view_index: 1 }, Some(10))
+                .times(&Bound::units(4))
+                .expect("multiply")
+                .plus(&Bound::units(2))
+                .expect("add"),
+        );
+        assert_eq!(
+            Report::from_evidence(different_expression, &sample_details(10, 250_000))
+                .review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        // 5. input_provenance
+        let mut changed_provenance = base_evidence.clone();
+        changed_provenance
+            .input_provenance
+            .push(InputOrigin::EntryViewLength { view_index: 2 });
+        assert_eq!(
+            Report::from_evidence(changed_provenance, &sample_details(10, 250_000))
+                .review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        // 6. attributions
+        let mut changed_attributions = base_evidence.clone();
+        changed_attributions.attributions.clear();
+        assert_eq!(
+            Report::from_evidence(changed_attributions, &sample_details(10, 250_000))
+                .review_against(&baseline),
+            Some("entry, attribution or expression changed")
+        );
+
+        // 7. completeness
+        let mut changed_completeness = base_evidence;
+        changed_completeness.completeness =
+            Completeness::Incomplete(IncompleteReason::AttributionTruncated);
+        assert_eq!(
+            Report::from_evidence(changed_completeness, &sample_details(10, 250_000))
+                .review_against(&baseline),
+            Some("incomplete analysis")
+        );
+    }
+
+    #[test]
+    fn incomplete_evidence_and_unresolved_bounds_never_clear_review() {
+        let complete = Report::from_evidence(sample_evidence(), &sample_details(10, 250_000));
+
+        for reason in [
+            IncompleteReason::NoEntry,
+            IncompleteReason::UnresolvedTraversalInput,
+            IncompleteReason::AttributionTruncated,
+            IncompleteReason::Failure(FailureKind::Limit),
+            IncompleteReason::Failure(FailureKind::Overflow),
+            IncompleteReason::Failure(FailureKind::External),
+        ] {
+            let mut incomplete_evidence = sample_evidence();
+            incomplete_evidence.completeness = Completeness::Incomplete(reason);
+            let incomplete =
+                Report::from_evidence(incomplete_evidence, &sample_details(10, 250_000));
+            assert_eq!(
+                incomplete.review_against(&complete),
+                Some("incomplete analysis")
+            );
+            assert_eq!(
+                complete.review_against(&incomplete),
+                Some("incomplete analysis")
+            );
+            assert_eq!(
+                incomplete.review_against(&incomplete),
+                Some("incomplete analysis")
+            );
+        }
+
+        // Defense-in-depth: an unresolved Bound can never pass even if completeness was set to Complete.
+        let mut unresolved_bound_evidence = sample_evidence();
+        let unresolved_bound = Bound::unresolved(
+            InputOrigin::UnresolvedCalleeScalar {
+                machine: MachineId::new(2).expect("machine id"),
+                argument_index: 1,
+            },
+            Some(42),
+        );
+        unresolved_bound_evidence.work_bound = Some(unresolved_bound);
+        let unresolved_report =
+            Report::from_evidence(unresolved_bound_evidence, &sample_details(10, 250_000));
+        assert_eq!(
+            unresolved_report.review_against(&complete),
+            Some("incomplete analysis")
+        );
+        assert_eq!(
+            unresolved_report.review_against(&unresolved_report),
+            Some("incomplete analysis")
+        );
+        assert!(
+            unresolved_report
+                .text()
+                .contains("Comparison incomplete: unresolved traversal input origin")
+        );
+    }
+
+    #[test]
+    fn entry_accessor_returns_structured_entry_identity() {
+        let complete = Report::from_evidence(sample_evidence(), &sample_details(5, 250_000));
+        assert_eq!(complete.entry(), Some(&sample_entry()));
+
+        let mut no_entry = sample_evidence();
+        no_entry.entry = None;
+        no_entry.completeness = Completeness::Incomplete(IncompleteReason::NoEntry);
+        let missing = Report::from_evidence(no_entry, &RenderDetails::default());
+        assert_eq!(missing.entry(), None);
+        assert!(missing.text().contains("Unknown: no executable entry"));
     }
 }

@@ -9,6 +9,8 @@ pub mod analysis;
 pub mod complexity;
 #[path = "format/format.rs"]
 pub mod format;
+#[cfg(any(feature = "analysis", feature = "complexity"))]
+mod requires;
 #[path = "rewrite/rewrite.rs"]
 pub mod rewrite;
 

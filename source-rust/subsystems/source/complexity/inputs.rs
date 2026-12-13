@@ -1,8 +1,10 @@
 //! A deliberately small abstract domain for unsigned scalar transfers.
-use super::{Failure, views::Length, work::Bound};
-use semantic_vocabulary::{
-    IntegerSign, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
+use super::{
+    Failure,
+    views::Length,
+    work::{Bound, InputOrigin},
 };
+use semantic_vocabulary::{IntegerSign, IntegerValue, Proposition, ScalarType, ValueId};
 use terminal_psi::{
     ArrayExtent, Block, ByteSequenceCarrier, Operation, OperationKind, StructuralTypeShape,
     TerminalMachine, TerminalModule, Terminator, ValueDeclaration,
@@ -12,16 +14,6 @@ pub(super) fn unsigned(value: &ValueDeclaration) -> bool {
     matches!(value.scalar_type, ScalarType::Integer(integer) if integer.sign() == IntegerSign::Unsigned)
 }
 
-fn literal(term: &ScalarTerm) -> Option<u64> {
-    match term {
-        ScalarTerm::Integer {
-            value: IntegerValue::Unsigned(amount),
-            ..
-        } => u64::try_from(*amount).ok(),
-        _ => None,
-    }
-}
-
 // Read only unconditional conjuncts. An implication or one disjunct is
 // never evidence for a maximum.
 pub(super) fn maximum(
@@ -29,34 +21,7 @@ pub(super) fn maximum(
     id: ValueId,
     fuel: &mut super::Fuel,
 ) -> Result<Option<u64>, Failure> {
-    let mut pending = vec![clauses];
-    let mut maximum = None;
-    while let Some(group) = pending.pop() {
-        fuel.pay(group.len())?;
-        for clause in group {
-            let limit = match clause {
-                Proposition::Conjunction(parts) => {
-                    pending.push(parts);
-                    continue;
-                }
-                Proposition::LessOrEqual(ScalarTerm::Value { id: subject, .. }, upper)
-                | Proposition::Equal(ScalarTerm::Value { id: subject, .. }, upper)
-                | Proposition::Equal(upper, ScalarTerm::Value { id: subject, .. })
-                    if *subject == id =>
-                {
-                    literal(upper)
-                }
-                Proposition::LessThan(ScalarTerm::Value { id: subject, .. }, upper)
-                    if *subject == id =>
-                {
-                    literal(upper).and_then(|value| value.checked_sub(1))
-                }
-                _ => None,
-            };
-            maximum = maximum.into_iter().chain(limit).min();
-        }
-    }
-    Ok(maximum)
+    crate::requires::literal_scalar_upper_bound_with(clauses, id, |steps| fuel.pay(steps))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -174,11 +139,14 @@ impl Facts {
                     None
                 };
                 Some(Number::new(match length {
-                    Some(Length::Input(index)) => {
-                        Bound::input(format!("length(view{index})"), capacity)
+                    Some(Length::Input(view_index)) => {
+                        Bound::input(InputOrigin::EntryViewLength { view_index }, capacity)
                     }
                     _ => Bound::unresolved(
-                        format!("length(m{}.op{})", machine.id.get(), operation.id.get()),
+                        InputOrigin::UnresolvedOperationLength {
+                            machine: machine.id,
+                            operation: operation.id,
+                        },
                         capacity,
                     ),
                 }))

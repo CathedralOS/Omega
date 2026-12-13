@@ -1,8 +1,10 @@
 //! Follow only executable edges. Cut a supported cycle at its header and
 //! validate the scalar transfer on every path that comes back to it.
-use super::{Analysis, Bound, Facts, Failure, Frame, Number, Paths, SCHEDULE, Traversal, inputs};
+use super::{
+    Analysis, Attribution, Bound, CallStep, Facts, Failure, Frame, InputOrigin, Number, Paths,
+    SCHEDULE, Traversal, inputs,
+};
 use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, MachineId, ValueId};
-use std::fmt::Write;
 use terminal_psi::{Block, OperationKind, TerminalAffineCleanupAction, Terminator};
 
 impl Analysis<'_> {
@@ -17,23 +19,11 @@ impl Analysis<'_> {
     ) -> Result<Paths, Failure> {
         self.fuel.pay(1 + arguments.len())?;
         self.fuel.pay(views.len())?;
-        let prefix = self.chain.len();
-        match site {
-            InvocationSite::Operation(operation) => write!(self.chain, " op {}", operation.get()),
-            InvocationSite::Cleanup {
-                edge,
-                action_ordinal,
-            } => write!(
-                self.chain,
-                " cleanup edge {} action {action_ordinal}",
-                edge.get()
-            ),
-            InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
-                write!(self.chain, " edge {}", edge.get())
-            }
-        }
-        .expect("writing a string");
-        let _ = write!(self.chain, " → {}", self.name(target));
+        let previous_steps = self.call_steps.len();
+        self.call_steps.push(CallStep {
+            site,
+            callee: self.entry_identity(target),
+        });
         let actuals: Vec<_> = arguments.iter().map(|id| facts.get(*id).cloned()).collect();
         let lengths: Vec<_> = views
             .iter()
@@ -41,9 +31,10 @@ impl Analysis<'_> {
             .collect();
         let result = self.invoke(target, &actuals, &lengths, depth + 1)?;
         if matches!(site, InvocationSite::Cleanup { .. }) {
-            self.note(&format!("cleanup call {}", self.chain));
+            let cleanup_site = self.current_call_site();
+            self.record_attribution(Attribution::CleanupCall { site: cleanup_site });
         }
-        self.chain.truncate(prefix);
+        self.call_steps.truncate(previous_steps);
         Ok(result)
     }
 
@@ -125,7 +116,10 @@ impl Analysis<'_> {
                 }
                 let mut number = facts.get(parameter.id).cloned().unwrap_or_else(|| {
                     Number::new(Bound::unresolved(
-                        format!("m{}.v{}", machine.id.get(), parameter.id.get()),
+                        InputOrigin::UnresolvedBlockValue {
+                            machine: machine.id,
+                            value: parameter.id,
+                        },
                         None,
                     ))
                 });
@@ -215,7 +209,10 @@ impl Analysis<'_> {
                 ))?;
             if traversal.step == 1 {
                 let mut index = Number::new(Bound::unresolved(
-                    format!("m{}.v{}", machine.id.get(), traversal.counter.get()),
+                    InputOrigin::UnresolvedBlockValue {
+                        machine: machine.id,
+                        value: traversal.counter,
+                    },
                     None,
                 ));
                 index.transfer = Some((traversal.counter, 0));

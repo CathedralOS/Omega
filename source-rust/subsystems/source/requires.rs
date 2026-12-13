@@ -1,0 +1,141 @@
+//! Shared extraction of literal unsigned scalar upper bounds from published
+//! `requires` clauses. Strictly advisory and outside the compiler TCB.
+use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ValueId};
+
+fn unsigned_literal(term: &ScalarTerm) -> Option<u64> {
+    match term {
+        ScalarTerm::Integer {
+            value: IntegerValue::Unsigned(amount),
+            ..
+        } => u64::try_from(*amount).ok(),
+        _ => None,
+    }
+}
+
+/// Read only unconditional conjuncts. An implication or one disjunct is
+/// never evidence for a maximum.
+pub(crate) fn literal_scalar_upper_bound_with<Error>(
+    clauses: &[Proposition],
+    subject_id: ValueId,
+    mut pay_steps: impl FnMut(usize) -> Result<(), Error>,
+) -> Result<Option<u64>, Error> {
+    let mut pending = vec![clauses];
+    let mut upper_bound = None;
+    while let Some(group) = pending.pop() {
+        pay_steps(group.len())?;
+        for clause in group {
+            let limit = match clause {
+                Proposition::Conjunction(parts) => {
+                    pending.push(parts);
+                    continue;
+                }
+                Proposition::LessOrEqual(ScalarTerm::Value { id: subject, .. }, upper)
+                | Proposition::Equal(ScalarTerm::Value { id: subject, .. }, upper)
+                | Proposition::Equal(upper, ScalarTerm::Value { id: subject, .. })
+                    if *subject == subject_id =>
+                {
+                    unsigned_literal(upper)
+                }
+                Proposition::LessThan(ScalarTerm::Value { id: subject, .. }, upper)
+                    if *subject == subject_id =>
+                {
+                    unsigned_literal(upper).and_then(|value| value.checked_sub(1))
+                }
+                _ => None,
+            };
+            upper_bound = upper_bound.into_iter().chain(limit).min();
+        }
+    }
+    Ok(upper_bound)
+}
+
+#[cfg(any(feature = "analysis", test))]
+pub(crate) fn literal_scalar_upper_bound(
+    clauses: &[Proposition],
+    subject_id: ValueId,
+) -> Option<u64> {
+    match literal_scalar_upper_bound_with::<std::convert::Infallible>(clauses, subject_id, |_| {
+        Ok(())
+    }) {
+        Ok(bound) => bound,
+        Err(never) => match never {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+
+    fn unsigned_sixty_four() -> IntegerType {
+        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type")
+    }
+
+    fn value_term(raw: u64) -> ScalarTerm {
+        ScalarTerm::Value {
+            id: ValueId::new(raw).expect("nonzero value id"),
+            scalar_type: ScalarType::Integer(unsigned_sixty_four()),
+        }
+    }
+
+    fn literal_term(amount: u128) -> ScalarTerm {
+        ScalarTerm::Integer {
+            scalar_type: unsigned_sixty_four(),
+            value: IntegerValue::Unsigned(amount),
+        }
+    }
+
+    #[test]
+    fn extracts_minimum_bound_across_conjunction_equal_less_than_and_less_or_equal() {
+        let subject = ValueId::new(1).expect("subject id");
+        let other = ValueId::new(2).expect("other id");
+        let clauses = vec![
+            Proposition::LessOrEqual(value_term(1), literal_term(100)),
+            Proposition::Conjunction(vec![
+                Proposition::LessThan(value_term(1), literal_term(40)),
+                Proposition::Conjunction(vec![
+                    Proposition::Equal(literal_term(25), value_term(1)),
+                    Proposition::Equal(value_term(1), literal_term(32)),
+                    Proposition::LessOrEqual(value_term(2), literal_term(4)),
+                ]),
+            ]),
+        ];
+        assert_eq!(literal_scalar_upper_bound(&clauses, subject), Some(25));
+        assert_eq!(literal_scalar_upper_bound(&clauses, other), Some(4));
+    }
+
+    #[test]
+    fn less_than_zero_and_conditional_clauses_yield_no_upper_bound() {
+        let subject = ValueId::new(1).expect("subject id");
+        let clauses = vec![
+            Proposition::LessThan(value_term(1), literal_term(0)),
+            Proposition::Disjunction(vec![
+                Proposition::LessOrEqual(value_term(1), literal_term(8)),
+                Proposition::LessOrEqual(value_term(1), literal_term(16)),
+            ]),
+            Proposition::Implication {
+                premise: Box::new(Proposition::Truth),
+                conclusion: Box::new(Proposition::Equal(value_term(1), literal_term(5))),
+            },
+        ];
+        assert_eq!(literal_scalar_upper_bound(&clauses, subject), None);
+    }
+
+    #[test]
+    fn step_accounting_propagates_budget_exhaustion() {
+        let subject = ValueId::new(1).expect("subject id");
+        let clauses = vec![
+            Proposition::LessOrEqual(value_term(1), literal_term(10)),
+            Proposition::Conjunction(vec![
+                Proposition::LessThan(value_term(1), literal_term(8)),
+                Proposition::Equal(value_term(1), literal_term(6)),
+            ]),
+        ];
+        let mut remaining_steps: usize = 2;
+        let result = literal_scalar_upper_bound_with(&clauses, subject, |steps| {
+            remaining_steps = remaining_steps.checked_sub(steps).ok_or("exhausted")?;
+            Ok(())
+        });
+        assert_eq!(result, Err("exhausted"));
+    }
+}
