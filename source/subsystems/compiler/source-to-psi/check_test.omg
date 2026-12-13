@@ -4585,15 +4585,12 @@ machine check_callable_scalar_signatures(
         ir,
         cs
     ));
-    require_true(verdict(
-        "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let v: i32 = f(3u64); }",
-        |cst|::CHK_TYPE_EQ_FAILED,
-        ts,
-        prog,
-        mono,
-        ir,
-        cs
-    ));
+    // A mismatched suffix or local fails during contextual argument
+    // lowering, before there is an indirect instruction to check.
+    let literal: @[u8] = "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let v: i32 = f(3u64); }";
+    require_true(|index|::scan_file(literal, ts, prog) && !lower_plain(literal, prog, mono, 3, ts, ir) && ir.err_diag == 215);
+    let local: @[u8] = "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let x: u64 = 3; let v: i32 = f(x); }";
+    require_true(|index|::scan_file(local, ts, prog) && !lower_plain(local, prog, mono, 3, ts, ir) && ir.err_diag == 215);
     machine verdict(
         src: @[u8],
         expected: u8,
