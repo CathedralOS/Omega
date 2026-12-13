@@ -358,7 +358,15 @@ fn witness(
     let candidates = problem
         .domains
         .iter()
-        .map(|domain| list(domain))
+        // Match graphs.csv. Blank fields cannot distinguish no domains
+        // from one domain with no usable register.
+        .map(|domain| {
+            if domain.is_empty() {
+                "-".to_owned()
+            } else {
+                list(domain)
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ");
     crate::record(
