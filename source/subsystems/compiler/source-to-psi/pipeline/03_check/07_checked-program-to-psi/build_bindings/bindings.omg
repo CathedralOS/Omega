@@ -169,50 +169,101 @@ public machine compare_call_site(
     }
 }
 
-machine shift_call_site_right(
+machine sift_down_call_sites(
     sites: @mutable [BuildCallSite],
-    insert_position: u64,
-    site_value: BuildCallSite
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires insert_position < sites.length
-    terminates by insert_position
+    requires heap_length <= sites.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match insert_position == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            sites[0u64] = site_value;
-        },
-        false -> {
-            let previous_index: u64 = insert_position - 1u64;
-            let previous_site: BuildCallSite = sites[previous_index];
-            match compare_call_site(previous_site, site_value) == ORDER_GREATER {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < sites.length {
+                false -> {},
                 true -> {
-                    sites[insert_position] = previous_site;
-                    shift_call_site_right(sites, previous_index, site_value)
-                },
-                false -> {
-                    sites[insert_position] = site_value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match compare_call_site(sites[left_child], sites[root_index]) == ORDER_GREATER {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < sites.length {
+                        true ->
+                            match compare_call_site(sites[right_child], sites[largest_with_left]) == ORDER_GREATER {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: BuildCallSite = sites[root_index];
+                            sites[root_index] = sites[largest_index];
+                            sites[largest_index] = saved_root;
+                            sift_down_call_sites(sites, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_call_sites_loop(
+machine build_call_sites_heap(
     sites: @mutable [BuildCallSite],
-    site_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= sites.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_call_sites(sites, heap_length, root_index, 64u64);
+            build_call_sites_heap(sites, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_call_sites_heap(
+    sites: @mutable [BuildCallSite],
+    heap_length: u64
+)
+    requires heap_length <= sites.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_site: BuildCallSite = sites[0u64];
+            sites[0u64] = sites[last_index];
+            sites[last_index] = top_site;
+            sift_down_call_sites(sites, last_index, 0u64, 64u64);
+            extract_call_sites_heap(sites, last_index)
+        }
+    }
+}
+
+machine sort_call_sites_heapsort(
+    sites: @mutable [BuildCallSite],
+    site_count: u64
 )
     requires site_count <= sites.length
-    requires current_index <= site_count
-    terminates by site_count - current_index
 {
-    match current_index < site_count {
+    match site_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let current_site: BuildCallSite = sites[current_index];
-            shift_call_site_right(sites, current_index, current_site);
-            sort_call_sites_loop(sites, site_count, current_index + 1u64)
+            build_call_sites_heap(sites, site_count, site_count / 2u64);
+            extract_call_sites_heap(sites, site_count);
         }
     }
 }
@@ -244,13 +295,11 @@ machine sort_call_sites_guarded(
     requires site_count <= sites.length
 {
     match site_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false ->
             match is_sorted_call_sites_loop(sites, site_count, 1u64) {
-                true -> {
-                },
-                false -> sort_call_sites_loop(sites, site_count, 1u64)
+                true -> {},
+                false -> sort_call_sites_heapsort(sites, site_count)
             }
     }
 }
