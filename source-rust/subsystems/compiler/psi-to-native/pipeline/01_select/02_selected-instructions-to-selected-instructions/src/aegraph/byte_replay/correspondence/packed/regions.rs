@@ -5,6 +5,8 @@
 use super::super::{Row, bytes, graph};
 use super::{Check, Invalid, Unsupported, rows};
 
+mod literal_transfers;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Term {
     Input(u32, bool),
@@ -244,7 +246,9 @@ pub(super) fn verify(
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing packed span"));
     };
-    if *class != "0" || !constants.is_empty() {
+    if *class != "0"
+        || (!constants.is_empty() && (vector_class != 2 || !observation.starts_with("rewrite ")))
+    {
         return Err(Unsupported);
     }
     let x86 = match vector_class {
@@ -281,11 +285,24 @@ pub(super) fn verify(
     if outputs.is_empty() {
         return Err(Unsupported);
     }
-    verify_graph(payload, external, &terms, &outputs, &original, x86)?;
+    if constants.is_empty() {
+        verify_graph(payload, external, &terms, &outputs, &original, x86)?;
+    }
     match (*mode, *emitted) {
         ("keep", "=") if before == after => {}
         ("rewrite", placed) if placed != "=" => {
             let retained = row_list(placed, &vector, live)?;
+            if !constants.is_empty() {
+                literal_transfers::verify(
+                    constants,
+                    (external, payload),
+                    &original,
+                    &retained,
+                    &terms,
+                    &inputs,
+                    &mut outputs,
+                )?;
+            }
             if bytes(after).ok_or(Invalid("packed price"))?
                 > bytes(before).ok_or(Invalid("packed price"))?
                 || retained.len() > width
