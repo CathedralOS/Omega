@@ -213,60 +213,11 @@ public machine compute_rpo_reachable_blocks(
     match n == 0u64 || n > MAX_BLOCKS || entry_idx >= n || out_rpo.length < n {
         true -> 0u64,
         _ -> {
-            mutable visited: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            let empty_f: DfsFrame = DfsFrame { node: 0u64, cursor: 0u64 };
-            mutable stack: [DfsFrame; 32] = [
-                DfsFrame { node: entry_idx, cursor: 0u64 },
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f,
-                empty_f
-            ];
-            let po_len: u64 = rpo_dfs(blocks, succ_targets, @mutable visited[..], @mutable stack[..], 1u64, out_rpo, 0u64, MAX_BLOCKS);
+            mutable visited: [bool; 16];
+            mutable stack: [DfsFrame; 16];
+            visited[entry_idx] = true;
+            stack[0u64] = DfsFrame { node: entry_idx, cursor: 0u64 };
+            let po_len: u64 = rpo_dfs(blocks, succ_targets, @mutable visited[..n], @mutable stack[..], 1u64, out_rpo, 0u64, n - 1u64);
             match po_len > 1u64 && po_len <= out_rpo.length {
                 true -> {
                     _ = reverse_u64(out_rpo, 0u64, po_len - 1u64);
@@ -698,100 +649,73 @@ machine bypass_dfs(
     }
 }
 
-machine rpo_dfs(
-    blocks: @[BlockSpec],
-    succ_targets: @[u64],
-    visited: @mutable [bool],
-    stack: @mutable [DfsFrame],
-    sp: u64,
-    postorder: @mutable [u64],
-    po_len: u64,
-    unvisited: u64
-) -> u64
-    requires sp <= 32u64 && unvisited <= MAX_BLOCKS
-    terminates by 33u64 * unvisited + sp
+// A cursor of zero means no unvisited successor. A match carries the next
+// cursor so the parent resumes immediately after this edge, even for node 0.
+machine next_rpo_child(
+    successors: @[u64],
+    visited: @[bool],
+    cursor: u64
+) -> DfsFrame
+    requires cursor <= successors.length
+    terminates by successors.length - cursor
 {
-    match sp == 0u64 || blocks.length > MAX_BLOCKS || visited.length < MAX_BLOCKS || stack.length < 32u64 {
-        true -> po_len,
-        _ -> {
-            let top: DfsFrame = stack[sp - 1u64];
-            let next_sp: u64 = sp - 1u64;
-            match top.cursor == 1u64 {
-                true ->
-                    match po_len < postorder.length {
-                        true -> {
-                            postorder[po_len] = top.node;
-                            rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len + 1u64, unvisited)
-                        },
-                        _ -> po_len
-                    },
-                _ ->
-                    match top.node >= blocks.length {
-                        true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, unvisited),
-                        _ ->
-                            match visited[top.node] {
-                                true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, unvisited),
-                                _ ->
-                                    match unvisited > 0u64 {
-                                        false -> po_len,
-                                        _ -> {
-                                            visited[top.node] = true;
-                                            stack[next_sp] = DfsFrame { node: top.node, cursor: 1u64 };
-                                            let b: BlockSpec = blocks[top.node];
-                                            let sp_after: u64 = match b.succ_start <= succ_targets.length && b.succ_len <= succ_targets.length - b.succ_start {
-                                                true ->
-                                                    push_succs_rev(
-                                                        blocks.length,
-                                                        succ_targets,
-                                                        b.succ_start,
-                                                        b.succ_start + b.succ_len,
-                                                        visited,
-                                                        stack,
-                                                        next_sp + 1u64
-                                                    ),
-                                                _ -> next_sp + 1u64
-                                            };
-                                            let next_u: u64 = unvisited - 1u64;
-                                            match sp_after <= 32u64 && 33u64 * next_u + sp_after < 33u64 * unvisited + sp {
-                                                true -> rpo_dfs(blocks, succ_targets, visited, stack, sp_after, postorder, po_len, next_u),
-                                                _ -> po_len
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+    match cursor == successors.length {
+        true -> DfsFrame { node: 0u64, cursor: 0u64 },
+        false -> {
+            let target: u64 = successors[cursor];
+            match target < visited.length && !visited[target] {
+                true -> DfsFrame { node: target, cursor: cursor + 1u64 },
+                false -> next_rpo_child(successors, visited, cursor + 1u64)
             }
         }
     }
 }
 
-machine push_succs_rev(
-    num_blocks: u64,
+// Mark each block on descent. Only the current path occupies stack slots.
+machine rpo_dfs(
+    blocks: @[BlockSpec],
     succ_targets: @[u64],
-    start: u64,
-    cur: u64,
-    visited: @[bool],
+    visited: @mutable [bool],
     stack: @mutable [DfsFrame],
-    sp: u64
+    depth: u64,
+    postorder: @mutable [u64],
+    count: u64,
+    unvisited: u64
 ) -> u64
-    requires start <= cur && cur <= succ_targets.length
-    terminates by cur - start
+    requires depth <= MAX_BLOCKS && unvisited <= MAX_BLOCKS
+    requires stack.length >= MAX_BLOCKS
+    requires visited.length ==
+    blocks.length
+    terminates by 17u64 * unvisited + depth
 {
-    match cur <= start || num_blocks > MAX_BLOCKS || visited.length < MAX_BLOCKS || stack.length < 32u64 || sp >= 32u64 {
-        true -> sp,
-        _ -> {
-            let next_cur: u64 = cur - 1u64;
-            let dst: u64 = succ_targets[next_cur];
-            match dst < num_blocks {
-                true ->
-                    match !visited[dst] {
-                        true -> {
-                            stack[sp] = DfsFrame { node: dst, cursor: 0u64 };
-                            push_succs_rev(num_blocks, succ_targets, start, next_cur, visited, stack, sp + 1u64)
+    match depth == 0u64 || count >= postorder.length {
+        true -> count,
+        false -> {
+            let parent: DfsFrame = stack[depth - 1u64];
+            match parent.node < blocks.length {
+                false -> 0u64,
+                true -> {
+                    let block: BlockSpec = blocks[parent.node];
+                    let start: u64 = block.succ_start;
+                    let length: u64 = block.succ_len;
+                    let child: DfsFrame = match start <= succ_targets.length && length <= succ_targets.length - start && parent.cursor < length {
+                        true -> next_rpo_child(@succ_targets[start..start + length], @visited[..], parent.cursor),
+                        false -> DfsFrame { node: 0u64, cursor: 0u64 }
+                    };
+                    transition {
+                        child.cursor == 0u64 -> {
+                            postorder[count] = parent.node;
+                            rpo_dfs(blocks, succ_targets, visited, stack, depth - 1u64, postorder, count + 1u64, unvisited)
                         },
-                        _ -> push_succs_rev(num_blocks, succ_targets, start, next_cur, visited, stack, sp)
-                    },
-                _ -> push_succs_rev(num_blocks, succ_targets, start, next_cur, visited, stack, sp)
+                        depth < MAX_BLOCKS && unvisited > 0u64 && child.node < visited.length -> {
+                            stack[depth - 1u64] = DfsFrame { node: parent.node, cursor: child.cursor };
+                            stack[depth] = DfsFrame { node: child.node, cursor: 0u64 };
+                            visited[child.node] = true;
+                            rpo_dfs(blocks, succ_targets, visited, stack, depth + 1u64, postorder, count, unvisited - 1u64)
+                        },
+                        _ -> 0u64
+                    }
+                }
             }
         }
     }
@@ -819,11 +743,6 @@ machine reverse_u64(
 // 1:1 Omega mirror of Rust's ascending-tail `insert_held`, `record_definite_store`,
 // and O(N+M) two-pointer `union_held` merge in `lock_order/transfer.rs`.
 
-data ResourceSearchOutcome [copy] {
-    found: bool;
-    entry_index: u64;
-}
-
 // A release can discharge only some of the conditions for one resource.
 // Both the insertion and linear merge paths use this lexicographic key.
 machine held_before(
@@ -840,36 +759,30 @@ machine same_hold(
     a.resource_id == b.resource_id && a.condition == b.condition
 }
 
-machine search_held_lock_binary(
+machine held_lower_bound(
     held: @[HeldLock],
     target: HeldLock,
-    low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
-) -> ResourceSearchOutcome
-    requires low_index <= high_index
-    requires high_index <= held.length
-    ensures result.entry_index <= high_index
-    terminates by remaining_steps
+    start: u64,
+    span: u64
+) -> u64
+    requires start <= held.length && span <= held.length - start
+    ensures result <= held.length
+    terminates by span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
-        true -> ResourceSearchOutcome { found: false, entry_index: low_index },
+    match span == 0u64 {
+        true -> start,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
-                false -> ResourceSearchOutcome { found: false, entry_index: low_index },
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= remaining && half < held.length - start {
                 true -> {
-                    let mid: HeldLock = held[mid_index];
-                    transition same_hold(mid, target) {
-                        true -> ResourceSearchOutcome { found: true, entry_index: mid_index },
-                        false -> {
-                            transition held_before(mid, target) {
-                                true -> search_held_lock_binary(held, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                                false -> search_held_lock_binary(held, target, low_index, mid_index, remaining_steps - 1u64)
-                            }
-                        }
+                    let mid: u64 = start + half;
+                    match held_before(held[mid], target) {
+                        true -> held_lower_bound(held, target, mid + 1u64, remaining - half),
+                        false -> held_lower_bound(held, target, start, half)
                     }
-                }
+                },
+                false -> start
             }
         }
     }
@@ -885,8 +798,7 @@ machine shift_held_locks_right(
     terminates by cursor - insert_index
 {
     transition cursor <= insert_index {
-        true -> {
-        },
+        true -> {},
         false -> {
             held[cursor] = held[cursor - 1u64];
             shift_held_locks_right(held, insert_index, cursor - 1u64)
@@ -903,51 +815,45 @@ public machine insert_held_lock_fast(
     ensures result.new_len <= held.length
 {
     let append: bool = held_count == 0 || held_before(held[held_count - 1], incoming);
-    let lookup: ResourceSearchOutcome = match append {
-        true -> ResourceSearchOutcome { found: false, entry_index: held_count },
-        _ -> search_held_lock_binary(@held[..], incoming, 0, held_count, held_count)
+    let index: u64 = match append {
+        true -> held_count,
+        _ -> held_lower_bound(@held[..held_count], incoming, 0, held_count)
     };
     transition {
-        lookup.found -> SetOpOut { new_len: held_count, changed: false, overflow: false },
-        held_count < held.length && lookup.entry_index <= held_count -> {
-            shift_held_locks_right(held, lookup.entry_index, held_count);
-            held[lookup.entry_index] = incoming;
+        index < held_count && same_hold(held[index], incoming) -> SetOpOut { new_len: held_count, changed: false, overflow: false },
+        held_count < held.length && index <= held_count -> {
+            shift_held_locks_right(held, index, held_count);
+            held[index] = incoming;
             SetOpOut { new_len: held_count + 1, changed: true, overflow: false }
         },
         _ -> SetOpOut { new_len: held_count, changed: false, overflow: true }
     }
 }
 
-machine search_def_store_binary(
+machine store_lower_bound(
     stores: @[DefStore],
-    target_resource_id: u64,
-    low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
-) -> ResourceSearchOutcome
-    requires low_index <= high_index
-    requires high_index <= stores.length
-    ensures result.entry_index <= high_index
-    terminates by remaining_steps
+    resource_id: u64,
+    start: u64,
+    span: u64
+) -> u64
+    requires start <= stores.length && span <= stores.length - start
+    ensures result <= stores.length
+    terminates by span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
-        true -> ResourceSearchOutcome { found: false, entry_index: low_index },
+    match span == 0u64 {
+        true -> start,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
-                false -> ResourceSearchOutcome { found: false, entry_index: low_index },
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= remaining && half < stores.length - start {
                 true -> {
-                    let mid_id: u64 = stores[mid_index].resource_id;
-                    transition mid_id == target_resource_id {
-                        true -> ResourceSearchOutcome { found: true, entry_index: mid_index },
-                        false -> {
-                            transition mid_id < target_resource_id {
-                                true -> search_def_store_binary(stores, target_resource_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                                false -> search_def_store_binary(stores, target_resource_id, low_index, mid_index, remaining_steps - 1u64)
-                            }
-                        }
+                    let mid: u64 = start + half;
+                    match stores[mid].resource_id < resource_id {
+                        true -> store_lower_bound(stores, resource_id, mid + 1u64, remaining - half),
+                        false -> store_lower_bound(stores, resource_id, start, half)
                     }
-                }
+                },
+                false -> start
             }
         }
     }
@@ -963,8 +869,7 @@ machine shift_def_stores_right(
     terminates by cursor - insert_index
 {
     transition cursor <= insert_index {
-        true -> {
-        },
+        true -> {},
         false -> {
             stores[cursor] = stores[cursor - 1u64];
             shift_def_stores_right(stores, insert_index, cursor - 1u64)
@@ -980,68 +885,24 @@ public machine record_definite_store_fast(
     requires store_count <= stores.length
     ensures result.new_len <= stores.length
 {
-    transition store_count == 0u64 {
-        true -> {
-            transition store_count < stores.length {
-                true -> {
-                    stores[0u64] = incoming;
-                    SetOpOut { new_len: 1u64, changed: true, overflow: false }
-                },
-                false -> SetOpOut { new_len: 0u64, changed: false, overflow: true }
-            }
+    let index: u64 = match {
+        store_count == 0u64 -> 0u64,
+        stores[store_count - 1u64].resource_id < incoming.resource_id -> store_count,
+        stores[store_count - 1u64].resource_id == incoming.resource_id -> store_count - 1u64,
+        _ -> store_lower_bound(@stores[..store_count], incoming.resource_id, 0u64, store_count)
+    };
+    transition {
+        index < store_count && stores[index].resource_id == incoming.resource_id -> {
+            let changed: bool = stores[index].scalar != incoming.scalar;
+            stores[index] = incoming;
+            SetOpOut { new_len: store_count, changed: changed, overflow: false }
         },
-        false -> {
-            let tail_index: u64 = store_count - 1u64;
-            let tail_id: u64 = stores[tail_index].resource_id;
-            transition tail_id < incoming.resource_id {
-                true -> {
-                    transition store_count < stores.length {
-                        true -> {
-                            stores[store_count] = incoming;
-                            SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
-                        },
-                        false -> SetOpOut { new_len: store_count, changed: false, overflow: true }
-                    }
-                },
-                false -> {
-                    transition tail_id == incoming.resource_id {
-                        true -> {
-                            let scalar_changed: bool = stores[tail_index].scalar != incoming.scalar;
-                            stores[tail_index] = incoming;
-                            SetOpOut {
-                                new_len: store_count,
-                                changed: scalar_changed,
-                                overflow: false
-                            }
-                        },
-                        false -> {
-                            let lookup: ResourceSearchOutcome = search_def_store_binary(@stores[..], incoming.resource_id, 0u64, store_count, store_count);
-                            transition lookup.found && lookup.entry_index < store_count {
-                                true -> {
-                                    let scalar_changed: bool = stores[lookup.entry_index].scalar != incoming.scalar;
-                                    stores[lookup.entry_index] = incoming;
-                                    SetOpOut {
-                                        new_len: store_count,
-                                        changed: scalar_changed,
-                                        overflow: false
-                                    }
-                                },
-                                false -> {
-                                    transition store_count < stores.length && lookup.entry_index <= store_count {
-                                        true -> {
-                                            shift_def_stores_right(stores, lookup.entry_index, store_count);
-                                            stores[lookup.entry_index] = incoming;
-                                            SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
-                                        },
-                                        false -> SetOpOut { new_len: store_count, changed: false, overflow: true }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        store_count < stores.length && index <= store_count -> {
+            shift_def_stores_right(stores, index, store_count);
+            stores[index] = incoming;
+            SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
+        },
+        _ -> SetOpOut { new_len: store_count, changed: false, overflow: true }
     }
 }
 

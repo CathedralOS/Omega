@@ -1,7 +1,7 @@
 use super::types::ReturnedCasePredicate;
 use super::*;
 use crate::storage::synchronization::sync_model::{
-    MaskedCfgEdge, ValuePredicate, WriteEffect, masked_subgraph_is_acyclic, scalar_to_u64,
+    ValuePredicate, WriteEffect, masked_subgraph_is_acyclic, scalar_to_u64,
 };
 
 pub(super) struct ObservedSpinState {
@@ -445,31 +445,28 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             })
             .collect();
 
-        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &conditions, &block_indices);
+        let transfer::ReachableCfg {
+            order: rpo_order,
+            successor_ranges,
+            mut successors,
+        } = rpo_reachable_blocks(block_count, entry_idx, |source| {
+            crate::control_graph::feasible_bindings(&machine.blocks[source], conditions[source])
+                .map(|edge| block_indices.get(&edge.target).copied())
+        });
         let mut visit_order = vec![0; block_count];
         for (position, &block) in rpo_order.iter().enumerate() {
             visit_order[block] = position;
         }
 
-        // Conditions are fixed for the analysis. Keep one slot per feasible arm
-        // in binding order, including missing targets, so case indices stay stable.
         let mut loop_headers = vec![false; block_count];
-        let mut successor_ranges = vec![0..0; block_count];
-        let mut successors = Vec::with_capacity(rpo_order.len().saturating_sub(1));
         for &source in &rpo_order {
-            let start = successors.len();
-            for edge in
-                crate::control_graph::feasible_bindings(&machine.blocks[source], conditions[source])
-            {
-                let target = block_indices.get(&edge.target).copied();
-                if let Some(target) = target
+            for edge in &successors[successor_ranges[source].clone()] {
+                if let Some(target) = edge.target()
                     && visit_order[target] <= visit_order[source]
                 {
                     loop_headers[target] = true;
                 }
-                successors.push(MaskedCfgEdge::new(target));
             }
-            successor_ranges[source] = start..successors.len();
         }
         let mut incoming_edges = vec![Vec::new(); block_count];
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
@@ -2104,8 +2101,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             entry_idx,
             &reachable,
             &block_may_crash,
-            &conditions,
-            &block_indices,
+            &successor_ranges,
+            &successors,
         );
         // If a block `b_wait` containing a `WaitSignal`/`AcquireLock` appears
         // AFTER `idx` in `rpo_order` yet can reach `idx` in the CFG (e.g. a loop
@@ -2232,8 +2229,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 entry_idx,
                 &reachable,
                 &block_may_crash_or_block,
-                &conditions,
-                &block_indices,
+                &successor_ranges,
+                &successors,
             );
             block_workers
                 .into_iter()

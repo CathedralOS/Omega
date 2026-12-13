@@ -172,10 +172,10 @@ public machine test_must_execute_without_crash_and_rpo()
     let mcount: u64 = |lot|::compute_must_execute_without_crash(@blocks[..], @succs[..], 0u64, true, @mutable must[..]);
     require_true(mcount == 2u64 && must[0u64] && !must[1u64] && !must[2u64] && must[3u64]);
 
-    // RPO: 0 first, 3 last, count == 4
+    // The second arm completes after the first and precedes it in RPO.
     mutable rpo: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let rlen: u64 = |lot|::compute_rpo_reachable_blocks(@blocks[..], @succs[..], 0u64, @mutable rpo[..]);
-    require_true(rlen == 4u64 && rpo[0u64] == 0u64 && rpo[3u64] == 3u64);
+    require_true(rlen == 4u64 && rpo[0u64] == 0u64 && rpo[1u64] == 2u64 && rpo[2u64] == 1u64 && rpo[3u64] == 3u64);
 
     // Loop before target: 0 -> 1, 1 -> {1, 2}, 2 -> return (bypass_exit=true)
     let loop_blocks: [|lot|::BlockSpec; 3] = [
@@ -206,6 +206,54 @@ public machine test_must_execute_without_crash_and_rpo()
     // When may_loop_forever == false (proved terminating), must[2] == true!
     _ = |lot|::compute_must_execute_without_crash(@loop_blocks[..], @loop_succs[..], 0u64, false, @mutable lmust[..]);
     require_true(lmust[0u64] && lmust[1u64] && lmust[2u64]);
+}
+
+public machine test_rpo_repeated_edges_keep_the_first_successor()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    // Entry 1 reaches 2 once, then 0 through 32 parallel edges.
+    let leaf: |lot|::BlockSpec = |lot|::BlockSpec {
+        reachable: true,
+        bypass_exit: true,
+        succ_start: 0u64,
+        succ_len: 0u64
+    };
+    let blocks: [|lot|::BlockSpec; 3] = [
+        leaf,
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 0u64,
+            succ_len: 33u64
+        },
+        leaf
+    ];
+    mutable successors: [u64; 33];
+    successors[0u64] = 2u64;
+    mutable order: [u64; 3];
+    let count: u64 = |lot|::compute_rpo_reachable_blocks(@blocks[..], @successors[..], 1u64, @mutable order[..]);
+    require_true(count == 3u64 && order[0u64] == 1u64 && order[1u64] == 0u64 && order[2u64] == 2u64);
+
+    // The first child reaches a pending sibling, then loops to the root.
+    let cross_blocks: [|lot|::BlockSpec; 3] = [
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 0u64,
+            succ_len: 3u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 3u64,
+            succ_len: 2u64
+        },
+        leaf
+    ];
+    let cross_edges: [u64; 5] = [1u64, 99u64, 2u64, 2u64, 0u64];
+    let cross_count: u64 = |lot|::compute_rpo_reachable_blocks(@cross_blocks[..], @cross_edges[..], 0u64, @mutable order[..]);
+    require_true(cross_count == 3u64 && order[0u64] == 0u64 && order[1u64] == 1u64 && order[2u64] == 2u64);
 }
 
 public machine test_fast_held_store_inserts_and_linear_merge()
@@ -278,6 +326,14 @@ public machine test_fast_held_store_inserts_and_linear_merge()
     let s2: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], s1.new_len, |lot|::DefStore { resource_id: 10u64, scalar: 2u64 });
     let s3: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], s2.new_len, |lot|::DefStore { resource_id: 20u64, scalar: 9u64 });
     require_true(s3.new_len == 2u64 && s3.changed && stores[0u64].resource_id == 10u64 && stores[1u64].scalar == 9u64);
+    // A full table can still update an existing non-tail key.
+    let update: |lot|::DefStore = |lot|::DefStore { resource_id: 10, scalar: 7 };
+    let overwrite: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..2], 2, update);
+    require_true(overwrite.changed && !overwrite.overflow && overwrite.new_len == 2 && stores[0].scalar == 7);
+    let unchanged: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..2], 2, update);
+    require_true(!unchanged.changed && !unchanged.overflow && unchanged.new_len == 2);
+    let full: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..2], 2, |lot|::DefStore { resource_id: 15, scalar: 6 });
+    require_true(full.overflow && !full.changed && full.new_len == 2 && stores[1].resource_id == 20);
 }
 
 // Reversing the predecessors must preserve both ways this resource can be
@@ -347,8 +403,7 @@ public machine test_held_join_all_subsets()
                 require_true(!joined.overflow && joined.changed == added && joined.new_len == count && agrees(@left, @expected, count));
                 check_pair(pair + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine fill(
