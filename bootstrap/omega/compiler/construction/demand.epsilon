@@ -49,70 +49,80 @@ machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], uni
     let start: i32 = self.parser.sources.units[unit].start;
     let end: i32 = self.parser.sources.units[unit].end;
     let lexer: OmegaLexScan = self.parser.scan;
-    lexer.validate_lexical(source[start..end]);
+    let extent: i32 = lexer.validated_import_extent(source[start..end]);
     self.parser.scan = lexer;
     transition self.parser.scan.accepted {
-        1 -> begin(start, end)
+        1 -> self.scan_unit_imports(source, unit, limit, start, start + extent, end)
         _ -> return
     }
-    machine begin(start: i32, end: i32) {
-        self.parser.cursor = start;
-        transition true { true -> next(end, 0) }
-    }
-    machine next(end: i32, depth: i32) {
-        transition self.parser.scan_significant_token(source[0..end]) {
-            OmegaParserScanResult::Token -> token(end, depth)
+}
+
+machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], unit: i32, limit: i32,
+    start: i32, search_end: i32, end: i32) {
+    self.parser.cursor = start;
+    transition true { true -> next(0) }
+    // Bound the search for another keyword, never the view passed to
+    // file_import. The final path, alias and semicolon follow that keyword.
+    machine next(depth: i32) {
+        transition self.parser.cursor < search_end {
+            true -> read(depth)
             _ -> return
         }
     }
-    machine token(end: i32, depth: i32) {
+    machine read(depth: i32) {
+        transition self.parser.scan_significant_token(source[0..end]) {
+            OmegaParserScanResult::Token -> token(depth)
+            _ -> return
+        }
+    }
+    machine token(depth: i32) {
         transition self.parser.scan.token_kind {
-            OmegaTokenKind::Keyword -> keyword(end, depth)
-            OmegaTokenKind::Punctuation -> punctuation(end, depth)
-            _ -> advance(end, depth)
+            OmegaTokenKind::Keyword -> keyword(depth)
+            OmegaTokenKind::Punctuation -> punctuation(depth)
+            _ -> advance(depth)
         }
     }
-    machine keyword(end: i32, depth: i32) {
+    machine keyword(depth: i32) {
         transition depth {
-            0 -> keyword_top(end)
-            _ -> advance(end, depth)
+            0 -> keyword_top()
+            _ -> advance(depth)
         }
     }
-    machine keyword_top(end: i32) {
+    machine keyword_top() {
         transition self.parser.scan.keyword {
-            OmegaKeywordKind::Use -> import_item(end)
-            _ -> advance(end, 0)
+            OmegaKeywordKind::Use -> import_item()
+            _ -> advance(0)
         }
     }
-    machine import_item(end: i32) {
+    machine import_item() {
         self.parser.cursor = self.parser.scan.next_cursor;
         self.parser.use_count = 0;
         self.parser.member_count = 0;
         transition self.parser.file_import(source[0..end]) {
-            1 -> resolved(end)
+            1 -> resolved()
             _ -> return
         }
     }
-    machine resolved(end: i32) {
+    machine resolved() {
         self.enqueue_demanded_unit(self.imported_file(source, self.parser.uses[0], unit), limit);
-        transition true { true -> advance(end, 0) }
+        transition true { true -> advance(0) }
     }
-    machine punctuation(end: i32, depth: i32) {
+    machine punctuation(depth: i32) {
         transition self.parser.scan.punctuation {
-            OmegaPunctuationKind::LeftBrace -> advance(end, depth + 1)
-            OmegaPunctuationKind::RightBrace -> close(end, depth)
-            _ -> advance(end, depth)
+            OmegaPunctuationKind::LeftBrace -> advance(depth + 1)
+            OmegaPunctuationKind::RightBrace -> close(depth)
+            _ -> advance(depth)
         }
     }
-    machine close(end: i32, depth: i32) {
+    machine close(depth: i32) {
         transition depth > 0 {
-            true -> advance(end, depth - 1)
-            _ -> advance(end, 0)
+            true -> advance(depth - 1)
+            _ -> advance(0)
         }
     }
-    machine advance(end: i32, depth: i32) {
+    machine advance(depth: i32) {
         self.parser.cursor = self.parser.scan.next_cursor;
-        transition true { true -> next(end, depth) }
+        transition true { true -> next(depth) }
     }
 }
 

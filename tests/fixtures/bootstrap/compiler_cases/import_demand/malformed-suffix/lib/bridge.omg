@@ -1,0 +1,3 @@
+public machine answer() -> u8 { |base|::value() }
+
+use leaf.omg as base;

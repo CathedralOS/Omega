@@ -31,8 +31,8 @@ machine OmegaLexScan::reset(@mutable self, cursor: i32) {
 }
 
 // Epsilon D17 has no private machine visibility. Every factored scanner stage is
-// therefore callable, even though only scan_at and validate_lexical are lexical
-// judgments. View-accepting stages reject invalid cursor/extent shapes before
+// therefore callable, even though only scan_at and the whole-view validators
+// are lexical judgments. View-accepting stages reject invalid cursor/extent shapes before
 // indexing; construction helpers enforce their local arithmetic invariants.
 // Calling a stage directly does not establish UTF-8 or token-boundary custody.
 machine OmegaLexScan::fail_stage(@mutable self) {
@@ -1550,53 +1550,69 @@ machine OmegaLexScan::validate_lexical(
     @mutable self,
     source: @[u8]
 ) {
+    let extent: i32 = self.validated_import_extent(source);
+}
+
+// Return the exclusive end of the last use keyword at any depth, or zero.
+// The bound is relative to this view and meaningful only on acceptance.
+machine OmegaLexScan::validated_import_extent(
+    @mutable self,
+    source: @[u8]
+) -> i32 {
     self.reset(0);
     self.utf8.validate(source);
     transition self.utf8.valid {
-        1 -> scan(0)
+        1 -> scan(0, 0)
         _ -> invalid_utf8()
     }
 
-    machine scan(cursor: i32) {
+    machine scan(cursor: i32, extent: i32) {
         transition cursor < source.len {
-            true -> check_byte(cursor, source[cursor])
-            _ -> complete()
+            true -> check_byte(cursor, source[cursor], extent)
+            _ -> complete(extent)
         }
     }
 
     // Whole-view admission consumes the same identifier and trivia extents
-    // without constructing a token or classifying a keyword. A leading r can
+    // without constructing tokens. Only u can start use. A leading r can
     // introduce an out-of-profile raw string and takes the ordinary token path.
-    machine check_byte(cursor: i32, byte: i32) {
+    machine check_byte(cursor: i32, byte: i32, extent: i32) {
         transition omega_is_whitespace(byte) {
-            1 -> scan(omega_whitespace_end(source, cursor + 1))
-            _ -> check_identifier(cursor, byte)
+            1 -> scan(omega_whitespace_end(source, cursor + 1), extent)
+            _ -> check_identifier(cursor, byte, extent)
         }
     }
-    machine check_identifier(cursor: i32, byte: i32) {
+    machine check_identifier(cursor: i32, byte: i32, extent: i32) {
         transition (byte != 'r') && (omega_is_identifier_start(byte) == 1) {
-            true -> scan(omega_identifier_end(source, cursor + 1))
-            _ -> token(cursor)
+            true -> identifier(cursor, byte, omega_identifier_end(source, cursor + 1), extent)
+            _ -> token(cursor, extent)
+        }
+    }
+    machine identifier(cursor: i32, byte: i32, end: i32, extent: i32) {
+        transition (byte == 'u') && (self.span_equals(source, cursor, end, "use") == 1) {
+            true -> scan(end, end)
+            _ -> scan(end, extent)
         }
     }
 
-    machine token(cursor: i32) {
+    machine token(cursor: i32, extent: i32) {
         self.scan_preflighted_stage(source, cursor);
         transition self.accepted {
-            1 -> check_progress(cursor)
-            _ -> return
+            1 -> check_progress(cursor, extent)
+            _ -> return 0
         }
     }
 
-    machine check_progress(cursor: i32) {
+    machine check_progress(cursor: i32, extent: i32) {
         transition (self.has_token == 1) && (self.next_cursor > cursor) {
-            true -> scan(self.next_cursor)
+            true -> scan(self.next_cursor, extent)
             _ -> internal()
         }
     }
 
-    machine complete() {
+    machine complete(extent: i32) {
         self.reset(source.len);
+        return extent;
     }
 
     machine invalid_utf8() {
@@ -1605,10 +1621,12 @@ machine OmegaLexScan::validate_lexical(
             self.utf8.error_offset,
             self.utf8.error_offset + 1
         );
+        return 0;
     }
 
     machine internal() {
         self.fail_stage();
+        return 0;
     }
 }
 

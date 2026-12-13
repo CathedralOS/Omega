@@ -1,0 +1,6 @@
+// use {lib}/bridge.omg;
+machine main() -> u8 {
+    let user: u8 = 42;
+    let reuse: u8 = user;
+    reuse
+}
