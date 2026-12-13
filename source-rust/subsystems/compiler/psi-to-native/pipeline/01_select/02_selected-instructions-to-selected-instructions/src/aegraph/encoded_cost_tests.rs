@@ -117,6 +117,109 @@ fn arm64_products_by_one_minus_a_power_of_two_emit_one_word() {
 }
 
 #[test]
+fn equal_addends_after_rebuild_preserve_both_exact_actions() {
+    use optimization_core::AcceptedObligationFactIdentity;
+    use semantic_vocabulary::ObligationId;
+    let target = NativeTarget::windows_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let rows = EmitRows::resolve(
+        &environment,
+        &environment.selected_keys(),
+        target.architecture,
+    )
+    .unwrap();
+    let build = |node, destination| {
+        rows.build_instruction(
+            node,
+            VirtualRegisterId(destination),
+            SelectedInstructionId(destination - 2),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap()
+    };
+    let mut immediate = build(ENode::AddImm(EClassId(1), 65536), 2);
+    let mut addition = build(ENode::Add(EClassId(0), EClassId(1)), 3);
+    let obligations = [1, 2].map(|id| ObligationId::new(id).unwrap());
+    let facts = [31, 53].map(|seed| AcceptedObligationFactIdentity::from_bytes([seed; 32]));
+    immediate.kind = SelectedInstructionKind::ExactAddI64Immediate {
+        immediate: IntegerValue::Unsigned(65536),
+        obligation: obligations[0],
+        accepted_fact: facts[0],
+    };
+    addition.kind = SelectedInstructionKind::ExactAddI64 {
+        obligation: obligations[1],
+        accepted_fact: facts[1],
+    };
+    let class = immediate.operands[0].class;
+    let region = [immediate, addition];
+    let mut ranges = [None; 4];
+    ranges[0] = operation_evidence::value_ranges::ValueRange::new(65536, 65536);
+    let (selected, _) = optimize_pure_region(
+        &region,
+        None,
+        4,
+        &[1, 2, 1, 1],
+        &[None; 4],
+        &ranges,
+        &[false; 4],
+        &rows,
+        &TargetCostModel::for_architecture(target.architecture),
+        class,
+        &mut 2,
+        &mut 4,
+        &mut Vec::new(),
+        &mut RegionScratch::new(4),
+        #[cfg(feature = "dag-profile")]
+        None,
+        #[cfg(feature = "dag-bytes")]
+        None,
+    )
+    .expect("both demanded outputs must remain extractable");
+    let tokens = |instructions: &[SelectedInstruction]| {
+        let mut identities = instructions
+            .iter()
+            .filter_map(|instruction| {
+                let (SelectedInstructionKind::ExactAddI64 {
+                    obligation,
+                    accepted_fact,
+                }
+                | SelectedInstructionKind::ExactAddI64Immediate {
+                    obligation,
+                    accepted_fact,
+                    ..
+                }) = instruction.kind
+                else {
+                    return None;
+                };
+                Some((
+                    instruction.operands.last().unwrap().virtual_register.0,
+                    obligation,
+                    accepted_fact,
+                ))
+            })
+            .collect::<Vec<_>>();
+        identities.sort_unstable_by_key(|item| item.0);
+        identities
+    };
+    assert_eq!(tokens(&selected), tokens(&region));
+    assert_eq!(
+        byte_cost::sequence_bytes(target.architecture, &selected),
+        Some(8)
+    );
+    let mut changed = selected.clone();
+    let SelectedInstructionKind::ExactAddI64 { accepted_fact, .. } = &mut changed[1].kind else {
+        panic!("expected a register addition");
+    };
+    *accepted_fact = if *accepted_fact == facts[0] {
+        facts[1]
+    } else {
+        facts[0]
+    };
+    assert_ne!(tokens(&changed), tokens(&region));
+}
+
+#[test]
 fn exact_product_keeps_the_original_operation_values_and_obligation_after_fusion() {
     use selected_instructions::{SelectedInstructionProvenanceData, ShiftDirection, ShiftedAluOp};
     use semantic_vocabulary::{ObligationId, OperationId, ValueId};

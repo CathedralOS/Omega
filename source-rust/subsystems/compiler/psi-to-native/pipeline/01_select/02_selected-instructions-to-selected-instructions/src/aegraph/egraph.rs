@@ -933,9 +933,9 @@ impl FlatHashCons {
         }
     }
 
-    /// Single-probe insert returning `true` iff `node_id` was newly inserted
-    /// (i.e. no equal `ENode` was already present).
-    fn insert_if_absent(&mut self, node_id: ENodeId, nodes: &[ENode]) -> bool {
+    /// Keep the first spelling for future lookups. Return its owner node
+    /// on collision so rebuild can distinguish a local duplicate.
+    fn insert_if_absent(&mut self, node_id: ENodeId, nodes: &[ENode]) -> Option<ENodeId> {
         if (self.count + 1) * 10 >= self.slots.len() * 7 {
             self.grow(nodes);
         }
@@ -947,10 +947,10 @@ impl FlatHashCons {
             if slot == EMPTY_SLOT {
                 self.slots[idx] = node_id.0;
                 self.count += 1;
-                return true;
+                return None;
             }
             if nodes[slot as usize] == *needle {
-                return false;
+                return Some(ENodeId(slot));
             }
             idx = (idx + 1) & mask;
         }
@@ -1104,6 +1104,7 @@ pub(crate) struct AeGraph {
     value_range: Vec<Option<ValueRange>>,
     /// Open-addressed hash-cons table from canonical `ENode` to `ENodeId`.
     hashcons: FlatHashCons,
+    has_shared_actions: bool,
     /// Reusable generation-stamped visited markers for acyclicity DFS.
     reach_marks: Vec<u32>,
     /// Current generation stamp for `reach_marks`.
@@ -1127,6 +1128,7 @@ impl AeGraph {
             is_vec_zero: Vec::with_capacity(estimated_nodes),
             value_range: Vec::with_capacity(estimated_nodes),
             hashcons: FlatHashCons::with_capacity(estimated_nodes),
+            has_shared_actions: false,
             reach_marks: Vec::with_capacity(estimated_nodes),
             reach_epoch: 0,
             reach_stack: Vec::with_capacity(16),
@@ -1256,12 +1258,44 @@ impl AeGraph {
         }
 
         let hash = canon.fast_hash();
-        if let Some(existing_node) = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes) {
+        let existing = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes);
+        if let Some(existing_node) = existing {
             let existing_class = self.find(self.node_class[existing_node.0 as usize]);
             if existing_class == target {
                 return false;
             }
-            return self.union_acyclic(target, existing_class);
+            if !self.has_shared_actions {
+                return self.union_acyclic(target, existing_class);
+            }
+            // Rebuild can leave a congruent spelling in two distinct
+            // classes. Rediscovering a member of the target is a no-op,
+            // not a reason to coalesce its checked result with another.
+            if self.class_nodes[target.0 as usize]
+                .as_slice()
+                .iter()
+                .any(|node| {
+                    self.nodes[node.0 as usize].canonicalize(|child| self.find_const(child))
+                        == canon
+                })
+            {
+                return false;
+            }
+            // A new spelling (for example AddImm after Add) can belong to
+            // both owners too. Keep the alternative without merging two
+            // classes which already share a canonical expression.
+            if !self.class_nodes[target.0 as usize]
+                .as_slice()
+                .iter()
+                .any(|&member| {
+                    let expression = self.node(member);
+                    self.class_nodes[existing_class.0 as usize]
+                        .as_slice()
+                        .iter()
+                        .any(|&other| self.node(other) == expression)
+                })
+            {
+                return self.union_acyclic(target, existing_class);
+            }
         }
 
         let node_id = ENodeId(self.nodes.len() as u32);
@@ -1277,7 +1311,9 @@ impl AeGraph {
         if let Some(r) = self.derive_node_range(&canon) {
             self.refine_value_range(target, r);
         }
-        self.hashcons.insert_with_hash(node_id, hash, &self.nodes);
+        if existing.is_none() {
+            self.hashcons.insert_with_hash(node_id, hash, &self.nodes);
+        }
         true
     }
 
@@ -1342,10 +1378,11 @@ impl AeGraph {
     }
 
     /// Canonicalizes all stored e-nodes after union-find merges and rebuilds
-    /// the hash-cons table. Also prunes any duplicate or self-referential nodes
-    /// (defensive acyclicity invariant).
+    /// the hash-cons table. Prune self-references and duplicates within
+    /// each class. Equal children do not transfer the parent's obligations.
     pub(crate) fn rebuild(&mut self) {
         self.hashcons.clear();
+        self.has_shared_actions = false;
         let n_classes = self.parent.len();
         for class_index in 0..n_classes {
             if self.parent[class_index] != class_index as u32 {
@@ -1363,10 +1400,21 @@ impl AeGraph {
                 }
                 self.nodes[node_id.0 as usize] = canon;
                 self.node_class[node_id.0 as usize] = class_id;
-                if self.hashcons.insert_if_absent(node_id, &self.nodes) {
-                    self.class_nodes[class_index].set(write_index, node_id);
-                    write_index += 1;
+                if let Some(existing) = self.hashcons.insert_if_absent(node_id, &self.nodes) {
+                    // A different owner can need the same expression for
+                    // its own demanded output and exact arithmetic proof.
+                    // Only this uncommon cross-class case needs a local scan.
+                    if self.node_class[existing.0 as usize] == class_id
+                        || self.class_nodes[class_index].as_slice()[..write_index]
+                            .iter()
+                            .any(|prior| self.nodes[prior.0 as usize] == canon)
+                    {
+                        continue;
+                    }
+                    self.has_shared_actions = true;
                 }
+                self.class_nodes[class_index].set(write_index, node_id);
+                write_index += 1;
             }
             self.class_nodes[class_index].truncate(write_index);
         }
@@ -1864,6 +1912,44 @@ impl AeGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuild_keeps_one_action_per_owner_after_operands_become_equal() {
+        let mut graph = AeGraph::with_capacity(8);
+        let variable = graph.add(ENode::External(VirtualRegisterId(0)));
+        let constant = graph.add(ENode::Const(65536));
+        let copy = graph.add(ENode::External(VirtualRegisterId(1)));
+        let another = graph.add(ENode::External(VirtualRegisterId(2)));
+        let expression = ENode::Add(variable, constant);
+        let first = graph.add(expression);
+        let second = graph.add(ENode::Add(copy, variable));
+        // A second spelling within the same class must still disappear.
+        assert!(graph.add_equivalent(second, ENode::Add(another, variable)));
+        assert!(graph.union_acyclic(copy, constant));
+        assert!(graph.union_acyclic(another, constant));
+        for _ in 0..3 {
+            graph.rebuild();
+            for owner in [first, second] {
+                assert_eq!(graph.find_const(owner), owner);
+                let [action] = graph.class_nodes(owner) else {
+                    panic!("each distinct root needs exactly one action");
+                };
+                assert_eq!(graph.node(*action), expression);
+                assert_eq!(graph.node_class[action.0 as usize], owner);
+                assert!(!graph.add_equivalent(owner, expression));
+            }
+            assert_eq!(graph.add(expression), first);
+        }
+        let immediate = ENode::AddImm(variable, 65536);
+        assert!(graph.add_equivalent(first, immediate));
+        assert!(graph.add_equivalent(second, immediate));
+        graph.rebuild();
+        for owner in [first, second] {
+            assert_eq!(graph.find_const(owner), owner);
+            assert_eq!(graph.class_nodes(owner).len(), 2);
+            assert!(!graph.add_equivalent(owner, immediate));
+        }
+    }
 
     #[test]
     fn new_alternative_visits_a_shared_input_before_its_sibling() {
