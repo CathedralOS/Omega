@@ -69,9 +69,14 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
         Some(&self.entries[entry_index].1)
     }
 
-    pub(super) fn insert_if_absent(&mut self, target_key: K, value: V) {
+    pub(super) fn get_mut(&mut self, target_key: &K) -> Option<&mut V> {
+        let entry_index = self.find_entry(target_key)?;
+        Some(&mut self.entries[entry_index].1)
+    }
+
+    pub(super) fn insert_if_absent(&mut self, target_key: K, value: V) -> bool {
         if self.find_entry(&target_key).is_some() {
-            return;
+            return false;
         }
         let entry_index = self.entries.len();
         self.entries.push((target_key, value));
@@ -90,6 +95,53 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
         } else if self.entries.len() > TRAVERSAL_TABLE_INLINE_LIMIT {
             self.rebuild_slots(64);
         }
+        true
+    }
+}
+
+/// Live-claim frontier set backed by `TraversalTable` (inline-16 to open-addressed).
+struct LiveClaimFrontier {
+    states: TraversalTable<ClaimId, bool>,
+    live_count: usize,
+}
+
+impl LiveClaimFrontier {
+    fn from_roots(roots: &[ClaimId]) -> Self {
+        let mut states = TraversalTable::default();
+        for &claim in roots {
+            states.insert_if_absent(claim, true);
+        }
+        Self {
+            states,
+            live_count: roots.len(),
+        }
+    }
+
+    fn insert_live(&mut self, claim: ClaimId) -> bool {
+        if let Some(live) = self.states.get_mut(&claim) {
+            if *live {
+                return false;
+            }
+            *live = true;
+            self.live_count += 1;
+            true
+        } else {
+            self.states.insert_if_absent(claim, true);
+            self.live_count += 1;
+            true
+        }
+    }
+
+    fn remove_live(&mut self, claim: ClaimId) -> bool {
+        let Some(live) = self.states.get_mut(&claim) else {
+            return false;
+        };
+        if !*live {
+            return false;
+        }
+        *live = false;
+        self.live_count -= 1;
+        true
     }
 }
 
@@ -170,37 +222,32 @@ pub(crate) fn validate_frontier(
     {
         return Err("content ancestry root roster is empty or not strictly canonical");
     }
-    let mut frontier = derived.lineage_roots.clone();
-    let mut producers = Vec::new();
+    let mut frontier = LiveClaimFrontier::from_roots(&derived.lineage_roots);
+    let mut producers: TraversalTable<OperationId, ()> = TraversalTable::default();
     for step in &derived.ancestry {
         if step.inputs.is_empty()
             || step.outputs.is_empty()
             || step.inputs.windows(2).any(|pair| pair[0] >= pair[1])
             || step.outputs.windows(2).any(|pair| pair[0] >= pair[1])
-            || producers.contains(&step.producer_operation)
-            || !step.inputs.iter().all(|input| frontier.contains(input))
+            || !producers.insert_if_absent(step.producer_operation, ())
+            || !step.inputs.iter().all(|&input| frontier.remove_live(input))
         {
             return Err("content ancestry does not replace a complete known parent roster");
         }
-        producers.push(step.producer_operation);
-        frontier.retain(|claim| step.inputs.binary_search(claim).is_err());
-        if step.outputs.iter().any(|output| frontier.contains(output)) {
+        if !step
+            .outputs
+            .iter()
+            .all(|&output| frontier.insert_live(output))
+        {
             return Err("content ancestry duplicates a live descendant");
         }
-        frontier.extend_from_slice(&step.outputs);
     }
-    if frontier.len() > 1 && !frontier.is_sorted() {
-        frontier.sort_unstable();
-    }
-    let mut inputs = derived
-        .inputs
-        .iter()
-        .map(|input| input.claim)
-        .collect::<Vec<_>>();
-    if inputs.len() > 1 && !inputs.is_sorted() {
-        inputs.sort_unstable();
-    }
-    if frontier != inputs {
+    if frontier.live_count != derived.inputs.len()
+        || !derived
+            .inputs
+            .iter()
+            .all(|input| frontier.remove_live(input.claim))
+    {
         return Err("content ancestry does not end at the consumed claim frontier");
     }
     Ok(())
@@ -307,20 +354,25 @@ fn authenticate_step(
     }
     let mut inputs = Vec::new();
     for output in &step.outputs {
-        for input in call_input_origins(module, producer, *output, projection, traversal)? {
-            if !inputs.contains(&input) {
-                inputs.push(input);
-            }
-        }
+        inputs.extend(call_input_origins(
+            module, producer, *output, projection, traversal,
+        )?);
     }
+    if inputs.len() > 1 {
+        if !inputs.is_sorted() {
+            inputs.sort_unstable();
+        }
+        inputs.dedup();
+    }
+    let initial_len = inputs.len();
     for input in &step.inputs {
-        if !inputs.contains(input)
+        if inputs[..initial_len].binary_search(input).is_err()
             && retirement::call_input_is_retired(module, producer, *input, projection, traversal)?
         {
             inputs.push(*input);
         }
     }
-    if inputs.len() > 1 && !inputs.is_sorted() {
+    if inputs.len() > initial_len && inputs.len() > 1 && !inputs.is_sorted() {
         inputs.sort_unstable();
     }
     if inputs != step.inputs {
@@ -339,12 +391,7 @@ fn call_input_origins(
     let callee = operation
         .kind
         .direct_callee()
-        .and_then(|identity| {
-            module
-                .machines
-                .iter()
-                .find(|machine| machine.id == identity)
-        })
+        .and_then(|identity| module.machine(identity))
         .ok_or("content ancestry requires an authenticated returning callable")?;
     let result = operation
         .result
@@ -374,15 +421,15 @@ fn call_input_origins(
             .find(|binding| binding.path == output.path)
             .ok_or("content ancestry result lacks an exact returned-claim correspondence")?;
         let roots = local_roots(module, callee, returned.claim, projection, traversal)?;
-        let mut candidate = Vec::new();
+        let mut candidate = Vec::with_capacity(roots.len());
         for root in roots {
-            let transfer = transferred_input(callee, operation, root)?;
-            if !candidate.contains(&transfer) {
-                candidate.push(transfer);
-            }
+            candidate.push(transferred_input(callee, operation, root)?);
         }
-        if candidate.len() > 1 && !candidate.is_sorted() {
-            candidate.sort_unstable();
+        if candidate.len() > 1 {
+            if !candidate.is_sorted() {
+                candidate.sort_unstable();
+            }
+            candidate.dedup();
         }
         if candidate.is_empty()
             || origin
@@ -739,14 +786,13 @@ pub(super) fn local_roots(
             for parents in candidates {
                 let mut candidate = Vec::new();
                 for parent in parents {
-                    for ancestor in local_roots(module, machine, parent, projection, traversal)? {
-                        if !candidate.contains(&ancestor) {
-                            candidate.push(ancestor);
-                        }
-                    }
+                    candidate.extend(local_roots(module, machine, parent, projection, traversal)?);
                 }
-                if candidate.len() > 1 && !candidate.is_sorted() {
-                    candidate.sort_unstable();
+                if candidate.len() > 1 {
+                    if !candidate.is_sorted() {
+                        candidate.sort_unstable();
+                    }
+                    candidate.dedup();
                 }
                 if candidate.is_empty()
                     || roots
@@ -795,5 +841,28 @@ mod traversal_table_tests {
             ClaimId::new(999).expect("nonzero claim"),
         );
         assert_eq!(table.get(&absent), None);
+    }
+
+    #[test]
+    fn live_claim_frontier_promotes_past_inline_and_tracks_retirements() {
+        let roots: Vec<ClaimId> = (1u64..=24)
+            .map(|id| ClaimId::new(id).expect("nonzero claim"))
+            .collect();
+        let mut frontier = LiveClaimFrontier::from_roots(&roots);
+        assert_eq!(frontier.live_count, 24);
+        assert!(frontier.states.slots.is_some());
+
+        let claim_3 = ClaimId::new(3).expect("nonzero claim");
+        let claim_25 = ClaimId::new(25).expect("nonzero claim");
+        assert!(!frontier.insert_live(claim_3));
+        assert!(frontier.remove_live(claim_3));
+        assert!(!frontier.remove_live(claim_3));
+        assert_eq!(frontier.live_count, 23);
+
+        // Re-inserting a retired claim and inserting a fresh claim both succeed once.
+        assert!(frontier.insert_live(claim_3));
+        assert!(!frontier.insert_live(claim_3));
+        assert!(frontier.insert_live(claim_25));
+        assert_eq!(frontier.live_count, 25);
     }
 }
