@@ -1,0 +1,4 @@
+domain<T> T::Pages;
+machine qualify(value: bool) -> bool in Pages { value as +Pages }
+machine read(tagged: bool in Pages) -> bool { tagged as -Pages }
+machine main() -> u8 { transition read(qualify(true)) { true -> 42, _ -> 7 } }

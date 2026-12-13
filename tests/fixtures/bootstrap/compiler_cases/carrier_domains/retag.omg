@@ -1,0 +1,5 @@
+domain<A> A::Other;
+domain<T> T::Pages;
+machine qualify(value: u8) -> u8 in Pages { value as +Pages }
+machine read(tagged: u8 in Other) -> u8 { tagged as -Other }
+machine main() -> u8 { read(qualify(42) as -Pages +Other) }

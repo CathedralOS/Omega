@@ -1472,6 +1472,16 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
+For `domain<T> T::Name;`, the constructor checks one unconstrained type
+binder with the same carrier, no indices, no policy and no predicates.
+It keeps a distinct scalar identity per declaration and carrier for
+`bool`, `u8`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`. Explicit
+`as +Name`, `as -Name` and `as =Name` preserve the stored bits. Changing
+carriers requires removing the domain first. File-qualified applications
+resolve after indexing so an earlier file can name a later declaration.
+Generic records and indexed qualifications still require separate checking.
+[Carrier domain cases](../../../tests/fixtures/bootstrap/compiler_cases/carrier_domains/cases.tsv)
+
 Domains, ordinary traits, conformances, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
 have distinct kinds and share duplicate-name checking. Each type binder retains

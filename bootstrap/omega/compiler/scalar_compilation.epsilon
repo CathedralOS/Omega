@@ -1080,7 +1080,7 @@ machine OmegaScalarCompiler::primitive_type(
         let base: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
         transition base.kind {
             OmegaTypeReferenceKind::Named -> return self.policy_word(self.primitive_type(source, row.payload0),
-                self.word_policy(source, name.start, name.end))
+                self.word_qualification(source, name))
             _ -> return 0
         }
     }
@@ -1169,6 +1169,127 @@ machine OmegaScalarCompiler::core_policy_domain(@mutable self, source: @[u8], in
     }
 }
 
+// A bare domain<T> T::Name has no issuer, access rule, index or predicate.
+// Keep the binder exact. A concrete carrier or a constrained family has a
+// different admission rule even when no expression mentions its name.
+machine OmegaScalarCompiler::carrier_family(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaDomainSyntax = self.parser.domains[index];
+    transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 1) &&
+        (row.requirement_count == 0) && (row.carrier >= 0) {
+        true -> binder(row, self.parser.static_parameters[row.first_static_parameter])
+        _ -> return 0
+    }
+    machine binder(item: OmegaDomainSyntax, parameter: OmegaStaticParameterSyntax) {
+        transition parameter.kind {
+            OmegaStaticParameterKind::Type -> property(item, parameter)
+            _ -> return 0
+        }
+    }
+    machine property(item: OmegaDomainSyntax, parameter: OmegaStaticParameterSyntax) {
+        transition parameter.property {
+            OmegaMultiplicitySyntax::Unspecified -> carrier(item, parameter.name, self.parser.type_references[item.carrier])
+            _ -> return 0
+        }
+    }
+    machine carrier(item: OmegaDomainSyntax, name: OmegaRelativeSpan, target: OmegaTypeReferenceSyntax) {
+        transition target.kind {
+            OmegaTypeReferenceKind::Named -> exact(item, name, target)
+            _ -> return 0
+        }
+    }
+    machine exact(item: OmegaDomainSyntax, name: OmegaRelativeSpan, target: OmegaTypeReferenceSyntax) {
+        transition (self.parser.reserved_namespace(source, name.start, name.end) == 0) &&
+            (self.span_equals(source, target.payload0, target.payload1, source[name.start..name.end]) == 1) {
+            1 -> prior(item.name, index - 1, self.parser.sources.unit_at(item.keyword_start))
+            _ -> return 0
+        }
+    }
+    machine prior(name: OmegaRelativeSpan, previous: i32, unit: i32) {
+        transition previous >= 0 {
+            true -> distinct(name, previous, unit, self.parser.domains[previous])
+            _ -> return 1
+        }
+    }
+    machine distinct(name: OmegaRelativeSpan, previous: i32, unit: i32, other: OmegaDomainSyntax) {
+        transition self.parser.sources.unit_at(other.keyword_start) == unit {
+            true -> compare(name, previous, unit, other.name)
+            _ -> return 1
+        }
+    }
+    machine compare(name: OmegaRelativeSpan, previous: i32, unit: i32, other: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, other) {
+            1 -> return 0
+            _ -> prior(name, previous - 1, unit)
+        }
+    }
+}
+
+// A resolved family owns eight scalar identities. Its declaration ordinal
+// selects the group and the carrier selects the low three bits. These tags
+// lie above primitive integers and below the data declaration range.
+machine omega_family_scalar(kind: i32) -> i32 {
+    return (kind >= 16384) && (kind < 49152);
+}
+
+machine omega_family_application(base: i32, carrier: i32) -> i32 {
+    transition carrier {
+        1 -> return base
+        8 -> return base + 1
+        32 -> return base + 2
+        64 -> return base + 3
+        9 -> return base + 4
+        17 -> return base + 5
+        33 -> return base + 6
+        65 -> return base + 7
+        _ -> return 0
+    }
+}
+
+machine omega_cast_carrier(kind: i32) -> i32 {
+    transition omega_family_scalar(kind) {
+        1 -> scalar(kind % 8)
+        _ -> return kind % 256
+    }
+    machine scalar(slot: i32) {
+        transition slot {
+            0 -> return 1
+            1 -> return 8
+            2 -> return 32
+            3 -> return 64
+            4 -> return 9
+            5 -> return 17
+            6 -> return 33
+            _ -> return 65
+        }
+    }
+}
+
+machine OmegaScalarCompiler::word_qualification(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
+    let index: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Domain);
+    transition index >= 0 {
+        true -> definition(index)
+        _ -> fallback(index)
+    }
+    machine fallback(index: i32) {
+        transition index == -1 {
+            true -> return self.word_policy(source, name.start, name.end)
+            _ -> return 0
+        }
+    }
+    machine definition(index: i32) {
+        transition self.construction.active {
+            1 -> resolved(index, self.construction.carrier_families[index])
+            _ -> resolved(index, self.carrier_family(source, index))
+        }
+    }
+    machine resolved(index: i32, family: i32) {
+        transition family {
+            1 -> return 16384 + 8 * index
+            _ -> return self.word_policy(source, name.start, name.end)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> scan(0) }
     machine scan(index: i32) {
@@ -1179,6 +1300,7 @@ machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u
     }
     machine check(index: i32) {
         transition (self.core_policy_domain(source, index) == 1) ||
+            (self.carrier_family(source, index) == 1) ||
             (self.no_nul_domain(source, index) == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(self.parser.domains[index].keyword_start)) == 0) {
             true -> scan(index + 1)
@@ -1188,9 +1310,15 @@ machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u
 }
 
 machine OmegaScalarCompiler::policy_word(@mutable self, carrier: i32, policy: i32) -> i32 {
-    transition ((policy == 256) || (policy == 512)) && ((carrier == 32) || (carrier == 64)) {
-        true -> return policy + carrier
-        _ -> return 0
+    transition omega_family_scalar(policy) {
+        1 -> return omega_family_application(policy, carrier)
+        _ -> numeric()
+    }
+    machine numeric() {
+        transition ((policy == 256) || (policy == 512)) && ((carrier == 32) || (carrier == 64)) {
+            true -> return policy + carrier
+            _ -> return 0
+        }
     }
 }
 
@@ -1209,8 +1337,8 @@ machine OmegaScalarCompiler::read_cast_policies(@mutable self, source: @[u8],
     machine entry(index: i32, incoming: i32, outgoing: i32) {
         let current: OmegaCastExpressionSyntax = self.parser.cast_expressions[index];
         self.cast_policy_error = current.domain.start;
-        let policy: i32 = self.word_policy(source, current.domain.start, current.domain.end);
-        transition policy == 0 {
+        let policy: i32 = self.word_qualification(source, current.domain);
+        transition (current.domain_application >= 0) || (policy == 0) {
             true -> return OmegaCastPolicyStatus::UnsupportedDomain
             _ -> unique(index, incoming, outgoing, policy)
         }
@@ -1883,8 +2011,8 @@ machine OmegaScalarCompiler::expression_type(
     }
     machine cast_source(operand: i32, incoming: i32, outgoing: i32) {
         let kind: i32 = self.expression_type(source, owner, state_index, before, operand);
-        transition (kind > 0) && (kind == self.cast_word(kind % 256, incoming)) {
-            true -> cast_result(self.cast_word(kind % 256, outgoing))
+        transition (kind > 0) && (kind == self.cast_word(omega_cast_carrier(kind), incoming)) {
+            true -> cast_result(self.cast_word(omega_cast_carrier(kind), outgoing))
             _ -> return -1
         }
     }
@@ -3554,7 +3682,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine carrier_source_domain(row: OmegaCastExpressionSyntax, kind: i32) {
-        transition (self.is_policy_word(kind) == 1) {
+        transition (self.is_policy_word(kind) == 1) || (omega_family_scalar(kind) == 1) {
             true -> rejected(row.start)
             _ -> unsupported(row.start)
         }
@@ -3573,8 +3701,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine cast_policies(row: OmegaCastExpressionSyntax, operand: i32, incoming: i32, outgoing: i32) {
-        let source_type: i32 = self.cast_word(expected % 256, incoming);
-        transition (source_type > 0) && (self.cast_word(expected % 256, outgoing) == expected) {
+        let source_type: i32 = self.cast_word(omega_cast_carrier(expected), incoming);
+        transition (source_type > 0) && (self.cast_word(omega_cast_carrier(expected), outgoing) == expected) {
             true -> cast_value(operand, source_type)
             _ -> rejected(row.start)
         }
@@ -7434,7 +7562,7 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
 }
 
 machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) {
+    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) || (omega_family_scalar(kind) == 1) {
         true -> return 8
         _ -> compound()
     }
@@ -7530,7 +7658,7 @@ machine OmegaScalarCompiler::zero_array_element(@mutable self, source: @[u8], ki
 }
 
 machine OmegaScalarCompiler::type_copy(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) {
+    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) || (omega_family_scalar(kind) == 1) {
         true -> return 1
         _ -> compound()
     }

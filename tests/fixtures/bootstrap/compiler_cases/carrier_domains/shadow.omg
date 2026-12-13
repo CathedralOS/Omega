@@ -1,0 +1,6 @@
+domain<T> T::Wrapping;
+machine add(a: u32 in Wrapping, b: u32 in Wrapping) -> u32 in Wrapping { a + b }
+machine main() -> u8 {
+    let x: u32 in Wrapping = add(41 as +Wrapping, 1 as +Wrapping);
+    transition (x as -Wrapping) == 42 { true -> 42, _ -> 0 }
+}

@@ -1,0 +1,37 @@
+byte	exit	42
+word	exit	42
+wide	exit	42
+boolean	exit	42
+signed-byte	exit	42
+signed-half	exit	42
+signed-word	exit	42
+signed-wide	exit	42
+literal	exit	42
+keep	exit	42
+retag	exit	42
+assign	exit	42
+explicit-widen	exit	42
+local-policy-name	exit	42
+unused	exit	42
+plain	refuse	1	0	42) }
+no-add	refuse	1	0	machine qualify
+no-remove	refuse	1	0	machine read
+wrong-carrier	refuse	1	0	qualify(42)
+same-name	refuse	2	0	domain<T> T::Pages
+cross	refuse	1	0	qualify(42)
+bad-base	refuse	2	0	domain<T>
+bad-binder	refuse	2	0	domain<T>
+plain-use	refuse	1	0	qualify(42)
+wrong-remove	refuse	1	0	machine read
+predicate	refuse	2	0	domain<T>
+indexed	refuse	2	0	Pages<3>
+name-as-carrier	refuse	2	0	domain<u8>
+wrong-qualified	refuse	1	0	value as +Pages
+bad-literal	refuse	1	0	256 as
+different	refuse	1	0	value as +Other
+false-predicate	refuse	2	0	domain<T>
+constant	refuse	2	0	domain<const
+shadow	refuse	2	0	machine add
+widen	refuse	1	0	first as u64
+later-file	exit	42
+other-file	refuse	1	0	machine main

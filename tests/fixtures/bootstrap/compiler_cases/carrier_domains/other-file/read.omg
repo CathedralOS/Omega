@@ -1,0 +1,4 @@
+use separate.omg as other;
+public machine read(tagged: u8 in |other|::Pages) -> u8 {
+    tagged as -|other|::Pages
+}

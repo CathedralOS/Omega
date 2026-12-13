@@ -1,0 +1,4 @@
+domain<T> T::Wrapping;
+machine qualify(value: u32) -> u32 in Wrapping { value as +Wrapping }
+machine read(tagged: u32 in Wrapping) -> u32 { tagged as -Wrapping }
+machine main() -> u8 { transition read(qualify(42)) == 42 { true -> 42, _ -> 9 } }
