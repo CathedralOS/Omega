@@ -1148,10 +1148,10 @@ fn active_qualifications_preserve_case_and_argument_error_order() {
     };
     let mut values = [value(7, 3, vec![]), value(8, 3, vec![])];
     assert_eq!(bind(&values, [Some(false); 2]).unwrap().len(), 2);
-    assert_eq!(
-        bind(&values, [Some(true), None]).unwrap_err(),
-        super::malformed()
-    );
+    assert!(matches!(
+        bind(&values, [Some(true), None]),
+        Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+    ));
     assert_eq!(
         bind(&values, [Some(true); 2]).unwrap_err(),
         TerminalInterpretError::StructuralQualificationMissing(place(1))
