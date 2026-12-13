@@ -7440,11 +7440,13 @@ public machine canonical_slot_arg_hash(
                             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                         };
                         let tid_cand: u16 = match gp.kind == |arena|::GPARAM_TYPE && al > 0 {
-                            true ->
-                                match |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_TYPE, s, al) {
-                                    gpi if gpi > 0 && gpi <= (subst.arg_count as u64) && gpi <= 4 -> subst.arg_types[gpi - 1],
+                            true -> {
+                                let gpi: u64 = |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_TYPE, s, al);
+                                match gpi > 0 && gpi <= (subst.arg_count as u64) && gpi <= 4 {
+                                    true -> subst.arg_types[gpi - 1],
                                     _ -> 0
-                                },
+                                }
+                            },
                             _ -> 0
                         };
                         let item_h: u64 = match {

@@ -3660,8 +3660,9 @@ public machine lower_borrow_expr(
                 };
                 let mutable_field: bool = member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_SLICE
                     && (prog.types[member_type_index].flags & |arena|::TYF_MUT) != 0;
-                transition access == |psi|::ACCESS_SHARED || (access == |psi|::ACCESS_MUT && writable && mutable_field) {
-                    true if (is_rb || is_sl_rng) && cur_ic < 1023 && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET -> {
+                let allowed: bool = access == |psi|::ACCESS_SHARED || (access == |psi|::ACCESS_MUT && writable && mutable_field);
+                transition {
+                    allowed && (is_rb || is_sl_rng) && cur_ic < 1023 && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET -> {
                         let loan: |lcor|::ExprResult = emit_op(
                             fp.next_tok,
                             op,
@@ -3715,8 +3716,8 @@ public machine lower_borrow_expr(
                                 ),
                             _ -> 0
                         };
-                        transition saved > 0 {
-                            true if is_sl_rng && descriptor < |psi|::MAX_PLACES -> {
+                        transition {
+                            saved > 0 && is_sl_rng && descriptor < |psi|::MAX_PLACES -> {
                                 let backing: |ldin|::TempFieldPlace = read_slice_descriptor(src, prog, descriptor, fp, pos, ir);
                                 // The upper bound must be compared with this descriptor's
                                 // length, including when the source supplies both bounds.
@@ -3742,11 +3743,12 @@ public machine lower_borrow_expr(
                                     _ -> |lcor|::err_expr_d(ir, 125, pos)
                                 }
                             },
-                            true if is_sl_full -> emit_slice_field_view(src, prog, fp.next_tok + 3, descriptor, true, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                            saved > 0 && is_sl_full ->
+                                emit_slice_field_view(src, prog, fp.next_tok + 3, descriptor, true, fp, access == |psi|::ACCESS_MUT, pos, ir),
                             _ -> |lcor|::err_expr_d(ir, 125, pos)
                         }
                     },
-                    true if !is_rb && is_sl_full -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, false, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                    allowed && !is_rb && is_sl_full -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, false, fp, access == |psi|::ACCESS_MUT, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 125, pos)
                 }
             },

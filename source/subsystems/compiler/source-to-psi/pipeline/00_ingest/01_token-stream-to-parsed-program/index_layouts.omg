@@ -258,8 +258,8 @@ public machine scan_one_contract_clause(
         requires cursor <= end, end < |lex|::TOK_LAST, depth <= |lex|::TOK_LAST
         terminates by end - cursor
     {
-        transition cursor < end && cursor < |lex|::TOK_LAST {
-            true -> {
+        transition {
+            cursor < end && cursor < |lex|::TOK_LAST -> {
                 let token: u16 = |icor|::tok_kind(ts, cursor);
                 transition {
                     depth == 0 && first_and == 0 && token == |lex|::TOK_AMP2 -> type_prefix(ts, cursor + 1, end, depth, cursor, has_top_level_or),
