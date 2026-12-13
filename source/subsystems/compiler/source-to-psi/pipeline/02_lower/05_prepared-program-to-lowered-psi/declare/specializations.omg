@@ -436,3 +436,353 @@ public machine propagate_closed_specializations_worklist(
         false -> 0u64
     }
 }
+
+// 1:1 mirror of `TemplateCommitments` in Stage 05 `declare/specializations.rs`:
+// inline fast path up to 16 entries spilling to a power-of-two open-addressed
+// slot table for O(1) lookup, membership, overwrite, and insertion.
+
+public const TEMPLATE_COMMITMENT_INLINE_LIMIT: u64 = 16u64;
+public const TEMPLATE_COMMITMENT_EMPTY_SLOT: u64 = 18446744073709551615u64;
+public const TEMPLATE_COMMITMENT_STATUS_NONE: u8 = 0u8;
+public const TEMPLATE_COMMITMENT_STATUS_DIGEST: u8 = 1u8;
+public const TEMPLATE_COMMITMENT_STATUS_ERROR: u8 = 2u8;
+
+public data TemplateCommitmentKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data TemplateCommitmentEntry [copy] {
+    template_key: TemplateCommitmentKey;
+    status: u8;
+    digest_tag: u64;
+}
+
+public data TemplateCommitmentLookup [copy] {
+    found: bool;
+    status: u8;
+    digest_tag: u64;
+}
+
+public data TemplateCommitmentTable [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_template_commitment_table(
+) -> TemplateCommitmentTable {
+    TemplateCommitmentTable { entry_count: 0u64, using_open_slots: false }
+}
+
+machine template_commitment_keys_equal(
+    left_key: TemplateCommitmentKey,
+    right_key: TemplateCommitmentKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine template_commitment_key_hash(
+    template_key: TemplateCommitmentKey
+) -> u64 {
+    let arena_bits: u64 = template_key.arena_index as u64;
+    let generation_bits: u64 = template_key.generation as u64;
+    let step_one: u64 = arena_bits ^ ((generation_bits & 4294967295u64) << 17u64) ^ (generation_bits >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_commitment_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = TEMPLATE_COMMITMENT_EMPTY_SLOT;
+            clear_commitment_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine insert_slot_entry_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == TEMPLATE_COMMITMENT_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    insert_slot_entry_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_commitment_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[TemplateCommitmentEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = template_commitment_key_hash(entries[entry_index].template_key) % slot_count;
+            _ = insert_slot_entry_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_commitment_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine find_commitment_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[TemplateCommitmentEntry],
+    template_key: TemplateCommitmentKey
+) -> u64
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> TEMPLATE_COMMITMENT_EMPTY_SLOT,
+        false ->
+            match template_commitment_keys_equal(entries[entry_index].template_key, template_key) {
+                true -> entry_index,
+                false -> find_commitment_inline_step(entry_index + 1u64, entry_limit, entries, template_key)
+            }
+    }
+}
+
+machine find_commitment_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[TemplateCommitmentEntry],
+    slots: @[u64],
+    template_key: TemplateCommitmentKey
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> TEMPLATE_COMMITMENT_EMPTY_SLOT,
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == TEMPLATE_COMMITMENT_EMPTY_SLOT {
+                true -> TEMPLATE_COMMITMENT_EMPTY_SLOT,
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match template_commitment_keys_equal(entries[stored_entry_index].template_key, template_key) {
+                                true -> stored_entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_commitment_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, template_key)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_commitment_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, template_key)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_commitment_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @mutable [TemplateCommitmentEntry],
+    slots: @mutable [u64],
+    incoming: TemplateCommitmentEntry
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> entry_limit,
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == TEMPLATE_COMMITMENT_EMPTY_SLOT {
+                true ->
+                    match entry_limit < entries.length {
+                        true -> {
+                            entries[entry_limit] = incoming;
+                            slots[slot_index] = entry_limit;
+                            entry_limit + 1u64
+                        },
+                        false -> entry_limit
+                    },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match template_commitment_keys_equal(entries[stored_entry_index].template_key, incoming.template_key) {
+                                true -> {
+                                    entries[stored_entry_index] = incoming;
+                                    entry_limit
+                                },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    insert_commitment_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, incoming)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            insert_commitment_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, incoming)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine template_commitment_insert(
+    table: @mutable TemplateCommitmentTable,
+    entries: @mutable [TemplateCommitmentEntry],
+    slots: @mutable [u64],
+    incoming: TemplateCommitmentEntry
+) -> bool
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false -> {
+            let existing_index: u64 = find_commitment_inline_step(0u64, entry_limit, @entries[..], incoming.template_key);
+            match existing_index < entry_limit && existing_index < entries.length {
+                true -> {
+                    entries[existing_index] = incoming;
+                    true
+                },
+                false ->
+                    match entry_limit < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[entry_limit] = incoming;
+                            let next_count: u64 = entry_limit + 1u64;
+                            table.entry_count = next_count;
+                            match next_count > TEMPLATE_COMMITMENT_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_commitment_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_commitment_slots_step(0u64, next_count, slot_count, @entries[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+            }
+        },
+        true -> {
+            let start_slot: u64 = template_commitment_key_hash(incoming.template_key) % slot_count;
+            let next_count: u64 = insert_commitment_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, incoming);
+            table.entry_count = next_count;
+            true
+        }
+    }
+}
+
+public machine template_commitment_lookup(
+    table: TemplateCommitmentTable,
+    entries: @[TemplateCommitmentEntry],
+    slots: @[u64],
+    template_key: TemplateCommitmentKey
+) -> TemplateCommitmentLookup
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    let found_index: u64 = match table.using_open_slots {
+        false -> find_commitment_inline_step(0u64, entry_limit, entries, template_key),
+        true -> {
+            let start_slot: u64 = template_commitment_key_hash(template_key) % slot_count;
+            find_commitment_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, template_key)
+        }
+    };
+    match found_index < entry_limit && found_index < entries.length {
+        true -> TemplateCommitmentLookup {
+                found: true,
+                status: entries[found_index].status,
+                digest_tag: entries[found_index].digest_tag
+            },
+        false -> TemplateCommitmentLookup {
+                found: false,
+                status: TEMPLATE_COMMITMENT_STATUS_NONE,
+                digest_tag: 0u64
+            }
+    }
+}
+
+public machine template_commitment_contains(
+    table: TemplateCommitmentTable,
+    entries: @[TemplateCommitmentEntry],
+    slots: @[u64],
+    template_key: TemplateCommitmentKey
+) -> bool
+    requires slots.length > 0u64
+{
+    template_commitment_lookup(table, entries, slots, template_key).found
+}
