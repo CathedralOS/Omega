@@ -187,3 +187,36 @@ public machine test_proves_fast_paths_and_edge_relation_projection()
     require_true(|so|::relation_eq(projected[1u64], |so|::Relation { left: |so|::term_value(10u64), right: |so|::term_unsigned(10u64), strict: false }));
     require_true(|so|::relation_eq(projected[2u64], |so|::Relation { left: |so|::term_value(2u64), right: |so|::term_unsigned(10u64), strict: false }));
 }
+
+public machine test_sorted_storage_merge_and_unique_constant_bounds()
+    satisfies ScalarOrderingTests::run
+    crashes? Trap
+{
+    let lhs: [|so|::StorageEntry; 4] = [
+        |so|::StorageEntry { place_id: 1u64, has_val: true, val: 42u64 },
+        |so|::StorageEntry { place_id: 2u64, has_val: true, val: 7u64 },
+        |so|::StorageEntry { place_id: 5u64, has_val: true, val: 9u64 },
+        |so|::StorageEntry { place_id: 8u64, has_val: true, val: 11u64 }
+    ];
+    let rhs: [|so|::StorageEntry; 3] = [
+        |so|::StorageEntry { place_id: 1u64, has_val: true, val: 42u64 },
+        |so|::StorageEntry { place_id: 2u64, has_val: true, val: 8u64 },
+        |so|::StorageEntry { place_id: 8u64, has_val: true, val: 11u64 }
+    ];
+    let empty_s: |so|::StorageEntry = |so|::StorageEntry { place_id: 0u64, has_val: false, val: 0u64 };
+    mutable out: [|so|::StorageEntry; 4] = [empty_s, empty_s, empty_s, empty_s];
+    let n_out: u64 = |so|::intersect_storage_sorted(@lhs[..], 4u64, @rhs[..], 3u64, @mutable out[..]);
+    require_true(n_out == 3u64);
+    require_true(out[0u64].place_id == 1u64 && out[0u64].has_val && out[0u64].val == 42u64);
+    require_true(out[1u64].place_id == 2u64 && !out[1u64].has_val);
+    require_true(out[2u64].place_id == 8u64 && out[2u64].has_val && out[2u64].val == 11u64);
+
+    // Unique constant check from forward min_upper and reverse max_lower over sorted candidates.
+    let candidates: [u64; 4] = [3u64, 5u64, 10u64, 20u64];
+    let exact: |so|::KnownU64 = |so|::unique_known_constant_from_bounds(@candidates[..], 4u64, 5u64, 5u64);
+    require_true(exact.known && exact.val == 5u64);
+    let ambiguous: |so|::KnownU64 = |so|::unique_known_constant_from_bounds(@candidates[..], 4u64, 3u64, 10u64);
+    require_true(!ambiguous.known);
+    let empty_interval: |so|::KnownU64 = |so|::unique_known_constant_from_bounds(@candidates[..], 4u64, 10u64, 5u64);
+    require_true(!empty_interval.known);
+}
