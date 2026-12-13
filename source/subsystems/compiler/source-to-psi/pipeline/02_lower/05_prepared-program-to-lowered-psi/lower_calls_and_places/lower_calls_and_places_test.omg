@@ -332,26 +332,172 @@ public machine test_dense_type_lookup_unique_snapshot_calls_and_erased_field_ins
     // 3 and 9 appear twice (dropped); 5 and 7 appear once (retained in sorted order).
     assert_true(u_len == 2u64 && dup_calls[0u64] == 5u64 && dup_calls[1u64] == 7u64);
 
-    // insert_erased_field_index: empty, monotonic tail, tail overwrite, out-of-order insert, middle overwrite.
-    mutable entries: [|r|::ErasedFieldEntry; 4] = [
-        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 },
-        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 },
-        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 },
-        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 }
+    // insert_erased_field_index: inline fast path, overwrite, and open-addressed spill.
+    let zero_field: |r|::ErasedFieldEntry = |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 };
+    mutable entries: [|r|::ErasedFieldEntry; 48] = [
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field,
+        zero_field
     ];
-    let i1: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], 0u64, 2u64, 1u64, 100u64);
+    let e: u64 = |r|::ERASED_FIELD_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |r|::ErasedFieldIndexTable = |r|::new_erased_field_index_table();
+    let i1: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 2u64, 1u64, 100u64);
     assert_true(!i1.replaced && i1.new_count == 1u64);
-    let i2: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i1.new_count, 4u64, 0u64, 200u64);
+    let i2: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 4u64, 0u64, 200u64);
     assert_true(!i2.replaced && i2.new_count == 2u64);
-    let i3: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i2.new_count, 4u64, 0u64, 250u64);
+    let i3: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 4u64, 0u64, 250u64);
     assert_true(i3.replaced && i3.new_count == 2u64);
-    let i4: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i3.new_count, 1u64, 3u64, 50u64);
+    let i4: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 1u64, 3u64, 50u64);
     assert_true(!i4.replaced && i4.new_count == 3u64);
-    let i5: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i4.new_count, 2u64, 1u64, 150u64);
-    assert_true(i5.replaced && i5.new_count == 3u64);
-    assert_true(entries[0u64].place_id == 1u64 && entries[0u64].term_id == 50u64);
-    assert_true(entries[1u64].place_id == 2u64 && entries[1u64].term_id == 150u64);
-    assert_true(entries[2u64].place_id == 4u64 && entries[2u64].term_id == 250u64);
+    let i5: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 2u64, 1u64, 150u64);
+    assert_true(i5.replaced && i5.new_count == 3u64 && !table.using_open_slots);
+
+    // Spill past 16 entries in descending order, then overwrite and look up.
+    _ = insert_reverse_erased_fields_step(25u64, @mutable table, @mutable entries[..], @mutable slots[..]);
+    assert_true(table.using_open_slots && table.entry_count == 28u64);
+    let i_overwrite: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 25u64, 1u64, 999u64);
+    assert_true(i_overwrite.replaced && table.entry_count == 28u64);
+    let hit1: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 1u64, 3u64);
+    let hit2: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 2u64, 1u64);
+    let hit4: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 4u64, 0u64);
+    let hit25: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 25u64, 1u64);
+    let hit_miss: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 999u64, 1u64);
+    assert_true(hit1.found && hit1.term_id == 50u64);
+    assert_true(hit2.found && hit2.term_id == 150u64);
+    assert_true(hit4.found && hit4.term_id == 250u64);
+    assert_true(hit25.found && hit25.term_id == 999u64);
+    assert_true(!hit_miss.found);
+}
+
+machine insert_reverse_erased_fields_step(
+    remaining: u64,
+    table: @mutable |r|::ErasedFieldIndexTable,
+    entries: @mutable [|r|::ErasedFieldEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let place_id: u64 = remaining + 9u64;
+            _ = |r|::insert_erased_field_index(table, entries, slots, place_id, 1u64, place_id * 10u64);
+            insert_reverse_erased_fields_step(remaining - 1u64, table, entries, slots)
+        }
+    }
 }
 
 public machine test_flat_csr_service_reach_tail_and_callback_spans()

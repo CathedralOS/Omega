@@ -587,10 +587,18 @@ public machine unique_snapshot_owner_calls(
     }
 }
 
+public const ERASED_FIELD_INLINE_LIMIT: u64 = 16u64;
+public const ERASED_FIELD_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
 public data ErasedFieldEntry [copy] {
     place_id: u64;
     field_id: u64;
     term_id: u64;
+}
+
+public data ErasedFieldIndexTable [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
 }
 
 public data FieldInsertOutcome [copy] {
@@ -598,129 +606,334 @@ public data FieldInsertOutcome [copy] {
     replaced: bool;
 }
 
-machine field_key_lt(
-    a_place: u64,
-    a_field: u64,
-    b_place: u64,
-    b_field: u64
-) -> bool {
-    match a_place < b_place {
-        true -> true,
-        false -> a_place == b_place && a_field < b_field
+public data ErasedFieldLookup [copy] {
+    found: bool;
+    term_id: u64;
+}
+
+public machine new_erased_field_index_table(
+) -> ErasedFieldIndexTable {
+    ErasedFieldIndexTable { entry_count: 0u64, using_open_slots: false }
+}
+
+machine erased_field_key_hash(
+    place_id: u64,
+    field_id: u64
+) -> u64 {
+    let step_one: u64 = place_id ^ ((field_id & 4294967295u64) << 17u64) ^ (field_id >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_erased_field_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = ERASED_FIELD_EMPTY_SLOT;
+            clear_erased_field_slots_step(slot_index + 1u64, slot_count, slots)
+        }
     }
 }
 
-machine bsearch_field_entry_pos(
+machine place_erased_field_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == ERASED_FIELD_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_erased_field_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_erased_field_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[ErasedFieldEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let entry: ErasedFieldEntry = entries[entry_index];
+            let start_slot: u64 = erased_field_key_hash(entry.place_id, entry.field_id) % slot_count;
+            _ = place_erased_field_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_erased_field_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine find_erased_field_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
     entries: @[ErasedFieldEntry],
     place_id: u64,
-    field_id: u64,
-    low: u64,
-    high: u64
+    field_id: u64
 ) -> u64
-    requires low <= high
-    requires high <= entries.length
-    ensures result <= high
-    terminates by high - low
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
 {
-    match low >= high {
-        true -> low,
+    transition entry_index == entry_limit {
+        true -> ERASED_FIELD_EMPTY_SLOT,
         false -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            let cur: ErasedFieldEntry = entries[mid];
-            match field_key_lt(cur.place_id, cur.field_id, place_id, field_id) {
-                true -> {
-                    let next_low: u64 = mid + 1u64;
-                    match high - next_low < high - low {
-                        true -> bsearch_field_entry_pos(entries, place_id, field_id, next_low, high),
-                        false -> high
-                    }
-                },
-                false ->
-                    match mid - low < high - low {
-                        true -> bsearch_field_entry_pos(entries, place_id, field_id, low, mid),
-                        false -> low
-                    }
+            let entry: ErasedFieldEntry = entries[entry_index];
+            match entry.place_id == place_id && entry.field_id == field_id {
+                true -> entry_index,
+                false -> find_erased_field_inline_step(entry_index + 1u64, entry_limit, entries, place_id, field_id)
             }
         }
     }
 }
 
-machine shift_field_entries_right(
-    entries: @mutable [ErasedFieldEntry],
-    pos: u64,
-    cursor: u64
-) -> bool
-    requires pos <= cursor
-    requires cursor < entries.length
-    terminates by cursor - pos
-{
-    match cursor == pos {
-        true -> true,
-        false -> {
-            entries[cursor] = entries[cursor - 1u64];
-            shift_field_entries_right(entries, pos, cursor - 1u64)
-        }
-    }
-}
-
-// Monotonic-tail sorted insert/overwrite for ErasedFieldIndexTable.
-public machine insert_erased_field_index(
-    entries: @mutable [ErasedFieldEntry],
-    count: u64,
+machine find_erased_field_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[ErasedFieldEntry],
+    slots: @[u64],
     place_id: u64,
-    field_id: u64,
-    term_id: u64
-) -> FieldInsertOutcome
-    requires count <= entries.length
-    ensures result.new_count <= entries.length
+    field_id: u64
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
 {
-    match count == 0u64 {
-        true ->
-            match count < entries.length {
-                true -> {
-                    entries[0u64] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
-                    FieldInsertOutcome { new_count: 1u64, replaced: false }
-                },
-                false -> FieldInsertOutcome { new_count: count, replaced: false }
-            },
+    transition probe_step == slot_count {
+        true -> ERASED_FIELD_EMPTY_SLOT,
         false -> {
-            let last: ErasedFieldEntry = entries[count - 1u64];
-            match field_key_lt(last.place_id, last.field_id, place_id, field_id) {
-                true ->
-                    match count < entries.length {
-                        true -> {
-                            entries[count] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
-                            FieldInsertOutcome { new_count: count + 1u64, replaced: false }
-                        },
-                        false -> FieldInsertOutcome { new_count: count, replaced: false }
-                    },
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == ERASED_FIELD_EMPTY_SLOT {
+                true -> ERASED_FIELD_EMPTY_SLOT,
                 false ->
-                    match last.place_id == place_id && last.field_id == field_id {
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
                         true -> {
-                            entries[count - 1u64] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
-                            FieldInsertOutcome { new_count: count, replaced: true }
+                            let entry: ErasedFieldEntry = entries[stored_entry_index];
+                            match entry.place_id == place_id && entry.field_id == field_id {
+                                true -> stored_entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_erased_field_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, place_id, field_id)
+                                }
+                            }
                         },
                         false -> {
-                            let pos: u64 = bsearch_field_entry_pos(@entries[..], place_id, field_id, 0u64, count);
-                            match pos < count && entries[pos].place_id == place_id && entries[pos].field_id == field_id {
-                                true -> {
-                                    entries[pos] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
-                                    FieldInsertOutcome { new_count: count, replaced: true }
-                                },
-                                false ->
-                                    match count < entries.length && pos <= count {
-                                        true -> {
-                                            _ = shift_field_entries_right(entries, pos, count);
-                                            entries[pos] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
-                                            FieldInsertOutcome { new_count: count + 1u64, replaced: false }
-                                        },
-                                        false -> FieldInsertOutcome { new_count: count, replaced: false }
-                                    }
-                            }
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_erased_field_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, place_id, field_id)
                         }
                     }
             }
         }
+    }
+}
+
+machine insert_erased_field_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @mutable [ErasedFieldEntry],
+    slots: @mutable [u64],
+    place_id: u64,
+    field_id: u64,
+    term_id: u64
+) -> FieldInsertOutcome
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FieldInsertOutcome { new_count: entry_limit, replaced: false },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == ERASED_FIELD_EMPTY_SLOT {
+                true ->
+                    match entry_limit < entries.length {
+                        true -> {
+                            entries[entry_limit] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                            slots[slot_index] = entry_limit;
+                            FieldInsertOutcome { new_count: entry_limit + 1u64, replaced: false }
+                        },
+                        false -> FieldInsertOutcome { new_count: entry_limit, replaced: false }
+                    },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true -> {
+                            let entry: ErasedFieldEntry = entries[stored_entry_index];
+                            match entry.place_id == place_id && entry.field_id == field_id {
+                                true -> {
+                                    entries[stored_entry_index] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                                    FieldInsertOutcome { new_count: entry_limit, replaced: true }
+                                },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    insert_erased_field_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        entry_limit,
+                                        entries,
+                                        slots,
+                                        place_id,
+                                        field_id,
+                                        term_id
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            insert_erased_field_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, place_id, field_id, term_id)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Inline-16-to-open-addressed insert/overwrite for ErasedFieldIndexTable.
+public machine insert_erased_field_index(
+    table: @mutable ErasedFieldIndexTable,
+    entries: @mutable [ErasedFieldEntry],
+    slots: @mutable [u64],
+    place_id: u64,
+    field_id: u64,
+    term_id: u64
+) -> FieldInsertOutcome
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false -> {
+            let existing_index: u64 = find_erased_field_inline_step(0u64, entry_limit, @entries[..], place_id, field_id);
+            match existing_index < entry_limit && existing_index < entries.length {
+                true -> {
+                    entries[existing_index] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                    FieldInsertOutcome { new_count: entry_limit, replaced: true }
+                },
+                false ->
+                    match entry_limit < entries.length {
+                        false -> FieldInsertOutcome { new_count: entry_limit, replaced: false },
+                        true -> {
+                            entries[entry_limit] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                            let next_count: u64 = entry_limit + 1u64;
+                            table.entry_count = next_count;
+                            match next_count > ERASED_FIELD_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_erased_field_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_erased_field_slots_step(0u64, next_count, slot_count, @entries[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            FieldInsertOutcome { new_count: next_count, replaced: false }
+                        }
+                    }
+            }
+        },
+        true -> {
+            let start_slot: u64 = erased_field_key_hash(place_id, field_id) % slot_count;
+            let outcome: FieldInsertOutcome = insert_erased_field_open_step(
+                0u64,
+                start_slot,
+                slot_count,
+                entry_limit,
+                entries,
+                slots,
+                place_id,
+                field_id,
+                term_id
+            );
+            table.entry_count = outcome.new_count;
+            outcome
+        }
+    }
+}
+
+public machine lookup_erased_field_index(
+    table: ErasedFieldIndexTable,
+    entries: @[ErasedFieldEntry],
+    slots: @[u64],
+    place_id: u64,
+    field_id: u64
+) -> ErasedFieldLookup
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    let found_index: u64 = match table.using_open_slots {
+        false -> find_erased_field_inline_step(0u64, entry_limit, entries, place_id, field_id),
+        true -> {
+            let start_slot: u64 = erased_field_key_hash(place_id, field_id) % slot_count;
+            find_erased_field_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, place_id, field_id)
+        }
+    };
+    match found_index < entry_limit && found_index < entries.length {
+        true -> ErasedFieldLookup { found: true, term_id: entries[found_index].term_id },
+        false -> ErasedFieldLookup { found: false, term_id: 0u64 }
     }
 }
 
