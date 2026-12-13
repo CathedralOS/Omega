@@ -1354,3 +1354,123 @@ fn folded_zero_must_feed_repeated_outputs_from_the_first_copy() {
     assert!(check(&row.replace("3~CopyI64~8.", "3~CopyI64~9.")).is_err());
     assert!(check(&row.replace("1~CopyI64~6.", "1~CopyI64~5.")).is_err());
 }
+
+#[test]
+fn transformed_select_requires_the_real_flag_arm_and_target() {
+    use super::{Premises, verify};
+    let premises = Premises {
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    for (witness, graph, width, tokens) in [
+        (
+            "0![RegisterUnitId(97),RegisterUnitId(100)]!2266=0,!3795~MaterializeI64{value:Unsigned(0)}~2266.0.Def,~1~4~[]~[]~[]~115,;3796~WrappingSubtractI64~2266.0.Use,2200.0.Use,2267.0.Def,~1~4~[]~[]~[]~115,;3797~SelectI64{condition:NotEqual}~2267.0.Use,2200.0.Use,2201.0.Def,~1~4~[RegisterUnitId(97)]~[]~[]~;3798~CopyI64~2201.0.Use,2202.0.Def,~1~4~[]~[]~[]~115,;!2200,!3798~SelectTransformedI64{condition:Equal,transform:Negate}~2200.0.Use,2200.0.Use,2202.0.Def,~0~4~[RegisterUnitId(97)]~[]~[]~115,;",
+            "rewrite 16 4 1,-,0,-/,0 0 Select{transform:None,cond:NotEqual,true_val:_,false_val:_}~1@4,1,2;Select{transform:Some(Negate),cond:Equal,true_val:_,false_val:_}~1@4,2,2|Sub(_,_)~1@4,3,2|input~0@0|Const(0)~1@4",
+            4,
+            [0, 0, 0],
+        ),
+        (
+            "0![RegisterUnitId(97),RegisterUnitId(100)]!!427~SelectI64{condition:U64LessOrEqual}~243.0.Use,252.0.Use,230.0.Def,~1~4~[RegisterUnitId(97)]~[]~[]~12,;428~ExactAddI64Immediate{immediate:Unsigned(1),obligation:ObligationId(4),accepted_fact:AcceptedObligationFactIdentity([167,51,113,145,136,112,149,225,149,126,225,200,71,33,99,142,191,140,131,233,252,217,75,9,152,72,5,144,25,126,97,51])}~227.0.Use,244.0.Def,~1~4~[]~[]~[]~12,;429~SelectI64{condition:U64LessOrEqual}~244.0.Use,227.0.Use,231.0.Def,~2~4~[RegisterUnitId(97)]~[]~[]~;!243,252,227,!427~SelectI64{condition:U64LessOrEqual}~243.0.Use,252.0.Use,230.0.Def,~0~4~[RegisterUnitId(97)]~[]~[]~12,;429~SelectTransformedI64{condition:U64GreaterThan,transform:Increment}~227.0.Use,227.0.Use,231.0.Def,~0~4~[RegisterUnitId(97)]~[]~[]~;",
+            "rewrite 12 8 0,1,0,0,-,0,-/,0,0,1 0,1 Select{transform:None,cond:U64LessOrEqual,true_val:_,false_val:_}~1@4,2,3|Select{transform:None,cond:U64LessOrEqual,true_val:_,false_val:_}~1@4,4,5;Select{transform:Some(Increment),cond:U64GreaterThan,true_val:_,false_val:_}~1@4,5,5|input~0@0|input~0@0|Add(_,_)~1@4,5,6;AddImm(_,1)~1@4,5|input~0@0|Const(1)~1@4",
+            3,
+            [1, 0, 0],
+        ),
+        (
+            "0![RegisterUnitId(97),RegisterUnitId(100)]!!1010~SelectI64{condition:NotEqual}~598.0.Use,572.0.Use,580.0.Def,~3~4~[RegisterUnitId(97)]~[]~[]~;1011~ExactAddI64Immediate{immediate:Unsigned(5),obligation:ObligationId(9),accepted_fact:AcceptedObligationFactIdentity([207,198,79,245,87,122,112,188,185,173,247,204,159,150,112,119,239,215,204,176,8,190,29,191,191,219,233,79,107,78,145,84])}~572.0.Use,599.0.Def,~1~4~[]~[]~[]~109,;1012~ExactAddI64Immediate{immediate:Unsigned(1),obligation:ObligationId(10),accepted_fact:AcceptedObligationFactIdentity([238,105,66,79,52,75,170,23,117,182,179,246,123,198,200,126,247,195,99,250,139,5,124,81,40,110,94,20,136,128,121,42])}~572.0.Use,600.0.Def,~1~4~[]~[]~[]~109,;1013~SelectI64{condition:NotEqual}~599.0.Use,600.0.Use,581.0.Def,~3~4~[RegisterUnitId(97)]~[]~[]~;!598,572,!1010~SelectI64{condition:NotEqual}~598.0.Use,572.0.Use,580.0.Def,~0~4~[RegisterUnitId(97)]~[]~[]~109,;1272~ExactAddI64Immediate{immediate:Unsigned(5),obligation:ObligationId(9),accepted_fact:AcceptedObligationFactIdentity([207,198,79,245,87,122,112,188,185,173,247,204,159,150,112,119,239,215,204,176,8,190,29,191,191,219,233,79,107,78,145,84])}~572.0.Use,740.0.Def,~0~4~[]~[]~[]~;1013~SelectTransformedI64{condition:NotEqual,transform:Increment}~740.0.Use,572.0.Use,581.0.Def,~0~4~[RegisterUnitId(97)]~[]~[]~;",
+            "rewrite 16 12 0,1,0,0,1,-,-,-/,0,1 0,1 Select{transform:None,cond:NotEqual,true_val:_,false_val:_}~1@4,2,3|Select{transform:None,cond:NotEqual,true_val:_,false_val:_}~1@4,4,5;Select{transform:Some(Increment),cond:NotEqual,true_val:_,false_val:_}~1@4,4,3|input~0@0|input~0@0|Add(_,_)~1@4,3,6;AddImm(_,5)~1@4,3|Add(_,_)~1@4,3,7;AddImm(_,1)~1@4,3|Const(5)~1@4|Const(1)~1@4",
+            4,
+            [2, 1, 0],
+        ),
+    ] {
+        let check = |text: &str, plan: &str| verify(text, width, plan, &premises, false);
+        assert_eq!(check(witness, graph).unwrap(), tokens);
+        assert!(
+            check(
+                &witness.replacen("RegisterUnitId(97)", "junkRegisterUnitId(97)", 1),
+                graph
+            )
+            .is_err()
+        );
+        assert!(
+            check(
+                &witness.replacen("~4~[RegisterUnitId(97)]", "~3~[RegisterUnitId(97)]", 1),
+                graph
+            )
+            .is_err()
+        );
+        assert!(check(&witness.replace("~[RegisterUnitId(97)]~", "~[]~"), graph).is_err());
+        assert!(
+            check(
+                &witness.replace("~0~4~[RegisterUnitId(97)]", "~0~3~[RegisterUnitId(97)]"),
+                graph
+            )
+            .is_err()
+        );
+        let changed = if witness.contains("transform:Increment") {
+            "Negate"
+        } else {
+            "Increment"
+        };
+        let actual = if changed == "Increment" {
+            "Negate"
+        } else {
+            "Increment"
+        };
+        assert!(check(&witness.replace(actual, changed), graph).is_err());
+        assert!(check(witness, &graph.replace(actual, changed)).is_err());
+        assert!(
+            check(
+                witness,
+                &graph.replace("false_val:_}~1@4", "false_val:_}~1@3")
+            )
+            .is_err()
+        );
+        let wrong_target = Premises {
+            flags: Some("RegisterUnitId(96)"),
+            ..Default::default()
+        };
+        assert!(
+            verify(
+                &witness.replace("RegisterUnitId(97)", "RegisterUnitId(96)"),
+                width,
+                graph,
+                &wrong_target,
+                false
+            )
+            .is_err()
+        );
+        if witness.contains("740.0.Use,572.0.Use") {
+            assert!(
+                check(
+                    &witness.replace("740.0.Use,572.0.Use", "572.0.Use,740.0.Use"),
+                    graph
+                )
+                .is_err()
+            );
+        }
+        if witness.contains("U64GreaterThan") {
+            assert!(check(&witness.replace("U64GreaterThan", "U64LessOrEqual"), graph).is_err());
+            assert!(
+                check(
+                    witness,
+                    &graph.replace("cond:U64LessOrEqual", "cond:U64GreaterThan")
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn transformed_select_wraps_only_the_false_operand() {
+    use super::{Algebra, Value};
+    let mut algebra = Algebra::default();
+    for (transform, input, result) in [("Increment", u64::MAX, 0), ("Negate", 1 << 63, 1 << 63)] {
+        let original = [Value::literal(result), Value::literal(input)];
+        let name = format!("SelectTransformedI64{{condition:NotEqual,transform:{transform}}}");
+        assert_eq!(
+            algebra.apply(&name, &original).unwrap(),
+            Value::literal(result)
+        );
+    }
+}
