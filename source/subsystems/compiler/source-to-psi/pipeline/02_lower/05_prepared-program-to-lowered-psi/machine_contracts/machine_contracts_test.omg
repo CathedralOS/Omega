@@ -13,8 +13,7 @@ machine assert_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -398,4 +397,20 @@ public machine test_callback_owner_row_and_result_relation()
         @mutable out_vals[..]
     );
     assert_true(!rel_erased.has_relation);
+}
+
+public machine test_open_qualification_params_csr_closure()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+{
+    // 6 nodes: chain 0 -> 1 -> 2 -> 3, back-edge 3 -> 0, plus unreachable cycle 4 <-> 5.
+    let offsets: [u64; 7] = [0u64, 1u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    let binders: [u64; 7] = [1u64, 2u64, 2u64, 3u64, 0u64, 5u64, 4u64];
+    let seeds: [u64; 2] = [0u64, 0u64];
+    mutable visited: [bool; 6];
+    mutable queue_out: [u64; 6];
+    let closed_len: u64 = |mc|::close_open_qualification_params_csr(6u64, @offsets[..], @binders[..], @seeds[..], @mutable visited[..], @mutable queue_out[..]);
+    assert_true(closed_len == 4u64);
+    assert_true(queue_out[0u64] == 0u64 && queue_out[1u64] == 1u64 && queue_out[2u64] == 2u64 && queue_out[3u64] == 3u64);
+    assert_true(visited[0u64] && visited[1u64] && visited[2u64] && visited[3u64] && !visited[4u64] && !visited[5u64]);
 }

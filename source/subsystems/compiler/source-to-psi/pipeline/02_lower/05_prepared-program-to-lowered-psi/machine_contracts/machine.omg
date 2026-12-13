@@ -431,3 +431,156 @@ public machine build_callback_result_relation(
         false -> build_relation_params_loop(params, 0u64, 0u64, 0u64, out_values, has_result, result_kind, result_type_id)
     }
 }
+
+// Mirrors `applications.rs::close_open_qualification_params`:
+// O(V + E) CSR FIFO BFS propagating open qualification membership from
+// initial seed nodes across substitution `(target -> binder)` CSR edges.
+public machine close_open_qualification_params_csr(
+    node_count: u64,
+    edge_offsets: @[u64],
+    edge_binders: @[u64],
+    seed_nodes: @[u64],
+    visited_scratch: @mutable [bool],
+    queue_out: @mutable [u64]
+) -> u64
+    requires node_count < edge_offsets.length
+    requires node_count <= visited_scratch.length
+    requires node_count <= queue_out.length
+    ensures result <= node_count
+{
+    let _c: u64 = clear_visited(visited_scratch, node_count, 0u64);
+    let seeded_len: u64 = seed_queue(seed_nodes, node_count, 0u64, visited_scratch, queue_out, 0u64);
+    run_bfs(node_count, edge_offsets, edge_binders, visited_scratch, queue_out, 0u64, seeded_len, node_count)
+
+    machine clear_visited(
+        visited: @mutable [bool],
+        node_count: u64,
+        node_index: u64
+    ) -> u64
+        requires node_count <= visited.length
+        requires node_index <= node_count
+        terminates by node_count - node_index
+    {
+        match node_index < node_count {
+            false -> node_index,
+            true -> {
+                visited[node_index] = false;
+                clear_visited(visited, node_count, node_index + 1u64)
+            }
+        }
+    }
+
+    machine seed_queue(
+        seed_nodes: @[u64],
+        node_count: u64,
+        seed_index: u64,
+        visited: @mutable [bool],
+        queue_out: @mutable [u64],
+        queue_len: u64
+    ) -> u64
+        requires node_count <= visited.length
+        requires node_count <= queue_out.length
+        requires seed_index <= seed_nodes.length
+        requires queue_len <= node_count
+        ensures result <= node_count
+        terminates by seed_nodes.length - seed_index
+    {
+        match seed_index < seed_nodes.length {
+            false -> queue_len,
+            true -> {
+                let node_id: u64 = seed_nodes[seed_index];
+                match node_id < node_count && node_id < visited.length && queue_len < node_count && queue_len < queue_out.length {
+                    false -> seed_queue(seed_nodes, node_count, seed_index + 1u64, visited, queue_out, queue_len),
+                    true ->
+                        match visited[node_id] {
+                            true -> seed_queue(seed_nodes, node_count, seed_index + 1u64, visited, queue_out, queue_len),
+                            false -> {
+                                visited[node_id] = true;
+                                queue_out[queue_len] = node_id;
+                                seed_queue(seed_nodes, node_count, seed_index + 1u64, visited, queue_out, queue_len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine relax_node_edges(
+        node_count: u64,
+        edge_binders: @[u64],
+        end_pos: u64,
+        cursor: u64,
+        visited: @mutable [bool],
+        queue_out: @mutable [u64],
+        queue_len: u64
+    ) -> u64
+        requires node_count <= visited.length
+        requires node_count <= queue_out.length
+        requires end_pos <= edge_binders.length
+        requires cursor <= end_pos
+        requires queue_len <= node_count
+        ensures result <= node_count
+        terminates by end_pos - cursor
+    {
+        match cursor < end_pos {
+            false -> queue_len,
+            true -> {
+                let binder_node: u64 = edge_binders[cursor];
+                match binder_node < node_count && binder_node < visited.length && queue_len < node_count && queue_len < queue_out.length {
+                    false -> relax_node_edges(node_count, edge_binders, end_pos, cursor + 1u64, visited, queue_out, queue_len),
+                    true ->
+                        match visited[binder_node] {
+                            true -> relax_node_edges(node_count, edge_binders, end_pos, cursor + 1u64, visited, queue_out, queue_len),
+                            false -> {
+                                visited[binder_node] = true;
+                                queue_out[queue_len] = binder_node;
+                                relax_node_edges(node_count, edge_binders, end_pos, cursor + 1u64, visited, queue_out, queue_len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_bfs(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_binders: @[u64],
+        visited: @mutable [bool],
+        queue_out: @mutable [u64],
+        queue_head: u64,
+        queue_len: u64,
+        remaining_pops: u64
+    ) -> u64
+        requires node_count < edge_offsets.length
+        requires node_count <= visited.length
+        requires node_count <= queue_out.length
+        requires queue_head <= queue_len
+        requires queue_len <= node_count
+        ensures result <= node_count
+        terminates by remaining_pops
+    {
+        match remaining_pops == 0u64 || queue_head >= queue_len {
+            true -> queue_len,
+            false -> {
+                let active_node: u64 = queue_out[queue_head];
+                let next_len: u64 = match active_node < node_count {
+                    false -> queue_len,
+                    true -> {
+                        let start_pos: u64 = edge_offsets[active_node];
+                        let end_pos: u64 = edge_offsets[active_node + 1u64];
+                        match start_pos <= end_pos && end_pos <= edge_binders.length {
+                            false -> queue_len,
+                            true -> relax_node_edges(node_count, edge_binders, end_pos, start_pos, visited, queue_out, queue_len)
+                        }
+                    }
+                };
+                let next_head: u64 = queue_head + 1u64;
+                match next_head <= next_len {
+                    true -> run_bfs(node_count, edge_offsets, edge_binders, visited, queue_out, next_head, next_len, remaining_pops - 1u64),
+                    false -> next_len
+                }
+            }
+        }
+    }
+}
