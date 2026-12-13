@@ -6,7 +6,19 @@ use alpha_compiler_core.omg as acor;
 
 const EXPR_FUEL: u64 = 1048576;
 
+// Only a typed local binding can retain a record reference after the
+// expression ends. All other expression consumers require a scalar here.
 machine compile_expr(
+    st: @mutable |acor|::CompilerState
+) {
+    compile_value(st);
+    match operand_record(st) < |acor|::MAX_DATAS {
+        true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        _ -> {}
+    };
+}
+
+machine compile_value(
     st: @mutable |acor|::CompilerState
 ) {
     let base: u64 = st.op_sp;
@@ -1108,8 +1120,8 @@ machine expr_have_val_go(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 22
 {
-    match st.last_expr_kind == |acor|::EXPR_IMPLICIT_RECORD {
-        true -> check_record_argument(st, base),
+    match operand_record(st) < |acor|::MAX_DATAS {
+        true -> check_record_operand(st, base),
         _ -> {}
     };
     |acor|::compile_cast_tail(st);
@@ -1120,16 +1132,18 @@ machine expr_have_val_go(
     }
 }
 
-// Taking the address of an owned record is an argument conversion.
-// Recheck after each grouping parenthesis. The address must reach a
-// call directly, never a scalar operation, initializer or return.
-machine check_record_argument(
+// Check before a cast or operator can erase the record type. Parentheses
+// re-enter this check. Only explicit or forwarded references can reach a
+// binding, while an implicit borrow must go directly to a call.
+machine check_record_operand(
     compiler: @mutable |acor|::CompilerState,
     base: u64
 ) {
     let frame: u64 = |acor|::op_top_k(compiler);
-    transition compiler.op_sp > base && (frame == |acor|::OPK_CALL || frame == |acor|::OPK_LPAREN) && (compiler.tok_kind == |acor|::TK_COMMA || compiler.tok_kind == |acor|::TK_RPAREN) {
-        true -> {},
+    transition {
+        compiler.op_sp == base && compiler.last_expr_kind != |acor|::EXPR_IMPLICIT_RECORD && compiler.tok_kind == |acor|::TK_SEMI -> {},
+        compiler.op_sp > base && frame == |acor|::OPK_LPAREN && compiler.tok_kind == |acor|::TK_RPAREN -> {},
+        compiler.op_sp > base && frame == |acor|::OPK_CALL && (compiler.tok_kind == |acor|::TK_COMMA || compiler.tok_kind == |acor|::TK_RPAREN) -> {},
         _ -> |acor|::set_err(compiler, |acor|::ERR_TYPING)
     }
 }
@@ -1843,7 +1857,7 @@ machine compile_let(
                     compile_match(st, true, off);
                 },
                 _ -> {
-                    compile_expr(st);
+                    compile_value(st);
                     check_initializer(st, exclusive, kind, record);
                     |acor|::emit_slot_addr(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
@@ -2167,7 +2181,7 @@ machine compile_var_stmt(
             let writable: bool = st.v_mutable[vi] == 1;
             require_write(st, writable);
             |acor|::next_tok(st);
-            compile_expr(st);
+            compile_value(st);
             let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
             check_initializer(st, exclusive, kind, dtype);
             // A conditional reassignment can leave either origin live.
