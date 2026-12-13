@@ -10,12 +10,135 @@ use crate::references::reference_origins::descriptor_regions::descriptor_input_o
 
 type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 
+const RETURNED_REFERENCES_INLINE_LIMIT: usize = 16;
+
+fn hash_field_segments(field: &[StructuralPathSegment]) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(field)
+}
+
+fn hash_input_key(
+    parameter: usize,
+    origin_steps: &[terminal_psi::ReferenceOriginProjection],
+) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one((parameter, origin_steps))
+}
+
+#[derive(Clone, Default)]
+struct InputReferentTable {
+    entries: Vec<(Input, StructuralTypeId)>,
+    hashes: Vec<u64>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl InputReferentTable {
+    fn as_slice(&self) -> &[(Input, StructuralTypeId)] {
+        &self.entries
+    }
+
+    fn get(
+        &self,
+        parameter: usize,
+        origin_steps: &[terminal_psi::ReferenceOriginProjection],
+    ) -> Option<StructuralTypeId> {
+        let hash = hash_input_key(parameter, origin_steps);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .zip(&self.hashes)
+                .find(|(((entry_param, entry_steps), _), entry_hash)| {
+                    **entry_hash == hash
+                        && *entry_param == parameter
+                        && entry_steps.as_slice() == origin_steps
+                })
+                .map(|(&(_, ty), _)| ty);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.hashes[entry_index] == hash {
+                let ((entry_param, entry_steps), ty) = &self.entries[entry_index];
+                if *entry_param == parameter && entry_steps.as_slice() == origin_steps {
+                    return Some(*ty);
+                }
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, input: Input, ty: StructuralTypeId) {
+        let hash = hash_input_key(input.0, &input.1);
+        if self.slots.is_none() {
+            if let Some(((_, existing_ty), _)) =
+                self.entries
+                    .iter_mut()
+                    .zip(&self.hashes)
+                    .find(|((entry_input, _), entry_hash)| {
+                        **entry_hash == hash && *entry_input == input
+                    })
+            {
+                *existing_ty = ty;
+                return;
+            }
+            self.entries.push((input, ty));
+            self.hashes.push(hash);
+            if self.entries.len() > RETURNED_REFERENCES_INLINE_LIMIT {
+                self.rebuild_slots((RETURNED_REFERENCES_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    if self.hashes[entry_index] == hash && self.entries[entry_index].0 == input {
+                        self.entries[entry_index].1 = ty;
+                        return;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((input, ty));
+                    self.hashes.push(hash);
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 /// A concrete referent belongs to the actual input that reached one field,
 /// even when separate returns of the same package close over different types.
 #[derive(Clone, Default)]
-pub(crate) struct ReturnedReferences(
-    Vec<(Vec<StructuralPathSegment>, Vec<(Input, StructuralTypeId)>)>,
-);
+pub(crate) struct ReturnedReferences {
+    entries: Vec<(u64, Vec<StructuralPathSegment>, InputReferentTable)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
 
 impl ReturnedReferences {
     pub(crate) fn referent(
@@ -24,71 +147,96 @@ impl ReturnedReferences {
         parameter: usize,
         path: &[terminal_psi::ReferenceOriginProjection],
     ) -> Option<StructuralTypeId> {
-        let entries = self.get(field)?;
-        let cmp = |((p, pth), _): &(Input, StructuralTypeId)| {
-            p.cmp(&parameter).then_with(|| pth.as_slice().cmp(path))
+        self.field_table(field)?.get(parameter, path)
+    }
+
+    fn field_table(&self, field: &[StructuralPathSegment]) -> Option<&InputReferentTable> {
+        let hash = hash_field_segments(field);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_hash, entry_field, _)| {
+                    *entry_hash == hash && entry_field.as_slice() == field
+                })
+                .map(|(_, _, table)| table);
         };
-        let first = entries.first()?;
-        match cmp(first) {
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Equal => return Some(first.1),
-            std::cmp::Ordering::Less => {}
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, entry_field, table) = &self.entries[entry_index];
+            if *entry_hash == hash && entry_field.as_slice() == field {
+                return Some(table);
+            }
+            slot_position = (slot_position + 1) & mask;
         }
-        let last_index = entries.len() - 1;
-        let last = &entries[last_index];
-        match cmp(last) {
-            std::cmp::Ordering::Less => return None,
-            std::cmp::Ordering::Equal => return Some(last.1),
-            std::cmp::Ordering::Greater => {}
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        let idx = entries[1..last_index].binary_search_by(cmp).ok()?;
-        Some(entries[1 + idx].1)
     }
 
     fn get(&self, field: &[StructuralPathSegment]) -> Option<&[(Input, StructuralTypeId)]> {
-        let first = self.0.first()?;
-        match field.cmp(first.0.as_slice()) {
-            std::cmp::Ordering::Less => return None,
-            std::cmp::Ordering::Equal => return Some(&first.1),
-            std::cmp::Ordering::Greater => {}
-        }
-        let last_index = self.0.len() - 1;
-        let last = &self.0[last_index];
-        match field.cmp(last.0.as_slice()) {
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Equal => return Some(&last.1),
-            std::cmp::Ordering::Less => {}
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        let idx = self.0[1..last_index]
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(field))
-            .ok()?;
-        Some(&self.0[1 + idx].1)
+        self.field_table(field).map(InputReferentTable::as_slice)
     }
 
     fn insert(&mut self, field: Vec<StructuralPathSegment>, input: Input, ty: StructuralTypeId) {
-        let field_pos = find_sorted_slot_by(&self.0, |(existing, _)| existing.cmp(&field));
-        let entries = match field_pos {
-            Ok(idx) => &mut self.0[idx].1,
-            Err(idx) if idx == self.0.len() => {
-                self.0.push((field, Vec::new()));
-                &mut self.0[idx].1
+        let hash = hash_field_segments(&field);
+        if self.slots.is_none() {
+            if let Some((_, _, table)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_hash, entry_field, _)| *entry_hash == hash && *entry_field == field)
+            {
+                table.insert(input, ty);
+                return;
             }
-            Err(idx) => {
-                self.0.insert(idx, (field, Vec::new()));
-                &mut self.0[idx].1
+            let mut table = InputReferentTable::default();
+            table.insert(input, ty);
+            self.entries.push((hash, field, table));
+            if self.entries.len() > RETURNED_REFERENCES_INLINE_LIMIT {
+                self.rebuild_slots((RETURNED_REFERENCES_INLINE_LIMIT * 2).next_power_of_two() * 2);
             }
-        };
-        match find_sorted_slot_by(entries, |(existing, _)| existing.cmp(&input)) {
-            Ok(idx) => entries[idx].1 = ty,
-            Err(idx) if idx == entries.len() => entries.push((input, ty)),
-            Err(idx) => entries.insert(idx, (input, ty)),
+            return;
         }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, entry_field, table) = &mut self.entries[entry_index];
+                    if *entry_hash == hash && *entry_field == field {
+                        table.insert(input, ty);
+                        return;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    let mut table = InputReferentTable::default();
+                    table.insert(input, ty);
+                    self.entries.push((hash, field, table));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
 }
 
@@ -541,4 +689,58 @@ fn reaching_source(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod returned_references_tests {
+    use super::ReturnedReferences;
+    use semantic_vocabulary::StructuralTypeId;
+    use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment};
+
+    #[test]
+    fn returned_references_promotes_and_updates_in_place() {
+        let mut table = ReturnedReferences::default();
+        for step in (1..=24u64).rev() {
+            let field = vec![StructuralPathSegment::FixedIndex(step)];
+            let origin = vec![ReferenceOriginProjection::Exact(
+                StructuralPathSegment::FixedIndex(step * 3),
+            )];
+            table.insert(
+                field,
+                ((step % 4) as usize, origin),
+                StructuralTypeId::new(step + 100).unwrap(),
+            );
+        }
+        assert!(table.slots.is_some());
+        let shared_field = vec![StructuralPathSegment::FixedIndex(9)];
+        for extra in 1..=24u64 {
+            let origin = vec![ReferenceOriginProjection::Exact(
+                StructuralPathSegment::FixedIndex(extra * 5),
+            )];
+            table.insert(
+                shared_field.clone(),
+                (1, origin),
+                StructuralTypeId::new(extra + 200).unwrap(),
+            );
+        }
+        let query_origin = [ReferenceOriginProjection::Exact(
+            StructuralPathSegment::FixedIndex(27),
+        )];
+        assert_eq!(
+            table.referent(&shared_field, 1, &query_origin),
+            Some(StructuralTypeId::new(109).unwrap())
+        );
+        table.insert(
+            shared_field.clone(),
+            (1, query_origin.to_vec()),
+            StructuralTypeId::new(999).unwrap(),
+        );
+        assert_eq!(
+            table.referent(&shared_field, 1, &query_origin),
+            Some(StructuralTypeId::new(999).unwrap())
+        );
+        assert_eq!(table.get(&shared_field).map(<[_]>::len), Some(25));
+        assert!(table.field_table(&shared_field).unwrap().slots.is_some());
+        assert_eq!(table.referent(&shared_field, 2, &query_origin), None);
+    }
 }

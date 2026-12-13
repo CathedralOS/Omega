@@ -286,3 +286,40 @@ public machine test_lender_resolution_and_sorted_referent_lookup()
     let miss: |pr|::ReferentLookupOut = |pr|::lookup_returned_referent(@rows[..], 1u64, 1u64, 6u64);
     require_true(!miss.found);
 }
+
+machine fill_returned_refs_loop(
+    table: @mutable |pr|::ReturnedReferencesTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            require_true(|pr|::returned_references_table_insert(table, step / 4u64, step % 4u64, step * 3u64, step + 100u64));
+            fill_returned_refs_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_returned_references_table_promotes_past_inline_threshold()
+    satisfies PackageReturnedTests::run
+    crashes? Trap
+{
+    mutable table: |pr|::ReturnedReferencesTable = |pr|::returned_references_table_new();
+    fill_returned_refs_loop(@mutable table, 0u64, 16u64);
+    require_true(!table.promoted && table.entry_count == 16u64);
+    fill_returned_refs_loop(@mutable table, 16u64, 36u64);
+    require_true(table.promoted && table.entry_count == 36u64);
+    let hit: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 2u64, 1u64, 27u64);
+    require_true(hit.found && hit.referent_ty == 109u64);
+    require_true(|pr|::returned_references_table_insert(@mutable table, 2u64, 1u64, 27u64, 999u64));
+    require_true(table.entry_count == 36u64);
+    let updated: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 2u64, 1u64, 27u64);
+    require_true(updated.found && updated.referent_ty == 999u64);
+    let miss: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 99u64, 0u64, 0u64);
+    require_true(!miss.found);
+}

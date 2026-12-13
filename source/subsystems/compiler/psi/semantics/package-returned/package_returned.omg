@@ -971,3 +971,327 @@ machine contains_u64(
             }
     }
 }
+
+// =========================================================================
+// 1:1 port of `returned.rs::ReturnedReferences` (hash-prefiltered open map)
+// =========================================================================
+
+public const RETURNED_REF_INLINE_LIMIT: u64 = 16u64;
+public const RETURNED_REF_MAX_ENTRIES: u64 = 64u64;
+public const RETURNED_REF_SLOT_COUNT: u64 = 128u64;
+const RETURNED_REF_SLOT_MASK: u64 = 127u64;
+
+public data ReturnedReferencesTable [copy] {
+    hashes: [u64; 64];
+    entries: [ReturnedReferentRow; 64];
+    entry_count: u64;
+    slots: [u16; 128];
+    promoted: bool;
+}
+
+public machine returned_references_table_new(
+) -> ReturnedReferencesTable {
+    zero_value::<ReturnedReferencesTable>()
+}
+
+machine hash_returned_referent_key(
+    field_key: u64,
+    parameter: u64,
+    path_key: u64
+) -> u64 {
+    let f_lo: u64 = field_key & 4294967295u64;
+    let p_lo: u64 = parameter & 4294967295u64;
+    let k_lo: u64 = path_key & 4294967295u64;
+    let combined: u64 = (f_lo * 2654435761u64) ^ (p_lo * 2246822519u64) ^ (k_lo * 3266489917u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine returned_ref_find_inline(
+    hashes: @[u64],
+    entries: @[ReturnedReferentRow],
+    entry_count: u64,
+    hash_value: u64,
+    field_key: u64,
+    parameter: u64,
+    path_key: u64,
+    position: u64
+) -> u64
+    requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> RETURNED_REF_MAX_ENTRIES,
+        false -> {
+            let row: ReturnedReferentRow = entries[position];
+            match hashes[position] == hash_value && row.field_key == field_key && row.parameter == parameter && row.path_key == path_key {
+                true -> position,
+                false -> returned_ref_find_inline(hashes, entries, entry_count, hash_value, field_key, parameter, path_key, position + 1u64)
+            }
+        }
+    }
+}
+
+machine returned_ref_probe_slot(
+    hashes: @[u64],
+    entries: @[ReturnedReferentRow],
+    slots: @[u16],
+    hash_value: u64,
+    field_key: u64,
+    parameter: u64,
+    path_key: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < RETURNED_REF_SLOT_COUNT && slots.length == RETURNED_REF_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> RETURNED_REF_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < hashes.length && entry_index < entries.length {
+                        false ->
+                            returned_ref_probe_slot(
+                                hashes,
+                                entries,
+                                slots,
+                                hash_value,
+                                field_key,
+                                parameter,
+                                path_key,
+                                (slot_position + 1u64) & RETURNED_REF_SLOT_MASK,
+                                remaining_probes - 1u64
+                            ),
+                        true -> {
+                            let row: ReturnedReferentRow = entries[entry_index];
+                            match hashes[entry_index] == hash_value && row.field_key == field_key && row.parameter == parameter && row.path_key == path_key {
+                                true -> slot_position,
+                                false ->
+                                    returned_ref_probe_slot(
+                                        hashes,
+                                        entries,
+                                        slots,
+                                        hash_value,
+                                        field_key,
+                                        parameter,
+                                        path_key,
+                                        (slot_position + 1u64) & RETURNED_REF_SLOT_MASK,
+                                        remaining_probes - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine returned_ref_place_slot(
+    slots: @mutable [u16],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < RETURNED_REF_MAX_ENTRIES && slot_position < RETURNED_REF_SLOT_COUNT && slots.length == RETURNED_REF_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u16 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> returned_ref_place_slot(slots, entry_index, (slot_position + 1u64) & RETURNED_REF_SLOT_MASK, remaining_probes - 1u64)
+            }
+    }
+}
+
+machine returned_ref_promote_loop(
+    table: @mutable ReturnedReferencesTable,
+    entry_index: u64
+)
+    requires entry_index <= table.entry_count && table.entry_count <= RETURNED_REF_MAX_ENTRIES
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = table.hashes[entry_index] & RETURNED_REF_SLOT_MASK;
+            returned_ref_place_slot(@mutable table.slots[..], entry_index, start_slot, RETURNED_REF_SLOT_COUNT);
+            returned_ref_promote_loop(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine returned_references_table_get(
+    table: @ReturnedReferencesTable,
+    field_key: u64,
+    parameter: u64,
+    path_key: u64
+) -> ReferentLookupOut {
+    match table.entry_count > RETURNED_REF_MAX_ENTRIES {
+        true -> ReferentLookupOut { found: false, referent_ty: 0u64 },
+        false -> {
+            let hash_value: u64 = hash_returned_referent_key(field_key, parameter, path_key);
+            match !table.promoted {
+                true -> {
+                    let found_index: u64 = returned_ref_find_inline(
+                        @table.hashes[..],
+                        @table.entries[..],
+                        table.entry_count,
+                        hash_value,
+                        field_key,
+                        parameter,
+                        path_key,
+                        0u64
+                    );
+                    match found_index < RETURNED_REF_MAX_ENTRIES {
+                        true -> ReferentLookupOut {
+                                found: true,
+                                referent_ty: table.entries[found_index].referent_ty
+                            },
+                        false -> ReferentLookupOut { found: false, referent_ty: 0u64 }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_value & RETURNED_REF_SLOT_MASK;
+                    let slot: u64 = returned_ref_probe_slot(
+                        @table.hashes[..],
+                        @table.entries[..],
+                        @table.slots[..],
+                        hash_value,
+                        field_key,
+                        parameter,
+                        path_key,
+                        start_slot,
+                        RETURNED_REF_SLOT_COUNT
+                    );
+                    match slot < RETURNED_REF_SLOT_COUNT {
+                        false -> ReferentLookupOut { found: false, referent_ty: 0u64 },
+                        true -> {
+                            let encoded: u64 = table.slots[slot] as u64;
+                            match encoded > 0u64 && encoded - 1u64 < RETURNED_REF_MAX_ENTRIES {
+                                true -> ReferentLookupOut {
+                                        found: true,
+                                        referent_ty: table.entries[encoded - 1u64].referent_ty
+                                    },
+                                false -> ReferentLookupOut { found: false, referent_ty: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine returned_references_table_insert(
+    table: @mutable ReturnedReferencesTable,
+    field_key: u64,
+    parameter: u64,
+    path_key: u64,
+    referent_ty: u64
+) -> bool {
+    match table.entry_count > RETURNED_REF_MAX_ENTRIES {
+        true -> false,
+        false -> {
+            let hash_value: u64 = hash_returned_referent_key(field_key, parameter, path_key);
+            match !table.promoted {
+                true -> {
+                    let existing_index: u64 = returned_ref_find_inline(
+                        @table.hashes[..],
+                        @table.entries[..],
+                        table.entry_count,
+                        hash_value,
+                        field_key,
+                        parameter,
+                        path_key,
+                        0u64
+                    );
+                    match existing_index < RETURNED_REF_MAX_ENTRIES {
+                        true -> {
+                            table.entries[existing_index].referent_ty = referent_ty;
+                            true
+                        },
+                        false ->
+                            match table.entry_count < RETURNED_REF_MAX_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = table.entry_count;
+                                    table.hashes[entry_index] = hash_value;
+                                    table.entries[entry_index] = ReturnedReferentRow {
+                                        field_key: field_key,
+                                        parameter: parameter,
+                                        path_key: path_key,
+                                        referent_ty: referent_ty
+                                    };
+                                    table.entry_count = entry_index + 1u64;
+                                    match table.entry_count > RETURNED_REF_INLINE_LIMIT {
+                                        true -> {
+                                            table.promoted = true;
+                                            returned_ref_promote_loop(table, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_value & RETURNED_REF_SLOT_MASK;
+                    let slot: u64 = returned_ref_probe_slot(
+                        @table.hashes[..],
+                        @table.entries[..],
+                        @table.slots[..],
+                        hash_value,
+                        field_key,
+                        parameter,
+                        path_key,
+                        start_slot,
+                        RETURNED_REF_SLOT_COUNT
+                    );
+                    match slot < RETURNED_REF_SLOT_COUNT {
+                        false -> false,
+                        true -> {
+                            let encoded: u64 = table.slots[slot] as u64;
+                            match encoded > 0u64 {
+                                true ->
+                                    match encoded - 1u64 < RETURNED_REF_MAX_ENTRIES {
+                                        true -> {
+                                            table.entries[encoded - 1u64].referent_ty = referent_ty;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match table.entry_count < RETURNED_REF_MAX_ENTRIES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = table.entry_count;
+                                            table.hashes[entry_index] = hash_value;
+                                            table.entries[entry_index] = ReturnedReferentRow {
+                                                field_key: field_key,
+                                                parameter: parameter,
+                                                path_key: path_key,
+                                                referent_ty: referent_ty
+                                            };
+                                            table.entry_count = entry_index + 1u64;
+                                            table.slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
