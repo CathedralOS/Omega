@@ -82,6 +82,12 @@ public data SourceScan {
     output: ScanOutput;
 }
 
+public data PublicationStatus [copy] {
+    case Unsupported;
+    case Failed;
+    case Ready;
+}
+
 public data ProjectPool {
     // Both modes preserve names, paths and the entry name below META_CAP.
     // Direct source and streamed windows share one contiguous address space.
@@ -130,7 +136,7 @@ public data ProjectPool {
     // Resolved project entry metadata
     is_build: bool;
     sibling_build: |capture|::SiblingBuild;
-    root_owner: |capture|::PublicationOwner;
+    publication: PublicationStatus;
     entry_fid: u64;
     entry_pool_fidx: u64;
     entry_name_start: u64;
@@ -268,7 +274,7 @@ public machine project_pool_init(
     pool.file_count = 0;
     pool.is_build = false;
     pool.sibling_build = |capture|::SiblingBuild::Unsupported;
-    pool.root_owner = |capture|::PublicationOwner::Unsupported;
+    pool.publication = PublicationStatus::Unsupported;
     pool.entry_fid = 0;
     pool.entry_pool_fidx = 0;
     pool.entry_name_start = 0;

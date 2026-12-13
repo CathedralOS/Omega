@@ -1676,38 +1676,80 @@ public machine load_project_from_disk(
     };
     match request.capture_owner && loaded && !pool.streaming_mode && pool.len <= |pl_pool|::POOL_CAP {
         true -> {
-            let identity: |capture|::PublicationOwner = blocks? publication_owner(pool);
-            pool.root_owner = identity;
+            let status: |pl_pool|::PublicationStatus = blocks? capture_owners(pool, @mutable prog.mods);
+            pool.publication = status;
         },
         _ -> {}
     };
     loaded
 
-    machine publication_owner(
-        pool: @mutable |pl_pool|::ProjectPool
-    ) -> |capture|::PublicationOwner
+    machine capture_owners(
+        pool: @mutable |pl_pool|::ProjectPool,
+        modules: @mutable |ptab|::ModuleTable
+    ) -> |pl_pool|::PublicationStatus
         requires pool.len <= |pl_pool|::POOL_CAP
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
     {
-        let name: u64 = pool.pkg_name_start[0];
-        let length: u64 = pool.pkg_name_len[0];
-        let dir: u64 = pool.pkg_dir_start[0];
-        let size: u64 = pool.pkg_dir_len[0];
+        modules.package_key_count = 0;
         transition {
-            pool.is_build && pool.pkg_count != 1 -> |capture|::PublicationOwner::Unsupported,
-            pool.is_build && length > 0 && name <= pool.len && length <= pool.len - name && dir <= pool.len && size <= pool.len - dir ->
-                blocks? |capture|::local_owner(@pool.buf[name..name + length], @pool.buf[dir..dir + size]),
+            pool.is_build && pool.pkg_count > 0 && pool.pkg_count <= modules.package_keys.length && pool.pkg_count <= |pl_pool|::MAX_PKG_ROOTS ->
+                blocks? named_owners(pool, modules, 0),
             !pool.is_build && pool.has_lib_root -> {
                 let result: |owner|::OwnerDigestResult = blocks? default_root_owner(pool);
                 transition result.status {
-                    |owner|::ANON_OWNER_OK -> |capture|::PublicationOwner::Selected { key: result.digest },
-                    |owner|::ANON_OWNER_NOT_SELECTED -> |capture|::PublicationOwner::Unsupported,
-                    _ -> |capture|::PublicationOwner::Failed
+                    |owner|::ANON_OWNER_OK -> {
+                        modules.package_keys[0] = result.digest;
+                        modules.package_key_count = 1;
+                        |pl_pool|::PublicationStatus::Ready
+                    },
+                    |owner|::ANON_OWNER_NOT_SELECTED -> |pl_pool|::PublicationStatus::Unsupported,
+                    _ -> |pl_pool|::PublicationStatus::Failed
                 }
             },
-            _ -> |capture|::PublicationOwner::Unsupported
+            _ -> |pl_pool|::PublicationStatus::Unsupported
+        }
+    }
+
+    // Aliases belong to dependency edges. The declaring package's own name
+    // and canonical directory determine the identity of every file in it.
+    machine named_owners(
+        pool: @|pl_pool|::ProjectPool,
+        modules: @mutable |ptab|::ModuleTable,
+        index: u64
+    ) -> |pl_pool|::PublicationStatus
+        requires pool.len <= |pl_pool|::POOL_CAP, index <= pool.pkg_count, pool.pkg_count <= |pl_pool|::MAX_PKG_ROOTS, pool.pkg_count <= modules.package_keys.length
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+        terminates by pool.pkg_count - index
+    {
+        transition {
+            index == pool.pkg_count -> {
+                modules.package_key_count = index;
+                |pl_pool|::PublicationStatus::Ready
+            },
+            pool.pkg_is_bundled[index] != 0 -> |pl_pool|::PublicationStatus::Unsupported,
+            _ -> {
+                let name: u64 = pool.pkg_name_start[index];
+                let length: u64 = pool.pkg_name_len[index];
+                let dir: u64 = pool.pkg_dir_start[index];
+                let size: u64 = pool.pkg_dir_len[index];
+                transition length > 0 && name <= pool.len && length <= pool.len - name && dir <= pool.len && size <= pool.len - dir {
+                    true -> {
+                        let selected: |capture|::PublicationOwner = blocks? |capture|::local_owner(@pool.buf[name..name + length], @pool.buf[dir..dir + size]);
+                        transition selected {
+                            |capture|::PublicationOwner::Selected { key } -> {
+                                modules.package_keys[index] = key;
+                                blocks? named_owners(pool, modules, index + 1)
+                            },
+                            |capture|::PublicationOwner::Unsupported -> |pl_pool|::PublicationStatus::Unsupported,
+                            _ -> |pl_pool|::PublicationStatus::Failed
+                        }
+                    },
+                    _ -> |pl_pool|::PublicationStatus::Failed
+                }
+            }
         }
     }
 

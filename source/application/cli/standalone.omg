@@ -2831,7 +2831,7 @@ machine cli_find_next_needed(
 public data PsiDestination [copy] {
     case Execution;
     case ExecutionWithLayouts;
-    case Artifact(package_key: [u8; 32]);
+    case Artifact;
 }
 
 public data PsiPublication {
@@ -2887,9 +2887,8 @@ public machine cli_publish_loaded_psi(
         _ -> false
     };
     publication.artifact_requested = match destination {
-        PsiDestination::Artifact { package_key } -> {
+        PsiDestination::Artifact -> {
             |pub_canon|::canonical_stage03_init(@mutable publication.canonical);
-            publication.canonical.input.package_key = package_key;
             true
         },
         _ -> {

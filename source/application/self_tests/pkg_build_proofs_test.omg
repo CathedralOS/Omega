@@ -2856,8 +2856,8 @@ machine publish_forward_call(
     |arena|::reset_providers(@mutable providers, |cli|::TGT_LINUX_X86_64);
     let owner: [u8; 32] = "0123456789abcdef0123456789abcdef";
     let source: [u8; 86] = "main.omg machine main() { _ = identity(23u32); } machine identity(x: u32) -> u32 { x }";
-    |fix|::require_true(scan(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
-        |cli|::PsiDestination::Artifact { package_key: owner },
+    |fix|::require_true(scan(@source[..], tokens, program, owner) && |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Artifact,
         @source[..],
         0,
         0,
@@ -2872,7 +2872,7 @@ machine publish_forward_call(
         @mutable module,
         @mutable publication
     ));
-    |fix|::require_true(publication.canonical.input.package_key[0] == owner[0] && publication.canonical.input.package_key[31] == owner[31]);
+    |fix|::require_true(publication.canonical.input.machines[0].package_key[0] == owner[0] && publication.canonical.input.machines[1].package_key[31] == owner[31]);
     mutable parameters: [|scalar|::ScalarValue; 16];
     mutable operations: [|scalar|::ScalarOperation; 16];
     let size: u64 = publication.bytes.len;
@@ -2890,12 +2890,12 @@ machine publish_forward_call(
 
     // Selecting the second declaration keeps its independent caller. A
     // fabricated parent must not select the first matching leaf.
-    |fix|::require_true(scan(@source[..], tokens, program));
+    |fix|::require_true(scan(@source[..], tokens, program, owner));
     |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "other::identity") == 0);
     |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "identity") == 2);
     let selected: |ptab|::Decl = program.decls[2];
     |fix|::require_true(|cli|::cli_publish_loaded_psi(
-        |cli|::PsiDestination::Artifact { package_key: owner },
+        |cli|::PsiDestination::Artifact,
         @source[..],
         selected.file_id,
         selected.name_start,
@@ -2910,7 +2910,7 @@ machine publish_forward_call(
         @mutable module,
         @mutable publication
     ));
-    |fix|::require_true(publication.canonical.input.package_key[0] == owner[0] && publication.canonical.input.package_key[31] == owner[31]);
+    |fix|::require_true(publication.canonical.input.machines[0].package_key[0] == owner[0] && publication.canonical.input.machines[1].package_key[31] == owner[31]);
     let named_len: u64 = publication.bytes.len;
     let named_ok: bool = match publication.bytes.ok && named_len <= |pw_cod|::PSI_MAX_BYTES {
         true ->
@@ -2926,7 +2926,7 @@ machine publish_forward_call(
     };
     |fix|::require_true(named_ok && publication.canonical.entry_decl_id == 2 && module.machine_count == 0);
 
-    |fix|::require_true(scan(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
+    |fix|::require_true(scan(@source[..], tokens, program, owner) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Execution,
         @source[..],
         0,
@@ -2949,11 +2949,14 @@ machine publish_forward_call(
     machine scan(
         source: @[u8],
         tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena
+        program: @mutable |pops|::ProgramArena,
+        owner: [u8; 32]
     ) -> bool
         terminates?
     {
         |arena|::reset_program(program);
+        program.mods.package_key_count = 1;
+        program.mods.package_keys[0] = owner;
         |index|::scan_file_append(source, 0, 8, 9, 77, tokens, program)
     }
 }
