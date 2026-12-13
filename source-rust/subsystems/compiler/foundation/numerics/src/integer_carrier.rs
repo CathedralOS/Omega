@@ -88,15 +88,24 @@ impl FixedInteger {
     /// Parses a canonical positive decimal width with an already selected sign.
     pub fn from_decimal_digits(sign: IntegerSign, digits: &str) -> Option<Self> {
         let bytes = digits.as_bytes();
-        if bytes.is_empty() || bytes[0] == b'0' {
+        if bytes.is_empty() || bytes.len() > 20 || bytes[0] == b'0' {
             return None;
         }
         let mut width = 0u64;
-        for &byte in bytes {
-            if !byte.is_ascii_digit() {
-                return None;
+        if bytes.len() <= 19 {
+            for &byte in bytes {
+                if !byte.is_ascii_digit() {
+                    return None;
+                }
+                width = width * 10 + u64::from(byte - b'0');
             }
-            width = width.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+        } else {
+            for &byte in bytes {
+                if !byte.is_ascii_digit() {
+                    return None;
+                }
+                width = width.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+            }
         }
         Self::new(sign, width)
     }

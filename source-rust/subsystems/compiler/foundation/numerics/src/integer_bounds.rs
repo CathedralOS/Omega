@@ -90,6 +90,9 @@ pub fn evaluate<Observation>(
     steps: &[IntegerBoundStep<Observation>],
     observe: &mut impl FnMut(&Observation) -> Result<BigInt, String>,
 ) -> Result<(BigInt, BigInt), String> {
+    if steps.is_empty() {
+        return Err("integer range recipe does not produce one value".to_owned());
+    }
     if let [single] = steps {
         return match single {
             IntegerBoundStep::Missing => Err("missing integer bound step".to_owned()),
@@ -163,17 +166,32 @@ pub fn evaluate<Observation>(
                         (low, high)
                     }
                     IntegerBoundStep::Multiply => {
-                        let [c0, c1, c2, c3] = [
-                            left_low.mul(&right_low),
-                            left_low.mul(&right_high),
-                            left_high.mul(&right_low),
-                            left_high.mul(&right_high),
-                        ];
-                        let (min_a, max_a) = if c0 <= c1 { (c0, c1) } else { (c1, c0) };
-                        let (min_b, max_b) = if c2 <= c3 { (c2, c3) } else { (c3, c2) };
-                        let low = if min_a <= min_b { min_a } else { min_b };
-                        let high = if max_a >= max_b { max_a } else { max_b };
-                        (low, high)
+                        let left_is_point = left_low == left_high;
+                        let right_is_point = right_low == right_high;
+                        if left_is_point && right_is_point {
+                            let product = left_low.mul(&right_low);
+                            (product.clone(), product)
+                        } else if left_is_point {
+                            let p0 = left_low.mul(&right_low);
+                            let p1 = left_low.mul(&right_high);
+                            if p0 <= p1 { (p0, p1) } else { (p1, p0) }
+                        } else if right_is_point {
+                            let p0 = left_low.mul(&right_low);
+                            let p1 = left_high.mul(&right_low);
+                            if p0 <= p1 { (p0, p1) } else { (p1, p0) }
+                        } else {
+                            let [c0, c1, c2, c3] = [
+                                left_low.mul(&right_low),
+                                left_low.mul(&right_high),
+                                left_high.mul(&right_low),
+                                left_high.mul(&right_high),
+                            ];
+                            let (min_a, max_a) = if c0 <= c1 { (c0, c1) } else { (c1, c0) };
+                            let (min_b, max_b) = if c2 <= c3 { (c2, c3) } else { (c3, c2) };
+                            let low = if min_a <= min_b { min_a } else { min_b };
+                            let high = if max_a >= max_b { max_a } else { max_b };
+                            (low, high)
+                        }
                     }
                     IntegerBoundStep::Union => (left_low.min(right_low), left_high.max(right_high)),
                     _ => return Err("invalid integer range operation".to_owned()),

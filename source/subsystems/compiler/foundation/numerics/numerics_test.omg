@@ -161,6 +161,19 @@ public machine test_arithmetic_and_integer_carriers(
     require_true(!|ic|::fixed_int_admits_bits(c_i257.carrier, false, 257u64, true));
     require_true(|ic|::fixed_int_admits_bits(c_i257.carrier, false, 256u64, false));
 
+    // O(1) u64_bit_len boundaries (32-bit, 16-bit, 8-bit, 64-bit) and >20-digit rejection.
+    let s_too_long: [u8; 22] = "u100000000000000000000";
+    require_true(!|ic|::fixed_int_from_decimal_spelling(@s_too_long[..]).some);
+    let u32c: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 };
+    require_true(|ic|::fixed_int_admits_u64(u32c, 0u64));
+    require_true(|ic|::fixed_int_admits_u64(u32c, 4294967295u64));
+    require_true(!|ic|::fixed_int_admits_u64(u32c, 4294967296u64));
+    let u64c: |ic|::FixedInteger = |ic|::fixed_int_u64();
+    require_true(|ic|::fixed_int_admits_u64(u64c, 18446744073709551615u64));
+    let i64c: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_SIGNED, width: 64u64 };
+    require_true(|ic|::fixed_int_admits_u64(i64c, 9223372036854775807u64));
+    require_true(!|ic|::fixed_int_admits_u64(i64c, 9223372036854775808u64));
+
     // Native scalar bytes.
     require_true(|ic|::fixed_int_native_scalar_bytes(c_u8.carrier).some && |ic|::fixed_int_native_scalar_bytes(c_u8.carrier).bytes == 1u64);
     require_true(!|ic|::fixed_int_native_scalar_bytes(c_i257.carrier).some);
@@ -243,6 +256,19 @@ public machine test_integer_bounds_and_scalar_predicates(
     let obs_v: [i64; 0] = [];
     let r1: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@steps[..], @obs_p[..], @obs_v[..]);
     require_true(r1.status == |ib|::BOUNDS_OK && r1.low == -10i64 && r1.high == 12i64);
+
+    // Empty and single-step zero-stack fast paths.
+    let empty_steps: [|ib|::IntegerBoundStep; 0] = [];
+    let r_empty: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@empty_steps[..], @obs_p[..], @obs_v[..]);
+    require_true(r_empty.status == |ib|::BOUNDS_ERR_ARITY);
+    let one_bound: [|ib|::IntegerBoundStep; 1] = [|ib|::IntegerBoundStep { kind: |ib|::STEP_BOUNDS, low: -2i64, high: 9i64, obs_index: 0u32 }];
+    let r_one: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@one_bound[..], @obs_p[..], @obs_v[..]);
+    require_true(r_one.status == |ib|::BOUNDS_OK && r_one.low == -2i64 && r_one.high == 9i64);
+    let one_obs: [|ib|::IntegerBoundStep; 1] = [|ib|::IntegerBoundStep { kind: |ib|::STEP_OBSERVATION, low: 0i64, high: 0i64, obs_index: 0u32 }];
+    let one_obs_p: [bool; 1] = [true];
+    let one_obs_v: [i64; 1] = [42i64];
+    let r_obs: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@one_obs[..], @one_obs_p[..], @one_obs_v[..]);
+    require_true(r_obs.status == |ib|::BOUNDS_OK && r_obs.low == 42i64 && r_obs.high == 42i64);
 
     // Comparison indicators: [1, 2] < [5, 6] => always=1, possible=1.
     let cmp_steps: [|ib|::IntegerBoundStep; 3] = [
@@ -547,8 +573,7 @@ public machine test_float_semantics_catalog_and_contracts(
                 };
                 verify_all_fixed_ops(row_index + 1u64, bufs)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }

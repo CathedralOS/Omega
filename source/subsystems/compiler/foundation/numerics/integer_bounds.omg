@@ -122,9 +122,55 @@ public machine evaluate_integer_bounds(
 ) -> BoundsEvalResult
     requires obs_present.length == obs_values.length
 {
-    mutable st_low: [i64; 64];
-    mutable st_high: [i64; 64];
-    eval_loop(steps, obs_present, obs_values, 0u64, @mutable st_low, @mutable st_high, 0u64)
+    match steps.length {
+        0u64 -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 },
+        1u64 -> eval_single_step(steps[0u64], obs_present, obs_values),
+        _ -> eval_multi_step(steps, obs_present, obs_values)
+    }
+
+    machine eval_single_step(
+        s: IntegerBoundStep,
+        obs_present: @[bool],
+        obs_values: @[i64]
+    ) -> BoundsEvalResult
+        requires obs_present.length == obs_values.length
+    {
+        match s.kind {
+            0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
+            1u8 ->
+                match s.low > s.high {
+                    true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CAPTURED, low: 0i64, high: 0i64 },
+                    _ -> BoundsEvalResult { status: BOUNDS_OK, low: s.low, high: s.high }
+                },
+            2u8 -> {
+                let oi: u64 = s.obs_index as u64;
+                match oi < obs_present.length && obs_present[oi] {
+                    true -> {
+                        let v: i64 = obs_values[oi];
+                        BoundsEvalResult { status: BOUNDS_OK, low: v, high: v }
+                    },
+                    _ -> BoundsEvalResult {
+                            status: BOUNDS_ERR_MISSING_OBSERVATION,
+                            low: 0i64,
+                            high: 0i64
+                        }
+                }
+            },
+            _ -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_OPERAND, low: 0i64, high: 0i64 }
+        }
+    }
+
+    machine eval_multi_step(
+        steps: @[IntegerBoundStep],
+        obs_present: @[bool],
+        obs_values: @[i64]
+    ) -> BoundsEvalResult
+        requires obs_present.length == obs_values.length
+    {
+        mutable st_low: [i64; 64];
+        mutable st_high: [i64; 64];
+        eval_loop(steps, obs_present, obs_values, 0u64, @mutable st_low, @mutable st_high, 0u64)
+    }
 
     machine eval_loop(
         steps: @[IntegerBoundStep],
@@ -236,9 +282,27 @@ public machine evaluate_integer_bounds(
                 let c3: CheckedI64 = checked_mul_i64(lh, rh);
                 match c0.ok && c1.ok && c2.ok && c3.ok {
                     true -> {
-                        let lo: i64 = min_i64(min_i64(c0.value, c1.value), min_i64(c2.value, c3.value));
-                        let hi: i64 = max_i64(max_i64(c0.value, c1.value), max_i64(c2.value, c3.value));
-                        BoundsEvalResult { status: BOUNDS_OK, low: lo, high: hi }
+                        let min_a: i64 = match c0.value <= c1.value {
+                            true -> c0.value,
+                            _ -> c1.value
+                        };
+                        let max_a: i64 = match c0.value <= c1.value {
+                            true -> c1.value,
+                            _ -> c0.value
+                        };
+                        let min_b: i64 = match c2.value <= c3.value {
+                            true -> c2.value,
+                            _ -> c3.value
+                        };
+                        let max_b: i64 = match c2.value <= c3.value {
+                            true -> c3.value,
+                            _ -> c2.value
+                        };
+                        BoundsEvalResult {
+                            status: BOUNDS_OK,
+                            low: min_i64(min_a, min_b),
+                            high: max_i64(max_a, max_b)
+                        }
                     },
                     _ -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
                 }
