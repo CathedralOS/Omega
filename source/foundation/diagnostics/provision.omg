@@ -59,27 +59,30 @@ machine copy_bytes(
     output: @mutable [u8],
     write_offset: u64
 ) -> TextWriteResult {
-    loop_copy(source_bytes, 0, output, write_offset)
+    match write_offset <= output.length && source_bytes.length <= output.length - write_offset {
+        true -> {
+            loop_copy(source_bytes, 0u64, output, write_offset);
+            TextWriteResult { ok: true, next_pos: write_offset + source_bytes.length }
+        },
+        _ -> TextWriteResult { ok: false, next_pos: write_offset }
+    }
 
     machine loop_copy(
         source_bytes: @[u8],
         byte_index: u64,
         output: @mutable [u8],
-        write_offset: u64
-    ) -> TextWriteResult
+        dst_base: u64
+    )
         requires byte_index <= source_bytes.length
+        requires dst_base <= output.length && source_bytes.length <= output.length - dst_base
         terminates by source_bytes.length - byte_index
     {
         transition byte_index < source_bytes.length {
-            true ->
-                match write_offset < output.length {
-                    true -> {
-                        output[write_offset] = source_bytes[byte_index];
-                        loop_copy(source_bytes, byte_index + 1, output, write_offset + 1)
-                    },
-                    _ -> TextWriteResult { ok: false, next_pos: write_offset }
-                },
-            _ -> TextWriteResult { ok: true, next_pos: write_offset }
+            true -> {
+                output[dst_base + byte_index] = source_bytes[byte_index];
+                loop_copy(source_bytes, byte_index + 1u64, output, dst_base)
+            },
+            _ -> {}
         }
     }
 }
@@ -87,56 +90,104 @@ machine copy_bytes(
 public machine coverage_form_from_resource(
     resource: @[u8]
 ) -> u8 {
-    let r1: [u8; 24] = "coverage_machine_headers";
-    let r2: [u8; 25] = "coverage_entry_signatures";
-    let r3: [u8; 25] = "coverage_state_signatures";
-    let r4: [u8; 24] = "coverage_statement_forms";
-    let r5: [u8; 19] = "coverage_call_forms";
-    let r6: [u8; 25] = "coverage_expression_forms";
-    let r7: [u8; 25] = "coverage_transition_forms";
-    let r8: [u8; 25] = "coverage_proof_goal_forms";
-    let r9: [u8; 23] = "proof_search_goal_steps";
-    let r10: [u8; 27] = "proof_index_expansion_terms";
-
-    match bytes_eq_slice(resource, @r1[..]) {
-        true -> COV_MACHINE_HEADER,
-        _ ->
-            match bytes_eq_slice(resource, @r2[..]) {
-                true -> COV_ENTRY_SIGNATURE,
-                _ ->
-                    match bytes_eq_slice(resource, @r3[..]) {
-                        true -> COV_STATE_SIGNATURE,
-                        _ ->
-                            match bytes_eq_slice(resource, @r4[..]) {
-                                true -> COV_STATEMENT_FORM,
-                                _ ->
-                                    match bytes_eq_slice(resource, @r5[..]) {
-                                        true -> COV_CALL_FORM,
-                                        _ ->
-                                            match bytes_eq_slice(resource, @r6[..]) {
-                                                true -> COV_EXPRESSION_FORM,
-                                                _ ->
-                                                    match bytes_eq_slice(resource, @r7[..]) {
-                                                        true -> COV_TRANSITION_FORM,
-                                                        _ ->
-                                                            match bytes_eq_slice(resource, @r8[..]) {
-                                                                true -> COV_PROOF_GOAL_FORM,
-                                                                _ ->
-                                                                    match bytes_eq_slice(resource, @r9[..]) {
-                                                                        true -> COV_PROOF_GOAL_STEPS,
-                                                                        _ ->
-                                                                            match bytes_eq_slice(resource, @r10[..]) {
-                                                                                true -> COV_PROOF_INDEX_EXPANSION_TERMS,
-                                                                                _ -> COV_NONE
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    match resource.length {
+        19u64 -> {
+            let label: [u8; 19] = "coverage_call_forms";
+            match bytes_eq_slice(resource, @label[..]) {
+                true -> COV_CALL_FORM,
+                _ -> COV_NONE
             }
+        },
+        23u64 -> {
+            let label: [u8; 23] = "proof_search_goal_steps";
+            match bytes_eq_slice(resource, @label[..]) {
+                true -> COV_PROOF_GOAL_STEPS,
+                _ -> COV_NONE
+            }
+        },
+        24u64 -> match_len_24(resource),
+        25u64 -> match_len_25(resource),
+        27u64 -> {
+            let label: [u8; 27] = "proof_index_expansion_terms";
+            match bytes_eq_slice(resource, @label[..]) {
+                true -> COV_PROOF_INDEX_EXPANSION_TERMS,
+                _ -> COV_NONE
+            }
+        },
+        _ -> COV_NONE
+    }
+
+    machine match_len_24(
+        resource: @[u8]
+    ) -> u8
+        requires resource.length == 24u64
+    {
+        match resource[9u64] {
+            109u8 -> {
+                let label: [u8; 24] = "coverage_machine_headers";
+                match bytes_eq_slice(resource, @label[..]) {
+                    true -> COV_MACHINE_HEADER,
+                    _ -> COV_NONE
+                }
+            },
+            115u8 -> {
+                let label: [u8; 24] = "coverage_statement_forms";
+                match bytes_eq_slice(resource, @label[..]) {
+                    true -> COV_STATEMENT_FORM,
+                    _ -> COV_NONE
+                }
+            },
+            _ -> COV_NONE
+        }
+    }
+
+    machine match_len_25(
+        resource: @[u8]
+    ) -> u8
+        requires resource.length == 25u64
+    {
+        match resource[9u64] {
+            101u8 ->
+                match resource[10u64] {
+                    110u8 -> {
+                        let label: [u8; 25] = "coverage_entry_signatures";
+                        match bytes_eq_slice(resource, @label[..]) {
+                            true -> COV_ENTRY_SIGNATURE,
+                            _ -> COV_NONE
+                        }
+                    },
+                    120u8 -> {
+                        let label: [u8; 25] = "coverage_expression_forms";
+                        match bytes_eq_slice(resource, @label[..]) {
+                            true -> COV_EXPRESSION_FORM,
+                            _ -> COV_NONE
+                        }
+                    },
+                    _ -> COV_NONE
+                },
+            115u8 -> {
+                let label: [u8; 25] = "coverage_state_signatures";
+                match bytes_eq_slice(resource, @label[..]) {
+                    true -> COV_STATE_SIGNATURE,
+                    _ -> COV_NONE
+                }
+            },
+            116u8 -> {
+                let label: [u8; 25] = "coverage_transition_forms";
+                match bytes_eq_slice(resource, @label[..]) {
+                    true -> COV_TRANSITION_FORM,
+                    _ -> COV_NONE
+                }
+            },
+            112u8 -> {
+                let label: [u8; 25] = "coverage_proof_goal_forms";
+                match bytes_eq_slice(resource, @label[..]) {
+                    true -> COV_PROOF_GOAL_FORM,
+                    _ -> COV_NONE
+                }
+            },
+            _ -> COV_NONE
+        }
     }
 }
 
@@ -145,28 +196,47 @@ public machine coverage_form_write_resource(
     output: @mutable [u8],
     write_offset: u64
 ) -> TextWriteResult {
-    let r1: [u8; 24] = "coverage_machine_headers";
-    let r2: [u8; 25] = "coverage_entry_signatures";
-    let r3: [u8; 25] = "coverage_state_signatures";
-    let r4: [u8; 24] = "coverage_statement_forms";
-    let r5: [u8; 19] = "coverage_call_forms";
-    let r6: [u8; 25] = "coverage_expression_forms";
-    let r7: [u8; 25] = "coverage_transition_forms";
-    let r8: [u8; 25] = "coverage_proof_goal_forms";
-    let r9: [u8; 23] = "proof_search_goal_steps";
-    let r10: [u8; 27] = "proof_index_expansion_terms";
-
     match form {
-        1u8 -> copy_bytes(@r1[..], output, write_offset),
-        2u8 -> copy_bytes(@r2[..], output, write_offset),
-        3u8 -> copy_bytes(@r3[..], output, write_offset),
-        4u8 -> copy_bytes(@r4[..], output, write_offset),
-        5u8 -> copy_bytes(@r5[..], output, write_offset),
-        6u8 -> copy_bytes(@r6[..], output, write_offset),
-        7u8 -> copy_bytes(@r7[..], output, write_offset),
-        8u8 -> copy_bytes(@r8[..], output, write_offset),
-        9u8 -> copy_bytes(@r9[..], output, write_offset),
-        10u8 -> copy_bytes(@r10[..], output, write_offset),
+        1u8 -> {
+            let label: [u8; 24] = "coverage_machine_headers";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        2u8 -> {
+            let label: [u8; 25] = "coverage_entry_signatures";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        3u8 -> {
+            let label: [u8; 25] = "coverage_state_signatures";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        4u8 -> {
+            let label: [u8; 24] = "coverage_statement_forms";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        5u8 -> {
+            let label: [u8; 19] = "coverage_call_forms";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        6u8 -> {
+            let label: [u8; 25] = "coverage_expression_forms";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        7u8 -> {
+            let label: [u8; 25] = "coverage_transition_forms";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        8u8 -> {
+            let label: [u8; 25] = "coverage_proof_goal_forms";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        9u8 -> {
+            let label: [u8; 23] = "proof_search_goal_steps";
+            copy_bytes(@label[..], output, write_offset)
+        },
+        10u8 -> {
+            let label: [u8; 27] = "proof_index_expansion_terms";
+            copy_bytes(@label[..], output, write_offset)
+        },
         _ -> TextWriteResult { ok: false, next_pos: write_offset }
     }
 }

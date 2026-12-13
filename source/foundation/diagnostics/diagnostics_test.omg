@@ -104,6 +104,36 @@ machine test_provision_limits_codes_and_retained_validation(
     require_true(!|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 0, 4)));
     require_true(!|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 4, 4)));
     require_true(!|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 5, 4)));
+
+    // Round-trip every coverage form name through write_resource -> from_resource.
+    verify_all_coverage_forms(@mutable bufs.out[..], 1u8);
+    let unknown_name: [u8; 25] = "coverage_unknown_resource";
+    require_true(|prov|::coverage_form_from_resource(@unknown_name[..]) == |prov|::COV_NONE);
+    mutable tiny_buf: [u8; 4] = [0x5Au8, 0u8, 0u8, 0u8];
+    let short_wr: |prov|::TextWriteResult = |prov|::coverage_form_write_resource(|prov|::COV_CALL_FORM, @mutable tiny_buf[..], 0u64);
+    require_true(!short_wr.ok && short_wr.next_pos == 0u64 && tiny_buf[0u64] == 0x5Au8);
+
+    machine verify_all_coverage_forms(
+        scratch: @mutable [u8],
+        form: u8
+    )
+        requires form >= 1u8 && form <= 11u8
+        terminates by 11u8 - form
+        crashes? Trap
+    {
+        transition form <= 10u8 {
+            true -> {
+                let res: |prov|::TextWriteResult = |prov|::coverage_form_write_resource(form, scratch, 0u64);
+                require_true(res.ok && res.next_pos <= scratch.length);
+                match res.next_pos <= scratch.length {
+                    true -> require_true(|prov|::coverage_form_from_resource(@scratch[0u64..res.next_pos]) == form),
+                    _ -> require_true(false)
+                };
+                verify_all_coverage_forms(scratch, form + 1u8)
+            },
+            _ -> {}
+        }
+    }
 }
 
 machine test_refusal_kind_identities_across_families(
@@ -195,6 +225,10 @@ machine test_windows_verbatim_path_prefix_stripping(
     let p_unix: [u8; 19] = "/home/user/main.omg";
     let r3: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unix[..], |st|::span_new(0, 19), @mutable bufs.out[..], 0);
     require_true(r3.ok && bytes_eq(@bufs.out[..], r3.next_pos, @p_unix[..]));
+
+    let p_short: [u8; 3] = "a.o";
+    let r4: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_short[..], |st|::span_new(0, 3), @mutable bufs.out[..], 0);
+    require_true(r4.ok && bytes_eq(@bufs.out[..], r4.next_pos, @p_short[..]));
 }
 
 machine test_bounded_escaped_diagnostics_and_bracketed_names(
