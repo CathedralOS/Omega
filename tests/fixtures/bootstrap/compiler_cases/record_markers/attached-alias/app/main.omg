@@ -1,0 +1,9 @@
+use {types}/items.omg;
+
+data Token<P, T> [copy] { value: u8; }
+data Key = Token<|items|::Slot in |items|::Slot::Pages, |items|::Slot>;
+data Second = Token<|items|::Slot in |items|::Slot::Pages, |items|::Slot>;
+
+machine read(x: Key) -> u8 { x.value }
+
+machine main() -> u8 { read(Second { value: 42 }) }

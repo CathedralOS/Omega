@@ -398,6 +398,13 @@ machine OmegaScalarCompiler::share_record_layout(@mutable self, slot: i32, owner
     self.data_copy[slot] = self.data_copy[owner];
 }
 
+// Type qualifiers and entry membership share the lookup for an attachment
+// in the carrier file. The caller must still validate its declared carrier.
+machine OmegaScalarCompiler::attached_domain(@mutable self, source: @[u8], owner: i32, start: i32, end: i32) -> i32 {
+    return self.unit_declaration(source, self.parser.sources.unit_at(start),
+        self.declaration_unit(OmegaDeclarationKind::Data, owner), start, end, OmegaDeclarationKind::Domain);
+}
+
 // A dependency can attach an unindexed marker to one record. Save its
 // spelling while this file is loaded. Resolve it in the declaring file
 // once the directory is complete, including forward declarations.
@@ -435,15 +442,30 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
     }
     machine qualified(ref: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(ref) >= 0 {
-            true -> domain(self.parser.type_references[ref.payload0], self.parser.type_domains[ref.payload1].name)
+            true -> domain(self.parser.type_references[ref.payload0], self.parser.type_domains[ref.payload1])
             _ -> return 0
         }
     }
-    machine domain(ref: OmegaTypeReferenceSyntax, name: OmegaRelativeSpan) {
+    machine domain(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax) {
         transition ref.kind {
-            OmegaTypeReferenceKind::Named -> family(ref, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Domain))
+            OmegaTypeReferenceKind::Named -> path(ref, row)
             _ -> return 0
         }
+    }
+    machine path(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax) {
+        transition row.carrier_end {
+            0 -> family(ref, self.resolve_declaration(source, row.name.start, row.name.end, OmegaDeclarationKind::Domain))
+            _ -> scoped(ref, row, self.resolve_declaration(source, row.name.start, row.carrier_end, OmegaDeclarationKind::Data))
+        }
+    }
+    machine scoped(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax, owner: i32) {
+        transition (owner >= 0) && (owner == self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data)) {
+            true -> attached(ref, self.attached_domain(source, owner, row.member_start, row.name.end))
+            _ -> return 0
+        }
+    }
+    machine attached(ref: OmegaTypeReferenceSyntax, selected: i32) {
+        transition selected >= 0 { true -> marker(ref, selected) _ -> return 0 }
     }
     machine family(ref: OmegaTypeReferenceSyntax, selected: i32) {
         transition selected >= 0 { true -> policy(ref, selected) _ -> return 0 }

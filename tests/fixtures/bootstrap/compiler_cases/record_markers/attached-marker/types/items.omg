@@ -1,0 +1,3 @@
+public domain Slot::Pages;
+public data Slot { id: u8; }
+public domain Slot::Other;

@@ -597,6 +597,8 @@ machine Main::main(@mutable self) {
     self.check_cast_inside_borrow();
 
     self.parser.parse_view("machine p() { take(!@value as -Trapping); }");
+    self.check_cast_after_unary_borrow();
+    self.parser.parse_view("machine p() { take(!(@value as -Trapping)); }");
     self.check_outer_unary_borrow_cast();
 
     self.parser.parse_view("machine p() -> @u8 { @value }");
@@ -1315,6 +1317,27 @@ machine Main::check_cast_inside_borrow(@mutable self) {
     transition self.parser.expressions[operand].kind {
         OmegaExpressionKind::Cast -> return
         _ -> self.console.exit_process(1)
+    }
+}
+machine Main::check_cast_after_unary_borrow(@mutable self) {
+    self.check_complete();
+    self.check_call_stacks_empty();
+    assert self.parser.unary_expression_count == 1;
+    assert self.parser.cast_expression_count == 1;
+    self.check_cast_kind(0, 2);
+    let argument: i32 = self.parser.call_arguments[self.parser.call_statements[0].first_argument];
+    transition self.parser.expressions[argument].kind {
+        OmegaExpressionKind::Cast -> operand()
+        _ -> self.console.exit_process(1)
+    }
+    machine operand() {
+        transition self.parser.expressions[self.parser.cast_expressions[0].value].kind {
+            OmegaExpressionKind::Unary -> borrow()
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine borrow() {
+        self.check_borrow_node(self.parser.unary_expressions[0].operand, 0);
     }
 }
 machine Main::check_outer_unary_borrow_cast(@mutable self) {
@@ -2834,6 +2857,12 @@ machine Main::check_domain_terms(@mutable self, source: @[u8]) {
     self.check_span(source, first.name, "|extent|::Extent::Granted");
     self.check_span(source, applied.name, "|extent|::Extent::Resident");
     self.check_span(source, last.name, "End");
+    self.check_span_bounds(source, first.name.start, first.carrier_end, "|extent|::Extent");
+    self.check_span_bounds(source, first.member_start, first.name.end, "Granted");
+    self.check_span_bounds(source, applied.name.start, applied.carrier_end, "|extent|::Extent");
+    self.check_span_bounds(source, applied.member_start, applied.name.end, "Resident");
+    assert last.carrier_end == 0;
+    assert last.member_start == 0;
     assert first.previous == -1;
     assert first.application == -1;
     assert last.application == -1;

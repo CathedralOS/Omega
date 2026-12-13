@@ -552,6 +552,8 @@ machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_sta
     self.type_last_domain = -1;
     self.type_domain_name_start = 0;
     self.type_domain_name_end = 0;
+    self.type_domain_carrier_end = 0;
+    self.type_domain_member_start = 0;
     self.type_root = 0;
     self.type_array_first = 0;
     self.reference_stack_size = 0;
@@ -14177,6 +14179,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         frame.constraint_depth = self.type_constraint_depth;
         frame.domain_name_start = self.type_domain_name_start;
         frame.domain_name_end = self.type_domain_name_end;
+        frame.domain_carrier_end = self.type_domain_carrier_end;
+        frame.domain_member_start = self.type_domain_member_start;
         frame.array_first = self.type_array_first;
         frame.array_frame_count = self.type_array_frame_count;
         frame.array_depth = self.type_array_depth;
@@ -15636,6 +15640,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.type_constraint_depth = self.type_array_depth;
         self.type_domain_name_start = self.scan.token_start;
         self.type_domain_name_end = self.scan.token_end;
+        self.type_domain_carrier_end = 0;
+        self.type_domain_member_start = 0;
         self.type_end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(18) }
@@ -15744,6 +15750,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.type_domains[index].previous = self.type_last_domain;
         self.type_domains[index].name.start = self.type_domain_name_start;
         self.type_domains[index].name.end = self.type_domain_name_end;
+        self.type_domains[index].carrier_end = self.type_domain_carrier_end;
+        self.type_domains[index].member_start = self.type_domain_member_start;
         self.type_domains[index].application = application;
         self.type_last_domain = index;
         self.type_domain_count = index + 1;
@@ -15777,6 +15785,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine retain_domain_member() {
+        transition self.type_domain_carrier_end {
+            0 -> domain_path(self.type_domain_name_end)
+            _ -> domain_path(-1)
+        }
+    }
+    machine domain_path(carrier_end: i32) {
+        self.type_domain_carrier_end = carrier_end;
+        self.type_domain_member_start = self.scan.token_start;
         self.type_domain_name_end = self.scan.token_end;
         self.type_end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
@@ -15974,6 +15990,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.type_constraint_depth = frame.constraint_depth;
         self.type_domain_name_start = frame.domain_name_start;
         self.type_domain_name_end = frame.domain_name_end;
+        self.type_domain_carrier_end = frame.domain_carrier_end;
+        self.type_domain_member_start = frame.domain_member_start;
         self.type_array_first = frame.array_first;
         self.type_array_frame_count = frame.array_frame_count;
         self.type_array_depth = frame.array_depth;
