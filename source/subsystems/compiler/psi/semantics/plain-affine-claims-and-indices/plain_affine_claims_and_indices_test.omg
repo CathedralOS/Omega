@@ -633,3 +633,59 @@ public machine test_claims_plan_released_claims_rehash()
     assert_true(overwritten.found && overwritten.claim_id == 777u64);
     assert_true(!|cpt|::released_claim_at(@released, 999u64).found);
 }
+
+public machine test_atom_pair_open_set_promotes_past_inline_limit()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    mutable pair_set: |irt|::AtomPairOpenSet = |irt|::empty_atom_pair_open_set();
+    insert_pairs(@mutable pair_set, 0u64, 24u64);
+    assert_true(pair_set.promoted && pair_set.entry_count == 24u64);
+    verify_pairs(@pair_set, 0u64, 24u64);
+    let miss_left: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
+    let miss_right: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    assert_true(!|irt|::atom_pair_set_contains(@pair_set, miss_left, miss_right));
+
+    machine insert_pairs(
+        set: @mutable |irt|::AtomPairOpenSet,
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 24u64
+        crashes? Trap
+        terminates by limit - step
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let left_id: u64 = 24u64 - step;
+                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id };
+                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id + 1u64 };
+                assert_true(|irt|::atom_pair_set_insert(set, left, right));
+                assert_true(!|irt|::atom_pair_set_insert(set, left, right));
+                insert_pairs(set, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_pairs(
+        set: @|irt|::AtomPairOpenSet,
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 24u64
+        crashes? Trap
+        terminates by limit - step
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let left_id: u64 = step + 1u64;
+                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id };
+                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id + 1u64 };
+                assert_true(|irt|::atom_pair_set_contains(set, left, right));
+                verify_pairs(set, step + 1u64, limit)
+            }
+        }
+    }
+}

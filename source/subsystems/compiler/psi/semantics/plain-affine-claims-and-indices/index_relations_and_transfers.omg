@@ -431,73 +431,149 @@ machine term_pair_cmp(
     }
 }
 
-machine insert_unique_atom(
-    atoms: @mutable [Atom],
+machine atoms_strictly_sorted(
+    items: @[Atom],
     count: u64,
-    atom: Atom
-) -> u64
-    requires count <= atoms.length
-    ensures result <= atoms.length
+    atom_index: u64
+) -> bool
+    requires count <= items.length && atom_index >= 1u64 && atom_index <= count
+    terminates by count - atom_index
 {
-    let pos: u64 = lower_bound_atom(@atoms[..], 0u64, count, count, atom);
-    transition (pos < count && atom_eq(atoms[pos], atom)) {
-        true -> count,
+    match atom_index < count {
+        false -> true,
+        true ->
+            match atom_cmp(items[atom_index - 1u64], items[atom_index]) < 0i64 {
+                true -> atoms_strictly_sorted(items, count, atom_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine atom_heap_sift_down(
+    items: @mutable [Atom],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= items.length && heap_len <= 64u64 && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> {},
         false -> {
-            transition (count >= atoms.length) {
-                true -> count,
-                false -> {
-                    shift_atoms_right(atoms, pos, count);
-                    atoms[pos] = atom;
-                    count + 1u64
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < items.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < items.length {
+                        true ->
+                            match atom_cmp(items[left_child], items[right_child]) < 0i64 {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match atom_cmp(items[root_index], items[best_child]) < 0i64 {
+                        true -> {
+                            let tmp: Atom = items[root_index];
+                            items[root_index] = items[best_child];
+                            items[best_child] = tmp;
+                            atom_heap_sift_down(items, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
-            }
-        }
-    }
-
-    machine lower_bound_atom(
-        items: @[Atom],
-        lo: u64,
-        hi: u64,
-        remaining: u64,
-        target: Atom
-    ) -> u64
-        requires lo <= hi
-        requires hi <= items.length
-        ensures result <= hi
-        terminates by remaining
-    {
-        transition (lo < hi && remaining > 0u64) {
-            false -> lo,
-            true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                transition (atom_cmp(items[mid], target) < 0i64) {
-                    true -> lower_bound_atom(items, mid + 1u64, hi, remaining - 1u64, target),
-                    false -> lower_bound_atom(items, lo, mid, remaining - 1u64, target)
-                }
-            }
-        }
-    }
-
-    machine shift_atoms_right(
-        items: @mutable [Atom],
-        insert_pos: u64,
-        cursor: u64
-    )
-        requires insert_pos <= cursor
-        requires cursor < items.length
-        terminates by cursor - insert_pos
-    {
-        transition (cursor <= insert_pos) {
-            true -> {},
-            false -> {
-                items[cursor] = items[cursor - 1u64];
-                shift_atoms_right(items, insert_pos, cursor - 1u64)
             }
         }
     }
 }
 
-machine collect_atoms_from_pairs(
+machine atom_heap_build(
+    items: @mutable [Atom],
+    count: u64,
+    remaining_parents: u64
+)
+    requires count <= items.length && count <= 64u64 && remaining_parents <= count
+    terminates by remaining_parents
+{
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            atom_heap_sift_down(items, parent_index, count, count);
+            atom_heap_build(items, count, parent_index)
+        }
+    }
+}
+
+machine atom_heap_extract(
+    items: @mutable [Atom],
+    heap_len: u64
+)
+    requires heap_len <= items.length && heap_len <= 64u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_atom: Atom = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = max_atom;
+            atom_heap_sift_down(items, 0u64, last_index, last_index);
+            atom_heap_extract(items, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_atoms(
+    items: @mutable [Atom],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= items.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count
+    terminates by count - read_index
+{
+    match read_index < count {
+        false -> write_index,
+        true -> {
+            let candidate: Atom = items[read_index];
+            match atom_eq(items[write_index - 1u64], candidate) {
+                true -> dedup_sorted_atoms(items, count, read_index + 1u64, write_index),
+                false -> {
+                    items[write_index] = candidate;
+                    dedup_sorted_atoms(items, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_atoms(
+    items: @mutable [Atom],
+    count: u64
+) -> u64
+    requires count <= items.length && count <= 64u64
+    ensures result <= count && result <= items.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match atoms_strictly_sorted(@items[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    atom_heap_build(items, count, count / 2u64);
+                    atom_heap_extract(items, count);
+                    dedup_sorted_atoms(items, count, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+machine append_atoms_from_pairs(
     pairs: @[AtomPair],
     len: u64,
     pair_index: u64,
@@ -513,9 +589,21 @@ machine collect_atoms_from_pairs(
     transition (pair_index == len) {
         true -> atom_count,
         false -> {
-            let count1: u64 = insert_unique_atom(atoms, atom_count, pairs[pair_index].left);
-            let count2: u64 = insert_unique_atom(atoms, count1, pairs[pair_index].right);
-            collect_atoms_from_pairs(pairs, len, pair_index + 1u64, atoms, count2)
+            let count1: u64 = match atom_count < atoms.length {
+                true -> {
+                    atoms[atom_count] = pairs[pair_index].left;
+                    atom_count + 1u64
+                },
+                false -> atom_count
+            };
+            let count2: u64 = match count1 < atoms.length {
+                true -> {
+                    atoms[count1] = pairs[pair_index].right;
+                    count1 + 1u64
+                },
+                false -> count1
+            };
+            append_atoms_from_pairs(pairs, len, pair_index + 1u64, atoms, count2)
         }
     }
 }
@@ -550,7 +638,149 @@ machine lookup_atom_id(
     }
 }
 
-machine insert_term_pair_sorted(
+machine term_pairs_strictly_sorted(
+    items: @[TermPair],
+    count: u64,
+    pair_index: u64
+) -> bool
+    requires count <= items.length && pair_index >= 1u64 && pair_index <= count
+    terminates by count - pair_index
+{
+    match pair_index < count {
+        false -> true,
+        true ->
+            match term_pair_cmp(items[pair_index - 1u64], items[pair_index]) < 0i64 {
+                true -> term_pairs_strictly_sorted(items, count, pair_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine term_pair_heap_sift_down(
+    items: @mutable [TermPair],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires items.length == 16u64 && heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                        true ->
+                            match term_pair_cmp(items[left_child], items[right_child]) < 0i64 {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match term_pair_cmp(items[root_index], items[best_child]) < 0i64 {
+                        true -> {
+                            let tmp: TermPair = items[root_index];
+                            items[root_index] = items[best_child];
+                            items[best_child] = tmp;
+                            term_pair_heap_sift_down(items, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine term_pair_heap_build(
+    items: @mutable [TermPair],
+    count: u64,
+    remaining_parents: u64
+)
+    requires items.length == 16u64 && count <= 16u64 && remaining_parents <= count
+    terminates by remaining_parents
+{
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            term_pair_heap_sift_down(items, parent_index, count, count);
+            term_pair_heap_build(items, count, parent_index)
+        }
+    }
+}
+
+machine term_pair_heap_extract(
+    items: @mutable [TermPair],
+    heap_len: u64
+)
+    requires items.length == 16u64 && heap_len <= 16u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_pair: TermPair = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = max_pair;
+            term_pair_heap_sift_down(items, 0u64, last_index, last_index);
+            term_pair_heap_extract(items, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_term_pairs(
+    items: @mutable [TermPair],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires items.length == 16u64 && count <= 16u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count && result <= 16u64
+    terminates by count - read_index
+{
+    match read_index < count {
+        false -> write_index,
+        true -> {
+            let candidate: TermPair = items[read_index];
+            match term_pair_cmp(items[write_index - 1u64], candidate) == 0i64 {
+                true -> dedup_sorted_term_pairs(items, count, read_index + 1u64, write_index),
+                false -> {
+                    items[write_index] = candidate;
+                    dedup_sorted_term_pairs(items, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_term_pairs(
+    items: @mutable [TermPair],
+    count: u64
+) -> u64
+    requires items.length == 16u64 && count <= 16u64
+    ensures result <= count && result <= 16u64
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match term_pairs_strictly_sorted(@items[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    term_pair_heap_build(items, count, count / 2u64);
+                    term_pair_heap_extract(items, count);
+                    dedup_sorted_term_pairs(items, count, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+machine append_term_pair_compacting(
     pairs: @mutable [TermPair],
     len: u64,
     entry: TermPair
@@ -559,59 +789,19 @@ machine insert_term_pair_sorted(
     requires len <= 16u64
     ensures result <= 16u64
 {
-    let pos: u64 = lower_bound_term_pair(@pairs[..], 0u64, len, len, entry);
-    transition (pos < len && term_pair_cmp(pairs[pos], entry) == 0i64) {
-        true -> len,
+    match len < 16u64 {
+        true -> {
+            pairs[len] = entry;
+            len + 1u64
+        },
         false -> {
-            transition (len >= 16u64) {
-                true -> len,
-                false -> {
-                    shift_term_pairs_right(pairs, pos, len);
-                    pairs[pos] = entry;
-                    len + 1u64
-                }
-            }
-        }
-    }
-
-    machine lower_bound_term_pair(
-        items: @[TermPair],
-        lo: u64,
-        hi: u64,
-        remaining: u64,
-        target: TermPair
-    ) -> u64
-        requires lo <= hi
-        requires hi <= items.length
-        ensures result <= hi
-        terminates by remaining
-    {
-        transition (lo < hi && remaining > 0u64) {
-            false -> lo,
-            true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                transition (term_pair_cmp(items[mid], target) < 0i64) {
-                    true -> lower_bound_term_pair(items, mid + 1u64, hi, remaining - 1u64, target),
-                    false -> lower_bound_term_pair(items, lo, mid, remaining - 1u64, target)
-                }
-            }
-        }
-    }
-
-    machine shift_term_pairs_right(
-        items: @mutable [TermPair],
-        insert_pos: u64,
-        cursor: u64
-    )
-        requires insert_pos <= cursor
-        requires cursor < items.length
-        terminates by cursor - insert_pos
-    {
-        transition (cursor <= insert_pos) {
-            true -> {},
-            false -> {
-                items[cursor] = items[cursor - 1u64];
-                shift_term_pairs_right(items, insert_pos, cursor - 1u64)
+            let compacted: u64 = sort_dedup_term_pairs(pairs, len);
+            match compacted < 16u64 {
+                true -> {
+                    pairs[compacted] = entry;
+                    compacted + 1u64
+                },
+                false -> compacted
             }
         }
     }
@@ -620,28 +810,39 @@ machine insert_term_pair_sorted(
 machine encode_atom_pairs_sorted(
     source_pairs: @[AtomPair],
     source_len: u64,
-    pair_index: u64,
     atoms: @[Atom],
     term_count: u64,
-    encoded_out: @mutable [TermPair],
-    encoded_len: u64
+    encoded_out: @mutable [TermPair]
 ) -> u64
     requires source_len <= source_pairs.length
-    requires pair_index <= source_len
+    requires source_len <= 16u64
     requires term_count <= atoms.length
     requires term_count <= 64u64
     requires encoded_out.length == 16u64
-    requires encoded_len <= 16u64
     ensures result <= 16u64
-    terminates by source_len - pair_index
 {
-    transition (pair_index == source_len) {
-        true -> encoded_len,
-        false -> {
-            let left_id: u32 = lookup_atom_id(atoms, 0u64, term_count, term_count, source_pairs[pair_index].left);
-            let right_id: u32 = lookup_atom_id(atoms, 0u64, term_count, term_count, source_pairs[pair_index].right);
-            let next_len: u64 = insert_term_pair_sorted(encoded_out, encoded_len, TermPair { left_id: left_id, right_id: right_id });
-            encode_atom_pairs_sorted(source_pairs, source_len, pair_index + 1u64, atoms, term_count, encoded_out, next_len)
+    encode_loop(source_pairs, source_len, 0u64, atoms, term_count, encoded_out);
+    sort_dedup_term_pairs(encoded_out, source_len)
+
+    machine encode_loop(
+        src: @[AtomPair],
+        len: u64,
+        pair_index: u64,
+        atom_table: @[Atom],
+        atom_count: u64,
+        out_pairs: @mutable [TermPair]
+    )
+        requires len <= src.length && len <= 16u64 && pair_index <= len && atom_count <= atom_table.length && atom_count <= 64u64 && out_pairs.length == 16u64
+        terminates by len - pair_index
+    {
+        transition (pair_index == len) {
+            true -> {},
+            false -> {
+                let left_id: u32 = lookup_atom_id(atom_table, 0u64, atom_count, atom_count, src[pair_index].left);
+                let right_id: u32 = lookup_atom_id(atom_table, 0u64, atom_count, atom_count, src[pair_index].right);
+                out_pairs[pair_index] = TermPair { left_id: left_id, right_id: right_id };
+                encode_loop(src, len, pair_index + 1u64, atom_table, atom_count, out_pairs)
+            }
         }
     }
 }
@@ -950,7 +1151,7 @@ machine collect_weak_transitivity_for_edge(
             let target_id: u32 = weak_pairs[scan_index].right_id;
             transition (left_id != target_id && !csr_contains(weak_pairs, weak_len, weak_out_offsets, term_count, left_id, target_id)) {
                 true -> {
-                    let next_len: u64 = insert_term_pair_sorted(pending_weak, pending_len, TermPair { left_id: left_id, right_id: target_id });
+                    let next_len: u64 = append_term_pair_compacting(pending_weak, pending_len, TermPair { left_id: left_id, right_id: target_id });
                     collect_weak_transitivity_for_edge(
                         weak_pairs,
                         weak_len,
@@ -1119,7 +1320,7 @@ machine collect_strict_right_weak(
             let target_id: u32 = weak_pairs[scan_index].right_id;
             transition (!csr_contains(strict_pairs, strict_len, strict_out_offsets, term_count, left_id, target_id)) {
                 true -> {
-                    let next_len: u64 = insert_term_pair_sorted(pending_strict, pending_len, TermPair { left_id: left_id, right_id: target_id });
+                    let next_len: u64 = append_term_pair_compacting(pending_strict, pending_len, TermPair { left_id: left_id, right_id: target_id });
                     collect_strict_right_weak(
                         weak_pairs,
                         weak_len,
@@ -1180,7 +1381,7 @@ machine collect_strict_left_weak(
             let source_id: u32 = weak_in_sources[scan_index];
             transition (!csr_contains(strict_pairs, strict_len, strict_out_offsets, term_count, source_id, right_id)) {
                 true -> {
-                    let next_len: u64 = insert_term_pair_sorted(pending_strict, pending_len, TermPair { left_id: source_id, right_id: right_id });
+                    let next_len: u64 = append_term_pair_compacting(pending_strict, pending_len, TermPair { left_id: source_id, right_id: right_id });
                     collect_strict_left_weak(
                         weak_in_sources,
                         strict_pairs,
@@ -1392,9 +1593,9 @@ machine merge_pending_pairs(
     terminates by pending_len - pending_index
 {
     transition (pending_index == pending_len) {
-        true -> dest_len,
+        true -> sort_dedup_term_pairs(dest, dest_len),
         false -> {
-            let next_len: u64 = insert_term_pair_sorted(dest, dest_len, pending[pending_index]);
+            let next_len: u64 = append_term_pair_compacting(dest, dest_len, pending[pending_index]);
             merge_pending_pairs(dest, next_len, pending, pending_len, pending_index + 1u64)
         }
     }
@@ -1593,12 +1794,13 @@ public machine close_bounds(
         true -> b,
         false -> {
             mutable unique_atoms: [Atom; 64];
-            let count1: u64 = collect_atoms_from_pairs(@b.weak[..], b.weak_len, 0u64, @mutable unique_atoms[..], 0u64);
-            let term_count: u64 = collect_atoms_from_pairs(@b.strict[..], b.strict_len, 0u64, @mutable unique_atoms[..], count1);
+            let count1: u64 = append_atoms_from_pairs(@b.weak[..], b.weak_len, 0u64, @mutable unique_atoms[..], 0u64);
+            let raw_atom_count: u64 = append_atoms_from_pairs(@b.strict[..], b.strict_len, 0u64, @mutable unique_atoms[..], count1);
+            let term_count: u64 = sort_dedup_atoms(@mutable unique_atoms[..], raw_atom_count);
             mutable weak_pairs: [TermPair; 16];
             mutable strict_pairs: [TermPair; 16];
-            let weak_len: u64 = encode_atom_pairs_sorted(@b.weak[..], b.weak_len, 0u64, @unique_atoms[..], term_count, @mutable weak_pairs[..], 0u64);
-            let strict_len: u64 = encode_atom_pairs_sorted(@b.strict[..], b.strict_len, 0u64, @unique_atoms[..], term_count, @mutable strict_pairs[..], 0u64);
+            let weak_len: u64 = encode_atom_pairs_sorted(@b.weak[..], b.weak_len, @unique_atoms[..], term_count, @mutable weak_pairs[..]);
+            let strict_len: u64 = encode_atom_pairs_sorted(@b.strict[..], b.strict_len, @unique_atoms[..], term_count, @mutable strict_pairs[..]);
             mutable weak_out_offsets: [u64; 65];
             mutable weak_in_offsets: [u64; 65];
             mutable weak_in_sources: [u32; 16];
@@ -2429,6 +2631,217 @@ public machine atom_rep_map_record_equal(
                                             }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 mirror of Rust `TermPairSet` in `index_relations.rs`:
+// inline-16 linear scan promoting to an open-addressed 128-slot hash table.
+public data AtomPairOpenSet {
+    hashes: [u64; 64];
+    entries: [AtomPair; 64];
+    entry_count: u64;
+    promoted: bool;
+    slots: [u16; 128];
+}
+
+public machine empty_atom_pair_open_set(
+) -> AtomPairOpenSet {
+    zero_value::<AtomPairOpenSet>()
+}
+
+machine hash_atom_pair_key(
+    left: Atom,
+    right: Atom
+) -> u64 {
+    let left_hash: u64 = hash_atom_key(left);
+    let right_hash: u64 = hash_atom_key(right);
+    let mixed: u64 = left_hash ^ (right_hash >> 7u64) ^ ((right_hash & 127u64) << 56u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine atom_pair_find_inline(
+    hashes: @[u64],
+    entries: @[AtomPair],
+    entry_count: u64,
+    hash_value: u64,
+    left: Atom,
+    right: Atom,
+    position: u64
+) -> u64
+    requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> INDEX_OPEN_MAX_ENTRIES,
+        false ->
+            match hashes[position] == hash_value && atom_eq(entries[position].left, left) && atom_eq(entries[position].right, right) {
+                true -> position,
+                false -> atom_pair_find_inline(hashes, entries, entry_count, hash_value, left, right, position + 1u64)
+            }
+    }
+}
+
+machine atom_pair_probe_slot(
+    hashes: @[u64],
+    entries: @[AtomPair],
+    slots: @[u16],
+    hash_value: u64,
+    left: Atom,
+    right: Atom,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < INDEX_OPEN_SLOT_COUNT
+        && slots.length == INDEX_OPEN_SLOT_COUNT
+        && hashes.length == INDEX_OPEN_MAX_ENTRIES
+        && entries.length == INDEX_OPEN_MAX_ENTRIES
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> INDEX_OPEN_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < INDEX_OPEN_MAX_ENTRIES && hashes[entry_index] == hash_value && atom_eq(entries[entry_index].left, left)
+                            && atom_eq(entries[entry_index].right, right) {
+                        true -> slot_position,
+                        false ->
+                            atom_pair_probe_slot(
+                                hashes,
+                                entries,
+                                slots,
+                                hash_value,
+                                left,
+                                right,
+                                (slot_position + 1u64) & INDEX_OPEN_SLOT_MASK,
+                                remaining_probes - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine atom_pair_promote_loop(
+    set: @mutable AtomPairOpenSet,
+    entry_index: u64
+)
+    requires entry_index <= set.entry_count && set.entry_count <= INDEX_OPEN_MAX_ENTRIES
+    terminates by set.entry_count - entry_index
+{
+    transition entry_index == set.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = set.hashes[entry_index] & INDEX_OPEN_SLOT_MASK;
+            index_open_place_slot(@mutable set.slots[..], entry_index, start_slot, INDEX_OPEN_SLOT_COUNT);
+            atom_pair_promote_loop(set, entry_index + 1u64)
+        }
+    }
+}
+
+public machine atom_pair_set_contains(
+    set: @AtomPairOpenSet,
+    left: Atom,
+    right: Atom
+) -> bool {
+    match set.entry_count <= INDEX_OPEN_MAX_ENTRIES {
+        false -> false,
+        true -> {
+            let hash_value: u64 = hash_atom_pair_key(left, right);
+            match !set.promoted {
+                true -> atom_pair_find_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, left, right, 0u64) < set.entry_count,
+                false -> {
+                    let start_slot: u64 = hash_value & INDEX_OPEN_SLOT_MASK;
+                    let slot: u64 = atom_pair_probe_slot(
+                        @set.hashes[..],
+                        @set.entries[..],
+                        @set.slots[..],
+                        hash_value,
+                        left,
+                        right,
+                        start_slot,
+                        INDEX_OPEN_SLOT_COUNT
+                    );
+                    slot < INDEX_OPEN_SLOT_COUNT && set.slots[slot] != 0u16
+                }
+            }
+        }
+    }
+}
+
+public machine atom_pair_set_insert(
+    set: @mutable AtomPairOpenSet,
+    left: Atom,
+    right: Atom
+) -> bool {
+    match set.entry_count <= INDEX_OPEN_MAX_ENTRIES {
+        false -> false,
+        true -> {
+            let hash_value: u64 = hash_atom_pair_key(left, right);
+            match !set.promoted {
+                true -> {
+                    let found: u64 = atom_pair_find_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, left, right, 0u64);
+                    match found < set.entry_count {
+                        true -> false,
+                        false ->
+                            match set.entry_count < INDEX_OPEN_MAX_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = set.entry_count;
+                                    set.hashes[entry_index] = hash_value;
+                                    set.entries[entry_index] = AtomPair { left: left, right: right };
+                                    set.entry_count = entry_index + 1u64;
+                                    match set.entry_count > INDEX_OPEN_INLINE_LIMIT {
+                                        true -> {
+                                            set.promoted = true;
+                                            atom_pair_promote_loop(set, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_value & INDEX_OPEN_SLOT_MASK;
+                    let slot: u64 = atom_pair_probe_slot(
+                        @set.hashes[..],
+                        @set.entries[..],
+                        @set.slots[..],
+                        hash_value,
+                        left,
+                        right,
+                        start_slot,
+                        INDEX_OPEN_SLOT_COUNT
+                    );
+                    match slot < INDEX_OPEN_SLOT_COUNT {
+                        false -> false,
+                        true -> {
+                            match set.slots[slot] != 0u16 {
+                                true -> false,
+                                false ->
+                                    match set.entry_count < INDEX_OPEN_MAX_ENTRIES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = set.entry_count;
+                                            set.hashes[entry_index] = hash_value;
+                                            set.entries[entry_index] = AtomPair { left: left, right: right };
+                                            set.entry_count = entry_index + 1u64;
+                                            set.slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
                             }
                         }
                     }

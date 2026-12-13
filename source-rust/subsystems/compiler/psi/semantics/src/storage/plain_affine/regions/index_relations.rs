@@ -294,18 +294,152 @@ impl<V> ValueTable<V> {
     }
 }
 
+fn hash_term_pair(left: &Term, right: &Term) -> u64 {
+    use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
+    let mut hasher = arena::BuildIndexHasher.build_hasher();
+    left.hash(&mut hasher);
+    right.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Inline-first open-addressed set of ordered `(Term, Term)` relation pairs.
+#[derive(Clone, Default)]
+struct TermPairSet {
+    entries: Vec<(u64, Term, Term)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl TermPairSet {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn first_pair(&self) -> Option<(&Term, &Term)> {
+        self.entries.first().map(|(_, left, right)| (left, right))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&Term, &Term)> {
+        self.entries.iter().map(|(_, left, right)| (left, right))
+    }
+
+    fn contains(&self, left: &Term, right: &Term) -> bool {
+        let hash = hash_term_pair(left, right);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .any(|(entry_hash, existing_left, existing_right)| {
+                    *entry_hash == hash && existing_left == left && existing_right == right
+                });
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let Some(entry_index) = slots[slot_position] else {
+                return false;
+            };
+            let (entry_hash, existing_left, existing_right) = &self.entries[entry_index];
+            if *entry_hash == hash && existing_left == left && existing_right == right {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, left: Term, right: Term) -> bool {
+        let hash = hash_term_pair(&left, &right);
+        if self.slots.is_none() {
+            if self
+                .entries
+                .iter()
+                .any(|(entry_hash, existing_left, existing_right)| {
+                    *entry_hash == hash && existing_left == &left && existing_right == &right
+                })
+            {
+                return false;
+            }
+            self.entries.push((hash, left, right));
+            if self.entries.len() > INDEX_OPEN_TABLE_INLINE_LIMIT {
+                self.rebuild_slots((INDEX_OPEN_TABLE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, existing_left, existing_right) = &self.entries[entry_index];
+                    if *entry_hash == hash && existing_left == &left && existing_right == &right {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, left, right));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn replace_from_unique_pairs(&mut self, pairs: impl IntoIterator<Item = (Term, Term)>) {
+        self.entries.clear();
+        self.slots = None;
+        for (left, right) in pairs {
+            let hash = hash_term_pair(&left, &right);
+            self.entries.push((hash, left, right));
+        }
+        if self.entries.len() > INDEX_OPEN_TABLE_INLINE_LIMIT {
+            let capacity = (self.entries.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(capacity);
+        }
+    }
+
+    fn extend_pairs(&mut self, pairs: impl IntoIterator<Item = (Term, Term)>) {
+        for (left, right) in pairs {
+            self.insert(left, right);
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct IndexBounds {
     /// Representative map for atomic terms known equal (`alias -> rep`).
     equal: AtomRepresentativeMap,
     /// Non-atomic equalities (`lhs == rhs`).
     equations: Vec<(Term, Term)>,
-    /// Weak order facts (`a <= b`), sorted unique.
-    weak: Vec<(Term, Term)>,
-    /// Strict order facts (`a < b`), sorted unique.
-    strict: Vec<(Term, Term)>,
-    /// Explicit disequality facts (`a != b`), sorted unique.
-    not_equal: Vec<(Term, Term)>,
+    /// Weak order facts (`a <= b`).
+    weak: TermPairSet,
+    /// Strict order facts (`a < b`).
+    strict: TermPairSet,
+    /// Explicit disequality facts (`a != b`).
+    not_equal: TermPairSet,
 }
 
 const MAX_BOUND_FACTS: usize = 512;
@@ -466,35 +600,35 @@ impl IndexBounds {
         } else {
             self.equations.push((a.clone(), b.clone()));
         }
-        sorted_pair_insert(&mut self.weak, a.clone(), b.clone());
-        sorted_pair_insert(&mut self.weak, b, a);
+        self.weak.insert(a.clone(), b.clone());
+        self.weak.insert(b, a);
     }
 
     fn add_weak(&mut self, a: Term, b: Term) {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) || a == b {
             return;
         }
-        if !self.weak.is_empty() && sorted_pair_contains(&self.weak, &b, &a) {
+        if !self.weak.is_empty() && self.weak.contains(&b, &a) {
             self.add_equal(a, b);
             return;
         }
-        sorted_pair_insert(&mut self.weak, a, b);
+        self.weak.insert(a, b);
     }
 
     fn add_strict(&mut self, a: Term, b: Term) {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
             return;
         }
-        sorted_pair_insert(&mut self.strict, a.clone(), b.clone());
-        sorted_pair_insert(&mut self.weak, a.clone(), b.clone());
-        sorted_pair_insert(&mut self.not_equal, a, b);
+        self.strict.insert(a.clone(), b.clone());
+        self.weak.insert(a.clone(), b.clone());
+        self.not_equal.insert(a, b);
     }
 
     fn add_not_equal(&mut self, a: Term, b: Term) {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
             return;
         }
-        sorted_pair_insert(&mut self.not_equal, a, b);
+        self.not_equal.insert(a, b);
     }
 
     fn assume_proposition(&mut self, proposition: &Proposition, depth: usize) {
@@ -569,13 +703,15 @@ impl IndexBounds {
     fn close(&mut self) {
         if self.fact_count() >= MAX_BOUND_FACTS
             || (self.weak.len() <= 1 && self.strict.is_empty())
-            || (self.weak.len() == 1 && self.strict.len() == 1 && self.weak[0] == self.strict[0])
+            || (self.weak.len() == 1
+                && self.strict.len() == 1
+                && self.weak.first_pair() == self.strict.first_pair())
         {
             return;
         }
         let mut unique_terms: Vec<&Term> =
             Vec::with_capacity((self.weak.len() + self.strict.len()) * 2);
-        for (left, right) in self.weak.iter().chain(&self.strict) {
+        for (left, right) in self.weak.iter().chain(self.strict.iter()) {
             unique_terms.push(left);
             unique_terms.push(right);
         }
@@ -594,26 +730,28 @@ impl IndexBounds {
             .iter()
             .map(|(left, right)| (term_id(left), term_id(right)))
             .collect();
+        weak_pairs.sort_unstable();
         let mut strict_pairs: Vec<(u32, u32)> = self
             .strict
             .iter()
             .map(|(left, right)| (term_id(left), term_id(right)))
             .collect();
+        strict_pairs.sort_unstable();
         let mut not_equal_pairs: Vec<(u32, u32)> = if strict_pairs.is_empty() {
             Vec::new()
         } else {
-            self.not_equal
+            let mut pairs: Vec<(u32, u32)> = self
+                .not_equal
                 .iter()
                 .filter_map(|(left, right)| {
                     let left_id = unique_terms.binary_search(&left).ok()? as u32;
                     let right_id = unique_terms.binary_search(&right).ok()? as u32;
                     Some((left_id, right_id))
                 })
-                .collect()
+                .collect();
+            pairs.sort_unstable();
+            pairs
         };
-        debug_assert!(weak_pairs.is_sorted());
-        debug_assert!(strict_pairs.is_sorted());
-        debug_assert!(not_equal_pairs.is_sorted());
 
         let base_other_facts = self.equations.len() + self.not_equal.len();
         let mut added_not_equal_count = 0usize;
@@ -799,15 +937,13 @@ impl IndexBounds {
         });
 
         if let Some(next_weak) = next_weak {
-            self.weak = next_weak;
+            self.weak.replace_from_unique_pairs(next_weak);
         }
         if let Some(next_strict) = next_strict {
-            self.strict = next_strict;
+            self.strict.replace_from_unique_pairs(next_strict);
         }
         if let Some(new_not_equal) = new_not_equal {
-            self.not_equal.extend(new_not_equal);
-            self.not_equal.sort_unstable();
-            self.not_equal.dedup();
+            self.not_equal.extend_pairs(new_not_equal);
         }
     }
 
@@ -852,7 +988,7 @@ impl IndexBounds {
                 }
             }
         }
-        for (u, v) in self.not_equal.iter().chain(&self.strict) {
+        for (u, v) in self.not_equal.iter().chain(self.strict.iter()) {
             let nu = self.normalize(u);
             let nv = self.normalize(v);
             if (nu == na && nv == nb) || (nu == nb && nv == na) {
@@ -1060,28 +1196,6 @@ fn collect_call_ensures_facts(
 enum ValueDef {
     Parameter,
     Block(BlockId),
-}
-
-fn sorted_pair_contains<K: Ord>(rows: &[(K, K)], a: &K, b: &K) -> bool {
-    rows.binary_search_by(|(x, y)| x.cmp(a).then_with(|| y.cmp(b)))
-        .is_ok()
-}
-
-fn sorted_pair_insert<K: Ord>(rows: &mut Vec<(K, K)>, a: K, b: K) -> bool {
-    if rows
-        .last()
-        .is_some_and(|(last_a, last_b)| last_a.cmp(&a).then_with(|| last_b.cmp(&b)).is_lt())
-    {
-        rows.push((a, b));
-        return true;
-    }
-    match rows.binary_search_by(|(x, y)| x.cmp(&a).then_with(|| y.cmp(&b))) {
-        Ok(_) => false,
-        Err(position) => {
-            rows.insert(position, (a, b));
-            true
-        }
-    }
 }
 
 pub struct IndexRelations {
@@ -1560,9 +1674,19 @@ mod tests {
         bounds.add_weak(var(5), var(6));
         bounds.close();
 
-        assert!(bounds.weak.is_sorted());
-        assert!(bounds.strict.is_sorted());
-        assert!(bounds.not_equal.is_sorted());
+        assert!(bounds.weak.iter().all(|(a, b)| bounds.weak.contains(a, b)));
+        assert!(
+            bounds
+                .strict
+                .iter()
+                .all(|(a, b)| bounds.strict.contains(a, b))
+        );
+        assert!(
+            bounds
+                .not_equal
+                .iter()
+                .all(|(a, b)| bounds.not_equal.contains(a, b))
+        );
 
         // Weak-before-strict and strict-before-weak both compose across multiple hops.
         assert_eq!(
@@ -1581,9 +1705,9 @@ mod tests {
             bounds.compare_terms(&var(3), &var(6)),
             IndexRelation::NotEqual
         );
-        assert!(sorted_pair_contains(&bounds.strict, &var(1), &var(6)));
-        assert!(sorted_pair_contains(&bounds.weak, &var(1), &var(3)));
-        assert!(sorted_pair_contains(&bounds.weak, &var(4), &var(6)));
+        assert!(bounds.strict.contains(&var(1), &var(6)));
+        assert!(bounds.weak.contains(&var(1), &var(3)));
+        assert!(bounds.weak.contains(&var(4), &var(6)));
         // Weak-only pairs remain Unknown for inequality.
         assert_eq!(
             bounds.compare_terms(&var(1), &var(3)),
@@ -1640,5 +1764,16 @@ mod tests {
             bounds.compare_terms(&var(3), &var(22)),
             IndexRelation::Equal
         );
+
+        let mut pair_set = TermPairSet::default();
+        for step in (1..=24u64).rev() {
+            assert!(pair_set.insert(var(step), var(step + 1)));
+            assert!(!pair_set.insert(var(step), var(step + 1)));
+        }
+        assert!(pair_set.slots.is_some());
+        assert_eq!(pair_set.len(), 24);
+        assert!(pair_set.contains(&var(1), &var(2)));
+        assert!(pair_set.contains(&var(24), &var(25)));
+        assert!(!pair_set.contains(&var(2), &var(1)));
     }
 }
