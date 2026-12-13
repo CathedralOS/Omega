@@ -687,8 +687,14 @@ public machine check_error_carrier(
     transition inst > 0 && inst < |psi|::MAX_INSTS && inst <= ir.inst_count {
         true -> {
             let op: |psi|::Inst = ir.insts[inst];
-            transition cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE || (cs.err_kind == |cst|::CHK_SUB_UNDERFLOW && op.op == |psi|::OP_SUB_TRAP
-                    && op.imm == |psi|::ARITH_EXACT) {
+            // The overflow code also covers signed division. Only an exact
+            // arithmetic instruction establishes an operand range failure.
+            let arithmetic: bool = match cs.err_kind {
+                |cst|::CHK_ADD_OVERFLOW -> op.op == |psi|::OP_ADD_TRAP || op.op == |psi|::OP_MUL_TRAP || op.op == |psi|::OP_NEG_TRAP,
+                |cst|::CHK_SUB_UNDERFLOW -> op.op == |psi|::OP_SUB_TRAP,
+                _ -> false
+            };
+            transition cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE || (arithmetic && op.imm == |psi|::ARITH_EXACT) {
                 true -> |psi|::strip_domains(prog, op.type_id),
                 _ -> |psi|::TY_NONE
             }
@@ -709,6 +715,7 @@ public data CheckMessage [copy] {
     target_start: u64;
     target_length: u64;
     target_kind: u8;
+    return_value: bool;
     clause: u64;
     predicate_start: u64;
     predicate_length: u64;
@@ -724,7 +731,10 @@ public machine checked_message(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
 ) -> CheckMessage {
-    let carrier: u16 = check_error_carrier(prog, ir, cs);
+    let carrier: u16 = match code == cs.err_kind {
+        true -> check_error_carrier(prog, ir, cs),
+        _ -> |psi|::TY_NONE
+    };
     let owner: u64 = ir.decl_id;
     let index: u64 = cs.err_inst;
     let standing: bool = code == |cst|::CHK_DATA_INVARIANT_UNPROVED;
@@ -733,6 +743,21 @@ public machine checked_message(
     let named: bool = site && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE;
     transition {
         site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, carrier),
+        named && carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) -> {
+            mutable message: CheckMessage = CheckMessage {
+                code: code,
+                carrier: carrier,
+                caller_start: prog.decls[owner].name_start,
+                caller_length: prog.decls[owner].name_len,
+                ..
+            };
+            let result_id: u64 = ir.insts[index].dst;
+            match result_id > 0 && result_id <= ir.val_count && result_id < |psi|::MAX_VALS && index + 1 <= ir.inst_count && index + 1 < |psi|::MAX_INSTS {
+                true -> bind_result(ir, ir.insts[index + 1], result_id, @mutable message),
+                _ -> {}
+            };
+            message
+        },
         named && code == |cst|::CHK_USE_AFTER_MOVE -> {
             let instruction: |psi|::Inst = ir.insts[index];
             let place: u64 = instruction.arg0;
@@ -813,6 +838,27 @@ public machine checked_message(
 
     // Only a literal producer names a constant index. Flow facts may be
     // narrower than the expression, or already restored after a failed proof.
+    // A direct consumer identifies the binding without guessing from
+    // nearby source tokens. Intermediate expressions retain the owner.
+    machine bind_result(
+        ir: @|psi|::TerminalMachine,
+        consumer: |psi|::Inst,
+        result_id: u64,
+        message: @mutable CheckMessage
+    ) {
+        let place: u64 = consumer.dst;
+        match {
+            consumer.op == |psi|::OP_RETURN && consumer.arg0 == result_id -> {
+                message.return_value = true;
+            },
+            consumer.op == |psi|::OP_STORE && consumer.arg0 == result_id && place > 0 && place <= ir.place_count && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_LOCAL -> {
+                message.target_start = ir.places[place].name_start;
+                message.target_length = ir.places[place].name_len;
+            },
+            _ -> {}
+        };
+    }
+
     machine index_message(
         ir: @|psi|::TerminalMachine,
         before: u64,
@@ -914,7 +960,15 @@ machine append_check_message(
                 && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(out, "`") && (code != |cst|::CHK_DATA_INVARIANT_UNPROVED
                 || diag_push_slice(out, " state `entry` inside an open default-domain invariant window: a prior write left the clause unproved"))
                 && diag_push_slice(out, " (type `") && diag_push_subslice(out, src, message.target_start, message.target_length) && diag_push_slice(out, "`)"),
-        _ -> append_simple_message(code, message.carrier, out)
+        |psi|::int_bit_width(message.carrier) > 0 && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) ->
+            diag_push_slice(out, "exact arithmetic") && (!caller || append_owner(src, message, target, out)) && append_overflow_carrier(message.carrier, out)
+                && diag_push_slice(out, ": the operands are not provably in range"),
+        code == |cst|::CHK_SHIFT_RESULT_RANGE && |psi|::int_bit_width(message.carrier) > 0 ->
+            diag_push_slice(out, "exact left shift") && append_overflow_carrier(message.carrier, out) && diag_push_slice(
+                out,
+                ": the shifted value is not provably in range"
+            ),
+        _ -> diag_push_slice(out, chk_message(code))
     };
     let start: u64 = message.predicate_start;
     let len: u64 = message.predicate_length;
@@ -923,6 +977,24 @@ machine append_check_message(
     match written && caller && len > 0 && len <= 256 && start <= src.length && len <= src.length - start && printable(src, start, len) {
         true -> diag_push_slice(out, ": ") && diag_push_subslice(out, src, start, len),
         _ -> written
+    }
+
+    machine append_owner(
+        src: @[u8],
+        message: CheckMessage,
+        target: bool,
+        out: @mutable DiagBuffer
+    ) -> bool {
+        let owner: bool = diag_push_slice(out, " in machine `") && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(
+            out,
+            "` state `entry`"
+        );
+        transition {
+            !owner -> false,
+            message.return_value -> diag_push_slice(out, " return value"),
+            target -> diag_push_slice(out, " local `") && diag_push_subslice(out, src, message.target_start, message.target_length) && diag_push_slice(out, "`"),
+            _ -> true
+        }
     }
 
     machine printable(
@@ -941,31 +1013,15 @@ machine append_check_message(
     }
 }
 
-machine append_simple_message(
-    code: u8,
+machine append_overflow_carrier(
     carrier: u16,
     out: @mutable DiagBuffer
 ) -> bool {
-    let width: u64 = |psi|::int_bit_width(carrier);
-    transition width > 0 && (code == |cst|::CHK_SHIFT_RESULT_RANGE || code == |cst|::CHK_SUB_UNDERFLOW) {
-        true -> {
-            let prefix: u8 = match |psi|::is_signed_type(carrier) {
-                true -> 105u8,
-                _ -> 117u8
-            };
-            let shift: bool = code == |cst|::CHK_SHIFT_RESULT_RANGE;
-            let start: @[u8] = match shift {
-                true -> "exact left shift may overflow `",
-                _ -> "exact arithmetic may overflow `"
-            };
-            let end: @[u8] = match shift {
-                true -> "`: the shifted value is not provably in range",
-                _ -> "` in this subtraction"
-            };
-            diag_push_slice(out, start) && diag_push_u8(out, prefix) && diag_push_u64(out, width) && diag_push_slice(out, end)
-        },
-        _ -> diag_push_slice(out, chk_message(code))
-    }
+    let prefix: u8 = match |psi|::is_signed_type(carrier) {
+        true -> 105u8,
+        _ -> 117u8
+    };
+    diag_push_slice(out, " may overflow `") && diag_push_u8(out, prefix) && diag_push_u64(out, |psi|::int_bit_width(carrier)) && diag_push_slice(out, "`")
 }
 
 public machine format_diagnostic(
