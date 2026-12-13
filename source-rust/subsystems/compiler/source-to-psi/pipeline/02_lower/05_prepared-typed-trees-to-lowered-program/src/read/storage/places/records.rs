@@ -547,7 +547,7 @@ impl Program<'_> {
             }
             // Re-check cached descriptor-only records when first used as executable values.
             if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value
-                && self.value_records.binary_search(&record).is_err()
+                && !self.value_records.contains(record)
             {
                 if self
                     .resolving
@@ -589,9 +589,7 @@ impl Program<'_> {
                 self.lifetime_owner = enclosing;
                 self.resolving.pop();
                 read?;
-                if let Err(position) = self.value_records.binary_search(&record) {
-                    self.value_records.insert(position, record);
-                }
+                self.value_records.insert(record);
             }
             if let Some(application) = application {
                 if std::sync::Arc::ptr_eq(&application.scope, &self.source_scope) {
@@ -850,9 +848,7 @@ impl Program<'_> {
             source.fields = field_symbols;
             source.cases = case_symbols;
             self.admitted_declarations.include(symbol);
-            if let Err(position) = self.value_records.binary_search(&record) {
-                self.value_records.insert(position, record);
-            }
+            self.value_records.insert(record);
             return Ok(ValueType::record(record));
         }
         let copyable = data.properties.multiplicity == language_core::Multiplicity::Unrestricted;
@@ -1161,15 +1157,40 @@ impl Program<'_> {
             .ok_or_else(|| fault("record identity"))?
             .requires = requires;
         self.admitted_declarations.include(symbol);
-        if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value
-            && let Err(position) = self.value_records.binary_search(&record)
-        {
-            self.value_records.insert(position, record);
+        if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value {
+            self.value_records.insert(record);
         }
         if let Some(selection) = data.cleanup_selection {
             let executable = self.cleanup_application_target(id, selection.application)?;
             self.pending_cleanup.push((record, executable));
         }
         Ok(ValueType::record(record))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use semantic_vocabulary::StructuralTypeId;
+
+    #[test]
+    fn value_records_idset_tracks_duplicates_and_cross_word_ids() {
+        let mut records: arena::IdSet<StructuralTypeId> = arena::IdSet::new();
+        let r1 = StructuralTypeId::new(1).unwrap();
+        let r5 = StructuralTypeId::new(5).unwrap();
+        let r65 = StructuralTypeId::new(65).unwrap();
+        let r130 = StructuralTypeId::new(130).unwrap();
+
+        records.insert(r5);
+        records.insert(r130);
+        records.insert(r1);
+        records.insert(r65);
+        records.insert(r5);
+
+        for record in [r1, r5, r65, r130] {
+            assert!(records.contains(record));
+        }
+        assert!(!records.contains(StructuralTypeId::new(2).unwrap()));
+        assert!(!records.contains(StructuralTypeId::new(64).unwrap()));
+        assert!(!records.contains(StructuralTypeId::new(129).unwrap()));
     }
 }
