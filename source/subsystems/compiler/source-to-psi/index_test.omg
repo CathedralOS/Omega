@@ -1091,6 +1091,23 @@ machine index_stream_operations(
     require_true(declarations.count == 0 && declarations.overflow_count == 1 && declarations.operation_count == 0 && declarations.trait_sig_len == 65535);
 }
 
+machine index_stream_operation_range(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "trait Many { machine f0(); machine f1(); machine f2(); machine f3(); machine f4(); machine f5(); machine f6(); machine f7(); machine f8(); machine f9(); machine f10(); machine f11(); machine f12(); machine f13(); machine f14(); machine f15(); machine f16(); machine f17(); machine f18(); machine f19(); machine f20(); machine f21(); machine f22(); machine f23(); machine f24(); machine f25(); machine f26(); machine f27(); machine f28(); machine f29(); machine f30(); machine f31(); machine f32(); machine f33(); machine f34(); machine f35(); machine f36(); machine f37(); machine f38(); machine f39(); machine f40(); machine f41(); machine f42(); machine f43(); machine f44(); machine f45(); machine f46(); machine f47(); machine f48(); machine f49(); machine f50(); machine f51(); machine f52(); machine f53(); machine f54(); machine f55(); machine f56(); machine f57(); machine f58(); machine f59(); machine f60(); machine f61(); machine f62(); machine f63(); machine f64(); }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog) && prog.trait_op_count == 65);
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.entries[1].sub_count == 65 && declarations.operation_count == 65);
+    require_true(declarations.operations[64].name_hash == |arena|::fnv1a_span("f64", 0, 3));
+}
+
 machine index_stream_boundary_parameters(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
