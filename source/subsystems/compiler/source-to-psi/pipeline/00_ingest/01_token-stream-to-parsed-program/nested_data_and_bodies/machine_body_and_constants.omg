@@ -28,22 +28,6 @@ public const BODY_MEMBER_REFUSE_RETIRED_ENTRY: u64 = 10u64;
 public const BODY_MEMBER_REFUSE_RETIRED_STATE: u64 = 11u64;
 public const BODY_MEMBER_REFUSE_RETIRED_INVARIANT: u64 = 12u64;
 
-// Unannotated constant initializer kinds matching `declarations/constants.rs`.
-public const CONSTANT_INIT_INTEGER_LANDED: u64 = 1u64;
-public const CONSTANT_INIT_INTEGER_ANONYMOUS: u64 = 2u64;
-public const CONSTANT_INIT_FLOAT_LANDED: u64 = 3u64;
-public const CONSTANT_INIT_FLOAT_ANONYMOUS: u64 = 4u64;
-public const CONSTANT_INIT_BOOLEAN: u64 = 5u64;
-public const CONSTANT_INIT_PLAIN_CAST: u64 = 6u64;
-public const CONSTANT_INIT_DOMAIN_CAST: u64 = 7u64;
-public const CONSTANT_INIT_OTHER: u64 = 8u64;
-
-// Resolved shown-type verdicts matching `ShownType` in `declarations/constants.rs`.
-public const SHOWN_TYPE_NAMED: u64 = 1u64;
-public const SHOWN_TYPE_CAST_TARGET: u64 = 2u64;
-public const SHOWN_TYPE_ANONYMOUS: u64 = 3u64;
-public const SHOWN_TYPE_NEEDS_TYPING: u64 = 4u64;
-
 public machine is_retired_entry_signature_tail(
     tail_punctuation: u64,
     tail_word: u64
@@ -114,33 +98,5 @@ public machine classify_machine_body_member_start(
                 _ -> BODY_MEMBER_STATEMENT
             }
         }
-    }
-}
-
-public machine classify_constant_leaf_shown_type(
-    initializer_kind: u64
-) -> u64 {
-    match initializer_kind {
-        // CONSTANT_INIT_INTEGER_LANDED | CONSTANT_INIT_FLOAT_LANDED | CONSTANT_INIT_BOOLEAN
-        1u64 -> SHOWN_TYPE_NAMED,
-        3u64 -> SHOWN_TYPE_NAMED,
-        5u64 -> SHOWN_TYPE_NAMED,
-        // CONSTANT_INIT_INTEGER_ANONYMOUS | CONSTANT_INIT_FLOAT_ANONYMOUS
-        2u64 -> SHOWN_TYPE_ANONYMOUS,
-        4u64 -> SHOWN_TYPE_ANONYMOUS,
-        // CONSTANT_INIT_PLAIN_CAST
-        6u64 -> SHOWN_TYPE_CAST_TARGET,
-        // CONSTANT_INIT_DOMAIN_CAST | CONSTANT_INIT_OTHER
-        _ -> SHOWN_TYPE_NEEDS_TYPING
-    }
-}
-
-public machine combine_binary_constant_shown_types(
-    left_shown_type: u64,
-    right_shown_type: u64
-) -> u64 {
-    match left_shown_type == SHOWN_TYPE_ANONYMOUS && right_shown_type == SHOWN_TYPE_ANONYMOUS {
-        true -> SHOWN_TYPE_ANONYMOUS,
-        false -> SHOWN_TYPE_NEEDS_TYPING
     }
 }

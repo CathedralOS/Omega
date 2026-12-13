@@ -2942,3 +2942,56 @@ machine lower_final_transition_comma(
     require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition { x -> 1, _ -> 0,, } }", tokens, program, body, @mutable state));
     require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> 0, } 2 }", tokens, program, body, @mutable state));
 }
+
+machine lower_constant_operand_types(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    require_true(|driver|::check_source("const A = 2u8 + 3; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 3 + 2u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(body.insts[1].op == |psi|::OP_CONST_INT && body.insts[1].type_id == |psi|::TY_U8 && body.insts[1].imm == 5);
+    require_true(|driver|::check_source("const A = (3 + 2u8) * 5; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = (5u8 / 2) * 2; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = (6 / 2) + 1u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const BASE = 2u8; const A = 3 + BASE; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 6u32 * 4 + 1; machine get() -> u32 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 1 + 18446744073709551614u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 1u8 << 2; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 1 | 2u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 3 + 2u8; machine get() -> u16 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 3u16 + 2u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = (5 / 2) + 1u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = (5 / 2) * 2 + 3u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 5u8 / 0; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 256u8 - 1; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 255u8 + 1 - 1; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 1u8 - 2; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 0u8 << 8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = (1 | 2) + 1u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const BASE: u16 = 2; const A = BASE * 2u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = OTHER + 1u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 1u8 << 3u16; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 1u8 << 3i8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 1u8 << (1u16 + 1); machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = -0u8 + 1; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source(
+        "const BASE = 18446744073709551615u64; const A = BASE - 1; machine get() -> u64 { A }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source("const BASE = -1u64; const A = BASE + 0; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const BASE = 256u8; const A = BASE + 0; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 1u8 << 8u16; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = (1u8 << 2u16) + 1u16; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 1u8 | 2u16; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 5u8 + (9 >> 1); machine get() -> u8 { A }", tokens, program, body, @mutable state));
+}

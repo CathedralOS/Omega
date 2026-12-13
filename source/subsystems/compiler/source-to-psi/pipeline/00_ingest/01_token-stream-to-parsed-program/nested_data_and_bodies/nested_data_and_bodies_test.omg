@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -99,26 +98,6 @@ machine test_machine_body_member_dispatch()
         |machine_body_and_constants|::BODY_PUNCTUATION_OTHER,
         |machine_body_and_constants|::ENTRY_TAIL_WORD_OTHER
     ));
-}
-
-machine test_unannotated_constant_shown_types()
-    satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap
-{
-    assert_true(|machine_body_and_constants|::classify_constant_leaf_shown_type(|machine_body_and_constants|::CONSTANT_INIT_INTEGER_LANDED) == |machine_body_and_constants|::SHOWN_TYPE_NAMED);
-    assert_true(|machine_body_and_constants|::classify_constant_leaf_shown_type(|machine_body_and_constants|::CONSTANT_INIT_INTEGER_ANONYMOUS) == |machine_body_and_constants|::SHOWN_TYPE_ANONYMOUS);
-    assert_true(|machine_body_and_constants|::classify_constant_leaf_shown_type(|machine_body_and_constants|::CONSTANT_INIT_BOOLEAN) == |machine_body_and_constants|::SHOWN_TYPE_NAMED);
-    assert_true(|machine_body_and_constants|::classify_constant_leaf_shown_type(|machine_body_and_constants|::CONSTANT_INIT_PLAIN_CAST) == |machine_body_and_constants|::SHOWN_TYPE_CAST_TARGET);
-    assert_true(|machine_body_and_constants|::classify_constant_leaf_shown_type(|machine_body_and_constants|::CONSTANT_INIT_DOMAIN_CAST) == |machine_body_and_constants|::SHOWN_TYPE_NEEDS_TYPING);
-
-    assert_true(|machine_body_and_constants|::combine_binary_constant_shown_types(
-        |machine_body_and_constants|::SHOWN_TYPE_ANONYMOUS,
-        |machine_body_and_constants|::SHOWN_TYPE_ANONYMOUS
-    ) == |machine_body_and_constants|::SHOWN_TYPE_ANONYMOUS);
-    assert_true(|machine_body_and_constants|::combine_binary_constant_shown_types(
-        |machine_body_and_constants|::SHOWN_TYPE_NAMED,
-        |machine_body_and_constants|::SHOWN_TYPE_ANONYMOUS
-    ) == |machine_body_and_constants|::SHOWN_TYPE_NEEDS_TYPING);
 }
 
 machine test_nested_data_binder_shadowing()
