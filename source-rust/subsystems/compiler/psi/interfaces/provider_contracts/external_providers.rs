@@ -104,14 +104,6 @@ impl ExternalProviderConformance {
         }) {
             return Err("external provider lost its selecting declaration");
         }
-        match &self.binding {
-            ExternalBindingIdentity::VtableField { field }
-            | ExternalBindingIdentity::TableFunction { field }
-                if field.is_empty() =>
-            {
-                Err("external provider has an empty binding field")
-            }
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }

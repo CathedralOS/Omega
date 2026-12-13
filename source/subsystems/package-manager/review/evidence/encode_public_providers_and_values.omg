@@ -27,15 +27,9 @@ public const MULTIPLICITY_LINEAR: u8 = 2u8;
 
 public const PROVIDER_BINDING_SYSCALL: u8 = 0u8;
 public const PROVIDER_BINDING_COMPILER_INTRINSIC: u8 = 1u8;
-public const PROVIDER_BINDING_VTABLE_SLOT: u8 = 2u8;
-public const PROVIDER_BINDING_VTABLE_FIELD: u8 = 3u8;
-public const PROVIDER_BINDING_TABLE_FUNCTION: u8 = 4u8;
 public const PROVIDER_BINDING_CHECKED_ADAPTER: u8 = 5u8;
 public const PROVIDER_BINDING_IMPORT: u8 = 6u8;
 public const PROVIDER_BINDING_FUNCTION_FIELD: u8 = 7u8;
-
-public const TABLE_STORAGE_CHECKED: u8 = 0u8;
-public const TABLE_STORAGE_UNAVAILABLE: u8 = 1u8;
 
 public const GRANT_SELECTOR_PLAN_NAME: u8 = 0u8;
 public const GRANT_SELECTOR_PROVIDER_SLOT: u8 = 1u8;
@@ -119,9 +113,6 @@ public const OPERATOR_SHIFT_RIGHT: u8 = 18u8;
 // External policy bindings, foreign locators, and requirements (`values/external_policy.rs`).
 public const EXTERNAL_BINDING_SYSCALL: u8 = 0u8;
 public const EXTERNAL_BINDING_COMPILER_INTRINSIC: u8 = 1u8;
-public const EXTERNAL_BINDING_VTABLE_SLOT: u8 = 2u8;
-public const EXTERNAL_BINDING_VTABLE_FIELD: u8 = 3u8;
-public const EXTERNAL_BINDING_TABLE_FUNCTION: u8 = 4u8;
 public const EXTERNAL_BINDING_NORMALIZED_IMPORT: u8 = 5u8;
 public const EXTERNAL_BINDING_NORMALIZED_SYSCALL: u8 = 6u8;
 
@@ -818,46 +809,6 @@ public machine encode_service_domain_membership(
                     false -> encode_projections_loop(inner_writer, inner_output, inner_pool, inner_steps, step_index + 1u64)
                 }
             }
-        }
-    }
-}
-
-public machine encode_table_field_storage(
-    writer: @mutable |enc|::PolicyBinaryWriter,
-    output_buffer: @mutable [u8],
-    text_pool: @[u8],
-    storage_kind: u8,
-    first_start: u64,
-    first_length: u64,
-    second_start: u64,
-    second_length: u64
-) -> u8
-    reaches none
-{
-    match storage_kind {
-        0u8 -> {
-            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, TABLE_STORAGE_CHECKED);
-            match tag_status != |enc|::ENCODE_STATUS_OK {
-                true -> tag_status,
-                false -> {
-                    let app_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, first_start, first_length);
-                    match app_status != |enc|::ENCODE_STATUS_OK {
-                        true -> app_status,
-                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, second_start, second_length)
-                    }
-                }
-            }
-        },
-        1u8 -> {
-            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, TABLE_STORAGE_UNAVAILABLE);
-            match tag_status != |enc|::ENCODE_STATUS_OK {
-                true -> tag_status,
-                false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, first_start, first_length)
-            }
-        },
-        _ -> {
-            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
-            |enc|::ENCODE_STATUS_INVALID_TAG
         }
     }
 }

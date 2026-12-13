@@ -7,7 +7,7 @@ Covers:
 - `demanded_contains` (hoisted sortedness check: binary search when sorted and
   len > 8, linear scan otherwise)
 - `prepare_source_evaluated_bindings`:
-  - `demanded_imports` with legacy vtable/table-function refusal
+  - `demanded_imports` collection
   - guarded sort + duplicate import-plan refusal on `exact_plans`
   - derived import minting (identity table lookup + same-stack admission) OR
     supplied external settlement rejoining (binary search, duplicate refusal,
@@ -30,7 +30,6 @@ public const SAME_STACK_ALIGNMENT: u64 = 16;
 public const BIND_OTHER: u64 = 0;
 public const BIND_IMPORT: u64 = 1;
 public const BIND_SYSCALL: u64 = 2;
-public const BIND_LEGACY_VTABLE: u64 = 3;
 
 // Realization kind tags.
 public const REAL_FOREIGN: u64 = 1;
@@ -38,7 +37,6 @@ public const REAL_SYSCALL: u64 = 2;
 
 // Status codes.
 public const SEB_OK: u64 = 0;
-public const SEB_ERR_LEGACY_TABLE_BINDING: u64 = 1;
 public const SEB_ERR_DUPLICATE_IMPORT_PLAN: u64 = 2;
 public const SEB_ERR_ABSENT_IDENTITY: u64 = 3;
 public const SEB_ERR_SAME_STACK_REFUSED: u64 = 4;
@@ -393,27 +391,23 @@ machine collect_demanded_imports(
             match !demanded_contains(@input.demanded, dem_n, dem_sorted, row.requirement_id) {
                 true -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len),
                 _ ->
-                    match row.binding_kind == BIND_LEGACY_VTABLE {
-                        true -> SEB_ERR_LEGACY_TABLE_BINDING,
-                        _ ->
-                            match row.binding_kind == BIND_IMPORT {
+                    match row.binding_kind == BIND_IMPORT {
+                        true -> {
+                            let cur: u64 = clamp_u64($exact_len, 16);
+                            match cur < 16 {
                                 true -> {
-                                    let cur: u64 = clamp_u64($exact_len, 16);
-                                    match cur < 16 {
-                                        true -> {
-                                            exact[cur] = ExactPlanEntry {
-                                                requirement_id: row.requirement_id,
-                                                plan_report_fingerprint: row.plan_report_fingerprint,
-                                                row_idx: i
-                                            };
-                                            $exact_len = cur + 1;
-                                        },
-                                        _ -> {}
+                                    exact[cur] = ExactPlanEntry {
+                                        requirement_id: row.requirement_id,
+                                        plan_report_fingerprint: row.plan_report_fingerprint,
+                                        row_idx: i
                                     };
-                                    collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
+                                    $exact_len = cur + 1;
                                 },
-                                _ -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
-                            }
+                                _ -> {}
+                            };
+                            collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
+                        },
+                        _ -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
                     }
             }
         },

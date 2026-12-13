@@ -2,8 +2,6 @@
 // and `numeric_intrinsics.rs`.
 
 public const BINDING_COMPILER_INTRINSIC: u8 = 0u8;
-public const BINDING_VTABLE_FIELD: u8 = 1u8;
-public const BINDING_TABLE_FUNCTION: u8 = 2u8;
 public const BINDING_DIRECT_SYMBOL: u8 = 3u8;
 
 public data ExternalProviderSummary [copy] {
@@ -20,7 +18,6 @@ public data ExternalProviderSummary [copy] {
     has_provider: bool;
     provider_ids_present: bool;
     binding_kind: u8;
-    binding_field_len: u64;
 }
 
 // Mirrors `ExternalProviderConformance::validate`.
@@ -34,11 +31,7 @@ public machine validate_external_provider(
     let decl_ok: bool = p.declaration_ids_present && !p.contract_is_zero;
     let spec_ok: bool = !p.has_specialization || p.specialization_valid;
     let prov_ok: bool = !p.has_provider || p.provider_ids_present;
-    let binding_ok: bool = match p.binding_kind == BINDING_VTABLE_FIELD || p.binding_kind == BINDING_TABLE_FUNCTION {
-        true -> p.binding_field_len > 0u64,
-        false -> true
-    };
-    sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok && binding_ok
+    sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok
 }
 
 public const NUM_RES_PRIMITIVE: u8 = 0u8;

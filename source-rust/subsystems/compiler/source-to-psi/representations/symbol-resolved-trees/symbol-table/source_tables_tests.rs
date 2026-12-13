@@ -4,29 +4,16 @@ mod external_bindings {
     #[test]
     fn external_binding_interner_uses_structural_identity() {
         let mut bindings = ExternalBindingTable::default();
-        let first = bindings.intern(ExternalBindingIdentity::VtableField {
-            field: "invoke".to_owned(),
-        });
+        let first = bindings.intern(ExternalBindingIdentity::Syscall { number: 1 });
         assert_eq!(
-            bindings.intern(ExternalBindingIdentity::VtableField {
-                field: "invoke".to_owned(),
-            }),
+            bindings.intern(ExternalBindingIdentity::Syscall { number: 1 }),
             first,
             "equal structural bindings must share one identity"
         );
         assert_ne!(
-            bindings.intern(ExternalBindingIdentity::VtableField {
-                field: "invoke_later".to_owned(),
-            }),
+            bindings.intern(ExternalBindingIdentity::Syscall { number: 2 }),
             first,
             "payload values must remain identity-bearing"
-        );
-        assert_ne!(
-            bindings.intern(ExternalBindingIdentity::TableFunction {
-                field: "invoke".to_owned(),
-            }),
-            first,
-            "an equal payload under a different mechanism must not collapse"
         );
         let intrinsic = bindings.intern(ExternalBindingIdentity::CompilerIntrinsic);
         assert_ne!(
@@ -40,9 +27,11 @@ mod external_bindings {
         );
         assert_eq!(
             bindings.identity(first),
-            Some(&ExternalBindingIdentity::VtableField {
-                field: "invoke".to_owned(),
-            })
+            Some(&ExternalBindingIdentity::Syscall { number: 1 })
+        );
+        assert_eq!(
+            bindings.identity(intrinsic),
+            Some(&ExternalBindingIdentity::CompilerIntrinsic)
         );
         assert_eq!(bindings.identity(ExternalBindingId(0)), None);
         assert_eq!(bindings.identity(ExternalBindingId(u32::MAX)), None);

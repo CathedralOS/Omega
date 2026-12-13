@@ -482,16 +482,6 @@ public machine test_providers_locators_conformance_and_carry_roundtrip()
 
     mutable writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
     assert_true(|epv|::encode_foreign_locator(@mutable writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], elf_locator) == |enc|::ENCODE_STATUS_OK);
-    assert_true(|epv|::encode_table_field_storage(
-        @mutable writer,
-        @mutable wire[0u64..512u64],
-        @pool[0u64..256u64],
-        |epv|::TABLE_STORAGE_CHECKED,
-        0u64,
-        lib_end,
-        lib_end,
-        sym_end - lib_end
-    ) == |enc|::ENCODE_STATUS_OK);
     assert_true(|epv|::encode_carry_policy(@mutable writer, @mutable wire[0u64..512u64], carry) == |enc|::ENCODE_STATUS_OK);
     assert_true(|epv|::encode_conformance_const_argument(
         @mutable writer,
@@ -514,10 +504,6 @@ public machine test_providers_locators_conformance_and_carry_roundtrip()
 
     let dec_loc: |rpc|::DecodedForeignLocator = |rpc|::recover_foreign_locator(@mutable rec, @wire[0u64..512u64]);
     assert_true(dec_loc.status == |reader|::REC_OK && dec_loc.locator.locator_kind == |epv|::FOREIGN_LOCATOR_ELF_VERSIONED && dec_loc.locator.part_three_length == 11u64);
-
-    let dec_storage: |rpc|::DecodedTableFieldStorage = |rpc|::recover_table_field_storage(@mutable rec, @wire[0u64..512u64]);
-    assert_true(dec_storage.status == |reader|::REC_OK && dec_storage.storage_kind == |epv|::TABLE_STORAGE_CHECKED && dec_storage.first_length == 9u64
-        && dec_storage.second_length == 5u64);
 
     let dec_carry: |rpc|::DecodedCarryPolicy = |rpc|::recover_carry_policy(@mutable rec, @wire[0u64..512u64]);
     assert_true(dec_carry.status == |reader|::REC_OK && dec_carry.policy.suspension == |epv|::CARRY_SUSPENSION_ALLOWED && dec_carry.policy.host_thread == |epv|::CARRY_HOST_THREAD_ANY);

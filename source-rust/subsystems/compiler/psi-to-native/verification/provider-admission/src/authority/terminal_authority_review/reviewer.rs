@@ -539,13 +539,6 @@ impl<'a> Reviewer<'a> {
                     "a Build-owned function table must retain its own binding receipt".into(),
                 );
             }
-            ProviderBinding::VtableField { .. }
-            | ProviderBinding::TableFunction { .. }
-            | ProviderBinding::VtableSlot { .. } => {
-                return Err(format!(
-                    "selected requirement `{requirement}` uses a retired legacy table terminal role; use Build-owned FunctionFieldBinding"
-                ));
-            }
         }
         Ok(())
     }

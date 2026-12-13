@@ -17,8 +17,7 @@ machine require_true(
     reaches none
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -196,15 +195,10 @@ machine external_provider_and_numeric_intrinsic_test()
         specialization_valid: true,
         has_provider: true,
         provider_ids_present: true,
-        binding_kind: |ext|::BINDING_VTABLE_FIELD,
-        binding_field_len: 4u64
+        binding_kind: |ext|::BINDING_COMPILER_INTRINSIC
     };
     let ok_p: bool = |ext|::validate_external_provider(p);
 
-    p.binding_field_len = 0u64;
-    let bad_empty_field: bool = !|ext|::validate_external_provider(p);
-
-    p.binding_field_len = 4u64;
     p.has_requirement_schema = false;
     let bad_no_schema: bool = !|ext|::validate_external_provider(p);
 
@@ -228,7 +222,7 @@ machine external_provider_and_numeric_intrinsic_test()
     num.result_structural_is_float_class = false;
     let bad_num: bool = !|ext|::validate_numeric_intrinsic(num);
 
-    require_true(ok_p && bad_empty_field && bad_no_schema && ok_num && bad_num);
+    require_true(ok_p && bad_no_schema && ok_num && bad_num);
 }
 
 // Mirrors `numeric_intrinsics.rs::validate_numeric_intrinsic_signature` across

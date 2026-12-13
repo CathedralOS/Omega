@@ -977,7 +977,7 @@ public machine test_external_providers_positive_and_negative(
     put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
     put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_COMPILER_INTRINSIC);
 
-    // Row 1: sealed intrinsic + TableFunction binding.
+    // Row 1: sealed intrinsic + Syscall binding.
     put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32); // requirement
     put_u32(@mutable writer, @mutable buffers.encoded[..], 4u32); // requirement_identity
     put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
@@ -992,8 +992,8 @@ public machine test_external_providers_positive_and_negative(
     put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
     put_bool(@mutable writer, @mutable buffers.encoded[..], false); // provider owner
     let binding_tag_offset: u64 = writer.offset;
-    put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_TABLE_FUNCTION);
-    put_string(@mutable writer, @mutable buffers.encoded[..], "write");
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_SYSCALL);
+    put_u64(@mutable writer, @mutable buffers.encoded[..], 60u64);
     let total_length: u64 = writer.offset;
     require_true(total_length >= 1u64 && total_length <= buffers.encoded.length && first_req_offset < buffers.encoded.length && numeric_domain_offset < buffers.encoded.length
         && decl_offsets.contract_offset <= buffers.encoded.length && 32u64 <= buffers.encoded.length - decl_offsets.contract_offset && decl_offsets.extensions_offset < buffers.encoded.length
@@ -1006,7 +1006,7 @@ public machine test_external_providers_positive_and_negative(
     );
     require_true(decoded.status == |codec|::CODEC_OK && decoded.count == 2u64 && decoded.next == total_length);
     require_true(buffers.external_providers[0].has_numeric_intrinsic && buffers.external_providers[0].realization_parameter_count == 2u64);
-    require_true(buffers.external_providers[1].has_sealed_intrinsic && buffers.external_providers[1].binding_tag == |external_wire|::TAG_BINDING_TABLE_FUNCTION);
+    require_true(buffers.external_providers[1].has_sealed_intrinsic && buffers.external_providers[1].binding_tag == |external_wire|::TAG_BINDING_SYSCALL);
 
     // Retired hosted ConsoleReadByte tag (3) rejected on decode.
     buffers.encoded[sealed_op_offset] = |schema_wire|::TAG_HOSTED_RETIRED_CONSOLE_READ_BYTE;
@@ -1032,10 +1032,16 @@ public machine test_external_providers_positive_and_negative(
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     fill_range_byte(@mutable buffers.encoded[..], decl_offsets.contract_offset, 170u8, 32u64);
 
-    // Retired binding tag (1) rejected.
+    // Retired binding tags (1, 4, 5, 6) rejected.
     buffers.encoded[binding_tag_offset] = 1u8;
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
-    buffers.encoded[binding_tag_offset] = |external_wire|::TAG_BINDING_TABLE_FUNCTION;
+    buffers.encoded[binding_tag_offset] = 4u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[binding_tag_offset] = 5u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[binding_tag_offset] = 6u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[binding_tag_offset] = |external_wire|::TAG_BINDING_SYSCALL;
 
     // Reversed requirement order (`3` then `2`) rejected.
     buffers.encoded[first_req_offset] = 3u8;

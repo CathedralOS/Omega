@@ -39,15 +39,6 @@ public data DecodedForeignLocator [copy] {
     locator: |epv|::ForeignLocatorRecord;
 }
 
-public data DecodedTableFieldStorage [copy] {
-    status: u8;
-    storage_kind: u8;
-    first_start: u64;
-    first_length: u64;
-    second_start: u64;
-    second_length: u64;
-}
-
 public data DecodedProviderBindingSummary [copy] {
     status: u8;
     binding_kind: u8;
@@ -57,8 +48,6 @@ public data DecodedProviderBindingSummary [copy] {
     primary_text_length: u64;
     secondary_text_start: u64;
     secondary_text_length: u64;
-    table_declaration: |enc|::NominalIdentityRecord;
-    table_storage: DecodedTableFieldStorage;
     locator: |epv|::ForeignLocatorRecord;
     producer: |epv|::EvaluatedBindingProducerRecord;
     machine_package_digest: [u8; 32];
@@ -534,74 +523,6 @@ public machine recover_foreign_locator(
                 _ -> DecodedForeignLocator {
                         status: |reader|::REC_ERR_INVALID_TAG,
                         locator: empty_locator
-                    }
-            }
-    }
-}
-
-public machine recover_table_field_storage(
-    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
-    input_bytes: @[u8]
-) -> DecodedTableFieldStorage
-    reaches none
-{
-    let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
-        true ->
-            DecodedTableFieldStorage {
-                status: tag_result.status,
-                storage_kind: 0u8,
-                first_start: 0u64,
-                first_length: 0u64,
-                second_start: 0u64,
-                second_length: 0u64
-            },
-        false ->
-            match tag_result.value {
-                0u8 -> {
-                    let app_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
-                    match app_span.status != |reader|::REC_OK {
-                        true ->
-                            DecodedTableFieldStorage {
-                                status: app_span.status,
-                                storage_kind: 0u8,
-                                first_start: 0u64,
-                                first_length: 0u64,
-                                second_start: 0u64,
-                                second_length: 0u64
-                            },
-                        false -> {
-                            let field_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
-                            DecodedTableFieldStorage {
-                                status: field_span.status,
-                                storage_kind: |epv|::TABLE_STORAGE_CHECKED,
-                                first_start: app_span.start,
-                                first_length: app_span.len,
-                                second_start: field_span.start,
-                                second_length: field_span.len
-                            }
-                        }
-                    }
-                },
-                1u8 -> {
-                    let reason_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
-                    DecodedTableFieldStorage {
-                        status: reason_span.status,
-                        storage_kind: |epv|::TABLE_STORAGE_UNAVAILABLE,
-                        first_start: reason_span.start,
-                        first_length: reason_span.len,
-                        second_start: 0u64,
-                        second_length: 0u64
-                    }
-                },
-                _ ->
-                    DecodedTableFieldStorage {
-                        status: |reader|::REC_ERR_INVALID_TAG,
-                        storage_kind: 0u8,
-                        first_start: 0u64,
-                        first_length: 0u64,
-                        second_start: 0u64,
-                        second_length: 0u64
                     }
             }
     }

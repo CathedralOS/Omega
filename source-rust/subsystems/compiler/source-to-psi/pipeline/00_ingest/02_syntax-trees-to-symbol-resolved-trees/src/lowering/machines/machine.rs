@@ -876,7 +876,7 @@ fn lower_machine_trait_conformances(
     for clause in syntax_trees.items.satisfies_clauses(satisfies) {
         let arguments = lower_child_type_references(lowerer, syntax_trees, clause.arguments)?;
         let external_binding = clause.via.as_ref().map(|binding| {
-            let identity = external_binding_identity(syntax_trees, binding);
+            let identity = external_binding_identity(binding);
             let mechanism = identity.mechanism();
             let interned = lowerer
                 .symbol_resolved_trees
@@ -924,7 +924,6 @@ fn lower_machine_trait_conformances(
 }
 
 fn external_binding_identity(
-    syntax_trees: &syntax_trees::SyntaxTrees,
     binding: &ExternalBinding,
 ) -> semantic_vocabulary::ExternalBindingIdentity {
     use semantic_vocabulary::ExternalBindingIdentity;
@@ -932,15 +931,6 @@ fn external_binding_identity(
     match binding {
         ExternalBinding::Syscall { number } => ExternalBindingIdentity::Syscall { number: *number },
         ExternalBinding::CompilerIntrinsic => ExternalBindingIdentity::CompilerIntrinsic,
-        ExternalBinding::VtableSlot { index } => {
-            ExternalBindingIdentity::VtableSlot { index: *index }
-        }
-        ExternalBinding::VtableField { field } => ExternalBindingIdentity::VtableField {
-            field: field.as_str(syntax_trees).to_owned(),
-        },
-        ExternalBinding::TableFunction { field } => ExternalBindingIdentity::TableFunction {
-            field: field.as_str(syntax_trees).to_owned(),
-        },
     }
 }
 

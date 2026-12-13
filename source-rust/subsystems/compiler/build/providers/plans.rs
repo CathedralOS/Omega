@@ -52,29 +52,10 @@ pub enum ProviderBinding {
     CompilerIntrinsic {
         machine: String,
     },
-    VtableSlot {
-        index: i64,
-    },
-    VtableField {
-        table: String,
-        field: String,
-        storage: Result<TableFieldStorage, String>,
-    },
-    TableFunction {
-        table: String,
-        field: String,
-        storage: Result<TableFieldStorage, String>,
-    },
     CheckedAdapter {
         machine_identity: ProviderIdentityId,
         machine_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TableFieldStorage {
-    pub table_application: String,
-    pub field_declaration: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

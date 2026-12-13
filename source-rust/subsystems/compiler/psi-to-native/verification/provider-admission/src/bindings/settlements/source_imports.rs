@@ -103,13 +103,6 @@ pub(super) fn derive_source_evaluated_mechanisms(
             );
         }
         let mechanism = match &row.binding {
-            ProviderBinding::VtableField { .. }
-            | ProviderBinding::TableFunction { .. }
-            | ProviderBinding::VtableSlot { .. } => {
-                return Err(vec![Diagnostic::error(format!(
-                    "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
-            }
             ProviderBinding::Syscall { number } => {
                 let target_profile =
                     target::TargetProfile::from_canonical_target_name(&provider_plan.target)
@@ -392,11 +385,7 @@ fn join_import_coverage_rows<'input>(
                     rows.selected_count += 1;
                     if matches!(
                         row.binding,
-                        ProviderBinding::Import { .. }
-                            | ProviderBinding::Syscall { .. }
-                            | ProviderBinding::VtableField { .. }
-                            | ProviderBinding::TableFunction { .. }
-                            | ProviderBinding::VtableSlot { .. }
+                        ProviderBinding::Import { .. } | ProviderBinding::Syscall { .. }
                     ) {
                         rows.selected_external = Some((provider_plan, row));
                         selected_external_fingerprints[index] = plan_fingerprint;

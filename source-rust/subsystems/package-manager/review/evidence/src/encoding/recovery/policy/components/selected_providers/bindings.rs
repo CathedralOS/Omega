@@ -1,20 +1,8 @@
-// Bounded recovery for selected-provider bindings and table-field storage.
+// Bounded recovery for selected-provider bindings.
 
-use super::{Error, Reader, nominal, package};
+use super::{Error, Reader, package};
 use crate::encoding::recovery::policy::external::{locator, producer};
 use crate::record::{PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall};
-
-fn table_field_storage(
-    reader: &mut Reader<'_>,
-) -> Result<Result<build_providers::plans::TableFieldStorage, String>, Error> {
-    Ok(super::super::tag!(reader => {
-        0 => Ok(build_providers::plans::TableFieldStorage {
-            table_application: reader.string()?,
-            field_declaration: reader.string()?,
-        }),
-        1 => Err(reader.string()?),
-    }))
-}
 
 pub(in crate::encoding::recovery) fn binding(
     reader: &mut Reader<'_>,
@@ -32,21 +20,6 @@ pub(in crate::encoding::recovery) fn binding(
         },
         1 => Binding::CompilerIntrinsic {
             machine: reader.string()?,
-        },
-        2 => Binding::VtableSlot {
-            index: reader.i64()?,
-        },
-        3 => Binding::VtableField {
-            table: reader.string()?,
-            field: reader.string()?,
-            table_declaration: nominal(reader)?,
-            storage: table_field_storage(reader)?,
-        },
-        4 => Binding::TableFunction {
-            table: reader.string()?,
-            field: reader.string()?,
-            table_declaration: nominal(reader)?,
-            storage: table_field_storage(reader)?,
         },
         5 => Binding::CheckedAdapter {
             machine_identity: reader.string()?,
@@ -85,4 +58,19 @@ pub(in crate::encoding::recovery) fn binding(
             producer: producer(reader)?,
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encoding::PackagePolicyRecoveryLimits;
+
+    #[test]
+    fn retired_provider_binding_tags_reject_with_invalid_tag() {
+        for tag in [2u8, 3u8, 4u8, 8u8] {
+            let bytes = [tag];
+            let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+            assert_eq!(binding(&mut reader), Err(Error::InvalidTag));
+        }
+    }
 }

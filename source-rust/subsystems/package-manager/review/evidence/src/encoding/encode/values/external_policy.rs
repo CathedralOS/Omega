@@ -44,18 +44,6 @@ pub(in crate::encoding::encode) fn validated_value(
                 encoder.i64_field("number", *number)?;
             }
             PackagePolicyExternalBinding::CompilerIntrinsic => encoder.tag("compiler_intrinsic", 1),
-            PackagePolicyExternalBinding::VtableSlot { index } => {
-                encoder.tag("vtable_slot", 2);
-                encoder.i64_field("index", *index)?;
-            }
-            PackagePolicyExternalBinding::VtableField { field } => {
-                encoder.tag("vtable_field", 3);
-                encoder.field("field", |encoder| encoder.string(field))?;
-            }
-            PackagePolicyExternalBinding::TableFunction { field } => {
-                encoder.tag("table_function", 4);
-                encoder.field("field", |encoder| encoder.string(field))?;
-            }
             PackagePolicyExternalBinding::NormalizedImport {
                 target,
                 locator,

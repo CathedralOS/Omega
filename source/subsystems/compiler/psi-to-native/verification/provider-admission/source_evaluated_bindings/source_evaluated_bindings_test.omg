@@ -113,12 +113,7 @@ public machine test_derived_and_syscalls()
     require_true(r_ok.settlements[1].requirement_id == 30 && r_ok.settlements[1].same_stack_bytes == |seb|::SAME_STACK_BYTES && r_ok.settlements[1].realization_kind == |seb|::REAL_FOREIGN);
     require_true(r_ok.settlements[2].requirement_id == 50 && r_ok.settlements[2].same_stack_bytes == 0 && r_ok.settlements[2].realization_kind == |seb|::REAL_SYSCALL);
 
-    // 3. Legacy vtable binding refused
-    mutable legacy: |seb|::PrepareInput = make_valid_input();
-    legacy.plan_rows[0].binding_kind = |seb|::BIND_LEGACY_VTABLE;
-    require_true(|seb|::prepare_source_evaluated_bindings(@legacy).status == |seb|::SEB_ERR_LEGACY_TABLE_BINDING);
-
-    // 4. Duplicate import plan for same demanded requirement refused
+    // 3. Duplicate import plan for same demanded requirement refused
     mutable dup_imp: |seb|::PrepareInput = make_valid_input();
     dup_imp.plan_rows[4] = dup_imp.plan_rows[0];
     dup_imp.plan_row_count = 5;

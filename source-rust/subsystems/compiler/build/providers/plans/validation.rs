@@ -167,19 +167,6 @@ enum PlanValidationError<'a> {
         plan: &'a str,
         method: &'a str,
     },
-    RowNegativeVtableSlot {
-        plan: &'a str,
-        method: &'a str,
-        index: i64,
-    },
-    TableFieldMissingTable {
-        trait_name: &'a str,
-        method: &'a str,
-    },
-    RowTableMissingField {
-        plan: &'a str,
-        method: &'a str,
-    },
     RowCheckedAdapterMissingMachine {
         plan: &'a str,
         method: &'a str,
@@ -427,24 +414,6 @@ impl fmt::Display for PlanValidationError<'_> {
                 f,
                 "plan `{plan}` row `{method}` compiler intrinsic has no exact realization-machine identity"
             ),
-            Self::RowNegativeVtableSlot {
-                plan,
-                method,
-                index,
-            } => write!(
-                f,
-                "plan `{plan}` row `{method}` vtable slot index {index} is negative"
-            ),
-            Self::TableFieldMissingTable { trait_name, method } => write!(
-                f,
-                "external leaf for `{trait_name}::{method}` uses a table field, but its first parameter is not a readable borrow of a data declaration"
-            ),
-            Self::RowTableMissingField { plan, method } => {
-                write!(
-                    f,
-                    "plan `{plan}` row `{method}` table binding has no exact field identity"
-                )
-            }
             Self::RowCheckedAdapterMissingMachine { plan, method } => write!(
                 f,
                 "plan `{plan}` row `{method}` checked adapter has no exact machine identity"
@@ -915,30 +884,6 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             ProviderBinding::CompilerIntrinsic { machine } => {
                 if machine.is_empty() {
                     errors.push(PlanValidationError::RowIntrinsicMissingMachine {
-                        plan: &plan.name,
-                        method: &row.method,
-                    });
-                }
-            }
-            ProviderBinding::VtableSlot { index } => {
-                if *index < 0 {
-                    errors.push(PlanValidationError::RowNegativeVtableSlot {
-                        plan: &plan.name,
-                        method: &row.method,
-                        index: *index,
-                    });
-                }
-            }
-            ProviderBinding::VtableField { table, field, .. }
-            | ProviderBinding::TableFunction { table, field, .. } => {
-                if table.is_empty() {
-                    errors.push(PlanValidationError::TableFieldMissingTable {
-                        trait_name,
-                        method: &row.method,
-                    });
-                }
-                if field.is_empty() {
-                    errors.push(PlanValidationError::RowTableMissingField {
                         plan: &plan.name,
                         method: &row.method,
                     });

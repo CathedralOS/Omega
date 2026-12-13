@@ -47,9 +47,9 @@ pub enum OutgoingOperationBinding {
     },
     /// Compiler intrinsic with a closed target realization.
     CompilerIntrinsic { machine: String },
-    /// Opaque external or foreign binding (import, syscall, function field,
-    /// vtable slot/field, or table function). Uses the admitted boundary
-    /// contract and records the assumption on which the bound depends.
+    /// Opaque external or foreign binding (import, syscall, or function field).
+    /// Uses the admitted boundary contract and records the assumption on which
+    /// the bound depends.
     OpaqueExternal { kind: String, detail: String },
     /// Boundary requirement with no selected provider binding in this checked
     /// deployment.
@@ -1200,18 +1200,6 @@ fn describe_opaque_binding(binding: &ProviderBinding) -> (String, String) {
             "function field".to_owned(),
             Label::Debug(evaluated.selector()).to_string(),
         ),
-        ProviderBinding::VtableSlot { index } => (
-            "vtable slot".to_owned(),
-            OpaqueDetail::VtableSlot(*index).to_string(),
-        ),
-        ProviderBinding::VtableField { table, field, .. } => (
-            "vtable field".to_owned(),
-            OpaqueDetail::Qualified { table, field }.to_string(),
-        ),
-        ProviderBinding::TableFunction { table, field, .. } => (
-            "table function".to_owned(),
-            OpaqueDetail::Qualified { table, field }.to_string(),
-        ),
         ProviderBinding::CompilerIntrinsic { machine } => {
             ("compiler intrinsic".to_owned(), machine.clone())
         }
@@ -1365,18 +1353,14 @@ impl fmt::Display for Label<'_> {
     }
 }
 
-enum OpaqueDetail<'a> {
+enum OpaqueDetail {
     SyscallNumber(i64),
-    VtableSlot(i64),
-    Qualified { table: &'a str, field: &'a str },
 }
 
-impl fmt::Display for OpaqueDetail<'_> {
+impl fmt::Display for OpaqueDetail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SyscallNumber(number) => write!(f, "number {number}"),
-            Self::VtableSlot(index) => write!(f, "slot {index}"),
-            Self::Qualified { table, field } => write!(f, "{table}::{field}"),
         }
     }
 }

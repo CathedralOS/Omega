@@ -243,7 +243,7 @@ machine test_plan_header_row_bindings_and_coverage()
     assert_true(|schema_method_validation|::validate_service_reach_ids(@ordered_reach[..]));
     assert_true(!|schema_method_validation|::validate_service_reach_ids(@dup_reach[..]));
 
-    // 2. Per-row binding validation across Import, Syscall, VtableSlot, and CheckedAdapter.
+    // 2. Per-row binding validation across Import, Syscall, and CheckedAdapter, plus retired tag rejection.
     let good_import_row: |schema_method_validation|::ProviderRowBindingCheck = |schema_method_validation|::ProviderRowBindingCheck {
         declared_requirement_id: 10u64,
         selected_requirement_id: 11u64,
@@ -254,9 +254,6 @@ machine test_plan_header_row_bindings_and_coverage()
         function_field_requirement_matches: true,
         syscall_number: 0i64,
         intrinsic_machine_non_empty: false,
-        vtable_slot_index: 0i64,
-        table_name_non_empty: false,
-        field_name_non_empty: false,
         adapter_machine_valid: false,
         provider_type_non_empty: false,
         adapter_package_matches: false
@@ -268,11 +265,12 @@ machine test_plan_header_row_bindings_and_coverage()
     bad_syscall.syscall_number = -1i64;
     assert_true(|schema_method_validation|::validate_provider_row_binding(bad_syscall) == |schema_method_validation|::ROW_ERR_SYSCALL_NUMBER_RANGE);
 
-    mutable bad_vtable: |schema_method_validation|::ProviderRowBindingCheck = good_import_row;
-    bad_vtable.selected_requirement_id = 10u64;
-    bad_vtable.binding_kind = |schema_method_validation|::BINDING_KIND_VTABLE_SLOT;
-    bad_vtable.vtable_slot_index = -2i64;
-    assert_true(|schema_method_validation|::validate_provider_row_binding(bad_vtable) == |schema_method_validation|::ROW_ERR_NEGATIVE_VTABLE_SLOT);
+    mutable retired_tag_row: |schema_method_validation|::ProviderRowBindingCheck = good_import_row;
+    retired_tag_row.selected_requirement_id = 10u64;
+    retired_tag_row.binding_kind = 4u8;
+    assert_true(|schema_method_validation|::validate_provider_row_binding(retired_tag_row) == |schema_method_validation|::ROW_ERR_CHECKED_ADAPTER_INVALID);
+    retired_tag_row.binding_kind = 5u8;
+    assert_true(|schema_method_validation|::validate_provider_row_binding(retired_tag_row) == |schema_method_validation|::ROW_ERR_CHECKED_ADAPTER_INVALID);
 
     mutable bad_adapter: |schema_method_validation|::ProviderRowBindingCheck = good_import_row;
     bad_adapter.selected_requirement_id = 10u64;

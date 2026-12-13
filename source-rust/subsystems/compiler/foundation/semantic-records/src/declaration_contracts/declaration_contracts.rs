@@ -6,9 +6,6 @@ pub(crate) mod callable;
 pub enum ExternalBindingMechanism {
     Syscall,
     CompilerIntrinsic,
-    VtableSlot,
-    VtableField,
-    TableFunction,
 }
 
 impl ExternalBindingMechanism {
@@ -16,9 +13,6 @@ impl ExternalBindingMechanism {
         match self {
             Self::Syscall => "syscall",
             Self::CompilerIntrinsic => "compiler_intrinsic",
-            Self::VtableSlot => "vtable_slot",
-            Self::VtableField => "vtable_field",
-            Self::TableFunction => "table_function",
         }
     }
 
@@ -26,9 +20,6 @@ impl ExternalBindingMechanism {
         match self {
             Self::Syscall => 2,
             Self::CompilerIntrinsic => 3,
-            Self::VtableSlot => 4,
-            Self::VtableField => 5,
-            Self::TableFunction => 6,
         }
     }
 }
@@ -37,9 +28,6 @@ impl ExternalBindingMechanism {
 pub enum ExternalBindingIdentity {
     Syscall { number: i64 },
     CompilerIntrinsic,
-    VtableSlot { index: i64 },
-    VtableField { field: String },
-    TableFunction { field: String },
 }
 
 impl ExternalBindingIdentity {
@@ -47,9 +35,6 @@ impl ExternalBindingIdentity {
         match self {
             Self::Syscall { .. } => ExternalBindingMechanism::Syscall,
             Self::CompilerIntrinsic => ExternalBindingMechanism::CompilerIntrinsic,
-            Self::VtableSlot { .. } => ExternalBindingMechanism::VtableSlot,
-            Self::VtableField { .. } => ExternalBindingMechanism::VtableField,
-            Self::TableFunction { .. } => ExternalBindingMechanism::TableFunction,
         }
     }
 }

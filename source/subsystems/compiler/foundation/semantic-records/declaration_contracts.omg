@@ -6,9 +6,6 @@ use {wire}/codec_bytes.omg as cb;
 // ExternalBindingMechanism tags.
 public const EXT_BIND_SYSCALL: u8 = 0u8;
 public const EXT_BIND_COMPILER_INTRINSIC: u8 = 1u8;
-public const EXT_BIND_VTABLE_SLOT: u8 = 2u8;
-public const EXT_BIND_VTABLE_FIELD: u8 = 3u8;
-public const EXT_BIND_TABLE_FUNCTION: u8 = 4u8;
 
 // RankingViewId canonical values.
 public const RANKING_VIEW_NULL: u32 = 0u32;
@@ -61,9 +58,6 @@ public machine ext_binding_identity_tag(
     match mechanism {
         0u8 -> 2u8,
         1u8 -> 3u8,
-        2u8 -> 4u8,
-        3u8 -> 5u8,
-        4u8 -> 6u8,
         _ -> 0u8
     }
 }

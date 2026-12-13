@@ -97,44 +97,6 @@ impl PackagePolicyProviderBinding {
                     return Err("provider intrinsic lacks its overload identity");
                 }
             }
-            Self::VtableSlot { index } => {
-                if *index < 0 {
-                    return Err("provider vtable slot is negative");
-                }
-            }
-            Self::VtableField {
-                table,
-                field,
-                table_declaration,
-                storage,
-            }
-            | Self::TableFunction {
-                table,
-                field,
-                table_declaration,
-                storage,
-            } => {
-                table_declaration.validate_resolved()?;
-                if table.is_empty() || field.is_empty() {
-                    return Err(
-                        "internal compiler error: provider table binding has an empty field ID",
-                    );
-                }
-                match storage {
-                    Ok(storage)
-                        if storage.table_application.is_empty()
-                            || storage.field_declaration.is_empty() =>
-                    {
-                        return Err(
-                            "provider table binding lost its checked storage correspondence",
-                        );
-                    }
-                    Err(reason) if reason.is_empty() => {
-                        return Err("provider table binding lost its deferred refusal");
-                    }
-                    _ => {}
-                }
-            }
             Self::CheckedAdapter {
                 machine_identity,
                 machine_package_identity,

@@ -397,8 +397,6 @@ public const BINDING_KIND_FUNCTION_FIELD: u8 = 0u8;
 public const BINDING_KIND_IMPORT: u8 = 1u8;
 public const BINDING_KIND_SYSCALL: u8 = 2u8;
 public const BINDING_KIND_COMPILER_INTRINSIC: u8 = 3u8;
-public const BINDING_KIND_VTABLE_SLOT: u8 = 4u8;
-public const BINDING_KIND_TABLE_OR_VTABLE_FIELD: u8 = 5u8;
 public const BINDING_KIND_CHECKED_ADAPTER: u8 = 6u8;
 
 public const ROW_OK: u8 = 0u8;
@@ -410,8 +408,6 @@ public const ROW_ERR_FUNCTION_FIELD_MISMATCH: u8 = 5u8;
 public const ROW_ERR_IMPORT_TARGET_MISMATCH: u8 = 6u8;
 public const ROW_ERR_SYSCALL_NUMBER_RANGE: u8 = 7u8;
 public const ROW_ERR_INTRINSIC_MISSING_MACHINE: u8 = 8u8;
-public const ROW_ERR_NEGATIVE_VTABLE_SLOT: u8 = 9u8;
-public const ROW_ERR_TABLE_MISSING_TABLE_OR_FIELD: u8 = 10u8;
 public const ROW_ERR_CHECKED_ADAPTER_INVALID: u8 = 11u8;
 
 public const COVERAGE_OK: u8 = 0u8;
@@ -433,15 +429,12 @@ public data ProviderRowBindingCheck [copy] {
     declared_requirement_id: u64;
     selected_requirement_id: u64;
     syscall_number: i64;
-    vtable_slot_index: i64;
     has_calling_signature: bool;
     lifetime_partition_canonical: bool;
     binding_kind: u8;
     target_matches: bool;
     function_field_requirement_matches: bool;
     intrinsic_machine_non_empty: bool;
-    table_name_non_empty: bool;
-    field_name_non_empty: bool;
     adapter_machine_valid: bool;
     provider_type_non_empty: bool;
     adapter_package_matches: bool;
@@ -551,16 +544,6 @@ public machine validate_provider_row_binding(
                                         3u8 ->
                                             match !row.intrinsic_machine_non_empty {
                                                 true -> ROW_ERR_INTRINSIC_MISSING_MACHINE,
-                                                false -> ROW_OK
-                                            },
-                                        4u8 ->
-                                            match row.vtable_slot_index < 0i64 {
-                                                true -> ROW_ERR_NEGATIVE_VTABLE_SLOT,
-                                                false -> ROW_OK
-                                            },
-                                        5u8 ->
-                                            match !row.table_name_non_empty || !row.field_name_non_empty {
-                                                true -> ROW_ERR_TABLE_MISSING_TABLE_OR_FIELD,
                                                 false -> ROW_OK
                                             },
                                         6u8 ->

@@ -75,15 +75,6 @@ pub(in crate::encoding::recovery) fn binding(
             number: reader.i64()?,
         },
         1 => PackagePolicyExternalBinding::CompilerIntrinsic,
-        2 => PackagePolicyExternalBinding::VtableSlot {
-            index: reader.i64()?,
-        },
-        3 => PackagePolicyExternalBinding::VtableField {
-            field: reader.string()?,
-        },
-        4 => PackagePolicyExternalBinding::TableFunction {
-            field: reader.string()?,
-        },
         5 => PackagePolicyExternalBinding::NormalizedImport {
             target: target(reader)?,
             locator: locator(reader)?,
@@ -209,6 +200,15 @@ mod codec_tests {
                 ),
                 Err(Error::UnsupportedVersion),
             ));
+        }
+    }
+
+    #[test]
+    fn retired_external_binding_tags_reject_with_invalid_tag() {
+        for tag in [2u8, 3u8, 4u8, 7u8] {
+            let bytes = [tag];
+            let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+            assert_eq!(binding(&mut reader), Err(Error::InvalidTag));
         }
     }
 }

@@ -41,15 +41,6 @@ pub enum PackagePolicyExternalBinding {
         number: i64,
     },
     CompilerIntrinsic,
-    VtableSlot {
-        index: i64,
-    },
-    VtableField {
-        field: String,
-    },
-    TableFunction {
-        field: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

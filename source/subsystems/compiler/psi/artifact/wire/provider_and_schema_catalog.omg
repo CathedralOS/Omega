@@ -2364,13 +2364,9 @@ machine decode_external_binding(
     transition {
         tag.status != |codec|::CODEC_OK -> fail_u8(tag.status),
         tag.value == |external_wire|::TAG_BINDING_COMPILER_INTRINSIC -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: tag.value },
-        tag.value == |external_wire|::TAG_BINDING_SYSCALL || tag.value == |external_wire|::TAG_BINDING_VTABLE_SLOT -> {
+        tag.value == |external_wire|::TAG_BINDING_SYSCALL -> {
             let number_read: |wire|::ReadU64Result = |wire|::read_u64(wire_reader, bytes);
             |wire|::ReadU8Result { status: number_read.status, value: tag.value }
-        },
-        tag.value == |external_wire|::TAG_BINDING_VTABLE_FIELD || tag.value == |external_wire|::TAG_BINDING_TABLE_FUNCTION -> {
-            let field_read: |wire|::ReadSpanResult = |wire|::read_string_span(wire_reader, bytes);
-            |wire|::ReadU8Result { status: field_read.status, value: tag.value }
         },
         _ -> fail_u8(|codec|::CODEC_ERR_INVALID_TAG)
     }

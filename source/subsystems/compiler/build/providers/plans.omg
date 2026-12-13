@@ -1,4 +1,4 @@
-// ProviderPlan canonical BLAKE3 identity digest, full 8-variant ProviderBinding
+// ProviderPlan canonical BLAKE3 identity digest, full 5-variant ProviderBinding
 // encoding, order-independent FNV-1a report fingerprint, selected-provider equality,
 // and deterministic selection ordering.
 // Mirrors `source-rust/subsystems/compiler/build/providers/plans.rs` and
@@ -38,22 +38,19 @@ public data OptionalDigest32 [copy] {
     digest: [u8; 32];
 }
 
-// Complete 8-variant `ProviderBinding` payload mirroring `plans.rs::ProviderBinding`
+// Complete 5-variant `ProviderBinding` payload mirroring `plans.rs::ProviderBinding`
 // and `digest_encoder.rs::provider_binding`.
 public data ProviderBindingRecord [copy] {
     kind: u8;
     // Import: target_name in `text_a`, locator_kind in `locator_kind`,
     // locator fields in `text_b`/`text_c`/`text_d` or `ordinal`, receipt in `receipt_digest`.
     // FunctionField: target_name in `text_a`, selector in `selector_digest`, receipt in `receipt_digest`.
-    // Syscall / VtableSlot: signed value in `number_or_slot`.
+    // Syscall: signed value in `number_or_slot`.
     // CompilerIntrinsic: machine in `text_a`.
-    // VtableField / TableFunction: table in `text_a`, field in `text_b`,
-    //   storage_ok ? (table_app in `text_c`, field_decl in `text_d`) : (err in `text_c`).
     // CheckedAdapter: machine_identity in `text_a`, package in `package_identity`.
     locator_kind: u8;
     ordinal: u16;
     number_or_slot: i64;
-    storage_ok: bool;
     text_a: ShortText;
     text_b: ShortText;
     text_c: ShortText;
@@ -372,24 +369,7 @@ machine encode_optional_package_identity(
     };
 }
 
-machine encode_table_field_storage(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    b: @ProviderBindingRecord
-) {
-    match b.storage_ok {
-        true -> {
-            |dde|::dde_byte(enc, 1u8);
-            encode_short_text(enc, @b.text_c);
-            encode_short_text(enc, @b.text_d);
-        },
-        _ -> {
-            |dde|::dde_byte(enc, 0u8);
-            encode_short_text(enc, @b.text_c);
-        }
-    };
-}
-
-// Complete 8-variant `ProviderBinding` canonical BLAKE3 encoding mirroring `digest_encoder.rs::provider_binding`.
+// Complete 5-variant `ProviderBinding` canonical BLAKE3 encoding mirroring `digest_encoder.rs::provider_binding`.
 public machine encode_provider_binding_full(
     enc: @mutable |dde|::DomainDigestEncoder,
     b: @ProviderBindingRecord
@@ -441,22 +421,6 @@ public machine encode_provider_binding_full(
         3u8 -> {
             |dde|::dde_byte(enc, 3u8);
             encode_short_text(enc, @b.text_a);
-        },
-        4u8 -> {
-            |dde|::dde_byte(enc, 4u8);
-            |dde|::dde_i64(enc, b.number_or_slot);
-        },
-        5u8 -> {
-            |dde|::dde_byte(enc, 5u8);
-            encode_short_text(enc, @b.text_a);
-            encode_short_text(enc, @b.text_b);
-            encode_table_field_storage(enc, b);
-        },
-        6u8 -> {
-            |dde|::dde_byte(enc, 6u8);
-            encode_short_text(enc, @b.text_a);
-            encode_short_text(enc, @b.text_b);
-            encode_table_field_storage(enc, b);
         },
         _ -> {
             |dde|::dde_byte(enc, 7u8);

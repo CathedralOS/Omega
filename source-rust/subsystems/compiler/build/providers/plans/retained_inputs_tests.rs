@@ -1,6 +1,6 @@
 use crate::plans::digest_encoder::PROVIDER_PLAN_DOMAIN;
 use crate::plans::{
-    BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ProviderBinding, ProviderPlan,
+    BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ProviderPlan,
     ServiceCallingApplication, ServiceCallingPlan,
 };
 use component_description::retained_plan::ProviderPlanInput;
@@ -49,37 +49,6 @@ fn checked_provider_fixture_matches_the_published_plan() {
             "../../../psi-to-native/verification/component-description/tests/checked-provider.v8"
         ),
     );
-}
-
-#[test]
-fn table_field_correspondence_is_committed_and_received_in_full() {
-    use crate::plans::TableFieldStorage;
-    let storage = TableFieldStorage {
-        table_application: "closed-table<word>".into(),
-        field_declaration: "exact-package::table::invoke".into(),
-    };
-    for storage in [Ok(storage), Err("field is not address".into())] {
-        let mut plan = selected_plan();
-        plan.rows[0].binding = ProviderBinding::TableFunction {
-            table: "Table".into(),
-            field: "invoke".into(),
-            storage,
-        };
-        let bytes = plan.identity_preimage();
-        let received = ProviderPlanInput::read(&bytes, plan.identity_digest().as_bytes())
-            .expect("complete table-field preimage");
-        assert_eq!(received.rows.len(), 1);
-        assert!(received.rows[0].checked_adapter.is_none());
-        let mut changed = plan.clone();
-        let ProviderBinding::TableFunction { storage, .. } = &mut changed.rows[0].binding else {
-            panic!("table fixture");
-        };
-        match storage {
-            Ok(storage) => storage.field_declaration.push_str("-different-field"),
-            Err(reason) => reason.push_str("-different-refusal"),
-        }
-        assert_ne!(plan.identity_digest(), changed.identity_digest());
-    }
 }
 
 fn read(bytes: &[u8]) -> Result<ProviderPlanInput<'_>, &'static str> {

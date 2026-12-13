@@ -91,36 +91,3 @@ fn authored_same_stack_bytes_replace_the_unmeasured_reserve() {
         );
     }
 }
-
-#[test]
-fn legacy_table_provider_bindings_are_refused() {
-    let demanded = ["Leaves::output_string".to_owned()];
-    let identities = terminal_psi::TerminalIdentityTable::from(vec![
-        String::new(),
-        "Leaves::output_string".to_owned(),
-    ]);
-    for binding in [
-        ProviderBinding::VtableField {
-            table: "Protocol".to_owned(),
-            field: "output_string".to_owned(),
-            storage: Err("retired legacy vtable field".into()),
-        },
-        ProviderBinding::TableFunction {
-            table: "BootServices".to_owned(),
-            field: "output_string".to_owned(),
-            storage: Err("retired legacy table function".into()),
-        },
-        ProviderBinding::VtableSlot { index: 1 },
-    ] {
-        let plans = [leaf_plan(binding, 0)];
-        let error =
-            prepare_source_evaluated_bindings(&plans, &demanded, &[], &identities).unwrap_err();
-        assert!(
-            error[0]
-                .message
-                .contains("legacy table binding for `Leaves::output_string` is retired"),
-            "unexpected diagnostic: {}",
-            error[0].message
-        );
-    }
-}
