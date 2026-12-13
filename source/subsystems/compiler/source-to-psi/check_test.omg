@@ -4529,6 +4529,20 @@ machine check_polynomial_rank_progress(
     require_true(!compile_and_check_mono(unchanged, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_named_callable_factory(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_check_named_callable_factory(ts, prog, mono, ir, cs));
+}
+
 machine check_omitted_descriptors(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -4550,20 +4564,6 @@ machine check_omitted_descriptors(
     require_true(!compile_and_check_mono(missing_case, ts, prog, mono, ir, cs));
     let supplied_case: @[u8] = "data F = machine() reaches none; data R { case Empty; case Full(f: F, n: u64); } machine read() {} machine main() { mutable v: R = R::Full { f: read, .. }; }";
     require_true(compile_and_check_mono(supplied_case, ts, prog, mono, ir, cs));
-}
-
-machine check_named_callable_factory(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
-)
-    satisfies CheckTests::run
-    crashes? Trap
-    terminates?
-{
-    require_true(test_check_named_callable_factory(ts, prog, mono, ir, cs));
 }
 
 machine check_arithmetic_cancellation_modes(
