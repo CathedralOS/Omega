@@ -1,0 +1,650 @@
+use request_outcome.omg as outcome;
+use runtime_consent.omg as consent;
+use compiler.omg as facade;
+
+public trait CompilerFacadeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_request_outcomes_and_halt_values()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    // 1. bounded_refusal_retains_the_first_provision_among_errors
+    let first_provision: |outcome|::ExceededProvision = |outcome|::make_exceeded_provision(|outcome|::COVERAGE_FORM_ENTRY_SIGNATURE, 13u64);
+    let second_provision: |outcome|::ExceededProvision = |outcome|::make_exceeded_provision(|outcome|::COVERAGE_FORM_CALL_FORM, 23u64);
+    let bounded_diagnostics: [|outcome|::DiagnosticRecord; 4] = [
+        |outcome|::diagnostic_warning(1u32),
+        |outcome|::diagnostic_incomplete(2u32, first_provision),
+        |outcome|::diagnostic_note(3u32),
+        |outcome|::diagnostic_incomplete(4u32, second_provision)
+    ];
+    let bounded_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_of_refusal(bounded_diagnostics[0u64..4u64]);
+    require_true(|outcome|::outcome_equals(bounded_outcome, |outcome|::outcome_incomplete(first_provision)));
+
+    // 2. a_definitive_error_or_absence_of_errors_rejects
+    let definitive_error: |outcome|::DiagnosticRecord = |outcome|::diagnostic_error(10u32);
+    let limit_error: |outcome|::DiagnosticRecord = |outcome|::diagnostic_incomplete(11u32, first_provision);
+    let error_then_limit: [|outcome|::DiagnosticRecord; 2] = [definitive_error, limit_error];
+    let limit_then_error: [|outcome|::DiagnosticRecord; 2] = [limit_error, definitive_error];
+    let warning_only: [|outcome|::DiagnosticRecord; 1] = [|outcome|::diagnostic_warning(12u32)];
+    require_true(|outcome|::outcome_equals(|outcome|::outcome_of_refusal(error_then_limit[0u64..2u64]), |outcome|::outcome_reject()));
+    require_true(|outcome|::outcome_equals(|outcome|::outcome_of_refusal(limit_then_error[0u64..2u64]), |outcome|::outcome_reject()));
+    require_true(|outcome|::outcome_equals(|outcome|::outcome_of_refusal(warning_only[0u64..1u64]), |outcome|::outcome_reject()));
+    require_true(|outcome|::outcome_equals(|outcome|::outcome_of_refusal(warning_only[0u64..0u64]), |outcome|::outcome_reject()));
+
+    // 3. a_checker_or_optimization_publication_defect_halts_as_internal_failure
+    let source_violation: |outcome|::DiagnosticRecord = |outcome|::diagnostic_with_refusal_kind(
+        |outcome|::diagnostic_error(20u32),
+        |outcome|::REFUSAL_KIND_CHECKING_RULE_VIOLATION
+    );
+    let checker_defect: |outcome|::DiagnosticRecord = |outcome|::diagnostic_with_refusal_kind(
+        |outcome|::diagnostic_error(21u32),
+        |outcome|::REFUSAL_KIND_CHECKING_CHECKER_DEFECT
+    );
+    let opt_defect: |outcome|::DiagnosticRecord = |outcome|::diagnostic_with_refusal_kind(
+        |outcome|::diagnostic_error(22u32),
+        |outcome|::REFUSAL_KIND_CHECKING_OPTIMIZATION_PUBLICATION_FAILED
+    );
+    let defect_only: [|outcome|::DiagnosticRecord; 1] = [checker_defect];
+    let defect_last: [|outcome|::DiagnosticRecord; 3] = [source_violation, limit_error, checker_defect];
+    let defect_first: [|outcome|::DiagnosticRecord; 3] = [opt_defect, limit_error, source_violation];
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_of_refusal(defect_only[0u64..1u64])) == 3u8);
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_of_refusal(defect_last[0u64..3u64])) == 3u8);
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_of_refusal(defect_first[0u64..3u64])) == 3u8);
+
+    // Non-error notes carrying internal defect refusal kind must NOT become InternalFailure
+    let note_with_defect: |outcome|::DiagnosticRecord = |outcome|::diagnostic_with_refusal_kind(
+        |outcome|::diagnostic_note(23u32),
+        |outcome|::REFUSAL_KIND_CHECKING_CHECKER_DEFECT
+    );
+    let note_and_source: [|outcome|::DiagnosticRecord; 2] = [note_with_defect, source_violation];
+    require_true(|outcome|::outcome_equals(|outcome|::outcome_of_refusal(note_and_source[0u64..2u64]), |outcome|::outcome_reject()));
+
+    // 4. compiler_halt_values_follow_the_request_contract
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_complete()) == 0u8);
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_reject()) == 1u8);
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_incomplete(first_provision)) == 2u8);
+    require_true(|outcome|::outcome_halt_value(|outcome|::outcome_internal_failure()) == 3u8);
+
+    // 5. outcome_of_stage_validation
+    require_true(|outcome|::outcome_equals(
+        |outcome|::outcome_of_stage_validation(|outcome|::NATIVE_VALIDATION_ERROR_COMPILATION, bounded_diagnostics[0u64..4u64]),
+        |outcome|::outcome_incomplete(first_provision)
+    ));
+    require_true(|outcome|::outcome_equals(
+        |outcome|::outcome_of_stage_validation(|outcome|::NATIVE_VALIDATION_ERROR_UNAVAILABLE, bounded_diagnostics[0u64..0u64]),
+        |outcome|::outcome_reject()
+    ));
+    require_true(|outcome|::outcome_equals(
+        |outcome|::outcome_of_stage_validation(|outcome|::NATIVE_VALIDATION_ERROR_FAILED, bounded_diagnostics[0u64..0u64]),
+        |outcome|::outcome_internal_failure()
+    ));
+}
+
+public machine test_runtime_consent_realized_permissions_and_exit_guard()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    // Exact 1:1 port of `the_exit_implementation_cannot_satisfy_the_supplied_exit_permission`
+    // Text pool: "ProcessExit::exit_process" (0..25), "ProcessExitPrimitive" (25..45), "ProcessExit" (45..56)
+    let text_pool: [u8; 56] = [
+        80u8,
+        114u8,
+        111u8,
+        99u8,
+        101u8,
+        115u8,
+        115u8,
+        69u8,
+        120u8,
+        105u8,
+        116u8,
+        58u8,
+        58u8,
+        101u8,
+        120u8,
+        105u8,
+        116u8,
+        95u8,
+        112u8,
+        114u8,
+        111u8,
+        99u8,
+        101u8,
+        115u8,
+        115u8,
+        80u8,
+        114u8,
+        111u8,
+        99u8,
+        101u8,
+        115u8,
+        115u8,
+        69u8,
+        120u8,
+        105u8,
+        116u8,
+        80u8,
+        114u8,
+        105u8,
+        109u8,
+        105u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        80u8,
+        114u8,
+        111u8,
+        99u8,
+        101u8,
+        115u8,
+        115u8,
+        69u8,
+        120u8,
+        105u8,
+        116u8
+    ];
+    let identities: [|consent|::TextSpan; 2] = [
+        |consent|::TextSpan { offset: 0u32, length: 25u32 },
+        |consent|::TextSpan { offset: 25u32, length: 20u32 }
+    ];
+    let schema: |consent|::Digest32 = |consent|::digest32_filled(1u8);
+    let other_schema: |consent|::Digest32 = |consent|::digest32_filled(4u8);
+    let package_id: |consent|::Digest32 = |consent|::digest32_filled(2u8);
+    let plan_digest: |consent|::Digest32 = |consent|::digest32_filled(3u8);
+    let termination: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition {
+        authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
+    };
+    let empty_disposition: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition {
+        authority_mask: |consent|::TERMINAL_AUTHORITY_NONE
+    };
+    let grant: |consent|::ServiceTerminalAuthorityPermission = |consent|::ServiceTerminalAuthorityPermission {
+        service_schema: schema,
+        requirement_identity_index: 0u32,
+        permitted: termination
+    };
+    let implementation: |consent|::ServiceTerminalAuthorityPermission = |consent|::ServiceTerminalAuthorityPermission {
+        service_schema: schema,
+        requirement_identity_index: 1u32,
+        permitted: termination
+    };
+
+    mutable binding: |consent|::AcceptedSemanticBinding;
+    binding.role = |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32;
+    binding.package_identity = package_id;
+    binding.declaration_path = |consent|::TextSpan { offset: 45u32, length: 11u32 };
+    binding.normalized_schema_digest = schema;
+    binding.provider_plan_digest = plan_digest;
+    binding.permission_count = 1u64;
+    binding.permissions[0u64] = grant;
+
+    let valid_rows: [|consent|::ServiceTerminalAuthorityPermission; 2] = [implementation, grant];
+    mutable realized: |consent|::RealizedServicePermissions;
+    require_true(|consent|::realized_service_permissions_new(valid_rows[0u64..2u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
+
+    let matched: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
+        @realized,
+        text_pool[0u64..56u64],
+        binding,
+        identities[0u64..2u64],
+        text_pool[0u64..56u64],
+        grant
+    );
+    require_true(matched.ok && matched.requirement_text.offset == 0u32 && matched.requirement_text.length == 25u32);
+
+    // Substituting only the implementation permission must fail
+    let impl_only: [|consent|::ServiceTerminalAuthorityPermission; 1] = [implementation];
+    require_true(|consent|::realized_service_permissions_new(impl_only[0u64..1u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
+    let impl_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
+        @realized,
+        text_pool[0u64..56u64],
+        binding,
+        identities[0u64..2u64],
+        text_pool[0u64..56u64],
+        grant
+    );
+    require_true(!impl_res.ok && impl_res.error_code == |consent|::CONSENT_ERROR_TARGET_DISPOSITION_MISMATCH);
+
+    // Substituting wrong schema must fail
+    let wrong_schema_row: [|consent|::ServiceTerminalAuthorityPermission; 1] = [|consent|::ServiceTerminalAuthorityPermission { service_schema: other_schema, requirement_identity_index: 0u32, permitted: termination }];
+    require_true(|consent|::realized_service_permissions_new(wrong_schema_row[0u64..1u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
+    let wrong_schema_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
+        @realized,
+        text_pool[0u64..56u64],
+        binding,
+        identities[0u64..2u64],
+        text_pool[0u64..56u64],
+        grant
+    );
+    require_true(!wrong_schema_res.ok);
+
+    // Substituting empty disposition must fail
+    let empty_disp_row: [|consent|::ServiceTerminalAuthorityPermission; 1] = [|consent|::ServiceTerminalAuthorityPermission { service_schema: schema, requirement_identity_index: 0u32, permitted: empty_disposition }];
+    require_true(|consent|::realized_service_permissions_new(empty_disp_row[0u64..1u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
+    let empty_disp_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
+        @realized,
+        text_pool[0u64..56u64],
+        binding,
+        identities[0u64..2u64],
+        text_pool[0u64..56u64],
+        grant
+    );
+    require_true(!empty_disp_res.ok && empty_disp_res.error_code == |consent|::CONSENT_ERROR_TARGET_DISPOSITION_MISMATCH);
+
+    // Duplicate receiver permissions must be rejected
+    let duplicate_rows: [|consent|::ServiceTerminalAuthorityPermission; 2] = [grant, grant];
+    require_true(|consent|::realized_service_permissions_new(duplicate_rows[0u64..2u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_ERROR_DUPLICATE_RECEIVER_PERMISSION);
+}
+
+public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    // Pool: "ProcessExit" (0..11), "exit_process" (11..23), "Clock" (23..28)
+    let pool: [u8; 28] = [
+        80u8,
+        114u8,
+        111u8,
+        99u8,
+        101u8,
+        115u8,
+        115u8,
+        69u8,
+        120u8,
+        105u8,
+        116u8,
+        101u8,
+        120u8,
+        105u8,
+        116u8,
+        95u8,
+        112u8,
+        114u8,
+        111u8,
+        99u8,
+        101u8,
+        115u8,
+        115u8,
+        67u8,
+        108u8,
+        111u8,
+        99u8,
+        107u8
+    ];
+    let pkg_root: |consent|::Digest32 = |consent|::digest32_filled(10u8);
+    let pkg_supplier: |consent|::Digest32 = |consent|::digest32_filled(20u8);
+    let toolchain_digest: |consent|::Digest32 = |consent|::digest32_filled(30u8);
+    let schema: |consent|::Digest32 = |consent|::digest32_filled(40u8);
+    let plan: |consent|::Digest32 = |consent|::digest32_filled(50u8);
+
+    let traits: [|consent|::TraitDeclarationRecord; 3] = [
+        |consent|::TraitDeclarationRecord {
+            symbol_id: 101u64,
+            is_boundary: true,
+            in_product_scope: true,
+            display_path: |consent|::TextSpan { offset: 0u32, length: 11u32 },
+            core_vocabulary: |consent|::CORE_VOCABULARY_PROCESS_EXIT_SERVICE,
+            has_package_identity: false,
+            package_identity: |consent|::digest32_zero()
+        },
+        |consent|::TraitDeclarationRecord {
+            symbol_id: 202u64,
+            is_boundary: true,
+            in_product_scope: true,
+            display_path: |consent|::TextSpan { offset: 23u32, length: 5u32 },
+            core_vocabulary: |consent|::CORE_VOCABULARY_NONE,
+            has_package_identity: true,
+            package_identity: pkg_supplier
+        },
+        |consent|::TraitDeclarationRecord {
+            symbol_id: 303u64,
+            is_boundary: false,
+            in_product_scope: true,
+            display_path: |consent|::TextSpan { offset: 23u32, length: 5u32 },
+            core_vocabulary: |consent|::CORE_VOCABULARY_NONE,
+            has_package_identity: true,
+            package_identity: pkg_supplier
+        }
+    ];
+
+    mutable exit_binding: |consent|::AcceptedSemanticBinding;
+    exit_binding.role = |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32;
+    exit_binding.package_identity = pkg_supplier;
+    exit_binding.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
+    exit_binding.normalized_schema_digest = schema;
+    exit_binding.provider_plan_digest = plan;
+    exit_binding.permission_count = 1u64;
+    exit_binding.permissions[0u64] = |consent|::ServiceTerminalAuthorityPermission {
+        service_schema: schema,
+        requirement_identity_index: 0u32,
+        permitted: |consent|::TerminalAuthorityDisposition {
+            authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
+        }
+    };
+
+    let exit_decl: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration(
+        traits[0u64..3u64],
+        pool[0u64..28u64],
+        exit_binding,
+        pool[0u64..28u64]
+    );
+    require_true(exit_decl.ok && exit_decl.symbol_id == 101u64);
+
+    // Nominal identity: package owner, toolchain owner, and invalid custody paths
+    let pkg_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
+        symbol_valid: true,
+        has_package_identity: true,
+        package_identity: pkg_supplier,
+        has_toolchain_source: false,
+        toolchain_digest_ok: false,
+        toolchain_digest: |consent|::digest32_zero(),
+        authored_path_ok: true,
+        authored_path: |consent|::TextSpan { offset: 23u32, length: 5u32 }
+    };
+    let pkg_nominal: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(pkg_custody);
+    require_true(pkg_nominal.ok && pkg_nominal.identity.owner_kind == |consent|::NOMINAL_OWNER_PACKAGE);
+
+    let toolchain_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
+        symbol_valid: true,
+        has_package_identity: false,
+        package_identity: |consent|::digest32_zero(),
+        has_toolchain_source: true,
+        toolchain_digest_ok: true,
+        toolchain_digest: toolchain_digest,
+        authored_path_ok: true,
+        authored_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }
+    };
+    let toolchain_nominal: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(toolchain_custody);
+    require_true(toolchain_nominal.ok && toolchain_nominal.identity.owner_kind == |consent|::NOMINAL_OWNER_TOOLCHAIN_SOURCE);
+
+    let stale_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
+        symbol_valid: false,
+        has_package_identity: true,
+        package_identity: pkg_supplier,
+        has_toolchain_source: false,
+        toolchain_digest_ok: false,
+        toolchain_digest: |consent|::digest32_zero(),
+        authored_path_ok: true,
+        authored_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }
+    };
+    let stale_res: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(stale_custody);
+    require_true(!stale_res.ok && stale_res.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
+
+    // End-to-end compare_runtime_consent lock agreement and mismatch refusal
+    let identities: [|consent|::TextSpan; 1] = [|consent|::TextSpan { offset: 11u32, length: 12u32 }];
+    let grant_row: |consent|::RootProviderGrantRow = |consent|::RootProviderGrantRow {
+        provider_package: pkg_supplier,
+        target_profile_id: 7u64,
+        provider_plan_digest: plan
+    };
+    let grants: [|consent|::RootProviderGrantRow; 1] = [grant_row];
+    let proposal_perms: [|consent|::ServiceTerminalAuthorityPermission; 1] = [exit_binding.permissions[0u64]];
+    let bindings: [|consent|::AcceptedSemanticBinding; 1] = [exit_binding];
+
+    let req_identity: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
+        owner_kind: |consent|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
+        owner_digest: toolchain_digest,
+        path: |consent|::TextSpan { offset: 11u32, length: 12u32 }
+    };
+    mutable service_decl: |consent|::RuntimeServiceDeclarationRecord;
+    service_decl.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
+    service_decl.package_identity = pkg_supplier;
+    service_decl.is_process_exit_service = true;
+    service_decl.has_service_identity = true;
+    service_decl.service_identity = toolchain_nominal.identity;
+    service_decl.requirement_count = 1u64;
+    service_decl.requirements[0u64] = |consent|::RuntimeServiceRequirementRow {
+        callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 },
+        requirement_identity: req_identity
+    };
+    let service_decls: [|consent|::RuntimeServiceDeclarationRecord; 1] = [service_decl];
+
+    mutable assumptions: |consent|::ComponentAssumptionList;
+    assumptions.row_count = 1u64;
+    assumptions.rows[0u64] = |consent|::PackagePolicyComponentAssumption {
+        component: pkg_supplier,
+        assumption_id: 99u64,
+        bound_rows_hash: 777u64
+    };
+
+    mutable lock: |consent|::TerminalPermissionAcceptance;
+    lock.expected_package = pkg_root;
+    lock.expected_target_profile_id = 7u64;
+    lock.permission_count = 1u64;
+    lock.permissions[0u64] = |consent|::RuntimeServicePermission {
+        service_identity: toolchain_nominal.identity,
+        requirement_identity: req_identity,
+        permitted: |consent|::TerminalAuthorityDisposition {
+            authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
+        }
+    };
+    lock.assumption_count = 1u64;
+    lock.assumptions[0u64] = assumptions.rows[0u64];
+
+    let match_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent(
+        @lock,
+        pool[0u64..28u64],
+        true,
+        pkg_root,
+        7u64,
+        grants[0u64..1u64],
+        grants[0u64..1u64],
+        proposal_perms[0u64..1u64],
+        identities[0u64..1u64],
+        pool[0u64..28u64],
+        @assumptions,
+        bindings[0u64..1u64],
+        identities[0u64..1u64],
+        pool[0u64..28u64],
+        service_decls[0u64..1u64],
+        pool[0u64..28u64]
+    );
+    require_true(match_res.ok && match_res.matched_permission_count == 1u64 && match_res.matched_assumption_count == 1u64);
+
+    // Missing product package identity must be refused
+    let missing_pkg_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent(
+        @lock,
+        pool[0u64..28u64],
+        false,
+        pkg_root,
+        7u64,
+        grants[0u64..1u64],
+        grants[0u64..1u64],
+        proposal_perms[0u64..1u64],
+        identities[0u64..1u64],
+        pool[0u64..28u64],
+        @assumptions,
+        bindings[0u64..1u64],
+        identities[0u64..1u64],
+        pool[0u64..28u64],
+        service_decls[0u64..1u64],
+        pool[0u64..28u64]
+    );
+    require_true(!missing_pkg_res.ok && missing_pkg_res.diagnostic.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
+}
+
+public machine test_package_review_transitive_closure_and_direct_retention()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(1u8);
+    let direct_pkg: |consent|::Digest32 = |consent|::digest32_filled(2u8);
+    let transitive_pkg: |consent|::Digest32 = |consent|::digest32_filled(3u8);
+    let subject_digest: |consent|::Digest32 = |consent|::digest32_filled(9u8);
+
+    mutable checked: |facade|::CheckedPackageSource;
+    checked.has_subject = true;
+    checked.subject = root_pkg;
+    checked.declarations_id = 42u64;
+    checked.published_artifact_id = 55u64;
+    checked.artifact_producer_trusted = true;
+    checked.independent_packages_valid = true;
+    checked.direct_supplier_count = 1u64;
+    checked.direct_suppliers[0u64] = direct_pkg;
+    checked.emits_component_description = true;
+
+    mutable desc_direct: |facade|::ExportedComponentDescription;
+    desc_direct.package_identity = direct_pkg;
+    desc_direct.expected_subject = subject_digest;
+    desc_direct.actual_subject = subject_digest;
+    desc_direct.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
+    desc_direct.verification_valid = true;
+    desc_direct.independent_supplier_count = 1u64;
+    desc_direct.independent_suppliers[0u64] = transitive_pkg;
+    desc_direct.assumption_offset = 0u64;
+    desc_direct.assumption_count = 1u64;
+
+    mutable desc_transitive: |facade|::ExportedComponentDescription;
+    desc_transitive.package_identity = transitive_pkg;
+    desc_transitive.expected_subject = subject_digest;
+    desc_transitive.actual_subject = subject_digest;
+    desc_transitive.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
+    desc_transitive.verification_valid = true;
+    desc_transitive.independent_supplier_count = 0u64;
+    desc_transitive.assumption_offset = 1u64;
+    desc_transitive.assumption_count = 1u64;
+
+    let descriptions: [|facade|::ExportedComponentDescription; 2] = [desc_direct, desc_transitive];
+    let assumption_pool: [|consent|::ComponentAssumptionInput; 2] = [
+        |consent|::ComponentAssumptionInput {
+            component: direct_pkg,
+            assumption_id: 1u64,
+            bound_rows_hash: 100u64,
+            valid: true
+        },
+        |consent|::ComponentAssumptionInput {
+            component: transitive_pkg,
+            assumption_id: 2u64,
+            bound_rows_hash: 200u64,
+            valid: true
+        }
+    ];
+
+    mutable reviewed: |facade|::ReviewedPackageProviders;
+    |facade|::review_package_providers(checked, root_pkg, descriptions[0u64..2u64], assumption_pool[0u64..2u64], 88u64, @mutable reviewed);
+    require_true(reviewed.ok);
+    // Consent covers the full transitive closure (both direct and transitive assumptions)
+    require_true(reviewed.component_assumptions.row_count == 2u64);
+    // Only immediate direct supplier is retained for provider slots
+    require_true(reviewed.direct_imported_count == 1u64);
+    require_true(|consent|::digest32_equals(reviewed.direct_imported[0u64].package_identity, direct_pkg));
+    require_true(reviewed.has_component_description);
+
+    // Subject mismatch must fail with CompilerOrchestrationFailed
+    let wrong_root: |consent|::Digest32 = |consent|::digest32_filled(99u8);
+    |facade|::review_package_providers(checked, wrong_root, descriptions[0u64..2u64], assumption_pool[0u64..2u64], 88u64, @mutable reviewed);
+    require_true(!reviewed.ok && reviewed.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED);
+}
+
+public machine test_compile_dispatch_target_rows_cohorts_and_timings()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    mutable base_program: |facade|::ProgramDescriptor;
+    base_program.kind = |facade|::PROGRAM_KIND_SOURCE;
+    base_program.target_profile_id = 1u64;
+    base_program.application_metadata_id = 500u64;
+    base_program.source_compile_ok = true;
+    base_program.source_compile_duration_us = 120u64;
+    base_program.artifact_producer_trusted = true;
+    base_program.target_prepare_status = |facade|::TARGET_PREP_OK;
+    base_program.prepare_duration_us = 80u64;
+    base_program.runtime_admit_ok = true;
+    base_program.native_emit_ok = true;
+    base_program.emit_duration_us = 240u64;
+    base_program.program_id = 777u64;
+    base_program.advisory_count = 2u64;
+    base_program.has_runtime_consent = false;
+    base_program.consent_check_ok = true;
+    base_program.unaccepted_assumption_count = 0u64;
+
+    mutable validators: |facade|::StageValidatorRequest;
+    validators.stage_count = 2u64;
+    validators.requested_stages[0u64] = 11u32;
+    validators.requested_stages[1u64] = 12u32;
+    validators.validator_available = true;
+    validators.validator_passes = true;
+
+    let calling_targets: [u64; 1] = [1u64];
+    mutable timings: |facade|::CompileTimingsRecorder = |facade|::timings_recorder_new(true);
+    mutable output: |facade|::CompileOutput;
+
+    // 1. Psi compile records stages_not_produced and source timing
+    |facade|::compile_with_timings(|facade|::COMPILE_REQUEST_PSI, calling_targets[0u64..1u64], base_program, validators, @mutable timings, @mutable output);
+    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_PSI && output.validation_count == 2u64);
+    require_true(output.validations[0u64].status == |facade|::VALIDATION_STATUS_NOT_PRODUCED);
+    require_true(output.validations[0u64].reason_code == |facade|::STAGE_NOT_PRODUCED_PSI_BEFORE_TARGET);
+    require_true(timings.source_compile_microseconds == 120u64 && timings.source_compile_measurements == 1u64);
+
+    // 2. Native compile succeeds with passed stage validators and records prepare/emit timings
+    |facade|::compile_with_timings(|facade|::COMPILE_REQUEST_NATIVE, calling_targets[0u64..1u64], base_program, validators, @mutable timings, @mutable output);
+    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_NATIVE && output.application_metadata_id == 500u64);
+    require_true(output.validation_count == 2u64 && output.validations[0u64].status == |facade|::VALIDATION_STATUS_PASSED);
+    require_true(timings.prepare_target_microseconds == 80u64 && timings.emit_target_microseconds == 240u64);
+
+    // 3. ContainedPsi is allowed on Runtime but refused on Native and both cohort endpoints
+    mutable contained_program: |facade|::ProgramDescriptor = base_program;
+    contained_program.kind = |facade|::PROGRAM_KIND_CONTAINED_PSI;
+    |facade|::compile(|facade|::COMPILE_REQUEST_RUNTIME, calling_targets[0u64..1u64], contained_program, validators, @mutable output);
+    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_RUNTIME);
+
+    |facade|::compile(|facade|::COMPILE_REQUEST_NATIVE, calling_targets[0u64..1u64], contained_program, validators, @mutable output);
+    require_true(!output.ok && output.diagnostics[0u64].message_code == |facade|::COMPILER_ERROR_CONTAINED_NATIVE_REFUSED);
+
+    let cohort_entries: [u64; 3] = [10u64, 20u64, 30u64];
+    let contained_runtime_cohort: |facade|::CohortCompileOutput = |facade|::compile_runtime_cohort(
+        contained_program,
+        cohort_entries[0u64..3u64],
+        @mutable timings
+    );
+    require_true(!contained_runtime_cohort.ok && contained_runtime_cohort.diagnostic.message_code == |facade|::COMPILER_ERROR_CONTAINED_COHORT_REFUSED);
+
+    let contained_native_cohort: |facade|::CohortCompileOutput = |facade|::compile_native_cohort(
+        contained_program,
+        cohort_entries[0u64..3u64],
+        true,
+        0u64,
+        @mutable timings
+    );
+    require_true(!contained_native_cohort.ok && contained_native_cohort.diagnostic.message_code == |facade|::COMPILER_ERROR_CONTAINED_NATIVE_REFUSED);
+
+    // 4. Native cohort emits all 3 entries with 2 extra roots
+    let native_cohort: |facade|::CohortCompileOutput = |facade|::compile_native_cohort(base_program, cohort_entries[0u64..3u64], true, 0u64, @mutable timings);
+    require_true(native_cohort.ok && native_cohort.extra_root_count == 2u64 && native_cohort.emitted_image_count == 3u64);
+
+    // 5. Unaccepted assumptions without runtime consent lock are refused
+    mutable unaccepted_program: |facade|::ProgramDescriptor = base_program;
+    unaccepted_program.unaccepted_assumption_count = 2u64;
+    |facade|::compile(|facade|::COMPILE_REQUEST_NATIVE, calling_targets[0u64..1u64], unaccepted_program, validators, @mutable output);
+    require_true(!output.ok && output.diagnostics[0u64].message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
+
+    // 6. CheckedTargetRow complete vs incomplete supply
+    let complete_row: |facade|::CheckedTargetRow = |facade|::check_target_program(base_program, @mutable timings);
+    let completion: |facade|::CheckedRowCompletion = |facade|::checked_target_row_into_complete(complete_row);
+    require_true(completion.ok && completion.advisory_count == 2u64 && completion.program_id == 777u64);
+
+    mutable incomplete_program: |facade|::ProgramDescriptor = base_program;
+    incomplete_program.target_prepare_status = |facade|::TARGET_PREP_INCOMPLETE_SUPPLY;
+    incomplete_program.missing_supply_count = 3u64;
+    let incomplete_row: |facade|::CheckedTargetRow = |facade|::check_target_program(incomplete_program, @mutable timings);
+    require_true(incomplete_row.ok && incomplete_row.has_missing_supplies && !incomplete_row.has_program);
+    let req_complete: |facade|::CheckedRowCompletion = |facade|::checked_target_row_require_complete(incomplete_row);
+    require_true(!req_complete.ok);
+}

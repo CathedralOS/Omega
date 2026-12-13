@@ -1,0 +1,874 @@
+// 1:1 Omega port of read-only display queries for a source-produced Psi module
+// from `source-rust/subsystems/compiler/source-to-psi/inspection.rs`.
+
+use source_to_psi.omg as s2p;
+
+public const MAX_INSPECTION_MACHINES: u64 = 16u64;
+public const MAX_INSPECTION_RECORDS: u64 = 16u64;
+public const MAX_RECORD_FIELDS: u64 = 8u64;
+public const MAX_INSPECTION_SYMBOLS: u64 = 32u64;
+public const MAX_INSPECTION_FILES: u64 = 16u64;
+public const MAX_MACHINE_BLOCKS: u64 = 16u64;
+public const MAX_MACHINE_OPERATIONS: u64 = 32u64;
+
+public const DEPENDENCY_SCOPE_PRODUCT: u8 = 0u8;
+public const DEPENDENCY_SCOPE_BUILD: u8 = 1u8;
+
+public data TextRange [copy] {
+    offset: u32;
+    length: u32;
+}
+
+public data SourcePosition [copy] {
+    line: u64;
+    column: u64;
+}
+
+public data SourceSpan [copy] {
+    source_id: u32;
+    start: u64;
+    end: u64;
+}
+
+public data InspectionLocation [copy] {
+    found: bool;
+    path: TextRange;
+    position: SourcePosition;
+}
+
+public data NameLookupResult [copy] {
+    found: bool;
+    name: TextRange;
+}
+
+public data SourceLinesResult [copy] {
+    has_value: bool;
+    line_count: u64;
+}
+
+public data SymbolRecord [copy] {
+    symbol_id: u64;
+    name: TextRange;
+    has_provenance_span: bool;
+    provenance_span: SourceSpan;
+}
+
+public data FieldCorrespondence [copy] {
+    field_id: u64;
+    declaration_symbol: u64;
+}
+
+public data SourceRecordCorrespondence [copy] {
+    record_id: u64;
+    declaration_symbol: u64;
+    field_count: u64;
+    fields: [FieldCorrespondence; 8];
+}
+
+public data StructuralTypeEntry [copy] {
+    structural_type_id: u64;
+    is_record: bool;
+    field_count: u64;
+    field_ids: [u64; 8];
+}
+
+public data AuthoredSpanEntry [copy] {
+    has_authored_span: bool;
+    authored_span: SourceSpan;
+}
+
+public data MachineElaborationRecord [copy] {
+    machine_id: u64;
+    machine_name: TextRange;
+    block_count: u64;
+    blocks: [AuthoredSpanEntry; 16];
+    operation_count: u64;
+    operations: [AuthoredSpanEntry; 32];
+}
+
+public data SelectedSourceFile [copy] {
+    source_id: u32;
+    is_toolchain: bool;
+    dependency_scope: u8;
+    has_logical_filename: bool;
+    logical_filename_ok: bool;
+    logical_filename: TextRange;
+    source_text: TextRange;
+}
+
+public data SourceInspection {
+    accepted_available: bool;
+    artifact_id: u64;
+    has_source_map: bool;
+    machine_count: u64;
+    machines: [MachineElaborationRecord; 16];
+    record_count: u64;
+    source_records: [SourceRecordCorrespondence; 16];
+    structural_type_count: u64;
+    structural_types: [StructuralTypeEntry; 16];
+    symbol_count: u64;
+    symbols: [SymbolRecord; 32];
+    file_count: u64;
+    selected_files: [SelectedSourceFile; 16];
+}
+
+public data InspectOriginsResult [copy] {
+    status: |s2p|::SourceStatus;
+    artifact_id: u64;
+}
+
+// Exact 1:1 port of `source_text::SourcePosition::of`: single-pass ASCII fast
+// path with UTF-8 non-continuation lead-byte fallback.
+public machine source_position_of(
+    source_bytes: @[u8],
+    byte_offset: u64
+) -> SourcePosition
+    reaches none
+{
+    match byte_offset == 0u64 {
+        true -> SourcePosition { line: 1u64, column: 1u64 },
+        false -> {
+            let clamped_offset: u64 = match byte_offset <= source_bytes.length {
+                true -> byte_offset,
+                false -> source_bytes.length
+            };
+            scan_prefix(source_bytes, clamped_offset, 0u64, 0u64, 0u64, 0u8)
+        }
+    }
+
+    machine scan_prefix(
+        bytes: @[u8],
+        prefix_length: u64,
+        byte_index: u64,
+        newline_count: u64,
+        line_start_offset: u64,
+        last_line_or_bits: u8
+    ) -> SourcePosition
+        reaches none
+        requires byte_index <= prefix_length && prefix_length <= bytes.length
+        requires line_start_offset <= byte_index
+        requires newline_count <= byte_index
+        terminates by prefix_length - byte_index
+    {
+        match byte_index < prefix_length {
+            false -> {
+                let preceding_scalars: u64 = match last_line_or_bits < 128u8 {
+                    true -> prefix_length - line_start_offset,
+                    false -> count_utf8_leads(bytes, line_start_offset, prefix_length, 0u64)
+                };
+                let maximum_u64: u64 = 18446744073709551615u64;
+                let line_number: u64 = match newline_count < maximum_u64 {
+                    true -> newline_count + 1u64,
+                    false -> maximum_u64
+                };
+                let column_number: u64 = match preceding_scalars < maximum_u64 {
+                    true -> preceding_scalars + 1u64,
+                    false -> maximum_u64
+                };
+                SourcePosition { line: line_number, column: column_number }
+            },
+            true -> {
+                let current_byte: u8 = bytes[byte_index];
+                match current_byte == 10u8 {
+                    true -> scan_prefix(bytes, prefix_length, byte_index + 1u64, newline_count + 1u64, byte_index + 1u64, 0u8),
+                    false -> scan_prefix(bytes, prefix_length, byte_index + 1u64, newline_count, line_start_offset, last_line_or_bits | current_byte)
+                }
+            }
+        }
+    }
+
+    machine count_utf8_leads(
+        bytes: @[u8],
+        byte_index: u64,
+        end_offset: u64,
+        accumulator: u64
+    ) -> u64
+        reaches none
+        requires byte_index <= end_offset && end_offset <= bytes.length
+        terminates by end_offset - byte_index
+    {
+        match byte_index < end_offset {
+            false -> accumulator,
+            true -> {
+                let current_byte: u8 = bytes[byte_index];
+                let is_lead: bool = (current_byte & 192u8) != 128u8;
+                let next_count: u64 = match is_lead {
+                    true ->
+                        match accumulator < 18446744073709551615u64 {
+                            true -> accumulator + 1u64,
+                            false -> accumulator
+                        },
+                    false -> accumulator
+                };
+                count_utf8_leads(bytes, byte_index + 1u64, end_offset, next_count)
+            }
+        }
+    }
+}
+
+// Exact 1:1 port of Rust `str::lines().count()`.
+public machine count_physical_lines(
+    source_bytes: @[u8]
+) -> u64
+    reaches none
+{
+    match source_bytes.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let newline_count: u64 = count_newlines(source_bytes, 0u64, 0u64);
+            let last_byte: u8 = source_bytes[source_bytes.length - 1u64];
+            match last_byte == 10u8 {
+                true -> newline_count,
+                false ->
+                    match newline_count < 18446744073709551615u64 {
+                        true -> newline_count + 1u64,
+                        false -> newline_count
+                    }
+            }
+        }
+    }
+
+    machine count_newlines(
+        bytes: @[u8],
+        byte_index: u64,
+        accumulator: u64
+    ) -> u64
+        reaches none
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        match byte_index < bytes.length {
+            false -> accumulator,
+            true -> {
+                let next_count: u64 = match bytes[byte_index] == 10u8 {
+                    true ->
+                        match accumulator < 18446744073709551615u64 {
+                            true -> accumulator + 1u64,
+                            false -> accumulator
+                        },
+                    false -> accumulator
+                };
+                count_newlines(bytes, byte_index + 1u64, next_count)
+            }
+        }
+    }
+}
+
+// 1:1 port of `inspect_with_origins_and_timings`: applies exactly the same
+// publication and dependency checks as a Psi compile.
+public machine inspect_with_origins_and_timings(
+    source: |s2p|::StageSourceInput,
+    deployment_entries: @[|s2p|::DeploymentAvailability],
+    timings: @mutable |s2p|::SourceCompileTimings
+) -> InspectOriginsResult
+    reaches none
+{
+    let empty_retained: |s2p|::RetainedProductTyping = |s2p|::RetainedProductTyping { checkpoint_id: 0u64, resolved_declaration_count: 0u64 };
+    mutable unused_usage: |s2p|::DeclarationUsageAdvisories;
+    |s2p|::declaration_usage_init(@mutable unused_usage);
+    mutable published: |s2p|::PublishedProductSource;
+    |s2p|::publish_product_source_with_retained_typing(
+        source,
+        deployment_entries,
+        false,
+        empty_retained,
+        false,
+        @mutable unused_usage,
+        timings,
+        @mutable published
+    );
+    match !published.status.ok {
+        true -> InspectOriginsResult { status: published.status, artifact_id: 0u64 },
+        false -> {
+            let portable_status: |s2p|::SourceStatus = |s2p|::admit_portable(published);
+            match portable_status.ok {
+                false -> InspectOriginsResult { status: portable_status, artifact_id: 0u64 },
+                true -> InspectOriginsResult {
+                        status: |s2p|::status_ok(),
+                        artifact_id: published.artifact_id
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `inspect_with_origins`.
+public machine inspect_with_origins(
+    source: |s2p|::StageSourceInput,
+    deployment_entries: @[|s2p|::DeploymentAvailability]
+) -> InspectOriginsResult
+    reaches none
+{
+    mutable unused_timings: |s2p|::SourceCompileTimings = |s2p|::timings_new(false);
+    inspect_with_origins_and_timings(source, deployment_entries, @mutable unused_timings)
+}
+
+machine range_bytes_equal(
+    left_pool: @[u8],
+    left_range: TextRange,
+    right_pool: @[u8],
+    right_range: TextRange
+) -> bool
+    reaches none
+{
+    let left_offset: u64 = left_range.offset as u64;
+    let left_length: u64 = left_range.length as u64;
+    let right_offset: u64 = right_range.offset as u64;
+    let right_length: u64 = right_range.length as u64;
+    let bounds_ok: bool = left_length == right_length && left_offset <= left_pool.length && left_length <= left_pool.length - left_offset && right_offset <= right_pool.length
+        && left_length <= right_pool.length - right_offset;
+    match bounds_ok {
+        false -> false,
+        true -> compare_bytes(left_pool, left_offset, right_pool, right_offset, left_length, 0u64)
+    }
+
+    machine compare_bytes(
+        left_bytes: @[u8],
+        left_start: u64,
+        right_bytes: @[u8],
+        right_start: u64,
+        total_length: u64,
+        position: u64
+    ) -> bool
+        reaches none
+        requires position <= total_length
+        requires left_start <= left_bytes.length && total_length <= left_bytes.length - left_start
+        requires right_start <= right_bytes.length && total_length <= right_bytes.length - right_start
+        terminates by total_length - position
+    {
+        match position < total_length {
+            false -> true,
+            true ->
+                match left_bytes[left_start + position] == right_bytes[right_start + position] {
+                    false -> false,
+                    true -> compare_bytes(left_bytes, left_start, right_bytes, right_start, total_length, position + 1u64)
+                }
+        }
+    }
+}
+
+machine find_symbol_slot(
+    inspection: @SourceInspection,
+    symbol_id: u64
+) -> u64
+    reaches none
+{
+    let count: u64 = inspection.symbol_count;
+    match count <= MAX_INSPECTION_SYMBOLS {
+        false -> MAX_INSPECTION_SYMBOLS,
+        true -> scan_symbols(inspection, symbol_id, 0u64, count)
+    }
+
+    machine scan_symbols(
+        source_insp: @SourceInspection,
+        wanted: u64,
+        symbol_index: u64,
+        total_symbols: u64
+    ) -> u64
+        reaches none
+        requires symbol_index <= total_symbols && total_symbols <= MAX_INSPECTION_SYMBOLS
+        terminates by total_symbols - symbol_index
+    {
+        match symbol_index < total_symbols {
+            false -> MAX_INSPECTION_SYMBOLS,
+            true ->
+                match source_insp.symbols[symbol_index].symbol_id == wanted {
+                    true -> symbol_index,
+                    false -> scan_symbols(source_insp, wanted, symbol_index + 1u64, total_symbols)
+                }
+        }
+    }
+}
+
+// Binary search over sorted `source_records` by `record_id`, mirroring
+// `SourceInspection::record`.
+public machine inspection_find_record_slot(
+    inspection: @SourceInspection,
+    structural_type_id: u64
+) -> u64
+    reaches none
+{
+    let count: u64 = inspection.record_count;
+    match inspection.accepted_available && count <= MAX_INSPECTION_RECORDS {
+        false -> MAX_INSPECTION_RECORDS,
+        true -> binary_search_records(inspection, structural_type_id, 0u64, count, count)
+    }
+
+    machine binary_search_records(
+        source_insp: @SourceInspection,
+        target_id: u64,
+        lower_bound: u64,
+        upper_bound: u64,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires lower_bound <= upper_bound && upper_bound <= MAX_INSPECTION_RECORDS
+        terminates by remaining_steps
+    {
+        match lower_bound < upper_bound && remaining_steps > 0u64 {
+            false -> MAX_INSPECTION_RECORDS,
+            true -> {
+                let middle_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+                match middle_index >= lower_bound && middle_index < upper_bound {
+                    false -> MAX_INSPECTION_RECORDS,
+                    true -> {
+                        let candidate_id: u64 = source_insp.source_records[middle_index].record_id;
+                        match candidate_id == target_id {
+                            true -> middle_index,
+                            false ->
+                                match candidate_id < target_id {
+                                    true -> binary_search_records(source_insp, target_id, middle_index + 1u64, upper_bound, remaining_steps - 1u64),
+                                    false -> binary_search_records(source_insp, target_id, lower_bound, middle_index, remaining_steps - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::machine_name`.
+public machine inspection_machine_name(
+    inspection: @SourceInspection,
+    machine_id: u64
+) -> NameLookupResult
+    reaches none
+{
+    let count: u64 = inspection.machine_count;
+    match inspection.accepted_available && count <= MAX_INSPECTION_MACHINES {
+        false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+        true -> scan_machines(inspection, machine_id, 0u64, count)
+    }
+
+    machine scan_machines(
+        source_insp: @SourceInspection,
+        wanted_machine: u64,
+        machine_index: u64,
+        total_machines: u64
+    ) -> NameLookupResult
+        reaches none
+        requires machine_index <= total_machines && total_machines <= MAX_INSPECTION_MACHINES
+        terminates by total_machines - machine_index
+    {
+        match machine_index < total_machines {
+            false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+            true ->
+                match source_insp.machines[machine_index].machine_id == wanted_machine {
+                    true -> NameLookupResult {
+                            found: true,
+                            name: source_insp.machines[machine_index].machine_name
+                        },
+                    false -> scan_machines(source_insp, wanted_machine, machine_index + 1u64, total_machines)
+                }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::record_name`.
+public machine inspection_record_name(
+    inspection: @SourceInspection,
+    structural_type_id: u64
+) -> NameLookupResult
+    reaches none
+{
+    let record_slot: u64 = inspection_find_record_slot(inspection, structural_type_id);
+    match record_slot < MAX_INSPECTION_RECORDS {
+        false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+        true -> {
+            let decl_symbol: u64 = inspection.source_records[record_slot].declaration_symbol;
+            let symbol_slot: u64 = find_symbol_slot(inspection, decl_symbol);
+            match symbol_slot < MAX_INSPECTION_SYMBOLS {
+                false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                true -> NameLookupResult { found: true, name: inspection.symbols[symbol_slot].name }
+            }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::field_name`: resolves ordinal field from the
+// structural type, uses ordinal fast path on correspondence rows with linear
+// fallback, and looks up the symbol name.
+public machine inspection_field_name(
+    inspection: @SourceInspection,
+    structural_type_id: u64,
+    ordinal: u64
+) -> NameLookupResult
+    reaches none
+{
+    let type_count: u64 = inspection.structural_type_count;
+    match inspection.accepted_available && type_count <= MAX_INSPECTION_RECORDS {
+        false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+        true -> {
+            let type_slot: u64 = find_structural_type(inspection, structural_type_id, 0u64, type_count);
+            match type_slot < MAX_INSPECTION_RECORDS {
+                false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                true -> {
+                    let structural_type: StructuralTypeEntry = inspection.structural_types[type_slot];
+                    match structural_type.is_record && structural_type.field_count <= MAX_RECORD_FIELDS && ordinal < structural_type.field_count {
+                        false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                        true -> {
+                            let target_field_id: u64 = structural_type.field_ids[ordinal];
+                            let record_slot: u64 = inspection_find_record_slot(inspection, structural_type_id);
+                            match record_slot < MAX_INSPECTION_RECORDS {
+                                false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                                true -> {
+                                    let correspondence: SourceRecordCorrespondence = inspection.source_records[record_slot];
+                                    match correspondence.field_count <= MAX_RECORD_FIELDS {
+                                        false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                                        true -> {
+                                            let fast_match: bool = ordinal < correspondence.field_count && correspondence.fields[ordinal].field_id == target_field_id;
+                                            let field_slot: u64 = match fast_match {
+                                                true -> ordinal,
+                                                false -> find_field_row(correspondence, target_field_id, 0u64)
+                                            };
+                                            match field_slot < MAX_RECORD_FIELDS {
+                                                false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                                                true -> {
+                                                    let decl_symbol: u64 = correspondence.fields[field_slot].declaration_symbol;
+                                                    let symbol_slot: u64 = find_symbol_slot(inspection, decl_symbol);
+                                                    match symbol_slot < MAX_INSPECTION_SYMBOLS {
+                                                        false -> NameLookupResult { found: false, name: TextRange { offset: 0u32, length: 0u32 } },
+                                                        true -> NameLookupResult { found: true, name: inspection.symbols[symbol_slot].name }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_structural_type(
+        source_insp: @SourceInspection,
+        wanted_id: u64,
+        type_index: u64,
+        total_types: u64
+    ) -> u64
+        reaches none
+        requires type_index <= total_types && total_types <= MAX_INSPECTION_RECORDS
+        terminates by total_types - type_index
+    {
+        match type_index < total_types {
+            false -> MAX_INSPECTION_RECORDS,
+            true ->
+                match source_insp.structural_types[type_index].structural_type_id == wanted_id {
+                    true -> type_index,
+                    false -> find_structural_type(source_insp, wanted_id, type_index + 1u64, total_types)
+                }
+        }
+    }
+
+    machine find_field_row(
+        record: SourceRecordCorrespondence,
+        wanted_field_id: u64,
+        field_index: u64
+    ) -> u64
+        reaches none
+        requires record.field_count <= MAX_RECORD_FIELDS && field_index <= record.field_count
+        terminates by record.field_count - field_index
+    {
+        match field_index < record.field_count {
+            false -> MAX_RECORD_FIELDS,
+            true ->
+                match record.fields[field_index].field_id == wanted_field_id {
+                    true -> field_index,
+                    false -> find_field_row(record, wanted_field_id, field_index + 1u64)
+                }
+        }
+    }
+}
+
+machine location_not_found(
+) -> InspectionLocation
+    reaches none
+{
+    InspectionLocation {
+        found: false,
+        path: TextRange { offset: 0u32, length: 0u32 },
+        position: SourcePosition { line: 0u64, column: 0u64 }
+    }
+}
+
+// 1:1 port of `SourceInspection::location`.
+public machine inspection_location(
+    inspection: @SourceInspection,
+    text_pool: @[u8],
+    span: SourceSpan
+) -> InspectionLocation
+    reaches none
+{
+    let count: u64 = inspection.file_count;
+    match inspection.accepted_available && count <= MAX_INSPECTION_FILES {
+        false -> location_not_found(),
+        true -> {
+            let file_slot: u64 = find_file_by_id(inspection, span.source_id, 0u64, count);
+            match file_slot < MAX_INSPECTION_FILES {
+                false -> location_not_found(),
+                true -> {
+                    let file: SelectedSourceFile = inspection.selected_files[file_slot];
+                    let file_offset: u64 = file.source_text.offset as u64;
+                    let file_length: u64 = file.source_text.length as u64;
+                    let file_bounds_ok: bool = file_offset <= text_pool.length && file_length <= text_pool.length - file_offset;
+                    let span_bounds_ok: bool = span.start <= span.end && span.end <= file_length;
+                    match file_bounds_ok && span_bounds_ok && file.has_logical_filename && file.logical_filename_ok {
+                        false -> location_not_found(),
+                        true -> {
+                            let file_end: u64 = file_offset + file_length;
+                            let position: SourcePosition = source_position_of(text_pool[file_offset..file_end], span.start);
+                            InspectionLocation { found: true, path: file.logical_filename, position: position }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_file_by_id(
+        source_insp: @SourceInspection,
+        wanted_source_id: u32,
+        file_index: u64,
+        total_files: u64
+    ) -> u64
+        reaches none
+        requires file_index <= total_files && total_files <= MAX_INSPECTION_FILES
+        terminates by total_files - file_index
+    {
+        match file_index < total_files {
+            false -> MAX_INSPECTION_FILES,
+            true ->
+                match source_insp.selected_files[file_index].source_id == wanted_source_id {
+                    true -> file_index,
+                    false -> find_file_by_id(source_insp, wanted_source_id, file_index + 1u64, total_files)
+                }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::record_location`.
+public machine inspection_record_location(
+    inspection: @SourceInspection,
+    text_pool: @[u8],
+    structural_type_id: u64
+) -> InspectionLocation
+    reaches none
+{
+    let record_slot: u64 = inspection_find_record_slot(inspection, structural_type_id);
+    match record_slot < MAX_INSPECTION_RECORDS {
+        false -> location_not_found(),
+        true -> {
+            let decl_symbol: u64 = inspection.source_records[record_slot].declaration_symbol;
+            let symbol_slot: u64 = find_symbol_slot(inspection, decl_symbol);
+            match symbol_slot < MAX_INSPECTION_SYMBOLS {
+                false -> location_not_found(),
+                true -> {
+                    let symbol: SymbolRecord = inspection.symbols[symbol_slot];
+                    match symbol.has_provenance_span {
+                        false -> location_not_found(),
+                        true -> inspection_location(inspection, text_pool, symbol.provenance_span)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_machine_slot(
+    inspection: @SourceInspection,
+    machine_id: u64
+) -> u64
+    reaches none
+{
+    let count: u64 = inspection.machine_count;
+    match inspection.accepted_available && count <= MAX_INSPECTION_MACHINES {
+        false -> MAX_INSPECTION_MACHINES,
+        true -> scan_slots(inspection, machine_id, 0u64, count)
+    }
+
+    machine scan_slots(
+        source_insp: @SourceInspection,
+        wanted_machine: u64,
+        machine_index: u64,
+        total_machines: u64
+    ) -> u64
+        reaches none
+        requires machine_index <= total_machines && total_machines <= MAX_INSPECTION_MACHINES
+        terminates by total_machines - machine_index
+    {
+        match machine_index < total_machines {
+            false -> MAX_INSPECTION_MACHINES,
+            true ->
+                match source_insp.machines[machine_index].machine_id == wanted_machine {
+                    true -> machine_index,
+                    false -> scan_slots(source_insp, wanted_machine, machine_index + 1u64, total_machines)
+                }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::block_location`.
+public machine inspection_block_location(
+    inspection: @SourceInspection,
+    text_pool: @[u8],
+    machine_id: u64,
+    block_id: u64
+) -> InspectionLocation
+    reaches none
+{
+    let machine_slot: u64 = find_machine_slot(inspection, machine_id);
+    match machine_slot < MAX_INSPECTION_MACHINES {
+        false -> location_not_found(),
+        true -> {
+            let block_count: u64 = inspection.machines[machine_slot].block_count;
+            match block_id < block_count && block_id < MAX_MACHINE_BLOCKS {
+                false -> location_not_found(),
+                true -> {
+                    let entry: AuthoredSpanEntry = inspection.machines[machine_slot].blocks[block_id];
+                    match entry.has_authored_span {
+                        false -> location_not_found(),
+                        true -> inspection_location(inspection, text_pool, entry.authored_span)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::operation_location`.
+public machine inspection_operation_location(
+    inspection: @SourceInspection,
+    text_pool: @[u8],
+    machine_id: u64,
+    operation_id: u64
+) -> InspectionLocation
+    reaches none
+{
+    let machine_slot: u64 = find_machine_slot(inspection, machine_id);
+    match machine_slot < MAX_INSPECTION_MACHINES {
+        false -> location_not_found(),
+        true -> {
+            let operation_count: u64 = inspection.machines[machine_slot].operation_count;
+            match operation_id < operation_count && operation_id < MAX_MACHINE_OPERATIONS {
+                false -> location_not_found(),
+                true -> {
+                    let entry: AuthoredSpanEntry = inspection.machines[machine_slot].operations[operation_id];
+                    match entry.has_authored_span {
+                        false -> location_not_found(),
+                        true -> inspection_location(inspection, text_pool, entry.authored_span)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::unique_source_path`: returns true iff
+// exactly one selected file has the matching logical filename.
+public machine inspection_unique_source_path(
+    inspection: @SourceInspection,
+    text_pool: @[u8],
+    query_pool: @[u8],
+    query_path: TextRange
+) -> bool
+    reaches none
+{
+    let count: u64 = inspection.file_count;
+    match inspection.accepted_available && inspection.has_source_map && count <= MAX_INSPECTION_FILES {
+        false -> false,
+        true -> count_matches(inspection, text_pool, query_pool, query_path, 0u64, count, 0u64) == 1u64
+    }
+
+    machine count_matches(
+        source_insp: @SourceInspection,
+        pool: @[u8],
+        expected_pool: @[u8],
+        expected_path: TextRange,
+        file_index: u64,
+        total_files: u64,
+        matches_found: u64
+    ) -> u64
+        reaches none
+        requires file_index <= total_files && total_files <= MAX_INSPECTION_FILES
+        terminates by total_files - file_index
+    {
+        match file_index < total_files {
+            false -> matches_found,
+            true -> {
+                let file: SelectedSourceFile = source_insp.selected_files[file_index];
+                let path_matches: bool = file.has_logical_filename && file.logical_filename_ok && range_bytes_equal(
+                    pool,
+                    file.logical_filename,
+                    expected_pool,
+                    expected_path
+                );
+                match path_matches {
+                    false -> count_matches(source_insp, pool, expected_pool, expected_path, file_index + 1u64, total_files, matches_found),
+                    true ->
+                        match matches_found == 0u64 {
+                            true -> count_matches(source_insp, pool, expected_pool, expected_path, file_index + 1u64, total_files, 1u64),
+                            false -> 2u64
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `SourceInspection::source_lines`: physical lines in selected
+// non-toolchain user Product files, using checked u64 addition.
+public machine inspection_source_lines(
+    inspection: @SourceInspection,
+    text_pool: @[u8]
+) -> SourceLinesResult
+    reaches none
+{
+    let count: u64 = inspection.file_count;
+    match inspection.accepted_available && inspection.has_source_map && count <= MAX_INSPECTION_FILES {
+        false -> SourceLinesResult { has_value: false, line_count: 0u64 },
+        true -> accumulate_lines(inspection, text_pool, 0u64, count, 0u64)
+    }
+
+    machine accumulate_lines(
+        source_insp: @SourceInspection,
+        pool: @[u8],
+        file_index: u64,
+        total_files: u64,
+        running_total: u64
+    ) -> SourceLinesResult
+        reaches none
+        requires file_index <= total_files && total_files <= MAX_INSPECTION_FILES
+        terminates by total_files - file_index
+    {
+        match file_index < total_files {
+            false -> SourceLinesResult { has_value: true, line_count: running_total },
+            true -> {
+                let file: SelectedSourceFile = source_insp.selected_files[file_index];
+                let include_file: bool = !file.is_toolchain && file.dependency_scope == DEPENDENCY_SCOPE_PRODUCT;
+                match include_file {
+                    false -> accumulate_lines(source_insp, pool, file_index + 1u64, total_files, running_total),
+                    true -> {
+                        let file_offset: u64 = file.source_text.offset as u64;
+                        let file_length: u64 = file.source_text.length as u64;
+                        match file_offset <= pool.length && file_length <= pool.length - file_offset {
+                            false -> SourceLinesResult { has_value: false, line_count: 0u64 },
+                            true -> {
+                                let file_end: u64 = file_offset + file_length;
+                                let file_lines: u64 = count_physical_lines(pool[file_offset..file_end]);
+                                let maximum_u64: u64 = 18446744073709551615u64;
+                                match file_lines <= maximum_u64 - running_total {
+                                    false -> SourceLinesResult { has_value: false, line_count: 0u64 },
+                                    true -> accumulate_lines(source_insp, pool, file_index + 1u64, total_files, running_total + file_lines)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use source_to_psi_facade_test.omg as facade_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_to_psi_facade" };
+    _ = builder.tests.group::<|facade_tests|::SourceToPsiFacadeTests::run>();
+}

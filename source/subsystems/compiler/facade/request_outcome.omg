@@ -1,0 +1,318 @@
+// 1:1 Omega port of compiler request outcomes and specified halt values from
+// `source-rust/subsystems/compiler/request_outcome.rs`.
+
+public const OUTCOME_COMPLETE: u8 = 0u8;
+public const OUTCOME_REJECT: u8 = 1u8;
+public const OUTCOME_INCOMPLETE: u8 = 2u8;
+public const OUTCOME_INTERNAL_FAILURE: u8 = 3u8;
+
+public const DIAGNOSTIC_SEVERITY_ERROR: u8 = 0u8;
+public const DIAGNOSTIC_SEVERITY_WARNING: u8 = 1u8;
+public const DIAGNOSTIC_SEVERITY_NOTE: u8 = 2u8;
+
+public const REFUSAL_KIND_NONE: u8 = 0u8;
+public const REFUSAL_KIND_CHECKING_RULE_VIOLATION: u8 = 1u8;
+public const REFUSAL_KIND_CHECKING_CHECKER_DEFECT: u8 = 2u8;
+public const REFUSAL_KIND_CHECKING_OPTIMIZATION_PUBLICATION_FAILED: u8 = 3u8;
+public const REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID: u8 = 4u8;
+public const REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED: u8 = 5u8;
+public const REFUSAL_KIND_DRIVER_MISSING_NAMED_PACKAGE: u8 = 6u8;
+public const REFUSAL_KIND_DRIVER_UNSELECTED_DEPLOYMENT_TARGET: u8 = 7u8;
+public const REFUSAL_KIND_DRIVER_PROVIDER_SELECTION_INVALID: u8 = 8u8;
+
+public const COVERAGE_FORM_ENTRY_SIGNATURE: u32 = 1u32;
+public const COVERAGE_FORM_CALL_FORM: u32 = 2u32;
+
+public const NATIVE_VALIDATION_ERROR_COMPILATION: u8 = 0u8;
+public const NATIVE_VALIDATION_ERROR_UNAVAILABLE: u8 = 1u8;
+public const NATIVE_VALIDATION_ERROR_FAILED: u8 = 2u8;
+
+public data ExceededProvision [copy] {
+    coverage_form: u32;
+    provision_limit: u64;
+}
+
+public data DiagnosticRecord [copy] {
+    severity: u8;
+    refusal_kind: u8;
+    has_exceeded_provision: bool;
+    exceeded_provision: ExceededProvision;
+    message_code: u32;
+}
+
+public data CompilerRequestOutcome [copy] {
+    kind: u8;
+    exceeded_provision: ExceededProvision;
+}
+
+public machine exceeded_provision_none(
+) -> ExceededProvision
+    reaches none
+{
+    ExceededProvision { coverage_form: 0u32, provision_limit: 0u64 }
+}
+
+public machine make_exceeded_provision(
+    coverage_form: u32,
+    provision_limit: u64
+) -> ExceededProvision
+    reaches none
+{
+    ExceededProvision {
+        coverage_form: coverage_form,
+        provision_limit: provision_limit
+    }
+}
+
+public machine exceeded_provision_equals(
+    left: ExceededProvision,
+    right: ExceededProvision
+) -> bool
+    reaches none
+{
+    left.coverage_form == right.coverage_form && left.provision_limit == right.provision_limit
+}
+
+public machine diagnostic_error(
+    message_code: u32
+) -> DiagnosticRecord
+    reaches none
+{
+    DiagnosticRecord {
+        severity: DIAGNOSTIC_SEVERITY_ERROR,
+        refusal_kind: REFUSAL_KIND_NONE,
+        has_exceeded_provision: false,
+        exceeded_provision: exceeded_provision_none(),
+        message_code: message_code
+    }
+}
+
+public machine diagnostic_warning(
+    message_code: u32
+) -> DiagnosticRecord
+    reaches none
+{
+    DiagnosticRecord {
+        severity: DIAGNOSTIC_SEVERITY_WARNING,
+        refusal_kind: REFUSAL_KIND_NONE,
+        has_exceeded_provision: false,
+        exceeded_provision: exceeded_provision_none(),
+        message_code: message_code
+    }
+}
+
+public machine diagnostic_note(
+    message_code: u32
+) -> DiagnosticRecord
+    reaches none
+{
+    DiagnosticRecord {
+        severity: DIAGNOSTIC_SEVERITY_NOTE,
+        refusal_kind: REFUSAL_KIND_NONE,
+        has_exceeded_provision: false,
+        exceeded_provision: exceeded_provision_none(),
+        message_code: message_code
+    }
+}
+
+public machine diagnostic_incomplete(
+    message_code: u32,
+    provision: ExceededProvision
+) -> DiagnosticRecord
+    reaches none
+{
+    DiagnosticRecord {
+        severity: DIAGNOSTIC_SEVERITY_ERROR,
+        refusal_kind: REFUSAL_KIND_NONE,
+        has_exceeded_provision: true,
+        exceeded_provision: provision,
+        message_code: message_code
+    }
+}
+
+public machine diagnostic_with_refusal_kind(
+    diagnostic: DiagnosticRecord,
+    refusal_kind: u8
+) -> DiagnosticRecord
+    reaches none
+{
+    DiagnosticRecord {
+        severity: diagnostic.severity,
+        refusal_kind: refusal_kind,
+        has_exceeded_provision: diagnostic.has_exceeded_provision,
+        exceeded_provision: diagnostic.exceeded_provision,
+        message_code: diagnostic.message_code
+    }
+}
+
+public machine diagnostic_is_error(
+    diagnostic: DiagnosticRecord
+) -> bool
+    reaches none
+{
+    diagnostic.severity == DIAGNOSTIC_SEVERITY_ERROR
+}
+
+public machine diagnostic_is_internal_defect(
+    diagnostic: DiagnosticRecord
+) -> bool
+    reaches none
+{
+    diagnostic_is_error(diagnostic) && (diagnostic.refusal_kind == REFUSAL_KIND_CHECKING_CHECKER_DEFECT || diagnostic.refusal_kind == REFUSAL_KIND_CHECKING_OPTIMIZATION_PUBLICATION_FAILED)
+}
+
+public machine outcome_complete(
+) -> CompilerRequestOutcome
+    reaches none
+{
+    CompilerRequestOutcome {
+        kind: OUTCOME_COMPLETE,
+        exceeded_provision: exceeded_provision_none()
+    }
+}
+
+public machine outcome_reject(
+) -> CompilerRequestOutcome
+    reaches none
+{
+    CompilerRequestOutcome {
+        kind: OUTCOME_REJECT,
+        exceeded_provision: exceeded_provision_none()
+    }
+}
+
+public machine outcome_incomplete(
+    provision: ExceededProvision
+) -> CompilerRequestOutcome
+    reaches none
+{
+    CompilerRequestOutcome { kind: OUTCOME_INCOMPLETE, exceeded_provision: provision }
+}
+
+public machine outcome_internal_failure(
+) -> CompilerRequestOutcome
+    reaches none
+{
+    CompilerRequestOutcome {
+        kind: OUTCOME_INTERNAL_FAILURE,
+        exceeded_provision: exceeded_provision_none()
+    }
+}
+
+public machine outcome_equals(
+    left: CompilerRequestOutcome,
+    right: CompilerRequestOutcome
+) -> bool
+    reaches none
+{
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind == OUTCOME_INCOMPLETE {
+                true -> exceeded_provision_equals(left.exceeded_provision, right.exceeded_provision),
+                false -> true
+            }
+    }
+}
+
+public machine outcome_of_refusal(
+    diagnostics: @[DiagnosticRecord]
+) -> CompilerRequestOutcome
+    reaches none
+{
+    match has_internal_defect(diagnostics, 0u64) {
+        true -> outcome_internal_failure(),
+        false -> classify_bounded_errors(diagnostics, 0u64, false, exceeded_provision_none())
+    }
+
+    machine has_internal_defect(
+        entries: @[DiagnosticRecord],
+        diagnostic_index: u64
+    ) -> bool
+        reaches none
+        requires diagnostic_index <= entries.length
+        terminates by entries.length - diagnostic_index
+    {
+        match diagnostic_index < entries.length {
+            false -> false,
+            true -> {
+                let current_diagnostic: DiagnosticRecord = entries[diagnostic_index];
+                match diagnostic_is_internal_defect(current_diagnostic) {
+                    true -> true,
+                    false -> has_internal_defect(entries, diagnostic_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine classify_bounded_errors(
+        entries: @[DiagnosticRecord],
+        diagnostic_index: u64,
+        found_first_error: bool,
+        first_provision: ExceededProvision
+    ) -> CompilerRequestOutcome
+        reaches none
+        requires diagnostic_index <= entries.length
+        terminates by entries.length - diagnostic_index
+    {
+        match diagnostic_index < entries.length {
+            false ->
+                match found_first_error {
+                    true -> outcome_incomplete(first_provision),
+                    false -> outcome_reject()
+                },
+            true -> {
+                let current_diagnostic: DiagnosticRecord = entries[diagnostic_index];
+                match diagnostic_is_error(current_diagnostic) {
+                    false -> classify_bounded_errors(entries, diagnostic_index + 1u64, found_first_error, first_provision),
+                    true ->
+                        match current_diagnostic.has_exceeded_provision {
+                            false -> outcome_reject(),
+                            true ->
+                                match found_first_error {
+                                    true -> classify_bounded_errors(entries, diagnostic_index + 1u64, true, first_provision),
+                                    false -> classify_bounded_errors(entries, diagnostic_index + 1u64, true, current_diagnostic.exceeded_provision)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Keep compiler invariant failures distinct from invocation errors and source
+// refusals when a Build requested independent validation.
+public machine outcome_of_stage_validation(
+    error_kind: u8,
+    diagnostics: @[DiagnosticRecord]
+) -> CompilerRequestOutcome
+    reaches none
+{
+    match error_kind == NATIVE_VALIDATION_ERROR_COMPILATION {
+        true -> outcome_of_refusal(diagnostics),
+        false ->
+            match error_kind == NATIVE_VALIDATION_ERROR_UNAVAILABLE {
+                true -> outcome_reject(),
+                false -> outcome_internal_failure()
+            }
+    }
+}
+
+public machine outcome_halt_value(
+    outcome: CompilerRequestOutcome
+) -> u8
+    reaches none
+{
+    match outcome.kind == OUTCOME_COMPLETE {
+        true -> 0u8,
+        false ->
+            match outcome.kind == OUTCOME_REJECT {
+                true -> 1u8,
+                false ->
+                    match outcome.kind == OUTCOME_INCOMPLETE {
+                        true -> 2u8,
+                        false -> 3u8
+                    }
+            }
+    }
+}

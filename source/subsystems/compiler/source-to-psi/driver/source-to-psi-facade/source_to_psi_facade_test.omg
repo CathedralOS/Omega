@@ -1,0 +1,488 @@
+use source_to_psi.omg as s2p;
+use inspection.omg as insp;
+use source_syntax.omg as syn;
+
+public trait SourceToPsiFacadeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_to_psi_check_publish_review_and_supplies()
+    satisfies SourceToPsiFacadeTests::run
+    crashes? Trap
+{
+    mutable source: |s2p|::StageSourceInput;
+    source.has_subject = true;
+    source.subject_package_id = 77u64;
+    source.calling_target_count = 2u64;
+    source.calling_targets[0u64] = 1u64;
+    source.calling_targets[1u64] = 2u64;
+    source.realization_target_count = 2u64;
+    source.realization_targets[0u64] = 1u64;
+    source.realization_targets[1u64] = 2u64;
+    source.has_declaration_scope = true;
+    source.declaration_scope_id = 9u64;
+    source.resolve_ok = true;
+    source.check_outcome_kind = |s2p|::CHECK_OUTCOME_FULL;
+    source.check_product_ok = true;
+    source.dependency_uses_admitted = true;
+    source.publication_check_ok = true;
+    source.publish_stage_ok = true;
+    source.retain_review_bindings_ok = true;
+    source.artifact_id = 9001u64;
+    source.advisory_count = 3u64;
+    source.has_observed_usage = true;
+    source.observed_usage_id = 42u64;
+    source.duration_microseconds = 150u64;
+    source.explicit_provider_count = 1u64;
+    source.native_supply_count = 2u64;
+    source.service_audit_count = 1u64;
+    source.root_grant_count = 1u64;
+
+    // 1. Check with retained typing bypasses resolve_ok == false and records usage
+    mutable timings: |s2p|::SourceCompileTimings = |s2p|::timings_new(true);
+    mutable usage: |s2p|::DeclarationUsageAdvisories;
+    |s2p|::declaration_usage_init(@mutable usage);
+
+    mutable unresolvable: |s2p|::StageSourceInput = source;
+    unresolvable.resolve_ok = false;
+    let retained: |s2p|::RetainedProductTyping = |s2p|::RetainedProductTyping { checkpoint_id: 5u64, resolved_declaration_count: 10u64 };
+    let check_res: |s2p|::CheckProductResult = |s2p|::check_with_retained_typing_and_declaration_usage(
+        unresolvable,
+        true,
+        retained,
+        true,
+        @mutable usage,
+        @mutable timings
+    );
+    require_true(check_res.status.ok && check_res.used_retained_typing && check_res.checked_declaration_scope);
+    require_true(check_res.advisory_count == 3u64 && usage.observed_count == 1u64 && usage.observed_ids[0u64] == 42u64);
+
+    // Denied dependency uses in Full check must fail closed before usage recording
+    mutable denied_source: |s2p|::StageSourceInput = source;
+    denied_source.dependency_uses_admitted = false;
+    let denied_res: |s2p|::CheckProductResult = |s2p|::check_source(denied_source, @mutable timings);
+    require_true(!denied_res.status.ok && denied_res.status.refusal_kind == |s2p|::S2P_REFUSAL_DEPENDENCY_USE_DENIED);
+
+    // 2. publish_product_source partitions available vs unavailable targets and filters realization targets
+    let deployments: [|s2p|::DeploymentAvailability; 2] = [
+        |s2p|::DeploymentAvailability { target_id: 1u64, available: true, error_code: |s2p|::S2P_OK },
+        |s2p|::DeploymentAvailability { target_id: 2u64, available: false, error_code: 999u32 }
+    ];
+    mutable published: |s2p|::PublishedProductSource;
+    |s2p|::publish_product_source_with_retained_typing(
+        source,
+        deployments[0u64..2u64],
+        false,
+        retained,
+        false,
+        @mutable usage,
+        @mutable timings,
+        @mutable published
+    );
+    require_true(published.status.ok);
+    require_true(published.available_calling_count == 1u64 && published.available_calling_targets[0u64] == 1u64);
+    require_true(published.available_realization_count == 1u64 && published.available_realization_targets[0u64] == 1u64);
+    require_true(published.unavailable_count == 1u64 && published.unavailable[0u64].target_id == 2u64);
+
+    // for_target succeeds for available target 1, returns recorded error for target 2
+    let target_one: |s2p|::PublishedTargetProgram = |s2p|::published_product_for_target(published, 1u64);
+    require_true(target_one.status.ok && target_one.artifact_id == 9001u64);
+    let target_two: |s2p|::PublishedTargetProgram = |s2p|::published_product_for_target(published, 2u64);
+    require_true(!target_two.status.ok && target_two.status.error_code == 999u32);
+
+    // Portable compile rejects when any target deployment is unavailable
+    let portable_fail: |s2p|::PublishedTargetProgram = |s2p|::compile_with_timings(source, deployments[0u64..2u64], false, @mutable usage, @mutable timings);
+    require_true(!portable_fail.status.ok && portable_fail.status.error_code == 999u32);
+
+    // Unselected deployment target refused with UnselectedDeploymentTarget
+    let unselected: |s2p|::PublishedTargetProgram = |s2p|::compile_for_target_with_advisories(
+        source,
+        deployments[0u64..2u64],
+        99u64,
+        false,
+        @mutable usage,
+        @mutable timings
+    );
+    require_true(!unselected.status.ok && unselected.status.refusal_kind == |s2p|::S2P_REFUSAL_UNSELECTED_DEPLOYMENT_TARGET);
+
+    // 3. review_package requires named subject and populates CheckedPackageDeclarations
+    let review_ok: |s2p|::PackageReviewResult = |s2p|::review_package(source, 1u64);
+    require_true(review_ok.status.ok && review_ok.declarations.published_program_id == 9001u64 && review_ok.declarations.native_supply_count == 2u64);
+
+    mutable unnamed: |s2p|::StageSourceInput = source;
+    unnamed.has_subject = false;
+    let review_unnamed: |s2p|::PackageReviewResult = |s2p|::review_package(unnamed, 1u64);
+    require_true(!review_unnamed.status.ok && review_unnamed.status.refusal_kind == |s2p|::S2P_REFUSAL_MISSING_NAMED_PACKAGE);
+
+    // 4. supplied_declarations two-phase walk
+    let roster_supplies: [|s2p|::RosterSupplyRow; 2] = [
+        |s2p|::RosterSupplyRow {
+            slot_symbol: 10u64,
+            slot_type_param_count: 0u64,
+            slot_lifetime_param_count: 0u64,
+            provider_symbol: 100u64,
+            provider_type_param_count: 0u64,
+            provider_lifetime_param_count: 0u64
+        },
+        |s2p|::RosterSupplyRow {
+            slot_symbol: 20u64,
+            slot_type_param_count: 1u64,
+            slot_lifetime_param_count: 0u64,
+            provider_symbol: 200u64,
+            provider_type_param_count: 0u64,
+            provider_lifetime_param_count: 0u64
+        }
+    ];
+    let norm_providers: [|s2p|::NormalizationProviderRow; 2] = [
+        |s2p|::NormalizationProviderRow {
+            use_as: |s2p|::PROVIDER_USE_SELECTION,
+            selected_target_id: 1u64,
+            schema_kind: |s2p|::SCHEMA_INPUT_BOUNDARY_TRAIT,
+            has_schema_scope: true,
+            slot_symbol: 20u64,
+            slot_type_param_count: 1u64,
+            slot_lifetime_param_count: 0u64,
+            has_portable_application_identity: true,
+            slot_application_id: 501u64,
+            provider_symbol: 200u64,
+            has_provider_application_handle: true,
+            provider_application_handle: 601u64,
+            provider_application_identity_ok: true,
+            has_provider_application_identity: true,
+            provider_application_id: 701u64
+        },
+        |s2p|::NormalizationProviderRow {
+            use_as: |s2p|::PROVIDER_USE_SELECTION,
+            selected_target_id: 2u64,
+            schema_kind: |s2p|::SCHEMA_INPUT_BOUNDARY_OPERATOR,
+            has_schema_scope: false,
+            slot_symbol: 30u64,
+            slot_type_param_count: 0u64,
+            slot_lifetime_param_count: 0u64,
+            has_portable_application_identity: false,
+            slot_application_id: 0u64,
+            provider_symbol: 300u64,
+            has_provider_application_handle: false,
+            provider_application_handle: 0u64,
+            provider_application_identity_ok: true,
+            has_provider_application_identity: false,
+            provider_application_id: 0u64
+        }
+    ];
+    mutable supplied_list: |s2p|::SuppliedDeclarationsList;
+    |s2p|::collect_supplied_declarations(review_ok.declarations, roster_supplies[0u64..2u64], norm_providers[0u64..2u64], 1u64, @mutable supplied_list);
+    require_true(supplied_list.status.ok && supplied_list.row_count == 2u64);
+    require_true(supplied_list.rows[0u64].slot_symbol == 10u64 && !supplied_list.rows[0u64].has_slot_application);
+    require_true(supplied_list.rows[1u64].slot_symbol == 20u64 && supplied_list.rows[1u64].has_slot_application && supplied_list.rows[1u64].slot_application_id == 501u64);
+    require_true(supplied_list.rows[1u64].has_provider_application && supplied_list.rows[1u64].provider_application_id == 701u64);
+
+    // 5. inspect_machine enforces dependency-use admission
+    let inspect_ok: |s2p|::PublishedTargetProgram = |s2p|::inspect_machine(source);
+    require_true(inspect_ok.status.ok && inspect_ok.artifact_id == 9001u64);
+    let inspect_denied: |s2p|::PublishedTargetProgram = |s2p|::inspect_machine(denied_source);
+    require_true(!inspect_denied.status.ok && inspect_denied.status.refusal_kind == |s2p|::S2P_REFUSAL_DEPENDENCY_USE_DENIED);
+}
+
+public machine test_source_inspection_queries_positions_and_lines()
+    satisfies SourceToPsiFacadeTests::run
+    crashes? Trap
+{
+    // Source text pool:
+    // 0..7:   "app.omg"
+    // 7..14:  "lib.omg"
+    // 14..26: "line1\nline2\n" (12 bytes, 2 lines)
+    // 26..36: "alpha\nbeta" (10 bytes, 2 lines)
+    // 36..41: "Point"
+    // 41..46: "coord"
+    // 46..50: "main"
+    let pool: [u8; 50] = [
+        97u8,
+        112u8,
+        112u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        108u8,
+        105u8,
+        98u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        108u8,
+        105u8,
+        110u8,
+        101u8,
+        49u8,
+        10u8,
+        108u8,
+        105u8,
+        110u8,
+        101u8,
+        50u8,
+        10u8,
+        97u8,
+        108u8,
+        112u8,
+        104u8,
+        97u8,
+        10u8,
+        98u8,
+        101u8,
+        116u8,
+        97u8,
+        80u8,
+        111u8,
+        105u8,
+        110u8,
+        116u8,
+        99u8,
+        111u8,
+        111u8,
+        114u8,
+        100u8,
+        109u8,
+        97u8,
+        105u8,
+        110u8
+    ];
+
+    // Check SourcePosition::of on ASCII and UTF-8
+    let pos_start: |insp|::SourcePosition = |insp|::source_position_of(pool[14u64..26u64], 0u64);
+    require_true(pos_start.line == 1u64 && pos_start.column == 1u64);
+    let pos_line2: |insp|::SourcePosition = |insp|::source_position_of(pool[14u64..26u64], 8u64);
+    require_true(pos_line2.line == 2u64 && pos_line2.column == 3u64);
+
+    // UTF-8 2-byte scalar (0xC3 0xA9 = 'é') followed by 'x': byte offset 3 -> col 3 (2 scalars before it)
+    let utf8_bytes: [u8; 4] = [97u8, 195u8, 169u8, 120u8];
+    let pos_utf8: |insp|::SourcePosition = |insp|::source_position_of(utf8_bytes[0u64..4u64], 3u64);
+    require_true(pos_utf8.line == 1u64 && pos_utf8.column == 3u64);
+
+    // Check count_physical_lines
+    require_true(|insp|::count_physical_lines(pool[0u64..0u64]) == 0u64);
+    require_true(|insp|::count_physical_lines(pool[14u64..26u64]) == 2u64);
+    require_true(|insp|::count_physical_lines(pool[26u64..36u64]) == 2u64);
+
+    // Build SourceInspection state
+    mutable inspection: |insp|::SourceInspection;
+    inspection.accepted_available = true;
+    inspection.artifact_id = 123u64;
+    inspection.has_source_map = true;
+
+    inspection.symbol_count = 2u64;
+    inspection.symbols[0u64] = |insp|::SymbolRecord {
+        symbol_id: 10u64,
+        name: |insp|::TextRange { offset: 36u32, length: 5u32 },
+        has_provenance_span: true,
+        provenance_span: |insp|::SourceSpan { source_id: 1u32, start: 6u64, end: 11u64 }
+    };
+    inspection.symbols[1u64] = |insp|::SymbolRecord {
+        symbol_id: 11u64,
+        name: |insp|::TextRange { offset: 41u32, length: 5u32 },
+        has_provenance_span: false,
+        provenance_span: |insp|::SourceSpan { source_id: 0u32, start: 0u64, end: 0u64 }
+    };
+
+    inspection.record_count = 2u64;
+    inspection.source_records[0u64].record_id = 5u64;
+    inspection.source_records[0u64].declaration_symbol = 10u64;
+    inspection.source_records[0u64].field_count = 2u64;
+    // Deliberately place field_id 77 at index 1 while structural type has it at ordinal 0 to test fallback scan
+    inspection.source_records[0u64].fields[0u64] = |insp|::FieldCorrespondence { field_id: 88u64, declaration_symbol: 10u64 };
+    inspection.source_records[0u64].fields[1u64] = |insp|::FieldCorrespondence { field_id: 77u64, declaration_symbol: 11u64 };
+    inspection.source_records[1u64].record_id = 12u64;
+    inspection.source_records[1u64].declaration_symbol = 10u64;
+    inspection.source_records[1u64].field_count = 0u64;
+
+    inspection.structural_type_count = 1u64;
+    inspection.structural_types[0u64].structural_type_id = 5u64;
+    inspection.structural_types[0u64].is_record = true;
+    inspection.structural_types[0u64].field_count = 2u64;
+    inspection.structural_types[0u64].field_ids[0u64] = 77u64;
+    inspection.structural_types[0u64].field_ids[1u64] = 88u64;
+
+    inspection.machine_count = 1u64;
+    inspection.machines[0u64].machine_id = 1u64;
+    inspection.machines[0u64].machine_name = |insp|::TextRange { offset: 46u32, length: 4u32 };
+    inspection.machines[0u64].block_count = 1u64;
+    inspection.machines[0u64].blocks[0u64] = |insp|::AuthoredSpanEntry {
+        has_authored_span: true,
+        authored_span: |insp|::SourceSpan { source_id: 1u32, start: 0u64, end: 5u64 }
+    };
+    inspection.machines[0u64].operation_count = 1u64;
+    inspection.machines[0u64].operations[0u64] = |insp|::AuthoredSpanEntry {
+        has_authored_span: true,
+        authored_span: |insp|::SourceSpan { source_id: 2u32, start: 6u64, end: 10u64 }
+    };
+
+    inspection.file_count = 3u64;
+    inspection.selected_files[0u64] = |insp|::SelectedSourceFile {
+        source_id: 1u32,
+        is_toolchain: false,
+        dependency_scope: |insp|::DEPENDENCY_SCOPE_PRODUCT,
+        has_logical_filename: true,
+        logical_filename_ok: true,
+        logical_filename: |insp|::TextRange { offset: 0u32, length: 7u32 },
+        source_text: |insp|::TextRange { offset: 14u32, length: 12u32 }
+    };
+    inspection.selected_files[1u64] = |insp|::SelectedSourceFile {
+        source_id: 2u32,
+        is_toolchain: false,
+        dependency_scope: |insp|::DEPENDENCY_SCOPE_PRODUCT,
+        has_logical_filename: true,
+        logical_filename_ok: true,
+        logical_filename: |insp|::TextRange { offset: 7u32, length: 7u32 },
+        source_text: |insp|::TextRange { offset: 26u32, length: 10u32 }
+    };
+    // Toolchain file must be excluded from source_lines
+    inspection.selected_files[2u64] = |insp|::SelectedSourceFile {
+        source_id: 3u32,
+        is_toolchain: true,
+        dependency_scope: |insp|::DEPENDENCY_SCOPE_PRODUCT,
+        has_logical_filename: true,
+        logical_filename_ok: true,
+        logical_filename: |insp|::TextRange { offset: 7u32, length: 7u32 },
+        source_text: |insp|::TextRange { offset: 14u32, length: 12u32 }
+    };
+
+    let mname: |insp|::NameLookupResult = |insp|::inspection_machine_name(@inspection, 1u64);
+    require_true(mname.found && mname.name.offset == 46u32 && mname.name.length == 4u32);
+
+    let rname: |insp|::NameLookupResult = |insp|::inspection_record_name(@inspection, 5u64);
+    require_true(rname.found && rname.name.offset == 36u32 && rname.name.length == 5u32);
+
+    let fname: |insp|::NameLookupResult = |insp|::inspection_field_name(@inspection, 5u64, 0u64);
+    require_true(fname.found && fname.name.offset == 41u32 && fname.name.length == 5u32);
+
+    let rloc: |insp|::InspectionLocation = |insp|::inspection_record_location(@inspection, pool[0u64..50u64], 5u64);
+    require_true(rloc.found && rloc.position.line == 2u64 && rloc.position.column == 1u64);
+
+    let bloc: |insp|::InspectionLocation = |insp|::inspection_block_location(@inspection, pool[0u64..50u64], 1u64, 0u64);
+    require_true(bloc.found && bloc.position.line == 1u64 && bloc.position.column == 1u64);
+
+    let oloc: |insp|::InspectionLocation = |insp|::inspection_operation_location(@inspection, pool[0u64..50u64], 1u64, 0u64);
+    require_true(oloc.found && oloc.position.line == 2u64 && oloc.position.column == 1u64);
+
+    // "app.omg" is unique; "lib.omg" appears twice -> not unique
+    require_true(|insp|::inspection_unique_source_path(@inspection, pool[0u64..50u64], pool[0u64..50u64], |insp|::TextRange { offset: 0u32, length: 7u32 }));
+    require_true(!|insp|::inspection_unique_source_path(@inspection, pool[0u64..50u64], pool[0u64..50u64], |insp|::TextRange { offset: 7u32, length: 7u32 }));
+
+    // Only the 2 non-toolchain Product files contribute: 2 + 2 = 4 lines
+    let lines: |insp|::SourceLinesResult = |insp|::inspection_source_lines(@inspection, pool[0u64..50u64]);
+    require_true(lines.has_value && lines.line_count == 4u64);
+}
+
+public machine test_source_syntax_parse_text_and_errors()
+    satisfies SourceToPsiFacadeTests::run
+    crashes? Trap
+{
+    // Valid source: "const X = 1;\npublic machine f() { }\n" (36 bytes)
+    let valid_source: [u8; 36] = [
+        99u8,
+        111u8,
+        110u8,
+        115u8,
+        116u8,
+        32u8,
+        88u8,
+        32u8,
+        61u8,
+        32u8,
+        49u8,
+        59u8,
+        10u8,
+        112u8,
+        117u8,
+        98u8,
+        108u8,
+        105u8,
+        99u8,
+        32u8,
+        109u8,
+        97u8,
+        99u8,
+        104u8,
+        105u8,
+        110u8,
+        101u8,
+        32u8,
+        102u8,
+        40u8,
+        41u8,
+        32u8,
+        123u8,
+        32u8,
+        125u8,
+        10u8
+    ];
+    mutable parsed: |syn|::ParsedText;
+    let valid_err: |syn|::SourceParseError = |syn|::parse_text(valid_source[0u64..36u64], @mutable parsed);
+    require_true(valid_err.kind == |syn|::SOURCE_PARSE_ERROR_NONE);
+    require_true(parsed.source_id == 0u32 && parsed.reserved_bytes == 36u64);
+    require_true(parsed.item_count == 2u64);
+    require_true(parsed.items[0u64].kind == |syn|::SYNTAX_ITEM_CONST && !parsed.items[0u64].is_public);
+    require_true(parsed.items[1u64].kind == |syn|::SYNTAX_ITEM_MACHINE && parsed.items[1u64].is_public);
+
+    // Lex error: unterminated string literal `"abc`
+    let bad_string: [u8; 4] = [34u8, 97u8, 98u8, 99u8];
+    let lex_err: |syn|::SourceParseError = |syn|::parse_text(bad_string[0u64..4u64], @mutable parsed);
+    require_true(lex_err.kind == |syn|::SOURCE_PARSE_ERROR_LEX && lex_err.error_code == |syn|::LEX_ERROR_UNTERMINATED_STRING);
+    require_true(lex_err.span.start == 0u64 && lex_err.span.end == 4u64);
+
+    // Lex error: unexpected character `#`
+    let bad_char: [u8; 1] = [35u8];
+    let char_err: |syn|::SourceParseError = |syn|::parse_text(bad_char[0u64..1u64], @mutable parsed);
+    require_true(char_err.kind == |syn|::SOURCE_PARSE_ERROR_LEX && char_err.error_code == |syn|::LEX_ERROR_UNEXPECTED_BYTE);
+
+    // Parse error: missing semicolon in `const X = 1`
+    let missing_semi: [u8; 11] = [
+        99u8,
+        111u8,
+        110u8,
+        115u8,
+        116u8,
+        32u8,
+        88u8,
+        32u8,
+        61u8,
+        32u8,
+        49u8
+    ];
+    let semi_err: |syn|::SourceParseError = |syn|::parse_text(missing_semi[0u64..11u64], @mutable parsed);
+    require_true(semi_err.kind == |syn|::SOURCE_PARSE_ERROR_PARSE && semi_err.error_code == |syn|::PARSE_ERROR_MISSING_SEMICOLON);
+
+    // Parse error: unbalanced brace in `machine f() {`
+    let unbalanced: [u8; 13] = [
+        109u8,
+        97u8,
+        99u8,
+        104u8,
+        105u8,
+        110u8,
+        101u8,
+        32u8,
+        102u8,
+        40u8,
+        41u8,
+        32u8,
+        123u8
+    ];
+    let brace_err: |syn|::SourceParseError = |syn|::parse_text(unbalanced[0u64..13u64], @mutable parsed);
+    require_true(brace_err.kind == |syn|::SOURCE_PARSE_ERROR_PARSE && brace_err.error_code == |syn|::PARSE_ERROR_UNBALANCED_DELIMITERS);
+}
