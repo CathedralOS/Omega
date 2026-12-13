@@ -26,6 +26,13 @@ Statement stores and outputs use `u` and `w`. The terminal pattern binds
 `z` only in its own arm. All these names are private to the emitted code.
 [Name encoder](emission.delta) · [Stored expression templates](pool.delta)
 
+The compiler lifts each nested state into a private Delta function. Both
+calling conventions use `st_` followed by the state's declaration start in
+base 62. Two machines can each declare a state named `step` because those
+declarations start at different bytes in the checked source. Definitions
+and transfers share [one encoder](calls.delta). The original name remains
+available to the checker for diagnostics.
+
 Stored machines use fixed names for the input store (`e_i`), current
 store (`e_s`), output (`e_o`), receiver (`e_r`) and allocation floor
 (`e_f`).

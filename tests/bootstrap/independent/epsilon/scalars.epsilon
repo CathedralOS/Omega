@@ -9,7 +9,11 @@ machine ep_test_count(limit: i32) -> i32 {
         }
     }
 }
-machine ep_test_call(value: i32) -> i32 { return ep_test_count(value) + 1; }
+// The two step declarations have different signatures and lexical owners.
+machine ep_test_call(value: i32) -> i32 {
+    transition true { true -> step(value) _ -> return 0 }
+    machine step(input: i32) { return ep_test_count(input) + 1; }
+}
 machine ep_test_add_overflow() -> i32 { return 2147483647 + 1; }
 machine ep_test_negate_overflow() -> i32 { return -(-2147483648); }
 machine ep_test_divide_zero() -> i32 { return 1 / 0; }
