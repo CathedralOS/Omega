@@ -1,4 +1,5 @@
-use foundation_validation.omg as fv;
+use service_reach_catalog.omg as svc;
+use foundation_validation/foundation_validation.omg as fv;
 
 public trait FoundationValidationTests {
     machine run()
@@ -69,27 +70,67 @@ public machine test_service_graph_obligations_and_entry()
 {
     mutable visits: [|fv|::ServiceVisit; 2];
     // Transitive DAG: 3 -> [1, 2], 2 -> [1], 1 -> []
-    let services_ok: [|fv|::ServiceNode; 3] = [
-        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
-        |fv|::ServiceNode { id: 2u64, parent_start: 0u64, parent_count: 1u64 },
-        |fv|::ServiceNode { id: 3u64, parent_start: 1u64, parent_count: 2u64 }
+    let services_ok: [|svc|::ServiceDeclarationRow; 3] = [
+        |svc|::ServiceDeclarationRow {
+            service_id: 1u64,
+            parents_start: 0u64,
+            parents_count: 0u64,
+            ..
+        },
+        |svc|::ServiceDeclarationRow {
+            service_id: 2u64,
+            parents_start: 0u64,
+            parents_count: 1u64,
+            ..
+        },
+        |svc|::ServiceDeclarationRow {
+            service_id: 3u64,
+            parents_start: 1u64,
+            parents_count: 2u64,
+            ..
+        }
     ];
     let pool_ok: [u64; 3] = [1u64, 1u64, 2u64];
     require_true(|fv|::validate_service_parent_graph(@services_ok[..], @pool_ok[..], @mutable visits[..0]) == |fv|::ERR_OK);
 
     // Missing transitive closure: 3 -> [2], 2 -> [1], 1 -> []
-    let services_unclosed: [|fv|::ServiceNode; 3] = [
-        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
-        |fv|::ServiceNode { id: 2u64, parent_start: 0u64, parent_count: 1u64 },
-        |fv|::ServiceNode { id: 3u64, parent_start: 1u64, parent_count: 1u64 }
+    let services_unclosed: [|svc|::ServiceDeclarationRow; 3] = [
+        |svc|::ServiceDeclarationRow {
+            service_id: 1u64,
+            parents_start: 0u64,
+            parents_count: 0u64,
+            ..
+        },
+        |svc|::ServiceDeclarationRow {
+            service_id: 2u64,
+            parents_start: 0u64,
+            parents_count: 1u64,
+            ..
+        },
+        |svc|::ServiceDeclarationRow {
+            service_id: 3u64,
+            parents_start: 1u64,
+            parents_count: 1u64,
+            ..
+        }
     ];
     let pool_unclosed: [u64; 2] = [1u64, 2u64];
     require_true(|fv|::validate_service_parent_graph(@services_unclosed[..], @pool_unclosed[..], @mutable visits[..0]) == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE);
 
     // Cycle: 1 -> [2], 2 -> [1]
-    let services_cycle: [|fv|::ServiceNode; 2] = [
-        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 1u64 },
-        |fv|::ServiceNode { id: 2u64, parent_start: 1u64, parent_count: 1u64 }
+    let services_cycle: [|svc|::ServiceDeclarationRow; 2] = [
+        |svc|::ServiceDeclarationRow {
+            service_id: 1u64,
+            parents_start: 0u64,
+            parents_count: 1u64,
+            ..
+        },
+        |svc|::ServiceDeclarationRow {
+            service_id: 2u64,
+            parents_start: 1u64,
+            parents_count: 1u64,
+            ..
+        }
     ];
     let pool_cycle: [u64; 2] = [2u64, 1u64];
     require_true(|fv|::validate_service_parent_graph(@services_cycle[..], @pool_cycle[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CYCLE);
@@ -116,18 +157,18 @@ public machine test_deep_service_graph_refusal()
     crashes? Trap
 {
     mutable visits: [|fv|::ServiceVisit; 65];
-    mutable services: [|fv|::ServiceNode; 65];
+    mutable services: [|svc|::ServiceDeclarationRow; 65];
     mutable parents: [u64; 65];
     fill(@mutable services[..], @mutable parents[..], 0);
-    services[64] = |fv|::ServiceNode { id: 65, parent_start: 64, parent_count: 0 };
+    services[64] = |svc|::ServiceDeclarationRow { service_id: 65, parents_start: 64, parents_count: 0, .. };
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE);
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..64]) == |fv|::ERR_CAPACITY);
-    services[64].parent_count = 1;
+    services[64].parents_count = 1;
     parents[64] = 1;
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CYCLE);
 
     machine fill(
-        services: @mutable [|fv|::ServiceNode],
+        services: @mutable [|svc|::ServiceDeclarationRow],
         parents: @mutable [u64],
         slot: u64
     )
@@ -137,7 +178,12 @@ public machine test_deep_service_graph_refusal()
         match slot == 64 {
             true -> {},
             false -> {
-                services[slot] = |fv|::ServiceNode { id: slot + 1, parent_start: slot, parent_count: 1 };
+                services[slot] = |svc|::ServiceDeclarationRow {
+                    service_id: slot + 1,
+                    parents_start: slot,
+                    parents_count: 1,
+                    ..
+                };
                 parents[slot] = slot + 2;
                 fill(services, parents, slot + 1)
             }
@@ -152,24 +198,24 @@ public machine test_sparse_service_graph_targets_and_shared_parents()
     crashes? Trap
 {
     mutable visits: [|fv|::ServiceVisit; 5];
-    mutable services: [|fv|::ServiceNode; 5] = [
-        |fv|::ServiceNode { id: 2, parent_start: 0, parent_count: 3 },
-        |fv|::ServiceNode { id: 5, parent_start: 3, parent_count: 1 },
-        |fv|::ServiceNode { id: 7, parent_start: 4, parent_count: 1 },
-        |fv|::ServiceNode { id: 11, parent_start: 6, parent_count: 0 },
-        |fv|::ServiceNode { id: 13, parent_start: 6, parent_count: 0 }
+    mutable services: [|svc|::ServiceDeclarationRow; 5] = [
+        |svc|::ServiceDeclarationRow { service_id: 2, parents_start: 0, parents_count: 3, .. },
+        |svc|::ServiceDeclarationRow { service_id: 5, parents_start: 3, parents_count: 1, .. },
+        |svc|::ServiceDeclarationRow { service_id: 7, parents_start: 4, parents_count: 1, .. },
+        |svc|::ServiceDeclarationRow { service_id: 11, parents_start: 6, parents_count: 0, .. },
+        |svc|::ServiceDeclarationRow { service_id: 13, parents_start: 6, parents_count: 0, .. }
     ];
     mutable parents: [u64; 8] = [5, 7, 11, 11, 11, 13, 7, 13];
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_OK);
-    services[2].parent_count = 2;
-    services[4].parent_count = 1;
+    services[2].parents_count = 2;
+    services[4].parents_count = 1;
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CYCLE);
-    services[4].parent_count = 2;
+    services[4].parents_count = 2;
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_PARENT);
     parents[7] = 17;
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_PARENT);
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..7], @mutable visits[..]) == |fv|::ERR_SERVICE_PARENT);
-    services[4].parent_count = 0;
-    services[2].parent_count = 1;
+    services[4].parents_count = 0;
+    services[2].parents_count = 1;
     require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_OK);
 }

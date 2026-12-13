@@ -1,3 +1,5 @@
+use declaration_foundations/declaration_foundations.omg as df;
+use foundation_validation/foundation_validation.omg as fv;
 use service_reach_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -397,6 +399,15 @@ public machine test_services_valid_and_errors()
     require_true(services[2].start == 45u64 && services[2].end == 77u64 && services[2].service_id == 9u64 && services[2].identity == 0u32 && services[2].parents_start == 1u64
         && services[2].parents_count == 2u64);
     require_true(parents[0] == 2u64 && parents[1] == 2u64 && parents[2] == 5u64);
+
+    mutable visits: [|fv|::ServiceVisit; 3];
+    let root: [u64; 1] = [9u64];
+    require_true(|df|::validate_root_services(@services[..], @parents[..], @mutable visits[..], @root[..]) == |df|::OK);
+    // Wire ordering is intact, but 5 now names 9 as a parent and 9 names 5.
+    buffer[37] = 9;
+    let cycle: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[..], @mutable parents[..]);
+    require_true(cycle.status == |codec|::CODEC_OK && |df|::validate_root_services(@services[..], @parents[..], @mutable visits[..], @root[..]) == |df|::ERR_SERVICE_CYCLE);
+    buffer[37] = 2;
 
     let small_services: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[0..2], @mutable parents[..]);
     require_true(small_services.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_services.service_count == 0u64 && small_services.parent_count == 0u64
