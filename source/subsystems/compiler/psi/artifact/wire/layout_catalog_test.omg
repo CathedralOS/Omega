@@ -1,0 +1,1007 @@
+// Unit tests for `layout_catalog.omg` covering `target_layout_applications`,
+// `native_layouts`, and sequential `decode_layout_catalogs` decoding.
+
+use layout_catalog.omg as layouts;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+
+public trait LayoutCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine put_u8(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u8(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_bool(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: bool
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bool(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_u16(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u16
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u16(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_u32(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u32(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_u64(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u64(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_id(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    identity: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_id(writer, buffer, identity) == |codec|::CODEC_OK);
+}
+
+machine put_string(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    text: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_string(writer, buffer, text) == |codec|::CODEC_OK);
+}
+
+machine put_bytes_span(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_len(writer, buffer, payload.length) == |codec|::CODEC_OK);
+    require_true(|wire|::write_bytes(writer, buffer, payload) == |codec|::CODEC_OK);
+}
+
+machine put_digest(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    seed: u8
+)
+    crashes? Trap
+{
+    write_digest_bytes(writer, buffer, seed, 0u64);
+
+    machine write_digest_bytes(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        seed: u8,
+        byte_index: u64
+    )
+        requires byte_index <= |layouts|::DIGEST_BYTE_LENGTH
+        terminates by |layouts|::DIGEST_BYTE_LENGTH - byte_index
+        crashes? Trap
+    {
+        transition byte_index == |layouts|::DIGEST_BYTE_LENGTH {
+            true -> {},
+            false -> {
+                put_u8(writer, buffer, seed);
+                write_digest_bytes(writer, buffer, seed, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine put_target_input(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    target_name: @[u8],
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64,
+    little_endian: bool
+)
+    crashes? Trap
+{
+    put_string(writer, buffer, target_name);
+    put_u64(writer, buffer, pointer_size);
+    put_u64(writer, buffer, pointer_alignment);
+    put_u64(writer, buffer, case_tag_size);
+    put_u64(writer, buffer, case_tag_alignment);
+    put_bool(writer, buffer, little_endian);
+}
+
+machine put_schema_field(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    record_field: u64,
+    schema_field: u64,
+    field_key: u64,
+    has_identity: bool,
+    identity: u64,
+    byte_size: u64,
+    byte_alignment: u64,
+    field_kind: u8,
+    layout_source: u8
+)
+    crashes? Trap
+{
+    put_id(writer, buffer, record_field);
+    put_id(writer, buffer, schema_field);
+    put_u64(writer, buffer, field_key);
+    put_bool(writer, buffer, has_identity);
+    match has_identity {
+        true -> put_u64(writer, buffer, identity),
+        false -> {}
+    };
+    put_u64(writer, buffer, byte_size);
+    put_u64(writer, buffer, byte_alignment);
+    put_u8(writer, buffer, field_kind);
+    put_u8(writer, buffer, layout_source);
+}
+
+machine put_layout_slot_at(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    byte_offset: u64
+)
+    crashes? Trap
+{
+    put_u8(writer, buffer, |layouts|::LAYOUT_SLOT_AT);
+    put_u64(writer, buffer, byte_offset);
+}
+
+machine put_layout_slot_bits(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    container: u64,
+    container_width: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64
+)
+    crashes? Trap
+{
+    put_u8(writer, buffer, |layouts|::LAYOUT_SLOT_BITS);
+    put_u64(writer, buffer, container);
+    put_u64(writer, buffer, container_width);
+    put_u64(writer, buffer, destination_lsb);
+    put_u64(writer, buffer, source_lsb);
+    put_u64(writer, buffer, width);
+}
+
+machine assert_target_status(
+    bytes: @[u8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    mutable target_rows: [|layouts|::TargetLayoutApplicationRow; 2];
+    let decoded: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(bytes, 0u64, @mutable target_rows[..]);
+    require_true(decoded.status == expected_status);
+    match expected_status == |codec|::CODEC_OK {
+        true -> require_true(decoded.application_count == 1u64 && decoded.next == bytes.length),
+        false -> require_true(decoded.application_count == 0u64 && decoded.next == 0u64)
+    };
+}
+
+machine assert_native_status(
+    bytes: @[u8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    mutable native_rows: [|layouts|::NativeLayoutRecordRow; 2];
+    let decoded: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(bytes, 0u64, @mutable native_rows[..]);
+    require_true(decoded.status == expected_status);
+    match expected_status == |codec|::CODEC_OK {
+        true -> require_true(decoded.record_count == 1u64 && decoded.next == bytes.length),
+        false -> require_true(decoded.record_count == 0u64 && decoded.next == 0u64)
+    };
+}
+
+public machine test_empty_layout_catalogs_and_offset_handling()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    let empty_pair: @[u8] = "\xff\0\0\0\0\0\0\0\0\xaa";
+    mutable target_rows: [|layouts|::TargetLayoutApplicationRow; 1];
+    mutable native_rows: [|layouts|::NativeLayoutRecordRow; 1];
+
+    let empty_target: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(empty_pair, 1u64, @mutable target_rows[0..0]);
+    require_true(empty_target.status == |codec|::CODEC_OK && empty_target.application_count == 0u64 && empty_target.next == 5u64);
+
+    let empty_native: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(empty_pair, 5u64, @mutable native_rows[0..0]);
+    require_true(empty_native.status == |codec|::CODEC_OK && empty_native.record_count == 0u64 && empty_native.next == 9u64);
+
+    let empty_combined: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs(
+        empty_pair,
+        1u64,
+        @mutable target_rows[0..0],
+        @mutable native_rows[0..0]
+    );
+    require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.target_application_count == 0u64 && empty_combined.native_record_count == 0u64
+        && empty_combined.native_layouts_start == 5u64 && empty_combined.next == 9u64);
+
+    let past_end_target: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(empty_pair, 12u64, @mutable target_rows[..]);
+    require_true(past_end_target.status == |codec|::CODEC_ERR_UNEXPECTED_END && past_end_target.application_count == 0u64 && past_end_target.next == 12u64);
+
+    let past_end_native: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(empty_pair, 12u64, @mutable native_rows[..]);
+    require_true(past_end_native.status == |codec|::CODEC_ERR_UNEXPECTED_END && past_end_native.record_count == 0u64 && past_end_native.next == 12u64);
+}
+
+public machine test_target_layout_applications_abi_four_five_six()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Two leading sentinel bytes so we verify non-zero start offset handling.
+    put_u8(@mutable writer, @mutable buffer[..], 255u8);
+    put_u8(@mutable writer, @mutable buffer[..], 238u8);
+    let catalog_start: u64 = writer.offset;
+
+    // 3 TargetLayoutApplication entries: ABI 4, ABI 5 (Tagged), ABI 6 (Overlay).
+    put_u32(@mutable writer, @mutable buffer[..], 3u32);
+
+    // Application 0: ABI 4 record with all 5 valid RequiredStorage variants.
+    let application_zero_start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // ApplicationId 0 is valid
+    put_id(@mutable writer, @mutable buffer[..], 11u64);
+    put_id(@mutable writer, @mutable buffer[..], 12u64);
+    put_u32(@mutable writer, @mutable buffer[..], 3u32);
+    put_u32(@mutable writer, @mutable buffer[..], 4u32);
+    let app_zero_inputs_start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_target_input(@mutable writer, @mutable buffer[..], "linux_x86_64", 8u64, 8u64, 4u64, 4u64, true);
+    let app_zero_realizations_start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u16(@mutable writer, @mutable buffer[..], |layouts|::TARGET_LAYOUT_ABI_RECORD);
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    put_schema_field(
+        @mutable writer,
+        @mutable buffer[..],
+        101u64,
+        201u64,
+        1000u64,
+        true,
+        10u64,
+        4u64,
+        4u64,
+        |layouts|::SCHEMA_FIELD_KIND_SCALAR,
+        |layouts|::FIELD_LAYOUT_SOURCE_DEFAULT
+    );
+    put_schema_field(
+        @mutable writer,
+        @mutable buffer[..],
+        102u64,
+        202u64,
+        1001u64,
+        false,
+        0u64,
+        8u64,
+        8u64,
+        |layouts|::SCHEMA_FIELD_KIND_NESTED,
+        |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT
+    );
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // retired_field_identities
+    put_u64(@mutable writer, @mutable buffer[..], 999u64);
+    put_target_input(@mutable writer, @mutable buffer[..], "linux_x86_64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 24u64); // RecordStorage.byte_size
+    put_u64(@mutable writer, @mutable buffer[..], 8u64); // RecordStorage.byte_alignment
+    put_u32(@mutable writer, @mutable buffer[..], 5u32); // FieldStorage count
+    // Variant 1: Scalar plain
+    put_id(@mutable writer, @mutable buffer[..], 101u64);
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_PLAIN);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    // Variant 2: Scalar stored (Fixed Unsigned 32-bit integer)
+    put_id(@mutable writer, @mutable buffer[..], 102u64);
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_STORED);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    let stored_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    require_true(|places|::encode_scalar_type_wire(@mutable writer, @mutable buffer[..], stored_u32) == |codec|::CODEC_OK);
+    // Variant 3: Repeated
+    put_id(@mutable writer, @mutable buffer[..], 103u64);
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_REPEATED);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    // Variant 4: Direct
+    put_id(@mutable writer, @mutable buffer[..], 104u64);
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_DIRECT);
+    put_u64(@mutable writer, @mutable buffer[..], 16u64);
+    // Variant 6: Fragmented (1 BitFragment = 5 u64 words)
+    put_id(@mutable writer, @mutable buffer[..], 105u64);
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_FRAGMENTED);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u64(@mutable writer, @mutable buffer[..], 20u64);
+    put_u64(@mutable writer, @mutable buffer[..], 32u64);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    let application_zero_end: u64 = writer.offset;
+
+    // Application 1: ABI 5 tagged sum with callable stored scalar and one sum case.
+    put_u32(@mutable writer, @mutable buffer[..], 7u32);
+    put_id(@mutable writer, @mutable buffer[..], 21u64);
+    put_id(@mutable writer, @mutable buffer[..], 22u64);
+    put_u32(@mutable writer, @mutable buffer[..], 5u32);
+    put_u32(@mutable writer, @mutable buffer[..], 6u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // target_inputs
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // realizations
+    put_u16(@mutable writer, @mutable buffer[..], |layouts|::TARGET_LAYOUT_ABI_TAGGED);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // direct schema fields
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // retired_field_identities
+    put_target_input(@mutable writer, @mutable buffer[..], "linux_arm64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 16u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // FieldStorage count
+    put_id(@mutable writer, @mutable buffer[..], 301u64);
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_STORED);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    let stored_callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_CALLABLE,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 55u64
+    };
+    require_true(|places|::encode_scalar_type_wire(@mutable writer, @mutable buffer[..], stored_callable) == |codec|::CODEC_OK);
+    // ABI 5 Tagged suffix
+    put_u64(@mutable writer, @mutable buffer[..], 0u64); // tag_byte_offset
+    put_u64(@mutable writer, @mutable buffer[..], 4u64); // tag_byte_size
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // cases
+    put_id(@mutable writer, @mutable buffer[..], 31u64); // record_case
+    put_id(@mutable writer, @mutable buffer[..], 32u64); // schema_case
+    put_u64(@mutable writer, @mutable buffer[..], 1u64); // key
+    put_bool(@mutable writer, @mutable buffer[..], true); // Optional<U64> present with zero value
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // ordinal
+    put_u64(@mutable writer, @mutable buffer[..], 1u64); // tag
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // case fields
+    put_schema_field(
+        @mutable writer,
+        @mutable buffer[..],
+        301u64,
+        302u64,
+        2000u64,
+        false,
+        0u64,
+        8u64,
+        8u64,
+        |layouts|::SCHEMA_FIELD_KIND_REPEATED,
+        |layouts|::FIELD_LAYOUT_SOURCE_SCALAR
+    );
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // retired_payload_identities
+    put_u64(@mutable writer, @mutable buffer[..], 77u64);
+    let application_one_end: u64 = writer.offset;
+
+    // Application 2: ABI 6 overlay members.
+    put_u32(@mutable writer, @mutable buffer[..], 9u32);
+    put_id(@mutable writer, @mutable buffer[..], 41u64);
+    put_id(@mutable writer, @mutable buffer[..], 42u64);
+    put_u32(@mutable writer, @mutable buffer[..], 7u32);
+    put_u32(@mutable writer, @mutable buffer[..], 8u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_target_input(@mutable writer, @mutable buffer[..], "macos_arm64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u16(@mutable writer, @mutable buffer[..], |layouts|::TARGET_LAYOUT_ABI_OVERLAY);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_target_input(@mutable writer, @mutable buffer[..], "macos_arm64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 32u64);
+    put_u64(@mutable writer, @mutable buffer[..], 16u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // FieldStorage count
+    // ABI 6 OverlayMember list
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    put_id(@mutable writer, @mutable buffer[..], 51u64);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    put_id(@mutable writer, @mutable buffer[..], 52u64);
+    put_u64(@mutable writer, @mutable buffer[..], 1u64);
+    let catalog_end: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], 170u8); // trailing sentinel
+
+    require_true(catalog_end >= 1u64 && catalog_end < buffer.length);
+
+    mutable rows: [|layouts|::TargetLayoutApplicationRow; 3];
+    let decoded: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(@buffer[..], catalog_start, @mutable rows[..]);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.application_count == 3u64 && decoded.next == catalog_end);
+
+    require_true(rows[0].start == application_zero_start && rows[0].end == application_zero_end && rows[0].application_id == 0u32 && rows[0].record_id == 11u64
+        && rows[0].schema_id == 12u64 && rows[0].policy_identity == 3u32 && rows[0].plan_identity == 4u32 && rows[0].target_inputs_start == app_zero_inputs_start
+        && rows[0].target_input_count == 1u64 && rows[0].realizations_start == app_zero_realizations_start && rows[0].realization_count == 1u64
+        && rows[0].first_abi_version == |layouts|::TARGET_LAYOUT_ABI_RECORD && rows[0].first_byte_size == 24u64 && rows[0].first_byte_alignment == 8u64);
+    require_true(rows[1].start == application_zero_end && rows[1].end == application_one_end && rows[1].application_id == 7u32 && rows[1].record_id == 21u64
+        && rows[1].schema_id == 22u64 && rows[1].target_input_count == 0u64 && rows[1].realization_count == 1u64 && rows[1].first_abi_version == |layouts|::TARGET_LAYOUT_ABI_TAGGED
+        && rows[1].first_byte_size == 16u64 && rows[1].first_byte_alignment == 8u64);
+    require_true(rows[2].start == application_one_end && rows[2].end == catalog_end && rows[2].application_id == 9u32 && rows[2].record_id == 41u64
+        && rows[2].schema_id == 42u64 && rows[2].target_input_count == 1u64 && rows[2].realization_count == 1u64 && rows[2].first_abi_version == |layouts|::TARGET_LAYOUT_ABI_OVERLAY
+        && rows[2].first_byte_size == 32u64 && rows[2].first_byte_alignment == 16u64);
+
+    // Output buffer too small refuses cleanly and preserves original offset.
+    let small_output: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(@buffer[..], catalog_start, @mutable rows[0..2]);
+    require_true(small_output.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_output.application_count == 0u64 && small_output.next == catalog_start);
+
+    // Truncated by 1 byte refuses cleanly and preserves original offset.
+    let truncated: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(
+        @buffer[0..(catalog_end - 1u64)],
+        catalog_start,
+        @mutable rows[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.application_count == 0u64 && truncated.next == catalog_start);
+}
+
+public machine test_native_layouts_placements_optionals_and_demands()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Leading sentinel byte.
+    put_u8(@mutable writer, @mutable buffer[..], 204u8);
+    let catalog_start: u64 = writer.offset;
+
+    // 2 NativeLayoutCatalog records.
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+
+    // Record 0: 2 nominal fields, 2 realizations (absent + present target, At + Bits,
+    // present offsets/size, and 1 private callback demand with non-UTF-8 preimage).
+    let record_zero_start: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 101u64);
+    put_u32(@mutable writer, @mutable buffer[..], 10u32);
+    put_u32(@mutable writer, @mutable buffer[..], 11u32);
+    put_u32(@mutable writer, @mutable buffer[..], 12u32);
+    let record_zero_fields_start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    put_id(@mutable writer, @mutable buffer[..], 201u64);
+    put_u32(@mutable writer, @mutable buffer[..], 13u32);
+    put_id(@mutable writer, @mutable buffer[..], 202u64);
+    put_u32(@mutable writer, @mutable buffer[..], 14u32);
+    let record_zero_realizations_start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+
+    // Realization 0: target = None, Layout order = (fingerprint, entries, offsets, size, align).
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_u64(@mutable writer, @mutable buffer[..], 1234605616436508552u64); // schema_report_fingerprint
+    put_u32(@mutable writer, @mutable buffer[..], 2u32); // entries
+    put_string(@mutable writer, @mutable buffer[..], "alpha");
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u64(@mutable writer, @mutable buffer[..], 1u64);
+    put_layout_slot_at(@mutable writer, @mutable buffer[..], 0u64);
+    put_string(@mutable writer, @mutable buffer[..], "flag_bits");
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_layout_slot_bits(@mutable writer, @mutable buffer[..], 8u64, 32u64, 2u64, 0u64, 6u64);
+    // offsets: Some([0, 8])
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    // size: Some(16), align: 8
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u64(@mutable writer, @mutable buffer[..], 16u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    // private_callback_demands: 1 demand
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_string(@mutable writer, @mutable buffer[..], "decl_identity");
+    put_string(@mutable writer, @mutable buffer[..], "trait_identity");
+    put_string(@mutable writer, @mutable buffer[..], "semantic_identity");
+    put_string(@mutable writer, @mutable buffer[..], "layout_identity");
+    put_string(@mutable writer, @mutable buffer[..], "requirement_identity");
+    put_u64(@mutable writer, @mutable buffer[..], 42u64); // application_report_fingerprint
+    put_digest(@mutable writer, @mutable buffer[..], 90u8); // 32-byte commitment digest
+    put_bytes_span(@mutable writer, @mutable buffer[..], "\xff\xfe\0\x80"); // raw non-UTF-8 preimage
+    put_string(@mutable writer, @mutable buffer[..], "decl_identity#000000000000002a");
+    put_string(@mutable writer, @mutable buffer[..], "layout_subject");
+    put_string(@mutable writer, @mutable buffer[..], "callback_requirement");
+    put_u32(@mutable writer, @mutable buffer[..], 2u32); // placements
+    put_layout_slot_at(@mutable writer, @mutable buffer[..], 16u64);
+    put_layout_slot_bits(@mutable writer, @mutable buffer[..], 24u64, 64u64, 0u64, 0u64, 16u64);
+
+    // Realization 1: target = Some(...), offsets = None, size = None, align = 1, 0 demands.
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_target_input(@mutable writer, @mutable buffer[..], "linux_x86_64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 99u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // entries
+    put_bool(@mutable writer, @mutable buffer[..], false); // offsets = None
+    put_bool(@mutable writer, @mutable buffer[..], false); // size = None
+    put_u64(@mutable writer, @mutable buffer[..], 1u64); // align
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // private_callback_demands
+    let record_zero_end: u64 = writer.offset;
+
+    // Record 1: 0 fields, 1 realization with absent offsets and size, align = 16.
+    put_id(@mutable writer, @mutable buffer[..], 102u64);
+    put_u32(@mutable writer, @mutable buffer[..], 20u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u32(@mutable writer, @mutable buffer[..], 22u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // fields
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // realizations
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_target_input(@mutable writer, @mutable buffer[..], "windows_x86_64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 777u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_u64(@mutable writer, @mutable buffer[..], 16u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    let catalog_end: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], 187u8); // trailing sentinel
+
+    require_true(catalog_end >= 1u64 && catalog_end < buffer.length);
+
+    mutable rows: [|layouts|::NativeLayoutRecordRow; 2];
+    let decoded: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(@buffer[..], catalog_start, @mutable rows[..]);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.record_count == 2u64 && decoded.next == catalog_end);
+
+    require_true(rows[0].start == record_zero_start && rows[0].end == record_zero_end && rows[0].record_id == 101u64 && rows[0].data_identity == 10u32
+        && rows[0].policy_identity == 11u32 && rows[0].semantic_identity == 12u32 && rows[0].fields_start == record_zero_fields_start && rows[0].field_count == 2u64
+        && rows[0].realizations_start == record_zero_realizations_start && rows[0].realization_count == 2u64 && rows[0].first_layout_fingerprint == 1234605616436508552u64
+        && rows[0].first_layout_entry_count == 2u64 && rows[0].first_layout_has_offsets && rows[0].first_layout_has_size && rows[0].first_layout_size == 16u64
+        && rows[0].first_layout_align == 8u64 && rows[0].private_callback_demand_count == 1u64);
+    require_true(rows[1].start == record_zero_end && rows[1].end == catalog_end && rows[1].record_id == 102u64 && rows[1].field_count == 0u64
+        && rows[1].realization_count == 1u64 && rows[1].first_layout_fingerprint == 777u64 && rows[1].first_layout_entry_count == 0u64 && !rows[1].first_layout_has_offsets
+        && !rows[1].first_layout_has_size && rows[1].first_layout_size == 0u64 && rows[1].first_layout_align == 16u64 && rows[1].private_callback_demand_count == 0u64);
+
+    let small_output: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(@buffer[..], catalog_start, @mutable rows[0..1]);
+    require_true(small_output.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_output.record_count == 0u64 && small_output.next == catalog_start);
+
+    let truncated: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(@buffer[0..(catalog_end - 1u64)], catalog_start, @mutable rows[..]);
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.record_count == 0u64 && truncated.next == catalog_start);
+}
+
+public machine test_combined_layout_catalogs_sequential_and_rollback()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // 3 leading sentinel bytes.
+    put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    let combined_start: u64 = writer.offset;
+
+    // Section 1: 1 TargetLayoutApplication (ABI 4, minimal).
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u32(@mutable writer, @mutable buffer[..], 4u32);
+    put_id(@mutable writer, @mutable buffer[..], 80u64);
+    put_id(@mutable writer, @mutable buffer[..], 81u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u16(@mutable writer, @mutable buffer[..], |layouts|::TARGET_LAYOUT_ABI_RECORD);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_target_input(@mutable writer, @mutable buffer[..], "linux_x86_64", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    let native_start: u64 = writer.offset;
+
+    // Section 2: 1 NativeLayoutRecord immediately following.
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_id(@mutable writer, @mutable buffer[..], 80u64);
+    put_u32(@mutable writer, @mutable buffer[..], 5u32);
+    put_u32(@mutable writer, @mutable buffer[..], 6u32);
+    put_u32(@mutable writer, @mutable buffer[..], 7u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_u64(@mutable writer, @mutable buffer[..], 555u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_string(@mutable writer, @mutable buffer[..], "value");
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_layout_slot_at(@mutable writer, @mutable buffer[..], 0u64);
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    let combined_end: u64 = writer.offset;
+
+    require_true(combined_end >= 1u64 && combined_end <= buffer.length);
+
+    mutable target_rows: [|layouts|::TargetLayoutApplicationRow; 1];
+    mutable native_rows: [|layouts|::NativeLayoutRecordRow; 1];
+
+    let combined: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs(
+        @buffer[0..combined_end],
+        combined_start,
+        @mutable target_rows[..],
+        @mutable native_rows[..]
+    );
+    require_true(combined.status == |codec|::CODEC_OK && combined.target_application_count == 1u64 && combined.native_record_count == 1u64 && combined.native_layouts_start == native_start
+        && combined.next == combined_end);
+    require_true(target_rows[0].record_id == 80u64 && native_rows[0].record_id == 80u64);
+    require_true(native_rows[0].first_layout_size == 8u64 && native_rows[0].first_layout_align == 8u64);
+
+    // Small native output buffer rolls back both counts and restores original offset.
+    let small_native: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs(
+        @buffer[0..combined_end],
+        combined_start,
+        @mutable target_rows[..],
+        @mutable native_rows[0..0]
+    );
+    require_true(small_native.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_native.target_application_count == 0u64 && small_native.native_record_count == 0u64
+        && small_native.native_layouts_start == combined_start && small_native.next == combined_start);
+
+    // Truncation inside native_layouts rolls back both counts and restores original offset.
+    let truncated_native: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs(
+        @buffer[0..(combined_end - 1u64)],
+        combined_start,
+        @mutable target_rows[..],
+        @mutable native_rows[..]
+    );
+    require_true(truncated_native.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_native.target_application_count == 0u64 && truncated_native.native_record_count == 0u64
+        && truncated_native.native_layouts_start == combined_start && truncated_native.next == combined_start);
+}
+
+public machine test_target_layout_negative_rejections()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Build one valid ABI 5 application and record exact offsets for targeted mutations.
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    let record_id_offset: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 11u64);
+    let schema_id_offset: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 12u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // target_inputs
+    put_u32(@mutable writer, @mutable buffer[..], 2u32); // target name length = 2
+    let target_utf8_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], 120u8); // 'x'
+    put_u8(@mutable writer, @mutable buffer[..], 54u8); // '6'
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    let target_endian_offset: u64 = writer.offset;
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // realizations
+    let abi_version_offset: u64 = writer.offset;
+    put_u16(@mutable writer, @mutable buffer[..], |layouts|::TARGET_LAYOUT_ABI_TAGGED);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // schema fields
+    let schema_record_field_offset: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 101u64);
+    put_id(@mutable writer, @mutable buffer[..], 201u64);
+    put_u64(@mutable writer, @mutable buffer[..], 5u64);
+    let schema_identity_present_offset: u64 = writer.offset;
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    let schema_field_kind_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::SCHEMA_FIELD_KIND_SCALAR);
+    let schema_layout_source_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32); // retired_field_identities
+    put_target_input(@mutable writer, @mutable buffer[..], "x6", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable writer, @mutable buffer[..], 16u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // FieldStorage count
+    put_id(@mutable writer, @mutable buffer[..], 101u64);
+    let storage_tag_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_DIRECT);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    // ABI 5 Tagged layout
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // cases
+    let case_id_offset: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 71u64);
+    put_id(@mutable writer, @mutable buffer[..], 72u64);
+    put_u64(@mutable writer, @mutable buffer[..], 9u64);
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u64(@mutable writer, @mutable buffer[..], 1u64);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    let total_length: u64 = writer.offset;
+
+    require_true(total_length <= buffer.length && record_id_offset < buffer.length && schema_id_offset < buffer.length && target_utf8_offset < buffer.length
+        && target_endian_offset < buffer.length && abi_version_offset < buffer.length && schema_record_field_offset < buffer.length && schema_identity_present_offset < buffer.length
+        && schema_field_kind_offset < buffer.length && schema_layout_source_offset < buffer.length && storage_tag_offset < buffer.length && case_id_offset < buffer.length);
+
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_OK);
+
+    // Zero record_id
+    buffer[record_id_offset] = 0u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[record_id_offset] = 11u8;
+
+    // Zero schema_id
+    buffer[schema_id_offset] = 0u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[schema_id_offset] = 12u8;
+
+    // Invalid UTF-8 in target name
+    buffer[target_utf8_offset] = 255u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_UTF8);
+    buffer[target_utf8_offset] = 120u8;
+
+    // Invalid boolean in little_endian
+    buffer[target_endian_offset] = 2u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[target_endian_offset] = 1u8;
+
+    // Zero SchemaField.record_field
+    buffer[schema_record_field_offset] = 0u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[schema_record_field_offset] = 101u8;
+
+    // Invalid boolean in SchemaField.identity Optional<U64>
+    buffer[schema_identity_present_offset] = 2u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[schema_identity_present_offset] = 0u8;
+
+    // Invalid SchemaFieldKind tag
+    buffer[schema_field_kind_offset] = 3u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+    buffer[schema_field_kind_offset] = |layouts|::SCHEMA_FIELD_KIND_SCALAR;
+
+    // Invalid FieldLayoutSource tag
+    buffer[schema_layout_source_offset] = 3u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+    buffer[schema_layout_source_offset] = |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT;
+
+    // Absent RequiredStorage (tag 0) refused as MalformedStructuralFoundation
+    buffer[storage_tag_offset] = |layouts|::FIELD_STORAGE_ABSENT;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Invalid RequiredStorage tag (5) refused as InvalidTag
+    buffer[storage_tag_offset] = 5u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+    buffer[storage_tag_offset] = |layouts|::FIELD_STORAGE_DIRECT;
+
+    // Unknown fixed layout schema ABI (7) refused as MalformedStructuralFoundation
+    buffer[abi_version_offset] = 7u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    buffer[abi_version_offset] = 5u8;
+
+    // Zero TargetSumCase.record_case
+    buffer[case_id_offset] = 0u8;
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[case_id_offset] = 71u8;
+
+    assert_target_status(@buffer[0..total_length], |codec|::CODEC_OK);
+
+    // Dedicated test for empty and truncated Fragmented RequiredStorage recipes.
+    mutable fragmented_buffer: [u8; 256];
+    mutable fragmented_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 1u32);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 1u32);
+    put_id(@mutable fragmented_writer, @mutable fragmented_buffer[..], 11u64);
+    put_id(@mutable fragmented_writer, @mutable fragmented_buffer[..], 12u64);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 1u32);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 2u32);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 0u32);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 1u32);
+    put_u16(@mutable fragmented_writer, @mutable fragmented_buffer[..], |layouts|::TARGET_LAYOUT_ABI_RECORD);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 0u32);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 0u32);
+    put_target_input(@mutable fragmented_writer, @mutable fragmented_buffer[..], "x6", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable fragmented_writer, @mutable fragmented_buffer[..], 8u64);
+    put_u64(@mutable fragmented_writer, @mutable fragmented_buffer[..], 8u64);
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 1u32);
+    put_id(@mutable fragmented_writer, @mutable fragmented_buffer[..], 101u64);
+    put_u8(@mutable fragmented_writer, @mutable fragmented_buffer[..], |layouts|::FIELD_STORAGE_FRAGMENTED);
+    let fragment_count_offset: u64 = fragmented_writer.offset;
+    put_u32(@mutable fragmented_writer, @mutable fragmented_buffer[..], 0u32); // empty recipe
+    let fragmented_empty_end: u64 = fragmented_writer.offset;
+
+    require_true(fragmented_empty_end <= fragmented_buffer.length && fragment_count_offset < fragmented_buffer.length);
+    assert_target_status(@fragmented_buffer[0..fragmented_empty_end], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Fragment count 1 with 0 trailing fragment bytes also returns MalformedStructuralFoundation.
+    fragmented_buffer[fragment_count_offset] = 1u8;
+    assert_target_status(@fragmented_buffer[0..fragmented_empty_end], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Dedicated test for zero OverlayMember.field on ABI 6.
+    mutable overlay_buffer: [u8; 256];
+    mutable overlay_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 1u32);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 1u32);
+    put_id(@mutable overlay_writer, @mutable overlay_buffer[..], 11u64);
+    put_id(@mutable overlay_writer, @mutable overlay_buffer[..], 12u64);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 1u32);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 2u32);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 0u32);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 1u32);
+    put_u16(@mutable overlay_writer, @mutable overlay_buffer[..], |layouts|::TARGET_LAYOUT_ABI_OVERLAY);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 0u32);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 0u32);
+    put_target_input(@mutable overlay_writer, @mutable overlay_buffer[..], "x6", 8u64, 8u64, 4u64, 4u64, true);
+    put_u64(@mutable overlay_writer, @mutable overlay_buffer[..], 8u64);
+    put_u64(@mutable overlay_writer, @mutable overlay_buffer[..], 8u64);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 0u32);
+    put_u32(@mutable overlay_writer, @mutable overlay_buffer[..], 1u32); // overlay member count
+    let overlay_field_offset: u64 = overlay_writer.offset;
+    put_id(@mutable overlay_writer, @mutable overlay_buffer[..], 51u64);
+    put_u64(@mutable overlay_writer, @mutable overlay_buffer[..], 0u64);
+    let overlay_end: u64 = overlay_writer.offset;
+
+    require_true(overlay_end <= overlay_buffer.length && overlay_field_offset < overlay_buffer.length);
+    assert_target_status(@overlay_buffer[0..overlay_end], |codec|::CODEC_OK);
+    overlay_buffer[overlay_field_offset] = 0u8;
+    assert_target_status(@overlay_buffer[0..overlay_end], |codec|::CODEC_ERR_ZERO_IDENTITY);
+}
+
+public machine test_native_layout_negative_rejections()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Build one valid native layout record with target, entry, offsets, size, and demand.
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    let record_id_offset: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 101u64);
+    put_u32(@mutable writer, @mutable buffer[..], 10u32);
+    put_u32(@mutable writer, @mutable buffer[..], 11u32);
+    put_u32(@mutable writer, @mutable buffer[..], 12u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // nominal fields
+    let nominal_field_offset: u64 = writer.offset;
+    put_id(@mutable writer, @mutable buffer[..], 201u64);
+    put_u32(@mutable writer, @mutable buffer[..], 13u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // realizations
+    let target_present_offset: u64 = writer.offset;
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_target_input(@mutable writer, @mutable buffer[..], "x6", 8u64, 8u64, 4u64, 4u64, true);
+    // Layout: (schema_report_fingerprint, entries, offsets, size, align)
+    put_u64(@mutable writer, @mutable buffer[..], 500u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // entries
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // entry field name length = 1
+    let entry_utf8_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], 97u8); // 'a'
+    let member_identity_present_offset: u64 = writer.offset;
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    let entry_slot_tag_offset: u64 = writer.offset;
+    put_layout_slot_at(@mutable writer, @mutable buffer[..], 0u64);
+    let offsets_present_offset: u64 = writer.offset;
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    let size_present_offset: u64 = writer.offset;
+    put_bool(@mutable writer, @mutable buffer[..], true);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    // Private callback demand
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    put_u32(@mutable writer, @mutable buffer[..], 1u32); // declaration_identity length = 1
+    let selection_utf8_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], 100u8); // 'd'
+    put_string(@mutable writer, @mutable buffer[..], "t");
+    put_string(@mutable writer, @mutable buffer[..], "s");
+    put_string(@mutable writer, @mutable buffer[..], "l");
+    put_string(@mutable writer, @mutable buffer[..], "r");
+    put_u64(@mutable writer, @mutable buffer[..], 9u64);
+    let commitment_offset: u64 = writer.offset;
+    put_digest(@mutable writer, @mutable buffer[..], 17u8);
+    put_bytes_span(@mutable writer, @mutable buffer[..], "\x01\x02");
+    put_string(@mutable writer, @mutable buffer[..], "slot");
+    put_string(@mutable writer, @mutable buffer[..], "subj");
+    put_string(@mutable writer, @mutable buffer[..], "req");
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    let demand_slot_tag_offset: u64 = writer.offset;
+    put_layout_slot_at(@mutable writer, @mutable buffer[..], 0u64);
+    let total_length: u64 = writer.offset;
+
+    require_true(total_length <= buffer.length && record_id_offset < buffer.length && nominal_field_offset < buffer.length && target_present_offset < buffer.length
+        && entry_utf8_offset < buffer.length && member_identity_present_offset < buffer.length && entry_slot_tag_offset < buffer.length && offsets_present_offset < buffer.length
+        && size_present_offset < buffer.length && selection_utf8_offset < buffer.length && commitment_offset <= buffer.length - 32u64 && demand_slot_tag_offset < buffer.length);
+
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_OK);
+
+    // Zero record_id
+    buffer[record_id_offset] = 0u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[record_id_offset] = 101u8;
+
+    // Zero NominalField.field
+    buffer[nominal_field_offset] = 0u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[nominal_field_offset] = 201u8;
+
+    // Invalid boolean in Realization.target presence
+    buffer[target_present_offset] = 2u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[target_present_offset] = 1u8;
+
+    // Invalid UTF-8 in LayoutEntry.field
+    buffer[entry_utf8_offset] = 254u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_UTF8);
+    buffer[entry_utf8_offset] = 97u8;
+
+    // Invalid boolean in LayoutEntry.member_identity
+    buffer[member_identity_present_offset] = 2u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[member_identity_present_offset] = 0u8;
+
+    // Unassigned LayoutSlot tag 1 in LayoutEntry.placement
+    buffer[entry_slot_tag_offset] = 1u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+    buffer[entry_slot_tag_offset] = |layouts|::LAYOUT_SLOT_AT;
+
+    // Invalid boolean in Layout.offsets presence
+    buffer[offsets_present_offset] = 2u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[offsets_present_offset] = 1u8;
+
+    // Invalid boolean in Layout.size presence
+    buffer[size_present_offset] = 2u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[size_present_offset] = 1u8;
+
+    // Invalid UTF-8 in PrivateCallbackSlotSelection.declaration_identity
+    buffer[selection_utf8_offset] = 192u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_UTF8);
+    buffer[selection_utf8_offset] = 100u8;
+
+    // Truncated 32-byte application_commitment digest (only 31 bytes present)
+    assert_native_status(@buffer[0..(commitment_offset + 31u64)], |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Invalid LayoutSlot tag 3 in Demand.placements
+    buffer[demand_slot_tag_offset] = 3u8;
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+    buffer[demand_slot_tag_offset] = |layouts|::LAYOUT_SLOT_AT;
+
+    assert_native_status(@buffer[0..total_length], |codec|::CODEC_OK);
+}
