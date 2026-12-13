@@ -1313,19 +1313,31 @@ public machine scan_declarations(
 ) -> bool
     terminates?
 {
-    |icor|::check_no_carry_tokens(src, ts, prog) && |ityp|::check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, prog)
+    scan_declarations_mode(src, ts, false, prog)
+}
+
+machine scan_declarations_mode(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    syntax_only: bool,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    |icor|::check_no_carry_tokens(src, ts, prog) && |ityp|::check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, syntax_only, prog)
 }
 
 machine loop_items_stream(
     src: @[u8],
     ts: @|lex|::TokenStream,
     idx: u64,
+    syntax_only: bool,
     prog: @mutable |pops|::ProgramArena
 ) -> bool
     terminates?
 {
     transition idx <= ts.count && idx < 4093 {
-        true -> dispatch(src, ts, idx, prog),
+        true -> dispatch(src, ts, idx, syntax_only, prog),
         _ -> (idx > ts.count)
     }
 
@@ -1333,15 +1345,16 @@ machine loop_items_stream(
         src: @[u8],
         ts: @|lex|::TokenStream,
         idx: u64,
+        syntax_only: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         requires idx < 4093
         terminates?
     {
         let k: u16 = ts.tokens[idx].kind;
-        let next_i: u64 = match_item(src, ts, idx, k, prog);
+        let next_i: u64 = match_item(src, ts, idx, k, syntax_only, prog);
         transition next_i > idx {
-            true -> loop_items_stream(src, ts, next_i, prog),
+            true -> loop_items_stream(src, ts, next_i, syntax_only, prog),
             _ -> false
         }
     }
@@ -1351,6 +1364,7 @@ machine loop_items_stream(
         ts: @|lex|::TokenStream,
         idx: u64,
         k: u16,
+        syntax_only: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires idx < 4093
@@ -1358,11 +1372,11 @@ machine loop_items_stream(
     {
         transition {
             k == |lex|::TOK_USE -> |icor|::scan_use(src, ts, idx, prog),
-            k == |lex|::TOK_PUBLIC -> after_public(src, ts, idx + 1, prog),
+            k == |lex|::TOK_PUBLIC -> after_public(src, ts, idx + 1, syntax_only, prog),
             k == |lex|::TOK_DATA -> |idcl|::scan_data(src, ts, idx, 0, prog),
             k == |lex|::TOK_DOMAIN && idx < 4091 -> |idcl|::scan_domain(src, ts, idx, 0, prog),
             k == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx, 0, prog),
-            k == |lex|::TOK_CONST && idx < 4089 -> |ityp|::scan_const(src, ts, idx, 0, prog),
+            k == |lex|::TOK_CONST && idx < 4089 -> |ityp|::scan_const(src, ts, idx, 0, syntax_only, prog),
             k == |lex|::TOK_LET && idx < 4092 -> |idcl|::scan_math_def(src, ts, idx, 0, 0, prog),
             k == |lex|::TOK_TRAIT -> scan_trait(src, ts, idx, 0, 0, prog),
             k == |lex|::TOK_BOUNDARY && idx < 4092 && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_TRAIT -> scan_trait(src, ts, idx + 1, 0, 1, prog),
@@ -1384,6 +1398,7 @@ machine loop_items_stream(
         src: @[u8],
         ts: @|lex|::TokenStream,
         idx: u64,
+        syntax_only: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires idx < 4094
@@ -1394,7 +1409,7 @@ machine loop_items_stream(
             idx < 4093 && k == |lex|::TOK_DATA -> |idcl|::scan_data(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
             idx < 4091 && k == |lex|::TOK_DOMAIN -> |idcl|::scan_domain(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
             idx < 4093 && k == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
-            idx < 4089 && k == |lex|::TOK_CONST -> |ityp|::scan_const(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
+            idx < 4089 && k == |lex|::TOK_CONST -> |ityp|::scan_const(src, ts, idx, |arena|::FLAG_PUBLIC, syntax_only, prog),
             idx < 4092 && k == |lex|::TOK_LET -> |idcl|::scan_math_def(src, ts, idx, |arena|::FLAG_PUBLIC, 0, prog),
             idx < 4093 && k == |lex|::TOK_TRAIT -> scan_trait(src, ts, idx, |arena|::FLAG_PUBLIC, 0, prog),
             idx < 4092 && k == |lex|::TOK_BOUNDARY && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_TRAIT ->
@@ -1508,7 +1523,7 @@ machine index_large_machine_span(
         let parsed_ok: bool = match chk_ok {
             true ->
                 match parent_did == 0 {
-                    true -> loop_items_stream(src, ts, 1, prog),
+                    true -> loop_items_stream(src, ts, 1, false, prog),
                     _ -> (|idcl|::scan_machine(src, ts, 1, 0, prog) > 1)
                 },
             _ -> false
@@ -1852,9 +1867,23 @@ public machine scan_stream_item(
     requires item_s < item_e, item_e <= src.length
     terminates?
 {
+    scan_stream_item_mode(src, item_s, item_e, ts, false, prog)
+}
+
+machine scan_stream_item_mode(
+    src: @[u8],
+    item_s: u64,
+    item_e: u64,
+    ts: @mutable |lex|::TokenStream,
+    syntax_only: bool,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    requires item_s < item_e, item_e <= src.length
+    terminates?
+{
     let lex_ok: bool = |lex|::lex_slice(@src[item_s..item_e], ts);
     transition {
-        lex_ok -> finish_small(src, item_s, ts, prog),
+        lex_ok -> finish_small(src, item_s, ts, syntax_only, prog),
         ts.count == 4095 -> index_large_machine_span(src, item_s, item_e, 0, ts, prog),
         _ -> |icor|::fail_lex_at(ts, prog, item_s)
     }
@@ -1863,12 +1892,13 @@ public machine scan_stream_item(
         src: @[u8],
         item_s: u64,
         ts: @mutable |lex|::TokenStream,
+        syntax_only: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         terminates?
     {
         |icor|::shift_tokens(ts, item_s);
-        let ok: bool = scan_declarations(src, ts, prog);
+        let ok: bool = scan_declarations_mode(src, ts, syntax_only, prog);
         |lex|::reset_tokens(ts);
         ok
     }
@@ -2238,6 +2268,10 @@ machine scan_file_in_pkg_ex(
         requires end <= src.length, old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS
         terminates?
     {
+        let syntax_only: bool = match checks {
+            FileChecks::Syntax -> true,
+            _ -> false
+        };
         transition {
             start <= end && end - start <= 4000 -> {
                 transition |lex|::lex_slice(@src[start..end], ts) {
@@ -2246,14 +2280,23 @@ machine scan_file_in_pkg_ex(
                             true -> |icor|::shift_tokens(ts, start),
                             _ -> {}
                         };
-                        let ok: bool = scan_declarations(src, ts, prog) && finish_file(src, ts, prog, fid, old_imp, old_decl, old_decl == 0, checks);
+                        let ok: bool = scan_declarations_mode(src, ts, syntax_only, prog) && finish_file(
+                            src,
+                            ts,
+                            prog,
+                            fid,
+                            old_imp,
+                            old_decl,
+                            old_decl == 0,
+                            checks
+                        );
                         |lex|::reset_tokens(ts);
                         ok
                     },
                     _ -> |icor|::fail_lex_at(ts, prog, start)
                 }
             },
-            _ -> chunk_loop(src, start, end, ts, prog) && finish_file(src, ts, prog, fid, old_imp, old_decl, false, checks)
+            _ -> chunk_loop(src, start, end, ts, syntax_only, prog) && finish_file(src, ts, prog, fid, old_imp, old_decl, false, checks)
         }
     }
 
@@ -2262,6 +2305,7 @@ machine scan_file_in_pkg_ex(
         cur: u64,
         end: u64,
         ts: @mutable |lex|::TokenStream,
+        syntax_only: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         requires end <= src.length
@@ -2269,7 +2313,7 @@ machine scan_file_in_pkg_ex(
     {
         let item_s: u64 = skip_ws_and_comments(src, cur, end);
         transition item_s < end {
-            true -> do_chunk(src, item_s, end, ts, prog),
+            true -> do_chunk(src, item_s, end, ts, syntax_only, prog),
             _ -> true
         }
     }
@@ -2279,6 +2323,7 @@ machine scan_file_in_pkg_ex(
         item_s: u64,
         end: u64,
         ts: @mutable |lex|::TokenStream,
+        syntax_only: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         requires item_s < end, end <= src.length
@@ -2287,9 +2332,9 @@ machine scan_file_in_pkg_ex(
         let item_e: u64 = |icor|::find_top_item_end(src, item_s, end);
         transition item_e > item_s && item_e <= end {
             true -> {
-                let ok: bool = scan_stream_item(src, item_s, item_e, ts, prog);
+                let ok: bool = scan_stream_item_mode(src, item_s, item_e, ts, syntax_only, prog);
                 transition ok {
-                    true -> chunk_loop(src, item_e, end, ts, prog),
+                    true -> chunk_loop(src, item_e, end, ts, syntax_only, prog),
                     _ -> false
                 }
             },

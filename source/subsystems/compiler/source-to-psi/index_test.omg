@@ -1001,6 +1001,47 @@ machine index_contextual_import_names(
     require_true(!|index|::scan_file("use {self}/a.omg;", ts, prog) && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 }
 
+machine index_constant_syntax(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // The syntax command must not look up names, compare carriers or
+    // evaluate expressions. Compilation still has to do all three.
+    let forward: @[u8] = "const X = OTHER; const OTHER = 1u8;";
+    require_true(|index|::parse_file(forward, ts, prog) && prog.decl_count == 2);
+    require_true(prog.decls[1].alias_type_start == 10 && prog.decls[1].alias_type_len == 5 && prog.decls[1].byte_size == 0);
+    require_true(|index|::parse_file("public const A::B = missing; const X = measure(); const Y = |dep|::C;", ts, prog));
+    require_true(!|index|::scan_file("const X = missing;", ts, prog));
+    require_true(|index|::parse_file("const X: i32 = 1 / 0; const Y: bool = UNKNOWN; const Z: f64 = get();", ts, prog));
+    require_true(!|index|::scan_file("const X: i32 = 1 / 0;", ts, prog));
+    require_true(|index|::parse_file("const X: u16 = 7u8; const X = true;", ts, prog));
+    require_true(!|index|::scan_file("const X: u16 = 7u8;", ts, prog));
+    require_true(!|index|::scan_file("const X = 7u8; const X = true;", ts, prog));
+    require_true(|index|::parse_file("const X = 2u8 + 3; const Y = 5 as +Metres; const Z = 0.5f32;", ts, prog));
+    require_true(|index|::parse_file("const X = a < b; const Y = get::<Pair<T,U>, V>(a, b,)[i]; const Z = [1,2];", ts, prog));
+    require_true(|index|::parse_file("const X = (5 as u8) + 2; const Y = match x { true -> 1, _ -> 2 };", ts, prog));
+    require_true(!|index|::parse_file("const X = (2 + 3) /*c*/;", ts, prog) && prog.err_kind == |tables|::CHK_UNTYPED_CONSTANT && prog.err_pos == 10
+        && prog.err_len == 7);
+    require_true(!|index|::parse_file("const X = -0.5;", ts, prog) && prog.err_kind == |tables|::CHK_UNTYPED_CONSTANT && prog.err_len == 4);
+    require_true(!|index|::parse_file("const X: u8 = 1 +;", ts, prog) && prog.err_kind == |tables|::CHK_EXPECTED_EXPRESSION);
+    require_true(!|index|::parse_file("const X: u8 = 2 3;", ts, prog));
+    require_true(!|index|::parse_file("const X = foo(,);", ts, prog));
+    require_true(!|index|::parse_file("const X = (a];", ts, prog));
+    require_true(!|index|::parse_file("const X = a[1,];", ts, prog) && prog.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE);
+    require_true(!|index|::parse_file("const X = 5 as u8 + 2;", ts, prog));
+    require_true(|index|::parse_file("const X = 1_000_000_000_000_000_000_000u;", ts, prog) && prog.decls[1].ret_type_len == 1);
+    require_true(!|index|::parse_file("const X = 1f32;", ts, prog));
+    require_true(|index|::parse_file("const X = x as [Pair<T,U>]; const Y = x as [u8; 2]; const Z = y as +M -N;", ts, prog));
+    require_true(!|index|::parse_file("const X = a as T + U + 1;", ts, prog));
+    require_true(!|index|::parse_file("const X = a as T + U - V;", ts, prog));
+    require_true(!|index|::parse_file("const X = a[1 as u8<2,3];", ts, prog));
+    require_true(!|index|::parse_file("const X = x as [ + A, - B ];", ts, prog));
+}
+
 machine index_syntax_only(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1027,6 +1068,12 @@ machine index_syntax_only(
     require_true(|index|::parse_file(@file[..], ts, prog));
     write(@mutable file[4070..4096], "machine f() { let x = 1; }", 0);
     require_true(!|index|::parse_file(@file[..], ts, prog) && prog.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && prog.err_pos == 4090);
+
+    write(@mutable file[0..21], "const X = missing;   ", 0);
+    write(@mutable file[4070..4096], "public const Y = other;   ", 0);
+    require_true(|index|::parse_file(@file[..], ts, prog) && prog.decl_count == 2);
+    write(@mutable file[4070..4096], "const Y = 2 + 3;          ", 0);
+    require_true(!|index|::parse_file(@file[..], ts, prog) && prog.err_kind == |tables|::CHK_UNTYPED_CONSTANT && prog.err_pos == 4080 && prog.err_len == 5);
 
     machine pad(
         file: @mutable [u8; 4096],
@@ -1360,6 +1407,9 @@ machine index_postfix_selectors(
     require_true(|index|::parse_file("machine f() { a[b[0]..=b[1]]; a[[1,2][0]]; a[match v { true -> 1, _ -> 0 }] }", tokens, program));
     require_true(|index|::parse_file("machine f() { a[get(1,2,)]; a[foo::<Map<T,U>,V>()]; a[i as Pair<T,U>] }", tokens, program));
     require_true(|index|::parse_file("machine f() { path::call(x).field[i] as u32 }", tokens, program));
+    require_true(|index|::parse_file("machine f() { a[i as Pair<T,U>]; x as [Pair<T,U>]; x as [u8; 2] }", tokens, program));
+    require_true(!|index|::parse_file("machine f() { a[1 as u8<2,3] }", tokens, program));
+    require_true(!|index|::parse_file("machine f() { x as [ + A, - B ] }", tokens, program));
     require_true(|index|::parse_file("machine f() { let a []: [u8;2] = [1,2]; let p: @mutable [u8] = @mutable a[..]; }", tokens, program));
     require_true(|index|::parse_file("machine f() { machine nested(x [erased,]: Nat) {} }", tokens, program));
     reject("machine f() { a[0,] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 17, 1, tokens, program);

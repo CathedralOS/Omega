@@ -475,6 +475,7 @@ public machine chk_message(
             |ptab|::CHK_EXPECT_INDEX_CLOSE -> "expected `]`",
             |ptab|::CHK_INCLUSIVE_RANGE_END -> "inclusive range `..=` requires an end expression",
             |ptab|::CHK_EXPECTED_EXPRESSION -> "expected expression",
+            |ptab|::CHK_UNTYPED_CONSTANT -> "constant needs a type annotation (e.g. `const LIMIT: u8 = 5;`) or a typed literal suffix (e.g. `5u8`)",
             |ptab|::CHK_MISSING_LOCAL_TYPE -> "a named local must declare its type",
             |ptab|::CHK_LET_MUTABLE -> "declare a writable local with `mutable name: T`",
             236 -> "natural descending ranking requires an unsigned integer subject",
