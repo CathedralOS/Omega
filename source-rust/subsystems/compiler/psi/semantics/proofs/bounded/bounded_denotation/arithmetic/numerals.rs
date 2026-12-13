@@ -276,6 +276,23 @@ impl Denotation {
         let dbl_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
         let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
         let one_app = self.app(odd_fn, zero);
+        if self.tables.integer_theory.core().is_some() {
+            let (_, order) = self.ensure_integer_order_laws()?;
+            let pos_double = self.constant(order.int_pos_double);
+            let pos_odd = self.constant(order.int_pos_odd);
+            let mut cur = one_app;
+            let mut positive = self.constant(order.int_zero_lt_one);
+            for bit in bits.skip(1) {
+                if bit {
+                    positive = self.arena.apply_binary(pos_odd, cur, positive);
+                    cur = self.app(odd_fn, cur);
+                } else {
+                    positive = self.arena.apply_binary(pos_double, cur, positive);
+                    cur = self.app(dbl_fn, cur);
+                }
+            }
+            return Ok((cur, positive));
+        }
         let dbl_zero = self.app(dbl_fn, zero);
         let ev0 = self.law(CoreLaw::EvenBeforeOdd, &[zero])?;
         let dz = self.law(CoreLaw::DoubleZero, &[])?;
@@ -366,6 +383,34 @@ impl Denotation {
             return Ok((dbl, odd, ev));
         }
         let (lh, hh, pre) = self.positive_order_big_applied_with_two(&lo_half, &hi_half, two)?;
+        if self.tables.integer_theory.core().is_some() {
+            let (_, order) = self.ensure_integer_order_laws()?;
+            let (lo_app, hi_app, step_decl) = match (lo_odd_bit, hi_odd_bit) {
+                (false, false) => (
+                    self.app(dbl_fn, lh),
+                    self.app(dbl_fn, hh),
+                    order.int_double_before_double,
+                ),
+                (false, true) => (
+                    self.app(dbl_fn, lh),
+                    self.app(odd_fn, hh),
+                    order.int_double_before_odd,
+                ),
+                (true, false) => (
+                    self.app(odd_fn, lh),
+                    self.app(dbl_fn, hh),
+                    order.int_odd_before_next_even,
+                ),
+                (true, true) => (
+                    self.app(odd_fn, lh),
+                    self.app(odd_fn, hh),
+                    order.int_odd_before_odd,
+                ),
+            };
+            let step = self.constant(step_decl);
+            let ev = self.arena.apply_arguments(step, &[lh, hh, pre]);
+            return Ok((lo_app, hi_app, ev));
+        }
         let lo_odd = self.app(odd_fn, lh);
         let hi_even = self.app(dbl_fn, hh);
         let mut ev = self.law(CoreLaw::OddBeforeNextEven, &[lh, hh, pre])?;
@@ -399,35 +444,82 @@ impl Denotation {
         Ok(ev)
     }
 
-    /// Prove `Id Int (int_mul (2^k) (2^m)) (2^(k + m))` using checked
-    /// `int_mul_one_left` and `int_double_mul`, in `k` steps with zero assumptions.
-    fn double_pow_mul_eq(
+    /// Prove `Id Int (int_mul (2^k) y) (int_double^k y)` using checked
+    /// `int_mul_one_left` and `int_double_mul_step` over applied `int_double`
+    /// chains, with pointer-equal intermediate types and zero `IdElim` nodes.
+    fn double_pow_mul_eq_applied(
         &mut self,
         k: u64,
-        m: u64,
-    ) -> Result<(TermHandle, TermHandle), BoundedDenotationError> {
+        y: TermHandle,
+    ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
         let (core, _, mul) = self.ensure_integer_mul_laws()?;
-        let int = self.constant(core.int);
-        let y = self.math_literal(BigInt::from_u64(1).shl_bits(m as usize))?;
+        let mut cur_a = self.constant(core.int_one);
+        let mut target = y;
+        let one_left = self.constant(mul.int_mul_one_left);
+        let mut eq = self.app(one_left, y);
         if k == 0 {
-            let one_left = self.constant(mul.int_mul_one_left);
-            return Ok((y, self.app(one_left, y)));
+            return Ok((cur_a, target, eq));
         }
-        let prev = self.math_literal(BigInt::from_u64(1).shl_bits((k - 1) as usize))?;
-        let cur = self.math_literal(BigInt::from_u64(1).shl_bits(k as usize))?;
-        let (target_prev, e_prev) = self.double_pow_mul_eq(k - 1, m)?;
-        let target = self.math_literal(BigInt::from_u64(1).shl_bits((k + m) as usize))?;
-        let dbl_mul = self.constant(mul.int_double_mul);
-        let e1 = self.arena.apply_binary(dbl_mul, prev, y);
-        let prev_y = self.binary_terms(BinaryOp::Mul, prev, y)?;
-        let cur_y = self.binary_terms(BinaryOp::Mul, cur, y)?;
         let dbl_fn = self.constant(core.int_double);
-        let dbl_prev_y = self.app(dbl_fn, prev_y);
-        let e2 = self.source_congruence(dbl_fn, prev_y, target_prev, e_prev)?;
-        Ok((
-            target,
-            self.transitivity(int, cur_y, dbl_prev_y, target, e1, e2),
-        ))
+        let step_fn = self.constant(mul.int_double_mul_step);
+        for _ in 0..k {
+            eq = self.arena.apply_arguments(step_fn, &[cur_a, y, target, eq]);
+            cur_a = self.app(dbl_fn, cur_a);
+            target = self.app(dbl_fn, target);
+        }
+        Ok((cur_a, target, eq))
+    }
+
+    fn pow2_binary_literal_eq_applied(
+        &mut self,
+        low: u64,
+    ) -> Result<(TermHandle, TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
+        if let Some(&entry) = self.tables.pow2_literal_eqs.get(&low) {
+            return Ok(entry);
+        }
+        let (core, order, _, pow2) = self.ensure_integer_pow2_laws()?;
+        let int = self.constant(core.int);
+        let zero = self.constant(core.int_zero);
+        let one = self.constant(core.int_one);
+        let dbl_fn = self.constant(core.int_double);
+        let odd_fn = self.constant(core.int_odd);
+        let result = if low == 0 {
+            let nonneg = self.le_refl(zero)?;
+            (zero, nonneg, one, self.refl(int, one))
+        } else if low == 1 {
+            let one_app = self.app(odd_fn, zero);
+            let lt = self.constant(order.int_zero_lt_one);
+            let lt_to_le = self.constant(order.int_lt_to_le);
+            let nonneg = self.arena.apply_arguments(lt_to_le, &[zero, one_app, lt]);
+            let two_app = self.app(dbl_fn, one);
+            (one_app, nonneg, two_app, self.refl(int, two_app))
+        } else {
+            let half = low / 2;
+            let (half_app, half_nonneg, p_half_app, ih) =
+                self.pow2_binary_literal_eq_applied(half)?;
+            let (_, p_even_app, e_mul) = self.double_pow_mul_eq_applied(half, p_half_app)?;
+            let (_, low_app, lt) = self.positive_order_applied(0, u128::from(low))?;
+            let lt_to_le = self.constant(order.int_lt_to_le);
+            let nonneg = self.arena.apply_arguments(lt_to_le, &[zero, low_app, lt]);
+            if low & 1 == 0 {
+                let step = self.constant(pow2.int_pow2_double_step);
+                let eq = self.arena.apply_arguments(
+                    step,
+                    &[half_app, p_half_app, p_even_app, half_nonneg, ih, e_mul],
+                );
+                (low_app, nonneg, p_even_app, eq)
+            } else {
+                let step = self.constant(pow2.int_pow2_odd_step);
+                let eq = self.arena.apply_arguments(
+                    step,
+                    &[half_app, p_half_app, p_even_app, half_nonneg, ih, e_mul],
+                );
+                let target_app = self.app(dbl_fn, p_even_app);
+                (low_app, nonneg, target_app, eq)
+            }
+        };
+        self.tables.pow2_literal_eqs.insert(low, result);
+        Ok(result)
     }
 
     /// For a nonnegative binary numeral `low`, return `(low_t, 0 <= low_t, Id Int (pow2 low_t) (2^low))`
@@ -436,48 +528,9 @@ impl Denotation {
         &mut self,
         low: u64,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
-        let (core, _, _, pow2) = self.ensure_integer_pow2_laws()?;
-        let int = self.constant(core.int);
-        let zero = self.binary_term(false, 0)?;
+        let (_, nonneg, _, eq) = self.pow2_binary_literal_eq_applied(low)?;
         let low_t = self.math_literal(BigInt::from_u64(low))?;
-        let target = self.math_literal(BigInt::from_u64(1).shl_bits(low as usize))?;
-        if low == 0 {
-            let nonneg = self.le_refl(zero)?;
-            return Ok((low_t, nonneg, self.refl(int, target)));
-        }
-        let nonneg = {
-            let lt = self.zero_less_than_positive(u128::from(low))?;
-            self.le_of_lt(zero, low_t, lt)?
-        };
-        if low == 1 {
-            return Ok((low_t, nonneg, self.refl(int, target)));
-        }
-        let half = low / 2;
-        let (half_t, half_nonneg, ih) = self.pow2_binary_literal_eq(half)?;
-        let pow2_half = self.pow2_term(half_t)?;
-        let p_half = self.math_literal(BigInt::from_u64(1).shl_bits(half as usize))?;
-        let mul_head = self.constant(core.int_mul);
-        let sq_pow2 = self.binary_terms(BinaryOp::Mul, pow2_half, pow2_half)?;
-        let (sq_num, e_sq_conv) = self.source_binary_congruence(
-            int, mul_head, sq_pow2, pow2_half, pow2_half, p_half, ih, p_half, ih,
-        )?;
-        let (p_even, e_mul) = self.double_pow_mul_eq(half, half)?;
-        let e_sq = self.transitivity(int, sq_pow2, sq_num, p_even, e_sq_conv, e_mul);
-        let pow2_low = self.pow2_term(low_t)?;
-        if low & 1 == 0 {
-            let dbl_law = self.constant(pow2.int_pow2_double);
-            let e1 = self.arena.apply_binary(dbl_law, half_t, half_nonneg);
-            let eq = self.transitivity(int, pow2_low, sq_pow2, p_even, e1, e_sq);
-            Ok((low_t, nonneg, eq))
-        } else {
-            let odd_law = self.constant(pow2.int_pow2_odd);
-            let e1 = self.arena.apply_binary(odd_law, half_t, half_nonneg);
-            let dbl_fn = self.constant(core.int_double);
-            let dbl_sq = self.app(dbl_fn, sq_pow2);
-            let e2 = self.source_congruence(dbl_fn, sq_pow2, p_even, e_sq)?;
-            let eq = self.transitivity(int, pow2_low, dbl_sq, target, e1, e2);
-            Ok((low_t, nonneg, eq))
-        }
+        Ok((low_t, nonneg, eq))
     }
 
     fn positive_order_applied(
@@ -486,44 +539,80 @@ impl Denotation {
         hi: u128,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
         debug_assert!(lo < hi);
-        if lo == 0 {
+        if let Some(&entry) = self.tables.positive_orders.get(&(lo, hi)) {
+            return Ok(entry);
+        }
+        let result = if lo == 0 {
             let zero = self.binary_term(false, 0)?;
             let bits = u128::BITS - hi.leading_zeros();
             let (hi_app, ev) = self.zero_less_than_positive_bits(
                 (0..bits).rev().map(|bit| hi & (1u128 << bit) != 0),
             )?;
-            return Ok((zero, hi_app, ev));
-        }
-        let dbl_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
-        let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
-        if lo / 2 == hi / 2 {
-            let lh = self.applied_binary_u128(lo / 2)?;
-            let dbl = self.app(dbl_fn, lh);
-            let odd = self.app(odd_fn, lh);
-            let ev = self.law(CoreLaw::EvenBeforeOdd, &[lh])?;
-            return Ok((dbl, odd, ev));
-        }
-        let (lh, hh, pre) = self.positive_order_applied(lo / 2, hi / 2)?;
-        let lo_odd = self.app(odd_fn, lh);
-        let hi_even = self.app(dbl_fn, hh);
-        let mut ev = self.law(CoreLaw::OddBeforeNextEven, &[lh, hh, pre])?;
-        let lo_app = if lo & 1 == 0 {
-            let dbl = self.app(dbl_fn, lh);
-            let first = self.law(CoreLaw::EvenBeforeOdd, &[lh])?;
-            ev = self.ord_trans(true, true, dbl, lo_odd, hi_even, first, ev)?;
-            dbl
+            (zero, hi_app, ev)
         } else {
-            lo_odd
+            let dbl_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
+            let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
+            if lo / 2 == hi / 2 {
+                let lh = self.applied_binary_u128(lo / 2)?;
+                let dbl = self.app(dbl_fn, lh);
+                let odd = self.app(odd_fn, lh);
+                let ev = self.law(CoreLaw::EvenBeforeOdd, &[lh])?;
+                (dbl, odd, ev)
+            } else {
+                let (lh, hh, pre) = self.positive_order_applied(lo / 2, hi / 2)?;
+                if self.tables.integer_theory.core().is_some() {
+                    let (_, order) = self.ensure_integer_order_laws()?;
+                    let (lo_app, hi_app, step_decl) = match (lo & 1 != 0, hi & 1 != 0) {
+                        (false, false) => (
+                            self.app(dbl_fn, lh),
+                            self.app(dbl_fn, hh),
+                            order.int_double_before_double,
+                        ),
+                        (false, true) => (
+                            self.app(dbl_fn, lh),
+                            self.app(odd_fn, hh),
+                            order.int_double_before_odd,
+                        ),
+                        (true, false) => (
+                            self.app(odd_fn, lh),
+                            self.app(dbl_fn, hh),
+                            order.int_odd_before_next_even,
+                        ),
+                        (true, true) => (
+                            self.app(odd_fn, lh),
+                            self.app(odd_fn, hh),
+                            order.int_odd_before_odd,
+                        ),
+                    };
+                    let step = self.constant(step_decl);
+                    let ev = self.arena.apply_arguments(step, &[lh, hh, pre]);
+                    (lo_app, hi_app, ev)
+                } else {
+                    let lo_odd = self.app(odd_fn, lh);
+                    let hi_even = self.app(dbl_fn, hh);
+                    let mut ev = self.law(CoreLaw::OddBeforeNextEven, &[lh, hh, pre])?;
+                    let lo_app = if lo & 1 == 0 {
+                        let dbl = self.app(dbl_fn, lh);
+                        let first = self.law(CoreLaw::EvenBeforeOdd, &[lh])?;
+                        ev = self.ord_trans(true, true, dbl, lo_odd, hi_even, first, ev)?;
+                        dbl
+                    } else {
+                        lo_odd
+                    };
+                    let hi_app = if hi & 1 != 0 {
+                        let ht = self.app(odd_fn, hh);
+                        let last = self.law(CoreLaw::EvenBeforeOdd, &[hh])?;
+                        ev = self.ord_trans(true, true, lo_app, hi_even, ht, ev, last)?;
+                        ht
+                    } else {
+                        hi_even
+                    };
+                    (lo_app, hi_app, ev)
+                }
+            }
         };
-        let hi_app = if hi & 1 != 0 {
-            let ht = self.app(odd_fn, hh);
-            let last = self.law(CoreLaw::EvenBeforeOdd, &[hh])?;
-            ev = self.ord_trans(true, true, lo_app, hi_even, ht, ev, last)?;
-            ht
-        } else {
-            hi_even
-        };
-        Ok((lo_app, hi_app, ev))
+        self.tables.positive_orders.insert((lo, hi), result);
+        Ok(result)
     }
 
     pub(super) fn positive_order(
@@ -533,19 +622,6 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (_, _, ev) = self.positive_order_applied(lo, hi)?;
         Ok(ev)
-    }
-
-    /// Proves `0 < hi` for `hi > 0` by stepping directly through `hi`'s bits
-    /// without emitting `Double(0)` or `IdElim` rewrites at every bit.
-    pub(super) fn zero_less_than_positive(
-        &mut self,
-        hi: u128,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        debug_assert!(hi > 0);
-        let bits = u128::BITS - hi.leading_zeros();
-        let (_, positive) =
-            self.zero_less_than_positive_bits((0..bits).rev().map(|bit| hi & (1u128 << bit) != 0))?;
-        Ok(positive)
     }
 
     fn literal_order_applied(
