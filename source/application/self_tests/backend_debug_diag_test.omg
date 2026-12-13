@@ -3,6 +3,7 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg;
@@ -670,10 +671,10 @@ machine m22_project_failure_stage(
     |fix|::require_true(load.stage == |pool|::STREAM_FAIL_LEX && load.code == 6 && load.position == 91);
     let emitted: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
     |fix|::require_true(emitted.stage == |pool|::STREAM_FAIL_NONE && emitted.code == 0 && emitted.position == 0);
-    prog.err_kind = |arena|::CHK_INVALID_UTF8;
+    prog.err_kind = |ptab|::CHK_INVALID_UTF8;
     prog.err_pos = 11;
     let indexed: |runner|::CompilerFailure = |runner|::load_failure(ts, prog);
-    |fix|::require_true(indexed.stage == |pool|::STREAM_FAIL_INDEX && indexed.code == |arena|::CHK_INVALID_UTF8 && indexed.position == 11);
+    |fix|::require_true(indexed.stage == |pool|::STREAM_FAIL_INDEX && indexed.code == |ptab|::CHK_INVALID_UTF8 && indexed.position == 11);
     ir.err_kind = |cst|::CHK_BAD_IR;
     ir.err_pos = 23;
     let lowered: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
