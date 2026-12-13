@@ -305,3 +305,75 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
     require_true(r_scan.some && r_scan.value == 1u64);
     require_true(!r_miss.some);
 }
+
+public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // Diamond CFG: B0 (0..10, site=6, rem=4) -> B1 (10..30, len=20) -> B3 (40..50)
+    //                                         -> B2 (30..35, len=5)  -> B3 (40..50)
+    // B0->B1->B3 reaches B3 at steps=4+20=24; B0->B2->B3 reaches B3 at steps=4+5=9 (triggers heap decrease-key!).
+    // Unsorted occurrences in B3: point 48 Use, point 43 Use => min is point 43 -> 9 + (43 - 40) = 12.
+    let doms: [|nu|::BlockPointDomain; 4] = [
+        |nu|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 10u32 },
+        |nu|::BlockPointDomain { block_id: 1u32, start: 10u32, end: 30u32 },
+        |nu|::BlockPointDomain { block_id: 2u32, start: 30u32, end: 35u32 },
+        |nu|::BlockPointDomain { block_id: 3u32, start: 40u32, end: 50u32 }
+    ];
+    let site: |nu|::PressureSite = |nu|::PressureSite {
+        found: true,
+        block_id: 0u32,
+        block_start: 0u32,
+        block_end: 10u32,
+        point: 6u32
+    };
+    let frags: [|nu|::LiveRangeFragment; 1] = [|nu|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 10u32 }];
+    let conns: [|nu|::EdgeConnector; 4] = [
+        |nu|::EdgeConnector { source: 0u32, target: 1u32 },
+        |nu|::EdgeConnector { source: 0u32, target: 2u32 },
+        |nu|::EdgeConnector { source: 1u32, target: 3u32 },
+        |nu|::EdgeConnector { source: 2u32, target: 3u32 }
+    ];
+    let exits: [|nu|::LoopExitEdge; 2] = [
+        |nu|::LoopExitEdge { source: 1u32, target: 3u32, exits: 1u32 },
+        |nu|::LoopExitEdge { source: 2u32, target: 3u32, exits: 0u32 }
+    ];
+    let no_transfers: [|nu|::EdgeTransfer; 0] = [];
+    let unsorted_occs: [|cand|::RegOccurrence; 2] = [
+        |cand|::RegOccurrence { point: 48u32, access: |cand|::ACCESS_USE },
+        |cand|::RegOccurrence { point: 43u32, access: |cand|::ACCESS_USE }
+    ];
+    let zero_entry: |nu|::DistanceEntry = |nu|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 };
+    mutable entries: [|nu|::DistanceEntry; 4] = [zero_entry, zero_entry, zero_entry, zero_entry];
+    let dist_unsorted: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site,
+        3u32,
+        @doms[..],
+        @exits[..],
+        @no_transfers[..],
+        @frags[..],
+        @unsorted_occs[..],
+        @conns[..],
+        @mutable entries[..]
+    );
+    require_true(dist_unsorted.live_at_site && dist_unsorted.exits == 0u32 && dist_unsorted.steps == 12u64);
+
+    // Sorted occurrences with same-point Def+Use tiebreak (Use must win at point 43).
+    let sorted_occs: [|cand|::RegOccurrence; 3] = [
+        |cand|::RegOccurrence { point: 43u32, access: |cand|::ACCESS_DEF },
+        |cand|::RegOccurrence { point: 43u32, access: |cand|::ACCESS_USE },
+        |cand|::RegOccurrence { point: 48u32, access: |cand|::ACCESS_USE }
+    ];
+    let dist_sorted: |nu|::NextUseDistance = |nu|::next_use_distance(
+        site,
+        3u32,
+        @doms[..],
+        @exits[..],
+        @no_transfers[..],
+        @frags[..],
+        @sorted_occs[..],
+        @conns[..],
+        @mutable entries[..]
+    );
+    require_true(dist_sorted.live_at_site && dist_sorted.exits == 0u32 && dist_sorted.steps == 12u64);
+}

@@ -38,21 +38,21 @@ public const CTRL_KIND_IF: u8 = 3u8;
 public const CTRL_KIND_ELSE: u8 = 4u8;
 
 public data SectionScanResult [copy] {
-    status: u8;
     error_offset: u64;
     section_count: u64;
-    seen_mask: u16;
     type_section_offset: u64;
     code_section_offset: u64;
+    seen_mask: u16;
+    status: u8;
 }
 
 public data ControlFrame [copy] {
+    height: u64;
     kind: u8;
     has_start_val: bool;
     start_val: u8;
     has_end_val: bool;
     end_val: u8;
-    height: u64;
     is_unreachable: bool;
 }
 

@@ -16,9 +16,9 @@ public data CopyPair [copy] {
 }
 
 public data ParallelCopyResult [copy] {
-    ok: bool;
     op_count: u64;
     next_temp_local: u32;
+    ok: bool;
 }
 
 public data CfgEdgePair [copy] {
@@ -100,8 +100,7 @@ machine rewrite_pending_source(
         terminates by count - item_index
     {
         transition item_index >= count {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 match items[item_index].src_local == from_local {
                     true -> {
@@ -112,8 +111,7 @@ machine rewrite_pending_source(
                             val_type: cur.val_type
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 step(items, count, from_local, to_local, item_index + 1u64)
             }
@@ -297,8 +295,7 @@ public machine is_any_scc_irreducible(
         terminates by count - scc_index
     {
         transition scc_index >= count {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 entries[scc_index] = NO_ENTRY_NODE;
                 reset_entries(entries, count, scc_index + 1u64)
@@ -413,8 +410,7 @@ public machine compute_natural_loop_max_pos(
         terminates by count - node_index
     {
         transition node_index >= count {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 flags[node_index] = false;
                 clear_flags(flags, count, node_index + 1u64)
@@ -560,8 +556,7 @@ machine sort_scope_opens_loop(
     terminates by entry_count - scan_index
 {
     transition scan_index >= entry_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key_entry: ScopeOpenEntry = entries[scan_index];
             insert_scope_open_loop(entries, scan_index, key_entry);
@@ -577,8 +572,7 @@ public machine sort_scope_opens_flat(
     requires entry_count <= entries.length
 {
     match entry_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             sort_scope_opens_loop(entries, entry_count, 1u64);
         }
@@ -594,8 +588,7 @@ machine zero_rpo_pred_buf_loop(
     terminates by limit - slot_index
 {
     transition slot_index >= limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[slot_index] = 0u64;
             zero_rpo_pred_buf_loop(buf, limit, slot_index + 1u64)
@@ -614,16 +607,14 @@ machine count_rpo_preds_loop(
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let edge: CfgEdgePair = edge_list[edge_index];
             match edge.dst_node < node_count && edge.dst_node + 1u64 < pred_offsets.length {
                 true -> {
                     pred_offsets[edge.dst_node + 1u64] = pred_offsets[edge.dst_node + 1u64] +% 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_rpo_preds_loop(node_count, edge_list, edge_count, pred_offsets, edge_index + 1u64)
         }
@@ -664,8 +655,7 @@ machine scatter_rpo_preds_loop(
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let edge: CfgEdgePair = edge_list[edge_index];
             match edge.dst_node < node_count && edge.dst_node < write_cursors.length {
@@ -676,12 +666,10 @@ machine scatter_rpo_preds_loop(
                             pred_nodes[write_index] = edge.src_node;
                             write_cursors[edge.dst_node] = write_index +% 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_rpo_preds_loop(node_count, edge_list, edge_count, write_cursors, pred_nodes, edge_index + 1u64)
         }

@@ -53,8 +53,8 @@ const SIMPLE_OP_NONE: u16 = 0xFFFFu16;
 
 public data WasmLimits [copy] {
     min: u64;
-    has_max: bool;
     max: u64;
+    has_max: bool;
     is_memory64: bool;
     is_shared: bool;
 }
@@ -70,9 +70,9 @@ public data WasmGlobalType [copy] {
 }
 
 public data WasmConstOp [copy] {
-    opcode: u8;
-    imm_u32: u32;
     imm_u64: u64;
+    imm_u32: u32;
+    opcode: u8;
     ref_type: u8;
 }
 
@@ -91,14 +91,14 @@ public data WasmExportDesc [copy] {
 }
 
 public data WasmFunctionMeta [copy] {
-    type_index: u32;
     locals_start: u64;
     locals_count: u64;
     ops_start: u64;
     ops_count: u64;
-    has_name: bool;
     name_start: u64;
     name_len: u64;
+    type_index: u32;
+    has_name: bool;
 }
 
 public machine uleb128_u32_len(

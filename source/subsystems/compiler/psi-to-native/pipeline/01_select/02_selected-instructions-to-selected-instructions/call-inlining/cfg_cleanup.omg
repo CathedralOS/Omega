@@ -74,15 +74,19 @@ public data EdgeTransferCandidate [copy] {
     entry_block_index: u64;
     a_origin: u64;
     a_source_block: u64;
+    e_origin: u64;
+    e_pred_count: u64;
+    e_inst_count: u64;
+    b_origin: u64;
+    b_source_block: u64;
+    b_pred_count: u64;
+    b_terminator_kind: u64;
     a_is_jump: bool;
     a_jump_has_work: bool;
     a_succ_has_live_bindings: bool;
     a_succ_has_structural_payload: bool;
     a_succ_has_work: bool;
-    e_origin: u64;
-    e_pred_count: u64;
     e_is_jump: bool;
-    e_inst_count: u64;
     e_succ_has_structural_payload: bool;
     e_succ_has_work: bool;
     e_jump_has_work: bool;
@@ -91,10 +95,6 @@ public data EdgeTransferCandidate [copy] {
     e_all_bindings_reg_or_unused: bool;
     e_has_register_binding: bool;
     e_all_reg_classes_copyable: bool;
-    b_origin: u64;
-    b_source_block: u64;
-    b_pred_count: u64;
-    b_terminator_kind: u64;
     b_has_operation_continuation: bool;
     b_all_params_bound: bool;
 }
@@ -103,9 +103,9 @@ public data TrivialJumpBlockRow [copy] {
     block_id: u64;
     origin: u64;
     inst_count: u64;
+    jump_target_block_id: u64;
     has_block_params: bool;
     is_jump: bool;
-    jump_target_block_id: u64;
     jump_has_live_bindings_or_payload: bool;
     jump_has_work_edges_or_obligations: bool;
 }
@@ -117,28 +117,28 @@ public data TrivialJumpChainResult [copy] {
 }
 
 public data SinglePredMergeCandidate [copy] {
-    same_source_only: bool;
     b1_index: u64;
     b2_index: u64;
     entry_block_index: u64;
     b1_origin: u64;
     b1_source_block: u64;
+    b2_origin: u64;
+    b2_source_block: u64;
+    b2_pred_count: u64;
+    b2_terminator_kind: u64;
+    b2_fallthrough_index: u64;
+    same_source_only: bool;
     b1_is_jump: bool;
     b1_succ_has_live_or_structural: bool;
     b1_jump_has_any_payload: bool;
     b1_jump_has_work_edge_or_obligation: bool;
-    b2_origin: u64;
-    b2_source_block: u64;
-    b2_pred_count: u64;
     b2_has_block_params: bool;
     b2_source_has_block_origin_mem_access: bool;
     b2_has_normalized_foreign_call: bool;
-    b2_terminator_kind: u64;
     b2_has_any_continuation: bool;
     b2_has_nonsemantic_continuation: bool;
     b2_term_accepts_op_only: bool;
     b2_has_fallthrough: bool;
-    b2_fallthrough_index: u64;
 }
 
 public data FloatMinMaxDiamondInput [copy] {
@@ -600,16 +600,14 @@ machine scan_roundtrips_loop(
                                     has_f32_to_bits[row.dst_vreg] = true;
                                     f32_to_bits_val[row.dst_vreg] = f32_to_bits_val[row.src_vreg];
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             match has_f64_to_bits[row.src_vreg] {
                                 true -> {
                                     has_f64_to_bits[row.dst_vreg] = true;
                                     f64_to_bits_val[row.dst_vreg] = f64_to_bits_val[row.src_vreg];
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             alias_count
                         },

@@ -49,18 +49,18 @@ public data ReadByteRange [copy] {
 
 public data DseInstruction [copy] {
     inst_id: u32;
-    kind: u8;
     slot_index: u32;
-    has_slot: bool;
     start_offset: u32;
     end_offset: u32;
     src_slot_index: u32;
-    has_src_slot: bool;
     op0_vreg: u32;
-    op0_is_use: bool;
     op1_vreg: u32;
-    op1_is_use: bool;
     def_vreg: u32;
+    kind: u8;
+    has_slot: bool;
+    has_src_slot: bool;
+    op0_is_use: bool;
+    op1_is_use: bool;
     has_clobbers: bool;
     has_implicits: bool;
     has_mem_accesses: bool;
@@ -202,8 +202,7 @@ public machine propagate_dse_local_addrs(
                 escaped[slot_idx] = true;
                 addr_clean[slot_idx] = false;
             },
-            false -> {
-            }
+            false -> {}
         };
     }
 
@@ -334,8 +333,7 @@ public machine compute_entry_pre_escape_indices(
             true -> {
                 out[slot_idx] = i_pos;
             },
-            false -> {
-            }
+            false -> {}
         };
     }
 
@@ -355,8 +353,7 @@ public machine compute_entry_pre_escape_indices(
                 let inst: DseInstruction = insts[i_pos];
                 match inst.kind == DSE_INST_DIRECT_OTHER_LOCAL_SLOT && inst.has_slot {
                     true -> record_escape(out, inst.slot_index as u64, i_pos),
-                    false -> {
-                    }
+                    false -> {}
                 };
                 let is_safe_addr_inst: bool = inst.kind == DSE_INST_COPY_OR_OFFSET || inst.kind == DSE_INST_ZERO_BYTES || inst.kind == DSE_INST_COPY_BYTES
                     || inst.kind == DSE_INST_LOCAL_LOAD || inst.kind == DSE_INST_LOCAL_STORE;
@@ -364,16 +361,14 @@ public machine compute_entry_pre_escape_indices(
                 let op0_idx: u64 = inst.op0_vreg as u64;
                 match inst.op0_is_use && !is_safe_addr_inst && op0_idx < local_addr.length && local_addr[op0_idx].is_some {
                     true -> record_escape(out, local_addr[op0_idx].slot_index as u64, i_pos),
-                    false -> {
-                    }
+                    false -> {}
                 };
                 // Operand 1: safe only for `CopyBytes` dst operand.
                 let op1_idx: u64 = inst.op1_vreg as u64;
                 let op1_safe: bool = inst.kind == DSE_INST_COPY_BYTES;
                 match inst.op1_is_use && !op1_safe && op1_idx < local_addr.length && local_addr[op1_idx].is_some {
                     true -> record_escape(out, local_addr[op1_idx].slot_index as u64, i_pos),
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scan_loop(insts, inst_count, local_addr, out, i_pos + 1u64)
             }
@@ -778,8 +773,7 @@ public machine eliminate_dead_stores_in_block(
                                                                     true -> {
                                                                         deleted_out[id_slot] = true;
                                                                     },
-                                                                    false -> {
-                                                                    }
+                                                                    false -> {}
                                                                 };
                                                                 let next_del: u64 = match deleted_stores < NO_U64 {
                                                                     true -> deleted_stores + 1u64,
@@ -870,8 +864,7 @@ public machine record_origin_attachment(
 ) {
     let slot: u64 = inst_id as u64;
     match slot < attachments.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let cur: OriginAttachment = attachments[slot];
             match cur.kind == ORIGIN_ATTACH_NONE {
@@ -883,8 +876,7 @@ public machine record_origin_attachment(
                         true -> {
                             attachments[slot] = OriginAttachment { kind: ORIGIN_ATTACH_MULTIPLE, only_vreg: 0u32 };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
             };
         }
@@ -941,8 +933,7 @@ public machine cleanup_dead_pure_producers_in_block(
             true -> {
                 live_uses[slot] = live_uses[slot] - 1u32;
             },
-            false -> {
-            }
+            false -> {}
         };
     }
 
@@ -1000,13 +991,11 @@ public machine cleanup_dead_pure_producers_in_block(
                             true -> {
                                 deleted[id_slot] = true;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         match inst.kind == DSE_INST_PURE_PRODUCER_2OP && inst.op0_is_use {
                             true -> decrement_use(live_uses, inst.op0_vreg),
-                            false -> {
-                            }
+                            false -> {}
                         };
                         let next_cleaned: u64 = match cleaned_count < NO_U64 {
                             true -> cleaned_count + 1u64,

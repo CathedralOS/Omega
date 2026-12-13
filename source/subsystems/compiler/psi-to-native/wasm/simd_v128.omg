@@ -88,11 +88,11 @@ public data PrefixedImm [copy] {
 
 /// Zero-allocation prefixed Wasm instruction (`0xFD` SIMD or `0xFE` Atomics).
 public data WasmPrefixedOp [copy] {
-    prefix: u8;
-    subopcode: u32;
-    has_memarg: bool;
-    mem_align_log2: u32;
     mem_offset: u64;
+    subopcode: u32;
+    mem_align_log2: u32;
+    prefix: u8;
+    has_memarg: bool;
     imm: PrefixedImm;
 }
 

@@ -41,11 +41,11 @@ public data FixedArrayLayout [copy] {
 }
 
 public data FieldSpec [copy] {
-    field_id: u32;
     byte_size: u64;
     byte_align: u64;
-    is_erased: bool;
     authored_offset: u64;
+    field_id: u32;
+    is_erased: bool;
 }
 
 public data WasmFieldLayoutEntry [copy] {
@@ -537,8 +537,7 @@ public machine compute_conventional_sum_layout(
         terminates by count - field_index
     {
         transition field_index >= count {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let entry: WasmFieldLayoutEntry = out[field_index];
                 match entry.byte_offset <= MAX_LAYOUT_BYTES {
@@ -550,8 +549,7 @@ public machine compute_conventional_sum_layout(
                             byte_align: entry.byte_align
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 shift_case_offsets(out, count, delta, field_index + 1u64)
             }
