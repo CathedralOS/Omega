@@ -878,13 +878,211 @@ public machine dedup_sorted_memberships(
         true -> count,
         false -> {
             match memberships_sorted_loop(@items[..], count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     _ = sort_memberships_loop(items, count, 1u64);
                 }
             };
             dedup_memberships_loop(items, count, 1u64, 1u64)
         }
+    }
+}
+
+// Inline-16-to-open-addressed canonical plain primitive carrier lookup
+// (mirrors `lower/places/declaration.rs::PrimitiveCarrierMap`).
+public const PRIMITIVE_CARRIER_INLINE_LIMIT: u64 = 16u64;
+public const PRIMITIVE_CARRIER_MAX_ENTRIES: u64 = 64u64;
+public const PRIMITIVE_CARRIER_SLOT_COUNT: u64 = 128u64;
+
+public data PrimitiveCarrierEntry [copy] {
+    scalar_key: u64;
+    carrier_type_id: u64;
+}
+
+public data PrimitiveCarrierTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [PrimitiveCarrierEntry; 64];
+    slots: [u16; 128];
+}
+
+public data PrimitiveCarrierLookup [copy] {
+    found: bool;
+    carrier_type_id: u64;
+}
+
+machine primitive_scalar_hash_slot(
+    scalar_key: u64
+) -> u64
+    ensures result < PRIMITIVE_CARRIER_SLOT_COUNT
+{
+    let low_half: u64 = scalar_key & 4294967295u64;
+    let high_half: u64 = (scalar_key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    folded & (PRIMITIVE_CARRIER_SLOT_COUNT - 1u64)
+}
+
+public machine primitive_carrier_table_empty(
+) -> PrimitiveCarrierTable {
+    zero_value::<PrimitiveCarrierTable>()
+}
+
+machine carrier_linear_find(
+    table: @PrimitiveCarrierTable,
+    scalar_key: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= PRIMITIVE_CARRIER_MAX_ENTRIES
+    ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES
+    terminates by PRIMITIVE_CARRIER_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES {
+        false -> PRIMITIVE_CARRIER_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].scalar_key == scalar_key {
+                true -> entry_index,
+                false -> carrier_linear_find(table, scalar_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine carrier_probe_find(
+    table: @PrimitiveCarrierTable,
+    scalar_key: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < PRIMITIVE_CARRIER_SLOT_COUNT
+    requires probe_step <= PRIMITIVE_CARRIER_SLOT_COUNT
+    ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES
+    terminates by PRIMITIVE_CARRIER_SLOT_COUNT - probe_step
+{
+    match probe_step < PRIMITIVE_CARRIER_SLOT_COUNT {
+        false -> PRIMITIVE_CARRIER_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> PRIMITIVE_CARRIER_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES && table.entries[entry_index].scalar_key == scalar_key {
+                        true -> entry_index,
+                        false -> carrier_probe_find(table, scalar_key, (slot_position + 1u64) & (PRIMITIVE_CARRIER_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine carrier_find_entry(
+    table: @PrimitiveCarrierTable,
+    scalar_key: u64
+) -> u64
+    ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES
+{
+    match table.use_slots {
+        false -> carrier_linear_find(table, scalar_key, 0u64),
+        true -> carrier_probe_find(table, scalar_key, primitive_scalar_hash_slot(scalar_key), 0u64)
+    }
+}
+
+machine carrier_place_slot(
+    table: @mutable PrimitiveCarrierTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES
+    requires slot_position < PRIMITIVE_CARRIER_SLOT_COUNT
+    requires probe_step <= PRIMITIVE_CARRIER_SLOT_COUNT
+    terminates by PRIMITIVE_CARRIER_SLOT_COUNT - probe_step
+{
+    transition probe_step < PRIMITIVE_CARRIER_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> carrier_place_slot(table, entry_index, (slot_position + 1u64) & (PRIMITIVE_CARRIER_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine carrier_rebuild_slots(
+    table: @mutable PrimitiveCarrierTable,
+    entry_index: u64
+)
+    requires entry_index <= PRIMITIVE_CARRIER_MAX_ENTRIES
+    terminates by PRIMITIVE_CARRIER_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = primitive_scalar_hash_slot(table.entries[entry_index].scalar_key);
+            carrier_place_slot(table, entry_index, slot_position, 0u64);
+            carrier_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine primitive_carrier_record_min(
+    table: @mutable PrimitiveCarrierTable,
+    scalar_key: u64,
+    carrier_type_id: u64
+) {
+    let existing: u64 = carrier_find_entry(table, scalar_key);
+    transition existing < PRIMITIVE_CARRIER_MAX_ENTRIES {
+        true -> {
+            transition carrier_type_id < table.entries[existing].carrier_type_id {
+                true -> {
+                    table.entries[existing].carrier_type_id = carrier_type_id;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            transition table.entry_count < PRIMITIVE_CARRIER_MAX_ENTRIES {
+                false -> {},
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = PrimitiveCarrierEntry { scalar_key: scalar_key, carrier_type_id: carrier_type_id };
+                    table.entry_count = entry_index + 1u64;
+                    transition table.use_slots {
+                        true -> {
+                            let slot_position: u64 = primitive_scalar_hash_slot(scalar_key);
+                            carrier_place_slot(table, entry_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            transition table.entry_count > PRIMITIVE_CARRIER_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    carrier_rebuild_slots(table, 0u64);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine primitive_carrier_get(
+    table: @PrimitiveCarrierTable,
+    scalar_key: u64
+) -> PrimitiveCarrierLookup {
+    let entry_index: u64 = carrier_find_entry(table, scalar_key);
+    match entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES {
+        false -> PrimitiveCarrierLookup { found: false, carrier_type_id: 0u64 },
+        true -> PrimitiveCarrierLookup {
+                found: true,
+                carrier_type_id: table.entries[entry_index].carrier_type_id
+            }
     }
 }

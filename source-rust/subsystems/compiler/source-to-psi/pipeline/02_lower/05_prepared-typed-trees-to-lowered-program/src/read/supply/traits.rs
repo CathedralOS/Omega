@@ -69,6 +69,93 @@ struct ImplementationMember<'program, 'row> {
     row: &'row ConformanceRow,
 }
 
+const REQUIREMENT_TABLE_INLINE_LIMIT: usize = 16;
+
+fn symbol_pair_hash(symbol_pair: (u32, u32)) -> u64 {
+    let packed = ((symbol_pair.0 as u64) << 32) | (symbol_pair.1 as u64);
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, packed)
+}
+
+struct RequirementTable<V> {
+    entries: Vec<((u32, u32), Option<V>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<V> Default for RequirementTable<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<V> RequirementTable<V> {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn find_entry(&self, requirement_key: (u32, u32)) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == requirement_key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (symbol_pair_hash(requirement_key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == requirement_key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (requirement_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (symbol_pair_hash(*requirement_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert_unique(&mut self, requirement_key: (u32, u32), value: V) -> bool {
+        if self.find_entry(requirement_key).is_some() {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((requirement_key, Some(value)));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (symbol_pair_hash(requirement_key) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > REQUIREMENT_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+        true
+    }
+
+    fn take(&mut self, requirement_key: (u32, u32)) -> Option<V> {
+        let entry_index = self.find_entry(requirement_key)?;
+        self.entries[entry_index].1.take()
+    }
+}
+
 fn implementation_members<'program, 'row>(
     typed: &'program crate::source_state::TypedTrees,
     context: MachineId,
@@ -78,21 +165,18 @@ fn implementation_members<'program, 'row>(
     let receivers =
         crate::source_state::service_declarations::projection::inherited_scopes(typed, application)
             .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?;
-    let mut requirements = Vec::new();
+    let mut requirements = RequirementTable::default();
     for receiver in &receivers {
         for signature in typed.trait_machine_signatures(receiver.declaration) {
-            let key = (
+            let requirement_key = (
                 signature.symbol.arena_index(),
                 signature.symbol.generation(),
             );
-            match requirements.binary_search_by_key(&key, |(existing, _)| *existing) {
-                Ok(_) => {
-                    return Err(foreign(
-                        context,
-                        "two declarations claim the same implementation requirement",
-                    ));
-                }
-                Err(index) => requirements.insert(index, (key, Some((receiver, signature)))),
+            if !requirements.insert_unique(requirement_key, (receiver, signature)) {
+                return Err(foreign(
+                    context,
+                    "two declarations claim the same implementation requirement",
+                ));
             }
         }
     }
@@ -106,11 +190,9 @@ fn implementation_members<'program, 'row>(
         .rows
         .iter()
         .map(|row| {
-            let key = (row.requirement.arena_index(), row.requirement.generation());
+            let requirement_key = (row.requirement.arena_index(), row.requirement.generation());
             let (receiver, requirement) = requirements
-                .binary_search_by_key(&key, |(existing, _)| *existing)
-                .ok()
-                .and_then(|index| requirements[index].1.take())
+                .take(requirement_key)
                 .filter(|(owner, _)| owner.declaration.symbol == row.declaring_trait)
                 .ok_or_else(|| {
                     foreign(
@@ -1929,24 +2011,74 @@ fn schema_local_shape(
     Ok(())
 }
 
+#[derive(Default)]
+struct VisitedHandleSet {
+    entries: Vec<(u32, u32)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedHandleSet {
+    fn contains_pair(&self, handle_key: (u32, u32)) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.contains(&handle_key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (symbol_pair_hash(handle_key) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.entries[entry_index] == handle_key {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, handle_key) in self.entries.iter().copied().enumerate() {
+            let mut slot_position = (symbol_pair_hash(handle_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert<Node>(&mut self, handle: arena::Handle<Node>) -> bool {
+        let handle_key = (handle.arena_index(), handle.generation());
+        if self.contains_pair(handle_key) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(handle_key);
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (symbol_pair_hash(handle_key) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > REQUIREMENT_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+        true
+    }
+}
+
 struct SignatureReferences<'a> {
     typed: &'a crate::source_state::TypedTrees,
     binders: Vec<SymbolHandle>,
-    types: Vec<crate::source_state::types::TypeReferenceHandle>,
-    expressions: Vec<crate::source_state::expression::ExpressionHandle>,
-    contracts: Vec<crate::source_state::callable_values::RuntimeCallableContractHandle>,
+    types: VisitedHandleSet,
+    expressions: VisitedHandleSet,
+    contracts: VisitedHandleSet,
     error: Option<&'static str>,
-}
-fn enter<Node>(visited: &mut Vec<arena::Handle<Node>>, handle: arena::Handle<Node>) -> bool {
-    match visited.binary_search_by_key(&(handle.arena_index(), handle.generation()), |handle| {
-        (handle.arena_index(), handle.generation())
-    }) {
-        Ok(_) => false,
-        Err(position) => {
-            visited.insert(position, handle);
-            true
-        }
-    }
 }
 impl Extend<SymbolHandle> for SignatureReferences<'_> {
     fn extend<I: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: I) {
@@ -1983,7 +2115,7 @@ impl crate::source_state::references::TypedReferences for SignatureReferences<'_
             self.error = Some("static signature has an out-of-scope type binder");
             return false;
         }
-        enter(&mut self.types, reference)
+        self.types.insert(reference)
     }
     fn expression(
         &mut self,
@@ -1993,7 +2125,7 @@ impl crate::source_state::references::TypedReferences for SignatureReferences<'_
             self.error = Some("static signature has a stale contract operand");
             return false;
         }
-        enter(&mut self.expressions, expression)
+        self.expressions.insert(expression)
     }
     fn callable_contract(
         &mut self,
@@ -2003,7 +2135,7 @@ impl crate::source_state::references::TypedReferences for SignatureReferences<'_
             self.error = Some("static signature has a stale callable contract");
             return false;
         }
-        enter(&mut self.contracts, contract)
+        self.contracts.insert(contract)
     }
 }
 fn validate_references(
@@ -2015,9 +2147,9 @@ fn validate_references(
     let mut references = SignatureReferences {
         typed,
         binders,
-        types: Vec::new(),
-        expressions: Vec::new(),
-        contracts: Vec::new(),
+        types: VisitedHandleSet::default(),
+        expressions: VisitedHandleSet::default(),
+        contracts: VisitedHandleSet::default(),
         error: None,
     };
     crate::source_state::references::visit_signature(typed, &mut references, signature);
@@ -2401,5 +2533,36 @@ mod parent_contract_tests {
             refusal.detail,
             "implementation's proposition argument must match its declared carrier and binders"
         );
+    }
+
+    #[test]
+    fn requirement_table_and_visited_handle_set_rehash_cleanly() {
+        let mut requirements = RequirementTable::default();
+        for step in 0u32..40 {
+            let requirement_key = (step, (step % 3) + 1);
+            assert!(requirements.insert_unique(requirement_key, step * 10));
+            assert!(!requirements.insert_unique(requirement_key, step * 10 + 1));
+        }
+        assert_eq!(requirements.len(), 40);
+        assert!(requirements.slots.is_some());
+        for step in (0u32..40).rev() {
+            let requirement_key = (step, (step % 3) + 1);
+            assert_eq!(requirements.take(requirement_key), Some(step * 10));
+            assert_eq!(requirements.take(requirement_key), None);
+        }
+        assert_eq!(requirements.take((99, 1)), None);
+
+        let mut arena_nodes = arena::Arena::new();
+        let handles: Vec<arena::Handle<u32>> =
+            (0u32..36).map(|value| arena_nodes.insert(value)).collect();
+        let mut visited = VisitedHandleSet::default();
+        for &handle in &handles {
+            assert!(visited.insert(handle));
+            assert!(!visited.insert(handle));
+        }
+        assert!(visited.slots.is_some());
+        for &handle in &handles {
+            assert!(!visited.insert(handle));
+        }
     }
 }

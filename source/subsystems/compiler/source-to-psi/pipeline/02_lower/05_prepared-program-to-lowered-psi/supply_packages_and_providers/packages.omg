@@ -573,8 +573,7 @@ machine check_construction_fields(
                                 true -> {
                                     sorted[0u64] = input.package_fields[0u64];
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             }
                         },
                         false -> {
@@ -919,8 +918,7 @@ public machine intern_package_witness(
                                         true -> {
                                             $next_record_row = row + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let slot: u64 = witness_insert_slot(@$interned, 0u64, cur_count, info.symbol, 8u64);
                                     _ = shift_witness_right_loop(interned, cur_count, slot);
@@ -928,8 +926,7 @@ public machine intern_package_witness(
                                         true -> {
                                             interned[slot] = WitnessRow { binder: info.symbol, record_row: row };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     $interned_count = cur_count + 1u64;
                                     WitnessInternResult { status: status_ok(), found: true, record_row: row }
@@ -1070,6 +1067,361 @@ public machine retain_package_schema(
                                 witnesses: witnesses
                             }
                     }
+                }
+            }
+    }
+}
+
+// Inline-16-to-open-addressed RequirementTable and VisitedHandleSet
+// (mirrors `read/supply/traits.rs::RequirementTable` & `VisitedHandleSet`).
+public const REQ_TABLE_INLINE_LIMIT: u64 = 16u64;
+public const REQ_TABLE_MAX_ENTRIES: u64 = 64u64;
+public const REQ_TABLE_SLOT_COUNT: u64 = 128u64;
+
+public data RequirementTableEntry [copy] {
+    requirement_key: SymbolKey;
+    owner_trait_id: u64;
+    signature_id: u64;
+    present: bool;
+}
+
+public data RequirementTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [RequirementTableEntry; 64];
+    slots: [u16; 128];
+}
+
+public data RequirementTakeResult [copy] {
+    found: bool;
+    owner_trait_id: u64;
+    signature_id: u64;
+}
+
+public data VisitedHandleSet [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [SymbolKey; 64];
+    slots: [u16; 128];
+}
+
+machine symbol_key_hash_slot(
+    symbol_key: SymbolKey
+) -> u64
+    ensures result < REQ_TABLE_SLOT_COUNT
+{
+    let low_mix: u64 = (symbol_key.arena_index as u64) * 2654435761u64;
+    let high_mix: u64 = (symbol_key.generation as u64) * 2246822519u64;
+    let mixed: u64 = (low_mix ^ (low_mix >> 16u64)) ^ (high_mix ^ (high_mix >> 13u64));
+    mixed & (REQ_TABLE_SLOT_COUNT - 1u64)
+}
+
+machine symbol_key_same(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine requirement_table_empty(
+) -> RequirementTable {
+    zero_value::<RequirementTable>()
+}
+
+machine req_linear_find(
+    table: @RequirementTable,
+    requirement_key: SymbolKey,
+    entry_index: u64
+) -> u64
+    requires entry_index <= REQ_TABLE_MAX_ENTRIES
+    ensures result <= REQ_TABLE_MAX_ENTRIES
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
+        false -> REQ_TABLE_MAX_ENTRIES,
+        true ->
+            match symbol_key_same(table.entries[entry_index].requirement_key, requirement_key) {
+                true -> entry_index,
+                false -> req_linear_find(table, requirement_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine req_probe_find(
+    table: @RequirementTable,
+    requirement_key: SymbolKey,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < REQ_TABLE_SLOT_COUNT
+    requires probe_step <= REQ_TABLE_SLOT_COUNT
+    ensures result <= REQ_TABLE_MAX_ENTRIES
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < REQ_TABLE_SLOT_COUNT {
+        false -> REQ_TABLE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> REQ_TABLE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < REQ_TABLE_MAX_ENTRIES && symbol_key_same(table.entries[entry_index].requirement_key, requirement_key) {
+                        true -> entry_index,
+                        false -> req_probe_find(table, requirement_key, (slot_position + 1u64) & (REQ_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine req_find_entry(
+    table: @RequirementTable,
+    requirement_key: SymbolKey
+) -> u64
+    ensures result <= REQ_TABLE_MAX_ENTRIES
+{
+    match table.use_slots {
+        false -> req_linear_find(table, requirement_key, 0u64),
+        true -> req_probe_find(table, requirement_key, symbol_key_hash_slot(requirement_key), 0u64)
+    }
+}
+
+machine req_place_slot(
+    table: @mutable RequirementTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < REQ_TABLE_MAX_ENTRIES
+    requires slot_position < REQ_TABLE_SLOT_COUNT
+    requires probe_step <= REQ_TABLE_SLOT_COUNT
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < REQ_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> req_place_slot(table, entry_index, (slot_position + 1u64) & (REQ_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine req_rebuild_slots(
+    table: @mutable RequirementTable,
+    entry_index: u64
+)
+    requires entry_index <= REQ_TABLE_MAX_ENTRIES
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = symbol_key_hash_slot(table.entries[entry_index].requirement_key);
+            req_place_slot(table, entry_index, slot_position, 0u64);
+            req_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine requirement_table_insert_unique(
+    table: @mutable RequirementTable,
+    requirement_key: SymbolKey,
+    owner_trait_id: u64,
+    signature_id: u64
+) -> bool {
+    let existing: u64 = req_find_entry(table, requirement_key);
+    match existing < REQ_TABLE_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match table.entry_count < REQ_TABLE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = RequirementTableEntry {
+                        requirement_key: requirement_key,
+                        owner_trait_id: owner_trait_id,
+                        signature_id: signature_id,
+                        present: true
+                    };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            let slot_position: u64 = symbol_key_hash_slot(requirement_key);
+                            req_place_slot(table, entry_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > REQ_TABLE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    req_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}
+
+public machine requirement_table_take(
+    table: @mutable RequirementTable,
+    requirement_key: SymbolKey
+) -> RequirementTakeResult {
+    let entry_index: u64 = req_find_entry(table, requirement_key);
+    match entry_index < REQ_TABLE_MAX_ENTRIES {
+        false -> RequirementTakeResult { found: false, owner_trait_id: 0u64, signature_id: 0u64 },
+        true ->
+            match table.entries[entry_index].present {
+                false -> RequirementTakeResult { found: false, owner_trait_id: 0u64, signature_id: 0u64 },
+                true -> {
+                    let owner_trait_id: u64 = table.entries[entry_index].owner_trait_id;
+                    let signature_id: u64 = table.entries[entry_index].signature_id;
+                    table.entries[entry_index].present = false;
+                    RequirementTakeResult {
+                        found: true,
+                        owner_trait_id: owner_trait_id,
+                        signature_id: signature_id
+                    }
+                }
+            }
+    }
+}
+
+public machine visited_handle_set_empty(
+) -> VisitedHandleSet {
+    zero_value::<VisitedHandleSet>()
+}
+
+machine visited_linear_contains(
+    visited: @VisitedHandleSet,
+    handle_key: SymbolKey,
+    entry_index: u64
+) -> bool
+    requires entry_index <= REQ_TABLE_MAX_ENTRIES
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < visited.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
+        false -> false,
+        true ->
+            match symbol_key_same(visited.entries[entry_index], handle_key) {
+                true -> true,
+                false -> visited_linear_contains(visited, handle_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine visited_probe_contains(
+    visited: @VisitedHandleSet,
+    handle_key: SymbolKey,
+    slot_position: u64,
+    probe_step: u64
+) -> bool
+    requires slot_position < REQ_TABLE_SLOT_COUNT
+    requires probe_step <= REQ_TABLE_SLOT_COUNT
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < REQ_TABLE_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let encoded: u64 = visited.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < REQ_TABLE_MAX_ENTRIES && symbol_key_same(visited.entries[entry_index], handle_key) {
+                        true -> true,
+                        false -> visited_probe_contains(visited, handle_key, (slot_position + 1u64) & (REQ_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visited_place_slot(
+    visited: @mutable VisitedHandleSet,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < REQ_TABLE_MAX_ENTRIES
+    requires slot_position < REQ_TABLE_SLOT_COUNT
+    requires probe_step <= REQ_TABLE_SLOT_COUNT
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < REQ_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = visited.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    visited.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> visited_place_slot(visited, entry_index, (slot_position + 1u64) & (REQ_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine visited_rebuild_slots(
+    visited: @mutable VisitedHandleSet,
+    entry_index: u64
+)
+    requires entry_index <= REQ_TABLE_MAX_ENTRIES
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < visited.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = symbol_key_hash_slot(visited.entries[entry_index]);
+            visited_place_slot(visited, entry_index, slot_position, 0u64);
+            visited_rebuild_slots(visited, entry_index + 1u64)
+        }
+    }
+}
+
+public machine visited_handle_set_insert(
+    visited: @mutable VisitedHandleSet,
+    handle_key: SymbolKey
+) -> bool {
+    let already_present: bool = match visited.use_slots {
+        false -> visited_linear_contains(visited, handle_key, 0u64),
+        true -> visited_probe_contains(visited, handle_key, symbol_key_hash_slot(handle_key), 0u64)
+    };
+    match already_present {
+        true -> false,
+        false ->
+            match visited.entry_count < REQ_TABLE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = visited.entry_count;
+                    visited.entries[entry_index] = handle_key;
+                    visited.entry_count = entry_index + 1u64;
+                    match visited.use_slots {
+                        true -> {
+                            let slot_position: u64 = symbol_key_hash_slot(handle_key);
+                            visited_place_slot(visited, entry_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            match visited.entry_count > REQ_TABLE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    visited.use_slots = true;
+                                    visited_rebuild_slots(visited, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
                 }
             }
     }

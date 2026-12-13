@@ -13,8 +13,7 @@ machine assert_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -732,4 +731,55 @@ public machine test_remap_scalar_value_leaf_and_dedup_memberships()
     mutable unsorted_m: [u64; 5] = [9u64, 3u64, 9u64, 1u64, 3u64];
     let n2: u64 = |storage_metadata_and_paths|::dedup_sorted_memberships(@mutable unsorted_m[..], 5u64);
     assert_true(n2 == 3u64 && unsorted_m[0u64] == 1u64 && unsorted_m[1u64] == 3u64 && unsorted_m[2u64] == 9u64);
+}
+
+machine insert_carriers_loop(
+    table: @mutable |storage_metadata_and_paths|::PrimitiveCarrierTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    terminates by limit - step
+{
+    transition step < limit {
+        false -> {},
+        true -> {
+            let scalar_key: u64 = step + 10u64;
+            |storage_metadata_and_paths|::primitive_carrier_record_min(table, scalar_key, 100u64 + step);
+            |storage_metadata_and_paths|::primitive_carrier_record_min(table, scalar_key, 50u64 + step);
+            |storage_metadata_and_paths|::primitive_carrier_record_min(table, scalar_key, 200u64 + step);
+            insert_carriers_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_carriers_loop(
+    table: @|storage_metadata_and_paths|::PrimitiveCarrierTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step < limit {
+        false -> {},
+        true -> {
+            let found: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |storage_metadata_and_paths|::primitive_carrier_get(table, step + 10u64);
+            assert_true(found.found && found.carrier_type_id == 50u64 + step);
+            verify_carriers_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_primitive_carrier_table_min_id_across_rehash()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    mutable carriers: |storage_metadata_and_paths|::PrimitiveCarrierTable = |storage_metadata_and_paths|::primitive_carrier_table_empty();
+    insert_carriers_loop(@mutable carriers, 0u64, 30u64);
+    assert_true(carriers.entry_count == 30u64 && carriers.use_slots);
+    verify_carriers_loop(@carriers, 0u64, 30u64);
+    let missing: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |storage_metadata_and_paths|::primitive_carrier_get(@carriers, 999u64);
+    assert_true(!missing.found);
 }
