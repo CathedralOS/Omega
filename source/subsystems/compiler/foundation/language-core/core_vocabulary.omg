@@ -72,6 +72,7 @@ public const UNSAFE_RAW_MEMORY_READ: u8 = 0u8;
 public const UNSAFE_RAW_MEMORY_WRITE: u8 = 1u8;
 public const UNSAFE_BORROW_MUTABILITY_UPGRADE: u8 = 2u8;
 public const UNSAFE_FOREIGN_CODE_EXECUTION: u8 = 3u8;
+public const UNSAFE_ATOM_COUNT: u64 = 4u64;
 
 public const NET_SVC_NETWORK: u8 = 0u8;
 public const NET_SVC_RESOLVE_NAME: u8 = 1u8;
@@ -176,6 +177,11 @@ public data BundledDeclarationCoord [copy] {
     bundled_file: u8;
 }
 
+// Compact 1-byte bitset of enabled `UnsafeAtom` opt-ins (mirrors Rust `UnsafeAtomSet`).
+public data UnsafeAtomSet [copy] {
+    bits: u8;
+}
+
 // --- Helpers ----------------------------------------------------------------
 
 machine bytes_eq(
@@ -192,16 +198,16 @@ machine bytes_eq(
     machine cmp(
         a: @[u8],
         b: @[u8],
-        idx: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length, idx <= a.length
+        requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - idx
+        terminates by a.length - byte_index
     {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            byte_index >= a.length -> true,
+            a[byte_index] != b[byte_index] -> false,
+            _ -> cmp(a, b, byte_index + 1u64)
         }
     }
 }
@@ -229,8 +235,7 @@ public machine core_vocabulary_is_natural_fuel_lemma(
 ) -> bool
     reaches none
 {
-    v.tag == CV_NATURAL_FUEL_BOUND || v.tag == CV_NATURAL_FUEL_GUARD || v.tag == CV_NATURAL_FUEL_EXHAUSTED || v.tag == CV_NATURAL_FUEL_STEP || v.tag == CV_NATURAL_SUB_SELF
-        || v.tag == CV_NATURAL_FUEL_INDUCTION_EXHAUSTED || v.tag == CV_NATURAL_FUEL_INDUCTION_STEP
+    v.tag >= CV_NATURAL_FUEL_BOUND && v.tag <= CV_NATURAL_FUEL_INDUCTION_STEP
 }
 
 public machine extent_domain_name(
@@ -263,7 +268,7 @@ public machine reflection_is_declaration_query(
 ) -> bool
     reaches none
 {
-    decl == REFL_SCHEMA || decl == REFL_FIELDS || decl == REFL_CALLABLE || decl == REFL_FIELD || decl == REFL_CASE_OF || decl == REFL_PARAMETER
+    decl <= REFL_PARAMETER && decl != REFL_FIELD_COLLECTION
 }
 
 public machine unsafe_atom_name(
@@ -278,6 +283,113 @@ public machine unsafe_atom_name(
         3u8 -> "ForeignCodeExecution",
         _ -> ""
     }
+}
+
+public machine unsafe_atom_bit(
+    atom: u8
+) -> u8
+    reaches none
+{
+    match atom {
+        0u8 -> 1u8,
+        1u8 -> 2u8,
+        2u8 -> 4u8,
+        3u8 -> 8u8,
+        _ -> 0u8
+    }
+}
+
+public machine unsafe_atom_set_empty(
+) -> UnsafeAtomSet
+    reaches none
+{
+    UnsafeAtomSet { bits: 0u8 }
+}
+
+public machine unsafe_atom_set_from_bits(
+    bits: u8
+) -> UnsafeAtomSet
+    reaches none
+{
+    UnsafeAtomSet { bits: bits & 0x0fu8 }
+}
+
+public machine unsafe_atom_set_is_empty(
+    set: UnsafeAtomSet
+) -> bool
+    reaches none
+{
+    (set.bits & 0x0fu8) == 0u8
+}
+
+public machine unsafe_atom_set_len(
+    set: UnsafeAtomSet
+) -> u64
+    reaches none
+{
+    match set.bits & 0x0fu8 {
+        0u8 -> 0u64,
+        1u8 -> 1u64,
+        2u8 -> 1u64,
+        3u8 -> 2u64,
+        4u8 -> 1u64,
+        5u8 -> 2u64,
+        6u8 -> 2u64,
+        7u8 -> 3u64,
+        8u8 -> 1u64,
+        9u8 -> 2u64,
+        10u8 -> 2u64,
+        11u8 -> 3u64,
+        12u8 -> 2u64,
+        13u8 -> 3u64,
+        14u8 -> 3u64,
+        _ -> 4u64
+    }
+}
+
+public machine unsafe_atom_set_contains(
+    set: UnsafeAtomSet,
+    atom: u8
+) -> bool
+    reaches none
+{
+    (set.bits & unsafe_atom_bit(atom)) != 0u8
+}
+
+public machine unsafe_atom_set_insert(
+    set: UnsafeAtomSet,
+    atom: u8
+) -> UnsafeAtomSet
+    reaches none
+{
+    UnsafeAtomSet { bits: (set.bits | unsafe_atom_bit(atom)) & 0x0fu8 }
+}
+
+public machine unsafe_atom_set_union(
+    left: UnsafeAtomSet,
+    right: UnsafeAtomSet
+) -> UnsafeAtomSet
+    reaches none
+{
+    UnsafeAtomSet { bits: (left.bits | right.bits) & 0x0fu8 }
+}
+
+public machine unsafe_atom_set_is_subset(
+    sub: UnsafeAtomSet,
+    sup: UnsafeAtomSet
+) -> bool
+    reaches none
+{
+    ((sub.bits & 0x0fu8) & ~(sup.bits & 0x0fu8)) == 0u8
+}
+
+public machine unsafe_atom_set_eq(
+    left: UnsafeAtomSet,
+    right: UnsafeAtomSet
+) -> bool
+    reaches none
+{
+    (left.bits & 0x0fu8) == (right.bits & 0x0fu8)
 }
 
 // --- CoreSource lookups -----------------------------------------------------

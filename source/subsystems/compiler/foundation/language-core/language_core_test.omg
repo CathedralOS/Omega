@@ -15,6 +15,7 @@ use language-core/native_arch.omg as na;
 use language-core/scratch_registers.omg as sr;
 use language-core/register_operations.omg as ro;
 use language-core/sealed_intrinsics.omg as si;
+use language-core/core_vocabulary.omg as cv;
 
 public trait LanguageCoreTests {
     machine run()
@@ -675,4 +676,62 @@ machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
         && |si|::wasm_is_target("wasm64_wasi") && |si|::wasm_is_target("wasm64_freestanding") && !|si|::wasm_is_target("linux_x86_64");
 
     require_true(hints_ok && supports_ok && borrow_ok && wasm_ok);
+}
+
+// Tests for CPU pause/prefetch/feature-probe register ops, UnsafeAtomSet, and O(1) x86 scratch-view checks.
+machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+{
+    // 1. CPU pause, prefetch read (temporal + streaming), and CPU feature probe ops.
+    let op_pause: |ro|::AsmRegisterOperation = |ro|::regop_simple(|ro|::REGOP_CPU_PAUSE);
+    let op_pref_t0: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_PREFETCH_READ, |ro|::PREFETCH_TEMPORAL);
+    let op_pref_nta: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_PREFETCH_READ, |ro|::PREFETCH_STREAMING);
+    let op_probe_x86: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_CPU_FEATURE_PROBE_X86_64, 3u8);
+    let op_probe_arm: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_CPU_FEATURE_PROBE_AARCH64, 2u8);
+
+    let pause_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(0x506u16);
+    let t0_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(0x507u16);
+    let nta_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(0x508u16);
+
+    let cpu_ops_ok: bool = |ro|::regop_catalog_tag(op_pause) == 0x506u16 && pause_back.found && |ro|::regop_same(pause_back.op, op_pause) && !|ro|::regop_requires_service_authority(op_pause)
+        && |ro|::regop_input_count(op_pause) == 0u64 && !|ro|::regop_result_carrier(op_pause).found && |ro|::regop_target_applicability(op_pause) == |sr|::ASM_TARGET_ANY
+        && |ro|::regop_is_admitted(op_pause) && |ro|::regop_catalog_tag(op_pref_t0) == 0x507u16 && t0_back.found && |ro|::regop_same(t0_back.op, op_pref_t0)
+        && |ro|::regop_catalog_tag(op_pref_nta) == 0x508u16 && nta_back.found && |ro|::regop_same(nta_back.op, op_pref_nta) && !|ro|::regop_requires_service_authority(op_pref_t0)
+        && |ro|::regop_input_count(op_pref_t0) == 1u64 && !|ro|::regop_result_carrier(op_pref_t0).found && |ro|::regop_target_applicability(op_pref_t0) == |sr|::ASM_TARGET_ANY
+        && |ro|::regop_is_admitted(op_pref_t0) && |ro|::regop_catalog_tag(op_probe_x86) == 0x803u16 && |ro|::regop_catalog_tag(op_probe_arm) == 0x902u16
+        && !|ro|::regop_from_catalog_tag(0x803u16).found && !|ro|::regop_from_catalog_tag(0x902u16).found && !|ro|::regop_requires_service_authority(op_probe_x86)
+        && |ro|::regop_input_count(op_probe_x86) == 0u64 && |ro|::regop_result_carrier(op_probe_x86).found && |ro|::regop_result_carrier(op_probe_x86).carrier == |ro|::CARRIER_U8
+        && |ro|::regop_target_applicability(op_probe_x86) == |sr|::ASM_TARGET_X86_64 && |ro|::regop_target_applicability(op_probe_arm) == |sr|::ASM_TARGET_AARCH64
+        && !|ro|::regop_is_admitted(op_probe_x86) && !|ro|::regop_is_admitted(op_probe_arm);
+
+    // 2. Compact 1-byte UnsafeAtomSet bitset (mirrors Rust e1a2d3d8c).
+    let s0: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_empty();
+    let s1: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s0, |cv|::UNSAFE_RAW_MEMORY_READ);
+    let s2: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s1, |cv|::UNSAFE_FOREIGN_CODE_EXECUTION);
+    let s2_dup: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s2, |cv|::UNSAFE_RAW_MEMORY_READ);
+    let s_other: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s0, |cv|::UNSAFE_RAW_MEMORY_WRITE);
+    let s_union: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_union(s2, s_other);
+    let s_all: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_from_bits(0xffu8);
+    let unsafe_set_ok: bool = |cv|::unsafe_atom_set_is_empty(s0) && |cv|::unsafe_atom_set_len(s0) == 0u64 && !|cv|::unsafe_atom_set_is_empty(s1)
+        && |cv|::unsafe_atom_set_len(s1) == 1u64 && |cv|::unsafe_atom_set_contains(s1, |cv|::UNSAFE_RAW_MEMORY_READ) && !|cv|::unsafe_atom_set_contains(
+        s1,
+        |cv|::UNSAFE_RAW_MEMORY_WRITE
+    ) && |cv|::unsafe_atom_set_len(s2) == 2u64 && |cv|::unsafe_atom_set_eq(s2, s2_dup) && |cv|::unsafe_atom_set_len(s_union) == 3u64 && |cv|::unsafe_atom_set_is_subset(
+        s1,
+        s2
+    ) && |cv|::unsafe_atom_set_is_subset(s2, s_union) && !|cv|::unsafe_atom_set_is_subset(s_union, s2) && |cv|::unsafe_atom_set_len(s_all) == 4u64
+        && s_all.bits == 0x0fu8;
+
+    // 3. O(1) length/first-byte unmodeled x86 scratch-view checks across 2..6 byte buckets.
+    let views_ok: bool = |sr|::is_unmodeled_x86_scratch_view("ax") && |sr|::is_unmodeled_x86_scratch_view("r9") && |sr|::is_unmodeled_x86_scratch_view("cf")
+        && |sr|::is_unmodeled_x86_scratch_view("rax") && |sr|::is_unmodeled_x86_scratch_view("rbp") && |sr|::is_unmodeled_x86_scratch_view("esp")
+        && |sr|::is_unmodeled_x86_scratch_view("sil") && |sr|::is_unmodeled_x86_scratch_view("dil") && |sr|::is_unmodeled_x86_scratch_view("bpl")
+        && |sr|::is_unmodeled_x86_scratch_view("r15") && |sr|::is_unmodeled_x86_scratch_view("r8w") && |sr|::is_unmodeled_x86_scratch_view("r9b")
+        && |sr|::is_unmodeled_x86_scratch_view("r10w") && |sr|::is_unmodeled_x86_scratch_view("r15b") && |sr|::is_unmodeled_x86_scratch_view("flags")
+        && |sr|::is_unmodeled_x86_scratch_view("rflags") && |sr|::is_unmodeled_x86_scratch_view("eflags") && !|sr|::is_unmodeled_x86_scratch_view("eax")
+        && !|sr|::is_unmodeled_x86_scratch_view("r8d") && !|sr|::is_unmodeled_x86_scratch_view("r16") && !|sr|::is_unmodeled_x86_scratch_view("zf")
+        && !|sr|::is_unmodeled_x86_scratch_view("w0") && !|sr|::is_unmodeled_x86_scratch_view("rap");
+
+    require_true(cpu_ops_ok && unsafe_set_ok && views_ok);
 }

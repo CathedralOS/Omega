@@ -17,16 +17,16 @@ machine bytes_eq(
     machine cmp(
         a: @[u8],
         b: @[u8],
-        idx: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length, idx <= a.length
+        requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - idx
+        terminates by a.length - byte_index
     {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            byte_index >= a.length -> true,
+            a[byte_index] != b[byte_index] -> false,
+            _ -> cmp(a, b, byte_index + 1u64)
         }
     }
 }
@@ -168,22 +168,47 @@ public machine sysreg_from_read_intrinsic_name(
 ) -> SysRegResult
     reaches none
 {
-    transition {
-        bytes_eq(name, "asm#read_sctlr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_SCTLR_EL1 },
-        bytes_eq(name, "asm#read_tcr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TCR_EL1 },
-        bytes_eq(name, "asm#read_ttbr0_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR0_EL1 },
-        bytes_eq(name, "asm#read_ttbr1_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR1_EL1 },
-        bytes_eq(name, "asm#read_mair_el1") -> SysRegResult { found: true, catalog_id: SYSREG_MAIR_EL1 },
-        bytes_eq(name, "asm#read_vbar_el1") -> SysRegResult { found: true, catalog_id: SYSREG_VBAR_EL1 },
-        bytes_eq(name, "asm#read_tpidr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TPIDR_EL1 },
-        bytes_eq(name, "asm#read_esr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_ESR_EL1 },
-        bytes_eq(name, "asm#read_far_el1") -> SysRegResult { found: true, catalog_id: SYSREG_FAR_EL1 },
-        bytes_eq(name, "asm#pushfq") -> SysRegResult { found: true, catalog_id: SYSREG_RFLAGS },
-        bytes_eq(name, "asm#read_cr0") -> SysRegResult { found: true, catalog_id: SYSREG_CR0 },
-        bytes_eq(name, "asm#read_cr2") -> SysRegResult { found: true, catalog_id: SYSREG_CR2 },
-        bytes_eq(name, "asm#read_cr3") -> SysRegResult { found: true, catalog_id: SYSREG_CR3 },
-        bytes_eq(name, "asm#read_cr4") -> SysRegResult { found: true, catalog_id: SYSREG_CR4 },
-        _ -> SysRegResult { found: false, catalog_id: 0u8 }
+    let miss: SysRegResult = SysRegResult { found: false, catalog_id: 0u8 };
+    match name.length {
+        10u64 ->
+            match bytes_eq(name, "asm#pushfq") {
+                true -> SysRegResult { found: true, catalog_id: SYSREG_RFLAGS },
+                _ -> miss
+            },
+        12u64 -> {
+            transition {
+                bytes_eq(name, "asm#read_cr0") -> SysRegResult { found: true, catalog_id: SYSREG_CR0 },
+                bytes_eq(name, "asm#read_cr2") -> SysRegResult { found: true, catalog_id: SYSREG_CR2 },
+                bytes_eq(name, "asm#read_cr3") -> SysRegResult { found: true, catalog_id: SYSREG_CR3 },
+                bytes_eq(name, "asm#read_cr4") -> SysRegResult { found: true, catalog_id: SYSREG_CR4 },
+                _ -> miss
+            }
+        },
+        16u64 -> {
+            transition {
+                bytes_eq(name, "asm#read_tcr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TCR_EL1 },
+                bytes_eq(name, "asm#read_esr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_ESR_EL1 },
+                bytes_eq(name, "asm#read_far_el1") -> SysRegResult { found: true, catalog_id: SYSREG_FAR_EL1 },
+                _ -> miss
+            }
+        },
+        17u64 -> {
+            transition {
+                bytes_eq(name, "asm#read_mair_el1") -> SysRegResult { found: true, catalog_id: SYSREG_MAIR_EL1 },
+                bytes_eq(name, "asm#read_vbar_el1") -> SysRegResult { found: true, catalog_id: SYSREG_VBAR_EL1 },
+                _ -> miss
+            }
+        },
+        18u64 -> {
+            transition {
+                bytes_eq(name, "asm#read_sctlr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_SCTLR_EL1 },
+                bytes_eq(name, "asm#read_ttbr0_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR0_EL1 },
+                bytes_eq(name, "asm#read_ttbr1_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR1_EL1 },
+                bytes_eq(name, "asm#read_tpidr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TPIDR_EL1 },
+                _ -> miss
+            }
+        },
+        _ -> miss
     }
 }
 
@@ -192,19 +217,43 @@ public machine sysreg_from_write_intrinsic_name(
 ) -> SysRegResult
     reaches none
 {
-    transition {
-        bytes_eq(name, "asm#write_sctlr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_SCTLR_EL1 },
-        bytes_eq(name, "asm#write_tcr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TCR_EL1 },
-        bytes_eq(name, "asm#write_ttbr0_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR0_EL1 },
-        bytes_eq(name, "asm#write_ttbr1_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR1_EL1 },
-        bytes_eq(name, "asm#write_mair_el1") -> SysRegResult { found: true, catalog_id: SYSREG_MAIR_EL1 },
-        bytes_eq(name, "asm#write_vbar_el1") -> SysRegResult { found: true, catalog_id: SYSREG_VBAR_EL1 },
-        bytes_eq(name, "asm#write_tpidr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TPIDR_EL1 },
-        bytes_eq(name, "asm#popfq") -> SysRegResult { found: true, catalog_id: SYSREG_RFLAGS },
-        bytes_eq(name, "asm#write_cr0") -> SysRegResult { found: true, catalog_id: SYSREG_CR0 },
-        bytes_eq(name, "asm#write_cr3") -> SysRegResult { found: true, catalog_id: SYSREG_CR3 },
-        bytes_eq(name, "asm#write_cr4") -> SysRegResult { found: true, catalog_id: SYSREG_CR4 },
-        _ -> SysRegResult { found: false, catalog_id: 0u8 }
+    let miss: SysRegResult = SysRegResult { found: false, catalog_id: 0u8 };
+    match name.length {
+        9u64 ->
+            match bytes_eq(name, "asm#popfq") {
+                true -> SysRegResult { found: true, catalog_id: SYSREG_RFLAGS },
+                _ -> miss
+            },
+        13u64 -> {
+            transition {
+                bytes_eq(name, "asm#write_cr0") -> SysRegResult { found: true, catalog_id: SYSREG_CR0 },
+                bytes_eq(name, "asm#write_cr3") -> SysRegResult { found: true, catalog_id: SYSREG_CR3 },
+                bytes_eq(name, "asm#write_cr4") -> SysRegResult { found: true, catalog_id: SYSREG_CR4 },
+                _ -> miss
+            }
+        },
+        17u64 ->
+            match bytes_eq(name, "asm#write_tcr_el1") {
+                true -> SysRegResult { found: true, catalog_id: SYSREG_TCR_EL1 },
+                _ -> miss
+            },
+        18u64 -> {
+            transition {
+                bytes_eq(name, "asm#write_mair_el1") -> SysRegResult { found: true, catalog_id: SYSREG_MAIR_EL1 },
+                bytes_eq(name, "asm#write_vbar_el1") -> SysRegResult { found: true, catalog_id: SYSREG_VBAR_EL1 },
+                _ -> miss
+            }
+        },
+        19u64 -> {
+            transition {
+                bytes_eq(name, "asm#write_sctlr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_SCTLR_EL1 },
+                bytes_eq(name, "asm#write_ttbr0_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR0_EL1 },
+                bytes_eq(name, "asm#write_ttbr1_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TTBR1_EL1 },
+                bytes_eq(name, "asm#write_tpidr_el1") -> SysRegResult { found: true, catalog_id: SYSREG_TPIDR_EL1 },
+                _ -> miss
+            }
+        },
+        _ -> miss
     }
 }
 
@@ -257,6 +306,13 @@ public const REGOP_SEGMENT_READ: u8 = 20u8;
 public const REGOP_PRIVILEGE_EXIT: u8 = 21u8;
 public const REGOP_FX_STATE: u8 = 22u8;
 public const REGOP_SOFTWARE_INTERRUPT: u8 = 23u8;
+public const REGOP_CPU_PAUSE: u8 = 24u8;
+public const REGOP_PREFETCH_READ: u8 = 25u8;
+public const REGOP_CPU_FEATURE_PROBE_X86_64: u8 = 26u8;
+public const REGOP_CPU_FEATURE_PROBE_AARCH64: u8 = 27u8;
+
+public const PREFETCH_TEMPORAL: u8 = 0u8;
+public const PREFETCH_STREAMING: u8 = 1u8;
 
 public data AsmRegisterOperation [copy] {
     kind: u8;
@@ -300,32 +356,43 @@ public machine regop_catalog_tag(
     reaches none
 {
     let sub16: u16 = op.sub as u16;
-    transition {
-        op.kind == REGOP_SOFTWARE_INTERRUPT -> (0x700u16 | sub16),
-        op.kind == REGOP_PRIVILEGE_EXIT -> (0x630u16 | sub16),
-        op.kind == REGOP_FX_STATE -> (0x640u16 | sub16),
-        op.kind == REGOP_TASK_REG_ACTIVATE -> 0x602u16,
-        op.kind == REGOP_TASK_REG_READ -> 0x603u16,
-        op.kind == REGOP_SEGMENT_RELOAD -> (0x610u16 | sub16),
-        op.kind == REGOP_SEGMENT_READ -> (0x620u16 | sub16),
-        op.kind == REGOP_GDT -> (0x600u16 | sub16),
-        op.kind == REGOP_PROCESSOR_HALT -> 0x400u16,
-        op.kind == REGOP_INTERRUPT_CONTROL && op.sub == INT_CTRL_DISABLE -> 0x401u16,
-        op.kind == REGOP_INTERRUPT_CONTROL -> 0x402u16,
-        op.kind == REGOP_SWAP_GS_BASE -> 0x403u16,
-        op.kind == REGOP_MEMORY_FENCE -> (0x500u16 | sub16),
-        op.kind == REGOP_SYSTEM_READ -> sub16,
-        op.kind == REGOP_SYSTEM_WRITE -> (0x100u16 | sub16),
-        op.kind == REGOP_PORT_READ -> 0x200u16,
-        op.kind == REGOP_PORT_WRITE -> 0x201u16,
-        op.kind == REGOP_PORT_READ_16 -> 0x202u16,
-        op.kind == REGOP_PORT_WRITE_16 -> 0x203u16,
-        op.kind == REGOP_PORT_READ_32 -> 0x204u16,
-        op.kind == REGOP_PORT_WRITE_32 -> 0x205u16,
-        op.kind == REGOP_MSR_READ -> 0x300u16,
-        op.kind == REGOP_MSR_WRITE -> 0x301u16,
-        op.kind == REGOP_MSR_ENTRY_WRITE -> 0x302u16,
-        op.kind == REGOP_TSC_READ -> 0x303u16,
+    match op.kind {
+        0u8 -> 0x400u16,
+        1u8 -> 0x403u16,
+        2u8 ->
+            match op.sub == INT_CTRL_DISABLE {
+                true -> 0x401u16,
+                _ -> 0x402u16
+            },
+        3u8 -> 0x500u16 | sub16,
+        4u8 -> sub16,
+        5u8 -> 0x100u16 | sub16,
+        6u8 -> 0x200u16,
+        7u8 -> 0x201u16,
+        8u8 -> 0x202u16,
+        9u8 -> 0x203u16,
+        10u8 -> 0x204u16,
+        11u8 -> 0x205u16,
+        12u8 -> 0x300u16,
+        13u8 -> 0x301u16,
+        14u8 -> 0x302u16,
+        15u8 -> 0x303u16,
+        16u8 -> 0x600u16 | sub16,
+        17u8 -> 0x602u16,
+        18u8 -> 0x603u16,
+        19u8 -> 0x610u16 | sub16,
+        20u8 -> 0x620u16 | sub16,
+        21u8 -> 0x630u16 | sub16,
+        22u8 -> 0x640u16 | sub16,
+        23u8 -> 0x700u16 | sub16,
+        24u8 -> 0x506u16,
+        25u8 ->
+            match op.sub != PREFETCH_TEMPORAL {
+                true -> 0x508u16,
+                _ -> 0x507u16
+            },
+        26u8 -> 0x800u16 | sub16,
+        27u8 -> 0x900u16 | sub16,
         _ -> 0xffffu16
     }
 }
@@ -336,44 +403,96 @@ public machine regop_from_catalog_tag(
     reaches none
 {
     let low8: u8 = (tag & 0xffu16) as u8;
-    let low4: u8 = (tag & 0xfu16) as u8;
-    let hi: u16 = tag >> 8u16;
-    transition {
-        tag >= 0x700u16 && tag <= 0x7ffu16 -> AsmRegisterOpResult {
+    let miss: AsmRegisterOpResult = AsmRegisterOpResult { found: false, op: regop_simple(0u8) };
+    match tag >> 8u16 {
+        0u16 ->
+            match low8 <= SYSREG_CR4 {
+                true -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SYSTEM_READ, low8) },
+                _ -> miss
+            },
+        1u16 ->
+            match sysreg_is_writable(low8) {
+                true -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SYSTEM_WRITE, low8) },
+                _ -> miss
+            },
+        2u16 ->
+            match low8 {
+                0u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ) },
+                1u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE) },
+                2u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_16) },
+                3u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_16) },
+                4u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_32) },
+                5u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_32) },
+                _ -> miss
+            },
+        3u16 ->
+            match low8 {
+                0u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_READ) },
+                1u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_WRITE) },
+                2u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_ENTRY_WRITE) },
+                3u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TSC_READ) },
+                _ -> miss
+            },
+        4u16 ->
+            match low8 {
+                0u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PROCESSOR_HALT) },
+                1u8 -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_DISABLE)
+                    },
+                2u8 -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_ENABLE)
+                    },
+                3u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_SWAP_GS_BASE) },
+                _ -> miss
+            },
+        5u16 ->
+            match low8 {
+                0u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, 0u8) },
+                1u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, 1u8) },
+                2u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, 2u8) },
+                3u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, 3u8) },
+                4u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, 4u8) },
+                5u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, 5u8) },
+                6u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_CPU_PAUSE) },
+                7u8 -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_PREFETCH_READ, PREFETCH_TEMPORAL)
+                    },
+                8u8 -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_PREFETCH_READ, PREFETCH_STREAMING)
+                    },
+                _ -> miss
+            },
+        6u16 ->
+            match low8 {
+                0x00u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_GDT, 0u8) },
+                0x01u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_GDT, 1u8) },
+                0x02u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TASK_REG_ACTIVATE) },
+                0x03u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TASK_REG_READ) },
+                0x10u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_RELOAD, 0u8) },
+                0x11u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_RELOAD, 1u8) },
+                0x20u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, 0u8) },
+                0x21u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, 1u8) },
+                0x22u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, 2u8) },
+                0x23u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, 3u8) },
+                0x24u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, 4u8) },
+                0x25u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, 5u8) },
+                0x30u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_PRIVILEGE_EXIT, 0u8) },
+                0x31u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_PRIVILEGE_EXIT, 1u8) },
+                0x32u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_PRIVILEGE_EXIT, 2u8) },
+                0x33u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_PRIVILEGE_EXIT, 3u8) },
+                0x40u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_FX_STATE, 0u8) },
+                0x41u8 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_FX_STATE, 1u8) },
+                _ -> miss
+            },
+        7u16 -> AsmRegisterOpResult {
                 found: true,
                 op: regop_with_sub(REGOP_SOFTWARE_INTERRUPT, low8)
             },
-        tag >= 0x630u16 && tag <= 0x633u16 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_PRIVILEGE_EXIT, low4) },
-        tag == 0x640u16 || tag == 0x641u16 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_FX_STATE, low4) },
-        tag == 0x600u16 || tag == 0x601u16 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_GDT, low4) },
-        tag == 0x602u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TASK_REG_ACTIVATE) },
-        tag == 0x603u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TASK_REG_READ) },
-        tag >= 0x610u16 && tag <= 0x611u16 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_RELOAD, low4) },
-        tag >= 0x620u16 && tag <= 0x625u16 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SEGMENT_READ, low4) },
-        tag == 0x400u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PROCESSOR_HALT) },
-        tag == 0x401u16 -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_DISABLE)
-            },
-        tag == 0x402u16 -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_ENABLE)
-            },
-        tag == 0x403u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_SWAP_GS_BASE) },
-        tag >= 0x500u16 && tag <= 0x505u16 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_MEMORY_FENCE, low4) },
-        tag == 0x200u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ) },
-        tag == 0x201u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE) },
-        tag == 0x202u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_16) },
-        tag == 0x203u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_16) },
-        tag == 0x204u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_32) },
-        tag == 0x205u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_32) },
-        tag == 0x300u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_READ) },
-        tag == 0x301u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_WRITE) },
-        tag == 0x302u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_ENTRY_WRITE) },
-        tag == 0x303u16 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TSC_READ) },
-        hi == 0u16 && low8 <= SYSREG_CR4 -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SYSTEM_READ, low8) },
-        hi == 1u16 && sysreg_is_writable(low8) -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SYSTEM_WRITE, low8) },
-        _ -> AsmRegisterOpResult { found: false, op: regop_simple(0u8) }
+        _ -> miss
     }
 }
 
@@ -382,50 +501,111 @@ public machine regop_from_intrinsic_name(
 ) -> AsmRegisterOpResult
     reaches none
 {
-    transition {
-        bytes_eq(name, "asm#hlt") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PROCESSOR_HALT) },
-        bytes_eq(name, "asm#swapgs") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_SWAP_GS_BASE) },
-        bytes_eq(name, "asm#port_in") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ) },
-        bytes_eq(name, "asm#port_out") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE) },
-        bytes_eq(name, "asm#port_in16") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_16) },
-        bytes_eq(name, "asm#port_out16") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_16) },
-        bytes_eq(name, "asm#port_in32") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_32) },
-        bytes_eq(name, "asm#port_out32") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_32) },
-        bytes_eq(name, "asm#rdmsr") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_READ) },
-        bytes_eq(name, "asm#wrmsr") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_WRITE) },
-        bytes_eq(name, "asm#rdtsc") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TSC_READ) },
-        bytes_eq(name, "asm#cli") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_DISABLE)
+    let miss: AsmRegisterOpResult = AsmRegisterOpResult { found: false, op: regop_simple(0u8) };
+    match name.length {
+        7u64 -> {
+            transition {
+                bytes_eq(name, "asm#hlt") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PROCESSOR_HALT) },
+                bytes_eq(name, "asm#cli") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_DISABLE)
+                    },
+                bytes_eq(name, "asm#sti") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_ENABLE)
+                    },
+                _ -> miss
+            }
+        },
+        9u64 -> {
+            transition {
+                bytes_eq(name, "asm#rdmsr") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_READ) },
+                bytes_eq(name, "asm#wrmsr") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_MSR_WRITE) },
+                bytes_eq(name, "asm#rdtsc") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_TSC_READ) },
+                bytes_eq(name, "asm#popfq") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_SYSTEM_WRITE, SYSREG_RFLAGS)
+                    },
+                _ -> miss
+            }
+        },
+        10u64 -> {
+            transition {
+                bytes_eq(name, "asm#swapgs") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_SWAP_GS_BASE) },
+                bytes_eq(name, "asm#lfence") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_LOAD)
+                    },
+                bytes_eq(name, "asm#sfence") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_STORE)
+                    },
+                bytes_eq(name, "asm#mfence") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_FULL)
+                    },
+                bytes_eq(name, "asm#dmb_ld") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_AARCH64_LOAD)
+                    },
+                bytes_eq(name, "asm#dmb_st") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_AARCH64_STORE)
+                    },
+                bytes_eq(name, "asm#dmb_sy") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_AARCH64_FULL)
+                    },
+                bytes_eq(name, "asm#pushfq") -> AsmRegisterOpResult {
+                        found: true,
+                        op: regop_with_sub(REGOP_SYSTEM_READ, SYSREG_RFLAGS)
+                    },
+                _ -> miss
+            }
+        },
+        11u64 ->
+            match bytes_eq(name, "asm#port_in") {
+                true -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ) },
+                _ -> miss
             },
-        bytes_eq(name, "asm#sti") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_ENABLE)
-            },
-        bytes_eq(name, "asm#lfence") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_LOAD)
-            },
-        bytes_eq(name, "asm#sfence") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_STORE)
-            },
-        bytes_eq(name, "asm#mfence") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_FULL)
-            },
-        bytes_eq(name, "asm#dmb_ld") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_AARCH64_LOAD)
-            },
-        bytes_eq(name, "asm#dmb_st") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_AARCH64_STORE)
-            },
-        bytes_eq(name, "asm#dmb_sy") -> AsmRegisterOpResult {
-                found: true,
-                op: regop_with_sub(REGOP_MEMORY_FENCE, FENCE_AARCH64_FULL)
-            },
+        12u64 -> {
+            transition {
+                bytes_eq(name, "asm#port_out") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE) },
+                _ -> {
+                    let rd: SysRegResult = sysreg_from_read_intrinsic_name(name);
+                    match rd.found {
+                        true -> AsmRegisterOpResult {
+                                found: true,
+                                op: regop_with_sub(REGOP_SYSTEM_READ, rd.catalog_id)
+                            },
+                        _ -> miss
+                    }
+                }
+            }
+        },
+        13u64 -> {
+            transition {
+                bytes_eq(name, "asm#port_in16") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_16) },
+                bytes_eq(name, "asm#port_in32") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ_32) },
+                _ -> {
+                    let wr: SysRegResult = sysreg_from_write_intrinsic_name(name);
+                    match wr.found {
+                        true -> AsmRegisterOpResult {
+                                found: true,
+                                op: regop_with_sub(REGOP_SYSTEM_WRITE, wr.catalog_id)
+                            },
+                        _ -> miss
+                    }
+                }
+            }
+        },
+        14u64 -> {
+            transition {
+                bytes_eq(name, "asm#port_out16") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_16) },
+                bytes_eq(name, "asm#port_out32") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_32) },
+                _ -> miss
+            }
+        },
         _ -> {
             let rd: SysRegResult = sysreg_from_read_intrinsic_name(name);
             transition rd.found {
@@ -440,7 +620,7 @@ public machine regop_from_intrinsic_name(
                                 found: true,
                                 op: regop_with_sub(REGOP_SYSTEM_WRITE, wr.catalog_id)
                             },
-                        _ -> AsmRegisterOpResult { found: false, op: regop_simple(0u8) }
+                        _ -> miss
                     }
                 }
             }
@@ -453,7 +633,17 @@ public machine regop_requires_service_authority(
 ) -> bool
     reaches none
 {
-    !((op.kind == REGOP_SYSTEM_READ && op.sub == SYSREG_RFLAGS) || op.kind == REGOP_TSC_READ || op.kind == REGOP_MEMORY_FENCE || op.kind == REGOP_FX_STATE)
+    match op.kind {
+        3u8 -> false,
+        4u8 -> op.sub != SYSREG_RFLAGS,
+        15u8 -> false,
+        22u8 -> false,
+        24u8 -> false,
+        25u8 -> false,
+        26u8 -> false,
+        27u8 -> false,
+        _ -> true
+    }
 }
 
 public data CarrierResult [copy] {
@@ -466,12 +656,19 @@ public machine regop_result_carrier(
 ) -> CarrierResult
     reaches none
 {
-    transition {
-        op.kind == REGOP_SYSTEM_READ || op.kind == REGOP_MSR_READ || op.kind == REGOP_TSC_READ -> CarrierResult { found: true, carrier: CARRIER_U64 },
-        op.kind == REGOP_PORT_READ || op.kind == REGOP_TASK_REG_ACTIVATE || op.kind == REGOP_SEGMENT_RELOAD ->
-            CarrierResult { found: true, carrier: CARRIER_U8 },
-        op.kind == REGOP_PORT_READ_16 || op.kind == REGOP_TASK_REG_READ || op.kind == REGOP_SEGMENT_READ -> CarrierResult { found: true, carrier: CARRIER_U16 },
-        op.kind == REGOP_PORT_READ_32 -> CarrierResult { found: true, carrier: CARRIER_U32 },
+    match op.kind {
+        4u8 -> CarrierResult { found: true, carrier: CARRIER_U64 },
+        6u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
+        8u8 -> CarrierResult { found: true, carrier: CARRIER_U16 },
+        10u8 -> CarrierResult { found: true, carrier: CARRIER_U32 },
+        12u8 -> CarrierResult { found: true, carrier: CARRIER_U64 },
+        15u8 -> CarrierResult { found: true, carrier: CARRIER_U64 },
+        17u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
+        18u8 -> CarrierResult { found: true, carrier: CARRIER_U16 },
+        19u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
+        20u8 -> CarrierResult { found: true, carrier: CARRIER_U16 },
+        26u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
+        27u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
         _ -> CarrierResult { found: false, carrier: CARRIER_U8 }
     }
 }
@@ -481,16 +678,30 @@ public machine regop_input_count(
 ) -> u64
     reaches none
 {
-    transition {
-        op.kind == REGOP_PRIVILEGE_EXIT && op.sub == PRIV_EXIT_IRETQ -> 5u64,
-        op.kind == REGOP_PRIVILEGE_EXIT && op.sub == PRIV_EXIT_IRETQ_FULL -> 6u64,
-        op.kind == REGOP_PRIVILEGE_EXIT && op.sub == PRIV_EXIT_SYSRETQ -> 2u64,
-        op.kind == REGOP_PRIVILEGE_EXIT && op.sub == PRIV_EXIT_SYSRETQ_FULL -> 4u64,
-        op.kind == REGOP_TASK_REG_ACTIVATE -> 5u64,
-        op.kind == REGOP_SEGMENT_RELOAD -> 4u64,
-        op.kind == REGOP_PORT_WRITE || op.kind == REGOP_PORT_WRITE_16 || op.kind == REGOP_PORT_WRITE_32 || op.kind == REGOP_MSR_WRITE -> 2u64,
-        op.kind == REGOP_SYSTEM_WRITE || op.kind == REGOP_GDT || op.kind == REGOP_FX_STATE || op.kind == REGOP_PORT_READ || op.kind == REGOP_PORT_READ_16 || op.kind == REGOP_PORT_READ_32 || op.kind == REGOP_MSR_READ || op.kind == REGOP_MSR_ENTRY_WRITE ->
-            1u64,
+    match op.kind {
+        5u8 -> 1u64,
+        6u8 -> 1u64,
+        7u8 -> 2u64,
+        8u8 -> 1u64,
+        9u8 -> 2u64,
+        10u8 -> 1u64,
+        11u8 -> 2u64,
+        12u8 -> 1u64,
+        13u8 -> 2u64,
+        14u8 -> 1u64,
+        16u8 -> 1u64,
+        17u8 -> 5u64,
+        19u8 -> 4u64,
+        21u8 ->
+            match op.sub {
+                0u8 -> 5u64,
+                1u8 -> 2u64,
+                2u8 -> 6u64,
+                3u8 -> 4u64,
+                _ -> 0u64
+            },
+        22u8 -> 1u64,
+        25u8 -> 1u64,
         _ -> 0u64
     }
 }
@@ -500,9 +711,17 @@ public machine regop_target_applicability(
 ) -> u8
     reaches none
 {
-    transition {
-        op.kind == REGOP_SYSTEM_READ || op.kind == REGOP_SYSTEM_WRITE -> sysreg_target_applicability(op.sub),
-        op.kind == REGOP_MEMORY_FENCE && op.sub >= FENCE_AARCH64_LOAD -> |sr|::ASM_TARGET_AARCH64,
+    match op.kind {
+        3u8 ->
+            match op.sub >= FENCE_AARCH64_LOAD {
+                true -> |sr|::ASM_TARGET_AARCH64,
+                _ -> |sr|::ASM_TARGET_X86_64
+            },
+        4u8 -> sysreg_target_applicability(op.sub),
+        5u8 -> sysreg_target_applicability(op.sub),
+        24u8 -> |sr|::ASM_TARGET_ANY,
+        25u8 -> |sr|::ASM_TARGET_ANY,
+        27u8 -> |sr|::ASM_TARGET_AARCH64,
         _ -> |sr|::ASM_TARGET_X86_64
     }
 }
@@ -512,8 +731,10 @@ public machine regop_is_admitted(
 ) -> bool
     reaches none
 {
-    transition op.kind == REGOP_SYSTEM_WRITE {
-        true -> sysreg_is_writable(op.sub),
+    match op.kind {
+        5u8 -> sysreg_is_writable(op.sub),
+        26u8 -> false,
+        27u8 -> false,
         _ -> true
     }
 }

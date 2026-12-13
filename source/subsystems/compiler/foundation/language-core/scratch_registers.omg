@@ -7,6 +7,7 @@ public const ASM_ARM_REGISTER_START: u64 = 22u64;
 
 public const ASM_TARGET_X86_64: u8 = 0u8;
 public const ASM_TARGET_AARCH64: u8 = 1u8;
+public const ASM_TARGET_ANY: u8 = 2u8;
 
 public data ScratchRegisterResult [copy] {
     slot: u64;
@@ -28,16 +29,16 @@ machine bytes_eq(
     machine cmp(
         a: @[u8],
         b: @[u8],
-        idx: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length, idx <= a.length
+        requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - idx
+        terminates by a.length - byte_index
     {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            byte_index >= a.length -> true,
+            a[byte_index] != b[byte_index] -> false,
+            _ -> cmp(a, b, byte_index + 1u64)
         }
     }
 }
@@ -211,35 +212,97 @@ public machine scratch_register(
 ) -> ScratchRegisterResult
     reaches none
 {
-    transition {
-        bytes_eq(name, "eax") -> ScratchRegisterResult { found: true, slot: 0u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "ebx") -> ScratchRegisterResult { found: true, slot: 1u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "ecx") -> ScratchRegisterResult { found: true, slot: 2u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "edx") -> ScratchRegisterResult { found: true, slot: 3u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "esi") -> ScratchRegisterResult { found: true, slot: 4u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "edi") -> ScratchRegisterResult { found: true, slot: 5u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r8d") -> ScratchRegisterResult { found: true, slot: 6u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r9d") -> ScratchRegisterResult { found: true, slot: 7u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r10d") -> ScratchRegisterResult { found: true, slot: 8u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r11d") -> ScratchRegisterResult { found: true, slot: 9u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r12d") -> ScratchRegisterResult { found: true, slot: 10u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r13d") -> ScratchRegisterResult { found: true, slot: 11u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r14d") -> ScratchRegisterResult { found: true, slot: 12u64, target: ASM_TARGET_X86_64 },
-        bytes_eq(name, "r15d") -> ScratchRegisterResult { found: true, slot: 13u64, target: ASM_TARGET_X86_64 },
-        name.length >= 2u64 && name.length <= 3u64 && name[0] == 119u8 -> {
-            // Exact canonical `w0`..`w28` (no leading zero like `w00`).
-            let has_leading_zero: bool = name.length == 3u64 && name[1] == 48u8;
-            let n: u64 = parse_small_reg_num(name, 1u64, 28u64);
-            transition !has_leading_zero && n <= 28u64 {
-                true -> ScratchRegisterResult {
-                        found: true,
-                        slot: ASM_ARM_REGISTER_START + n,
-                        target: ASM_TARGET_AARCH64
-                    },
-                _ -> ScratchRegisterResult { found: false, slot: 0u64, target: ASM_TARGET_X86_64 }
+    let miss: ScratchRegisterResult = ScratchRegisterResult { found: false, slot: 0u64, target: ASM_TARGET_X86_64 };
+    transition name.length < 2u64 || name.length > 4u64 {
+        true -> miss,
+        _ ->
+            match name[0] {
+                101u8 -> {
+                    // 'e': eax, ebx, ecx, edx, esi, edi (length 3)
+                    transition name.length == 3u64 {
+                        true ->
+                            match name[1] {
+                                97u8 ->
+                                    match name[2] == 120u8 {
+                                        true -> ScratchRegisterResult { found: true, slot: 0u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                98u8 ->
+                                    match name[2] == 120u8 {
+                                        true -> ScratchRegisterResult { found: true, slot: 1u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                99u8 ->
+                                    match name[2] == 120u8 {
+                                        true -> ScratchRegisterResult { found: true, slot: 2u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                100u8 ->
+                                    match name[2] {
+                                        120u8 -> ScratchRegisterResult { found: true, slot: 3u64, target: ASM_TARGET_X86_64 },
+                                        105u8 -> ScratchRegisterResult { found: true, slot: 5u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                115u8 ->
+                                    match name[2] == 105u8 {
+                                        true -> ScratchRegisterResult { found: true, slot: 4u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                _ -> miss
+                            },
+                        _ -> miss
+                    }
+                },
+                114u8 -> {
+                    // 'r': r8d..r15d
+                    transition name.length == 3u64 {
+                        true ->
+                            match name[2] == 100u8 {
+                                true ->
+                                    match name[1] {
+                                        56u8 -> ScratchRegisterResult { found: true, slot: 6u64, target: ASM_TARGET_X86_64 },
+                                        57u8 -> ScratchRegisterResult { found: true, slot: 7u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                _ -> miss
+                            },
+                        _ -> {
+                            transition name.length == 4u64 && name[1] == 49u8 && name[3] == 100u8 {
+                                true ->
+                                    match name[2] {
+                                        48u8 -> ScratchRegisterResult { found: true, slot: 8u64, target: ASM_TARGET_X86_64 },
+                                        49u8 -> ScratchRegisterResult { found: true, slot: 9u64, target: ASM_TARGET_X86_64 },
+                                        50u8 -> ScratchRegisterResult { found: true, slot: 10u64, target: ASM_TARGET_X86_64 },
+                                        51u8 -> ScratchRegisterResult { found: true, slot: 11u64, target: ASM_TARGET_X86_64 },
+                                        52u8 -> ScratchRegisterResult { found: true, slot: 12u64, target: ASM_TARGET_X86_64 },
+                                        53u8 -> ScratchRegisterResult { found: true, slot: 13u64, target: ASM_TARGET_X86_64 },
+                                        _ -> miss
+                                    },
+                                _ -> miss
+                            }
+                        }
+                    }
+                },
+                119u8 -> {
+                    // 'w': exact canonical `w0`..`w28` (no leading zero like `w00`).
+                    transition name.length <= 3u64 {
+                        true -> {
+                            let has_leading_zero: bool = name.length == 3u64 && name[1] == 48u8;
+                            let reg_num: u64 = parse_small_reg_num(name, 1u64, 28u64);
+                            transition !has_leading_zero && reg_num <= 28u64 {
+                                true -> ScratchRegisterResult {
+                                        found: true,
+                                        slot: ASM_ARM_REGISTER_START + reg_num,
+                                        target: ASM_TARGET_AARCH64
+                                    },
+                                _ -> miss
+                            }
+                        },
+                        _ -> miss
+                    }
+                },
+                _ -> miss
             }
-        },
-        _ -> ScratchRegisterResult { found: false, slot: 0u64, target: ASM_TARGET_X86_64 }
     }
 }
 
@@ -248,21 +311,51 @@ public machine is_unmodeled_x86_scratch_view(
 ) -> bool
     reaches none
 {
-    bytes_eq(name, "rax") || bytes_eq(name, "rbx") || bytes_eq(name, "rcx") || bytes_eq(name, "rdx") || bytes_eq(name, "rsi") || bytes_eq(name, "rdi")
-        || bytes_eq(name, "rsp") || bytes_eq(name, "rbp") || bytes_eq(name, "esp") || bytes_eq(name, "ebp") || bytes_eq(name, "ax") || bytes_eq(name, "bx")
-        || bytes_eq(name, "cx") || bytes_eq(name, "dx") || bytes_eq(name, "si") || bytes_eq(name, "di") || bytes_eq(name, "sp") || bytes_eq(name, "bp")
-        || bytes_eq(name, "al") || bytes_eq(name, "ah") || bytes_eq(name, "bl") || bytes_eq(name, "bh") || bytes_eq(name, "cl") || bytes_eq(name, "ch")
-        || bytes_eq(name, "dl") || bytes_eq(name, "dh") || bytes_eq(name, "sil") || bytes_eq(name, "dil") || bytes_eq(name, "spl") || bytes_eq(name, "bpl")
-        || bytes_eq(name, "r8") || bytes_eq(name, "r9") || bytes_eq(name, "r10") || bytes_eq(name, "r11") || bytes_eq(name, "r12") || bytes_eq(name, "r13")
-        || bytes_eq(name, "r14") || bytes_eq(name, "r15") || bytes_eq(name, "r8w") || bytes_eq(name, "r9w") || bytes_eq(name, "r10w") || bytes_eq(name, "r11w")
-        || bytes_eq(name, "r12w") || bytes_eq(name, "r13w") || bytes_eq(name, "r14w") || bytes_eq(name, "r15w") || bytes_eq(name, "r8b") || bytes_eq(
-        name,
-        "r9b"
-    ) || bytes_eq(name, "r10b") || bytes_eq(name, "r11b") || bytes_eq(name, "r12b") || bytes_eq(name, "r13b") || bytes_eq(name, "r14b") || bytes_eq(
-        name,
-        "r15b"
-    ) || bytes_eq(name, "rflags") || bytes_eq(name, "eflags") || bytes_eq(name, "flags") || bytes_eq(name, "cf") || bytes_eq(name, "of") || bytes_eq(name, "sf")
-        || bytes_eq(name, "af") || bytes_eq(name, "pf")
+    match name.length {
+        2u64 -> {
+            let b0: u8 = name[0];
+            let b1: u8 = name[1];
+            match b0 {
+                97u8 -> b1 == 120u8 || b1 == 108u8 || b1 == 104u8 || b1 == 102u8, // ax, al, ah, af
+                98u8 -> b1 == 120u8 || b1 == 112u8 || b1 == 108u8 || b1 == 104u8, // bx, bp, bl, bh
+                99u8 -> b1 == 120u8 || b1 == 108u8 || b1 == 104u8 || b1 == 102u8, // cx, cl, ch, cf
+                100u8 -> b1 == 120u8 || b1 == 105u8 || b1 == 108u8 || b1 == 104u8, // dx, di, dl, dh
+                111u8 -> b1 == 102u8, // of
+                112u8 -> b1 == 102u8, // pf
+                114u8 -> b1 == 56u8 || b1 == 57u8, // r8, r9
+                115u8 -> b1 == 105u8 || b1 == 112u8 || b1 == 102u8, // si, sp, sf
+                _ -> false
+            }
+        },
+        3u64 -> {
+            let b0: u8 = name[0];
+            let b1: u8 = name[1];
+            let b2: u8 = name[2];
+            match b0 {
+                114u8 ->
+                    match b1 {
+                        97u8 -> b2 == 120u8, // rax
+                        98u8 -> b2 == 120u8 || b2 == 112u8, // rbx, rbp
+                        99u8 -> b2 == 120u8, // rcx
+                        100u8 -> b2 == 120u8 || b2 == 105u8, // rdx, rdi
+                        115u8 -> b2 == 105u8 || b2 == 112u8, // rsi, rsp
+                        49u8 -> b2 >= 48u8 && b2 <= 53u8, // r10..r15
+                        56u8 -> b2 == 119u8 || b2 == 98u8, // r8w, r8b
+                        57u8 -> b2 == 119u8 || b2 == 98u8, // r9w, r9b
+                        _ -> false
+                    },
+                101u8 -> b2 == 112u8 && (b1 == 115u8 || b1 == 98u8), // esp, ebp
+                115u8 -> b2 == 108u8 && (b1 == 105u8 || b1 == 112u8), // sil, spl
+                100u8 -> b1 == 105u8 && b2 == 108u8, // dil
+                98u8 -> b1 == 112u8 && b2 == 108u8, // bpl
+                _ -> false
+            }
+        },
+        4u64 -> name[0] == 114u8 && name[1] == 49u8 && name[2] >= 48u8 && name[2] <= 53u8 && (name[3] == 119u8 || name[3] == 98u8),
+        5u64 -> bytes_eq(name, "flags"),
+        6u64 -> bytes_eq(name, "rflags") || bytes_eq(name, "eflags"),
+        _ -> false
+    }
 }
 
 public machine is_unmodeled_aarch64_scratch_view(
@@ -274,8 +367,8 @@ public machine is_unmodeled_aarch64_scratch_view(
         bytes_eq(name, "wsp") || bytes_eq(name, "xzr") || bytes_eq(name, "wzr") || bytes_eq(name, "x31") || bytes_eq(name, "w31") || bytes_eq(name, "w29") || bytes_eq(name, "w30") ->
             true,
         name.length >= 2u64 && name[0] == 120u8 -> {
-            let n: u64 = parse_small_reg_num(name, 1u64, 30u64);
-            n <= 30u64
+            let reg_num: u64 = parse_small_reg_num(name, 1u64, 30u64);
+            reg_num <= 30u64
         },
         _ -> false
     }
