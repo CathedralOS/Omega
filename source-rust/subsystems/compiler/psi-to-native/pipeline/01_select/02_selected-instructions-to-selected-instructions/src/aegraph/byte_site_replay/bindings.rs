@@ -293,31 +293,42 @@ impl Input {
 
     // This is word evidence only. A copy of an equal literal is not a
     // substitute for the source identity or for an accepted proof.
-    pub(super) fn call_literal(&self, input: &super::visits::ScalarInput) -> Option<u64> {
+    pub(super) fn call_literal(&self, input: &super::visits::ScalarInput) -> Option<(u64, bool)> {
         let mut before = input.call;
-        let block = self.blocks.partition_point(|&start| start <= before) - 1;
-        let start = self.blocks[block];
+        let block_of = |position| self.blocks.partition_point(|&start| start <= position) - 1;
+        let mut block = block_of(before);
+        let mut crossed = false;
         let mut current = input.register;
         for _ in 0..64 {
             let register = &self.registers[current];
             let writer = register.producer?;
-            if register.class != 0
-                || register.definitions != 1
-                || !(start..before).contains(&writer)
-            {
+            if register.class != 0 || register.definitions != 1 {
                 return None;
             }
             let row = &self.rows[writer];
+            if !((row.reads.is_empty() && register.literal.is_some())
+                || (row.kind == "CopyI64" && row.reads.len() == 1))
+            {
+                return None;
+            }
+            let defining = block_of(writer);
+            if defining == block {
+                if writer >= before {
+                    return None;
+                }
+            } else {
+                // Only body instructions run before every outgoing edge.
+                if writer + 1 == self.blocks[defining + 1] || !self.flow.dominates(defining, block)
+                {
+                    return None;
+                }
+                block = defining;
+                crossed = true;
+            }
             if row.reads.is_empty() {
-                return register.literal;
+                return register.literal.map(|word| (word, crossed));
             }
-            let [parent] = row.reads.as_slice() else {
-                return None;
-            };
-            if row.kind != "CopyI64" {
-                return None;
-            }
-            current = *parent;
+            current = row.reads[0];
             before = writer;
         }
         None

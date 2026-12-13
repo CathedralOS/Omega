@@ -16,6 +16,7 @@ struct Test {
 pub(super) struct Flow {
     entry: usize,
     predecessors: Vec<Option<(usize, usize)>>,
+    successors: Vec<[Option<usize>; 2]>,
     tests: Vec<Option<Test>>,
 }
 
@@ -80,6 +81,7 @@ impl Flow {
             .unwrap();
         assert!(entry < count);
         let mut predecessors = vec![None; count];
+        let mut outgoing = Vec::with_capacity(count);
         let mut reached = vec![false; count];
         let mut tests = Vec::with_capacity(count);
         for (index, bounds) in blocks.windows(2).enumerate() {
@@ -146,6 +148,7 @@ impl Flow {
                         | "ConditionalBranchU64GreaterOrEqual"
                 ));
             }
+            outgoing.push([successors.first().copied(), successors.get(1).copied()]);
             for (ordinal, &target) in successors.iter().enumerate() {
                 predecessors[target] = (!reached[target]).then_some((index, ordinal));
                 reached[target] = true;
@@ -166,8 +169,33 @@ impl Flow {
         Self {
             entry,
             predecessors,
+            successors: outgoing,
             tests,
         }
+    }
+
+    // A path to the use in the graph with the writer removed refutes
+    // dominance. Require a real path in the original graph as well.
+    pub(super) fn dominates(&self, writer: usize, consumer: usize) -> bool {
+        if self.successors.is_empty() || writer == consumer {
+            return false;
+        }
+        let reaches = |avoid: Option<usize>| {
+            let mut seen = vec![false; self.successors.len()];
+            let mut pending = vec![self.entry];
+            while let Some(block) = pending.pop() {
+                if seen[block] || avoid == Some(block) {
+                    continue;
+                }
+                if block == consumer {
+                    return true;
+                }
+                seen[block] = true;
+                pending.extend(self.successors[block].iter().flatten().copied());
+            }
+            false
+        };
+        reaches(None) && !reaches(Some(writer))
     }
 
     pub(super) fn bounds(
@@ -238,6 +266,53 @@ impl Flow {
 mod tests {
     use super::super::{Input, Span};
     use crate::aegraph::byte_replay::correspondence::{Premises, verify};
+
+    #[test]
+    fn a_copied_call_literal_requires_the_writer_on_every_reachable_path() {
+        use super::super::super::visits::{ScalarInput, ScalarOrigin};
+
+        // Entry 0 reaches the writer in 1. Both arms of the diamond go to
+        // the call in 4, which can also loop back to 2.
+        let record = concat!(
+            "0~0~u64~Scratch~None~None~;1~0~u64~InstructionResult{instruction:SelectedInstructionId(5),source_value:ValueId(1)}~None~None~;!",
+            "~~~;MaterializeI64{value:Unsigned(7)}~~0,~;~~~;~~~;~~~;CopyI64~0,~1,~;CallUnit~1,~~;~~~;~~~;!",
+            "!flow2~0;0~jump,1~1,~~[]~[]~[]~[]~[]~[];2~pair,2,3~2,3,~1~[]~[]~[]~[]~[]~[];",
+            "3~jump,4~4,~~[]~[]~[]~[]~[]~[];4~jump,4~4,~~[]~[]~[]~[]~[]~[];",
+            "7~pair,2,5~2,5,~6~[]~[]~[]~[]~[]~[];8~stop~~~[]~[]~[]~[]~[]~[];"
+        );
+        let read = |text: &str| {
+            let input = Input::new(1, 0, "t0,i1,t2,t3,t4,i5,i6,t7,t8,", text);
+            let scalar = ScalarInput {
+                origin: ScalarOrigin::Matching,
+                call: 6,
+                register: 1,
+                producer: 5,
+            };
+            input.check_scalar_inputs(std::slice::from_ref(&scalar));
+            input.call_literal(&scalar)
+        };
+        assert_eq!(read(record), Some((7, true)));
+        let other_entry = record
+            .replace("flow2~0", "flow2~5")
+            .replace("8~stop~~", "8~jump,1~1,~");
+        assert_eq!(read(&other_entry), Some((7, true)));
+        assert_eq!(
+            read(&record.replace("Unsigned(7)", "Unsigned(8)")),
+            Some((8, true))
+        );
+        for changed in [
+            record.replace("0~jump,1~1,", "0~pair,1,2~1,2,"),
+            record.replace("0~jump,1~1,", "0~jump,5~5,"),
+            record.replace("!flow2~0", "!flow2~2"),
+            record.replace("!!flow2", "!d0,!flow2"),
+            record.replace("CopyI64", "ZeroExtendU32"),
+            record.split_once("!flow2").unwrap().0.to_owned(),
+        ] {
+            assert_eq!(read(&changed), None);
+        }
+        let malformed = record.replace("0~jump,1~1,", "0~jump,1~4,");
+        assert!(std::panic::catch_unwind(|| read(&malformed)).is_err());
+    }
 
     const ROSTER: &str = "p0,b1,t2,b3,t4,t5,p6,t7,";
     const SIGNED: &str = concat!(
