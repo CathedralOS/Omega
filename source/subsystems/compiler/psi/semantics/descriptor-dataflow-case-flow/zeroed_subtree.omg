@@ -486,68 +486,105 @@ machine paths_valid_loop(
     }
 }
 
-machine insert_path_ordered(
-    paths: @mutable [|cr|::CompactPath],
-    key: |cr|::CompactPath,
-    slot_index: u64,
+machine compact_path_less(
+    left: |cr|::CompactPath,
+    right: |cr|::CompactPath,
     broad_first: bool
-)
-    requires slot_index < paths.length
-    requires key.len <= 4u64
-    terminates by slot_index
-{
-    transition (slot_index == 0u64) {
+) -> bool {
+    transition (left.len <= 4u64 && right.len <= 4u64) {
+        false -> false,
         true -> {
-            paths[0u64] = key;
-        },
-        false -> {
-            let prev: |cr|::CompactPath = paths[slot_index - 1u64];
-            transition (prev.len <= 4u64) {
-                false -> {
-                    paths[slot_index] = key;
-                },
-                true -> {
-                    let cmp: i64 = match broad_first {
-                        true -> path_cmp_broad_first(prev, key),
-                        false -> path_cmp_lex(prev, key)
-                    };
-                    transition (cmp > 0i64) {
-                        true -> {
-                            paths[slot_index] = prev;
-                            insert_path_ordered(paths, key, slot_index - 1u64, broad_first)
-                        },
-                        false -> {
-                            paths[slot_index] = key;
-                        }
-                    }
-                }
-            }
+            let cmp: i64 = match broad_first {
+                true -> path_cmp_broad_first(left, right),
+                false -> path_cmp_lex(left, right)
+            };
+            cmp < 0i64
         }
     }
 }
 
-machine sort_paths_loop(
+machine sift_down_paths(
+    paths: @mutable [|cr|::CompactPath],
+    heap_len: u64,
+    root_index: u64,
+    broad_first: bool,
+    steps_remaining: u64
+)
+    requires heap_len <= paths.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition (left_child < heap_len && left_child < paths.length) {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match (right_child < heap_len && right_child < paths.length && compact_path_less(
+                            paths[left_child],
+                            paths[right_child],
+                            broad_first
+                        )) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition (largest_child < heap_len && largest_child < paths.length && compact_path_less(
+                            paths[root_index],
+                            paths[largest_child],
+                            broad_first
+                        )) {
+                        true -> {
+                            let tmp: |cr|::CompactPath = paths[root_index];
+                            paths[root_index] = paths[largest_child];
+                            paths[largest_child] = tmp;
+                            sift_down_paths(paths, heap_len, largest_child, broad_first, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_paths_heap(
     paths: @mutable [|cr|::CompactPath],
     len: u64,
-    sort_index: u64,
+    broad_first: bool,
+    remaining: u64
+)
+    requires len <= paths.length && remaining <= len
+    terminates by remaining
+{
+    transition (remaining > 0u64) {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_paths(paths, len, node_index, broad_first, len);
+            build_paths_heap(paths, len, broad_first, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_paths_heap(
+    paths: @mutable [|cr|::CompactPath],
+    heap_len: u64,
     broad_first: bool
 )
-    requires len <= paths.length
-    requires sort_index <= len
-    terminates by len - sort_index
+    requires heap_len <= paths.length
+    terminates by heap_len
 {
-    transition (sort_index == len) {
-        true -> {},
-        false -> {
-            let key: |cr|::CompactPath = paths[sort_index];
-            transition (key.len <= 4u64) {
-                true -> {
-                    insert_path_ordered(paths, key, sort_index, broad_first);
-                    sort_paths_loop(paths, len, sort_index + 1u64, broad_first)
-                },
-                false -> sort_paths_loop(paths, len, sort_index + 1u64, broad_first)
-            }
-        }
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_path: |cr|::CompactPath = paths[0u64];
+            paths[0u64] = paths[last_index];
+            paths[last_index] = top_path;
+            sift_down_paths(paths, last_index, 0u64, broad_first, last_index);
+            extract_paths_heap(paths, last_index, broad_first)
+        },
+        false -> {}
     }
 }
 
@@ -730,7 +767,10 @@ machine sort_paths(
     requires len <= paths.length
 {
     transition (len > 1u64) {
-        true -> sort_paths_loop(paths, len, 1u64, broad_first),
+        true -> {
+            build_paths_heap(paths, len, broad_first, len / 2u64);
+            extract_paths_heap(paths, len, broad_first)
+        },
         false -> {}
     }
 }
