@@ -10,6 +10,10 @@ use fnv1a.omg as fnv;
 use digest_encoder.omg as dde;
 use sha1_checked.omg as sha1;
 use sha256.omg;
+use blake3.omg as b3;
+use record_views.omg as rv;
+use tagged_vocabulary.omg as tv;
+use error_display.omg as ed;
 
 public data WireTestBufs {
     buf: [u8; 640];
@@ -430,4 +434,573 @@ machine test_sha256_fips_180_4_vectors_and_streaming(
     |sha256|::sha256_update(@mutable bufs.sha256, @v112[31u64..64u64]);
     let d64_stream: [u8; 32] = |sha256|::sha256_finalize(@mutable bufs.sha256);
     require_true(bytes_eq(@d64_stream[..], 32u64, @d64_one[..]));
+}
+
+public data WireExtraTestBufs {
+    blake3_hasher: |b3|::Hasher;
+    blake3_stream_hasher: |b3|::Hasher;
+    pattern_buf: [u8; 4096];
+    xof_out: [u8; 160];
+    xof_stream_out: [u8; 160];
+    hex_out: [u8; 320];
+    scratch: [u8; 256];
+}
+
+public trait WireExtraTests {
+    machine run(
+        bufs: @mutable WireExtraTestBufs
+    )
+        crashes? Trap;
+}
+
+public data WireExtraTestFn = machine(bufs: @mutable WireExtraTestBufs) crashes? Trap;
+
+public machine with_wire_extra_bufs<const Test: WireExtraTestFn>()
+    crashes? Trap
+{
+    mutable bufs: WireExtraTestBufs;
+    Test(@mutable bufs);
+}
+
+machine fill_blake3_pattern_segment(
+    target: @mutable [u8],
+    start_global_index: u64,
+    segment_length: u64
+)
+    requires start_global_index <= 1048576u64 && segment_length <= target.length && segment_length <= 4096u64
+{
+    fill_loop(target, start_global_index, segment_length, 0u64)
+
+    machine fill_loop(
+        output_bytes: @mutable [u8],
+        base_global_index: u64,
+        count: u64,
+        local_index: u64
+    )
+        requires base_global_index <= 1048576u64 && count <= output_bytes.length && count <= 4096u64 && local_index <= count
+        terminates by count - local_index
+    {
+        transition local_index < count {
+            true -> {
+                output_bytes[local_index] = ((base_global_index + local_index) % 251u64) as u8;
+                fill_loop(output_bytes, base_global_index, count, local_index + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine stream_blake3_pattern(
+    hasher: @mutable |b3|::Hasher,
+    scratch: @mutable [u8; 4096],
+    total_length: u64,
+    step_size: u64
+)
+    requires total_length <= 1048576u64 && step_size > 0u64 && step_size <= 4096u64
+{
+    feed_loop(hasher, scratch, step_size, 0u64, total_length)
+
+    machine feed_loop(
+        active_hasher: @mutable |b3|::Hasher,
+        chunk_buffer: @mutable [u8; 4096],
+        chunk_step: u64,
+        fed_bytes: u64,
+        remaining_bytes: u64
+    )
+        requires chunk_step > 0u64 && chunk_step <= 4096u64
+        requires fed_bytes <= 1048576u64 && remaining_bytes <= 1048576u64 - fed_bytes
+        terminates by remaining_bytes
+    {
+        transition remaining_bytes > 0u64 {
+            true ->
+                match remaining_bytes <= chunk_step {
+                    true -> {
+                        fill_blake3_pattern_segment(@mutable chunk_buffer[..], fed_bytes, remaining_bytes);
+                        |b3|::hasher_update(active_hasher, @chunk_buffer[0u64..remaining_bytes]);
+                        done()
+                    },
+                    _ -> {
+                        fill_blake3_pattern_segment(@mutable chunk_buffer[..], fed_bytes, chunk_step);
+                        |b3|::hasher_update(active_hasher, @chunk_buffer[0u64..chunk_step]);
+                        feed_loop(active_hasher, chunk_buffer, chunk_step, fed_bytes + chunk_step, remaining_bytes - chunk_step)
+                    }
+                },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine verify_blake3_one_shot_and_stream_vector(
+    bufs: @mutable WireExtraTestBufs,
+    input_length: u64,
+    expected_hex: @[u8]
+)
+    requires input_length <= 4096u64
+    crashes? Trap
+{
+    fill_blake3_pattern_segment(@mutable bufs.pattern_buf[..], 0u64, input_length);
+    let one_shot_hash: |b3|::Hash = |b3|::hash(@bufs.pattern_buf[0u64..input_length]);
+    let one_shot_hex: |b3|::HexDigest = |b3|::hash_to_hex(@one_shot_hash);
+    require_true(bytes_eq(@one_shot_hex.bytes[..], 64u64, expected_hex));
+
+    |b3|::hasher_init(@mutable bufs.blake3_stream_hasher);
+    stream_blake3_pattern(@mutable bufs.blake3_stream_hasher, @mutable bufs.pattern_buf, input_length, 37u64);
+    let short_stream_hash: |b3|::Hash = |b3|::hasher_finalize(@bufs.blake3_stream_hasher);
+    require_true(|b3|::hash_eq(@one_shot_hash, @short_stream_hash));
+
+    |b3|::hasher_reset(@mutable bufs.blake3_stream_hasher);
+    stream_blake3_pattern(@mutable bufs.blake3_stream_hasher, @mutable bufs.pattern_buf, input_length, 3333u64);
+    let wide_stream_hash: |b3|::Hash = |b3|::hasher_finalize(@bufs.blake3_stream_hasher);
+    require_true(|b3|::hash_eq(@one_shot_hash, @wide_stream_hash));
+}
+
+machine verify_blake3_large_stream_vector(
+    bufs: @mutable WireExtraTestBufs,
+    input_length: u64,
+    expected_hex: @[u8]
+)
+    requires input_length <= 1048576u64
+    crashes? Trap
+{
+    |b3|::hasher_init(@mutable bufs.blake3_hasher);
+    stream_blake3_pattern(@mutable bufs.blake3_hasher, @mutable bufs.pattern_buf, input_length, 3333u64);
+    let wide_hash: |b3|::Hash = |b3|::hasher_finalize(@bufs.blake3_hasher);
+    let wide_hex: |b3|::HexDigest = |b3|::hash_to_hex(@wide_hash);
+    require_true(bytes_eq(@wide_hex.bytes[..], 64u64, expected_hex));
+
+    |b3|::hasher_init(@mutable bufs.blake3_stream_hasher);
+    stream_blake3_pattern(@mutable bufs.blake3_stream_hasher, @mutable bufs.pattern_buf, input_length, 37u64);
+    let short_hash: |b3|::Hash = |b3|::hasher_finalize(@bufs.blake3_stream_hasher);
+    require_true(|b3|::hash_eq(@wide_hash, @short_hash));
+}
+
+machine test_blake3_official_vectors_and_streaming(
+    bufs: @mutable WireExtraTestBufs
+)
+    satisfies WireExtraTests::run
+    crashes? Trap
+{
+    // Official "abc" vector
+    let abc_input: [u8; 3] = "abc";
+    let abc_hash: |b3|::Hash = |b3|::hash(@abc_input[..]);
+    let abc_hex: |b3|::HexDigest = |b3|::hash_to_hex(@abc_hash);
+    let expected_abc_hex: [u8; 64] = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+    require_true(bytes_eq(@abc_hex.bytes[..], 64u64, @expected_abc_hex[..]));
+    let copied_abc: |b3|::Hash = |b3|::hash_from_bytes(abc_hash.bytes);
+    require_true(|b3|::hash_eq(@abc_hash, @copied_abc));
+
+    // Official BLAKE3 test vectors (input[index] = index % 251)
+    let exp_0: [u8; 64] = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+    verify_blake3_one_shot_and_stream_vector(bufs, 0u64, @exp_0[..]);
+
+    let exp_1: [u8; 64] = "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213";
+    verify_blake3_one_shot_and_stream_vector(bufs, 1u64, @exp_1[..]);
+
+    let exp_63: [u8; 64] = "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b";
+    verify_blake3_one_shot_and_stream_vector(bufs, 63u64, @exp_63[..]);
+
+    let exp_64: [u8; 64] = "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98";
+    verify_blake3_one_shot_and_stream_vector(bufs, 64u64, @exp_64[..]);
+
+    let exp_65: [u8; 64] = "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee";
+    verify_blake3_one_shot_and_stream_vector(bufs, 65u64, @exp_65[..]);
+
+    let exp_1023: [u8; 64] = "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11";
+    verify_blake3_one_shot_and_stream_vector(bufs, 1023u64, @exp_1023[..]);
+
+    let exp_1024: [u8; 64] = "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7";
+    verify_blake3_one_shot_and_stream_vector(bufs, 1024u64, @exp_1024[..]);
+
+    let exp_1025: [u8; 64] = "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444";
+    verify_blake3_one_shot_and_stream_vector(bufs, 1025u64, @exp_1025[..]);
+
+    let exp_2048: [u8; 64] = "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a";
+    verify_blake3_one_shot_and_stream_vector(bufs, 2048u64, @exp_2048[..]);
+
+    let exp_2049: [u8; 64] = "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030";
+    verify_blake3_one_shot_and_stream_vector(bufs, 2049u64, @exp_2049[..]);
+
+    let exp_4096: [u8; 64] = "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969";
+    verify_blake3_one_shot_and_stream_vector(bufs, 4096u64, @exp_4096[..]);
+
+    // Multi-level Merkle tree streaming vectors (8 KiB and 16 KiB)
+    let exp_8192: [u8; 64] = "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63";
+    verify_blake3_large_stream_vector(bufs, 8192u64, @exp_8192[..]);
+
+    let exp_16384: [u8; 64] = "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4";
+    verify_blake3_large_stream_vector(bufs, 16384u64, @exp_16384[..]);
+}
+
+machine test_blake3_keyed_derive_key_and_xof(
+    bufs: @mutable WireExtraTestBufs
+)
+    satisfies WireExtraTests::run
+    crashes? Trap
+{
+    // Official keyed_hash vectors with key = "whats the Elvish word for friend"
+    let official_key: [u8; 32] = "whats the Elvish word for friend";
+
+    let keyed_0: |b3|::Hash = |b3|::keyed_hash(@official_key, @bufs.pattern_buf[0u64..0u64]);
+    let keyed_0_hex: |b3|::HexDigest = |b3|::hash_to_hex(@keyed_0);
+    let exp_keyed_0: [u8; 64] = "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26";
+    require_true(bytes_eq(@keyed_0_hex.bytes[..], 64u64, @exp_keyed_0[..]));
+
+    fill_blake3_pattern_segment(@mutable bufs.pattern_buf[..], 0u64, 2048u64);
+    let keyed_1: |b3|::Hash = |b3|::keyed_hash(@official_key, @bufs.pattern_buf[0u64..1u64]);
+    let keyed_1_hex: |b3|::HexDigest = |b3|::hash_to_hex(@keyed_1);
+    let exp_keyed_1: [u8; 64] = "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b";
+    require_true(bytes_eq(@keyed_1_hex.bytes[..], 64u64, @exp_keyed_1[..]));
+
+    let keyed_65: |b3|::Hash = |b3|::keyed_hash(@official_key, @bufs.pattern_buf[0u64..65u64]);
+    let keyed_65_hex: |b3|::HexDigest = |b3|::hash_to_hex(@keyed_65);
+    let exp_keyed_65: [u8; 64] = "c0a4edefa2d2accb9277c371ac12fcdbb52988a86edc54f0716e1591b4326e72";
+    require_true(bytes_eq(@keyed_65_hex.bytes[..], 64u64, @exp_keyed_65[..]));
+
+    let keyed_2048: |b3|::Hash = |b3|::keyed_hash(@official_key, @bufs.pattern_buf[0u64..2048u64]);
+    let keyed_2048_hex: |b3|::HexDigest = |b3|::hash_to_hex(@keyed_2048);
+    let exp_keyed_2048: [u8; 64] = "879cf1fa2ea0e79126cb1063617a05b6ad9d0b696d0d757cf053439f60a99dd1";
+    require_true(bytes_eq(@keyed_2048_hex.bytes[..], 64u64, @exp_keyed_2048[..]));
+
+    // Streaming keyed hasher matches one-shot
+    |b3|::hasher_init_keyed(@mutable bufs.blake3_hasher, @official_key);
+    |b3|::hasher_update(@mutable bufs.blake3_hasher, @bufs.pattern_buf[0u64..513u64]);
+    |b3|::hasher_update(@mutable bufs.blake3_hasher, @bufs.pattern_buf[513u64..2048u64]);
+    let keyed_2048_stream: |b3|::Hash = |b3|::hasher_finalize(@bufs.blake3_hasher);
+    require_true(|b3|::hash_eq(@keyed_2048, @keyed_2048_stream));
+
+    // Official derive_key vectors with context = "BLAKE3 2019-12-27 16:29:52 test vectors context"
+    let official_context: [u8; 47] = "BLAKE3 2019-12-27 16:29:52 test vectors context";
+
+    let derive_0_bytes: [u8; 32] = |b3|::derive_key(@official_context[..], @bufs.pattern_buf[0u64..0u64]);
+    let derive_0_hash: |b3|::Hash = |b3|::hash_from_bytes(derive_0_bytes);
+    let derive_0_hex: |b3|::HexDigest = |b3|::hash_to_hex(@derive_0_hash);
+    let exp_derive_0: [u8; 64] = "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d";
+    require_true(bytes_eq(@derive_0_hex.bytes[..], 64u64, @exp_derive_0[..]));
+
+    let derive_1_bytes: [u8; 32] = |b3|::derive_key(@official_context[..], @bufs.pattern_buf[0u64..1u64]);
+    let derive_1_hash: |b3|::Hash = |b3|::hash_from_bytes(derive_1_bytes);
+    let derive_1_hex: |b3|::HexDigest = |b3|::hash_to_hex(@derive_1_hash);
+    let exp_derive_1: [u8; 64] = "b3e2e340a117a499c6cf2398a19ee0d29cca2bb7404c73063382693bf66cb06c";
+    require_true(bytes_eq(@derive_1_hex.bytes[..], 64u64, @exp_derive_1[..]));
+
+    let derive_65_bytes: [u8; 32] = |b3|::derive_key(@official_context[..], @bufs.pattern_buf[0u64..65u64]);
+    let derive_65_hash: |b3|::Hash = |b3|::hash_from_bytes(derive_65_bytes);
+    let derive_65_hex: |b3|::HexDigest = |b3|::hash_to_hex(@derive_65_hash);
+    let exp_derive_65: [u8; 64] = "51fd05c3c1cfbc8ed67d139ad76f5cf8236cd2acd26627a30c104dfd9d3ff8a8";
+    require_true(bytes_eq(@derive_65_hex.bytes[..], 64u64, @exp_derive_65[..]));
+
+    let derive_2048_bytes: [u8; 32] = |b3|::derive_key(@official_context[..], @bufs.pattern_buf[0u64..2048u64]);
+    let derive_2048_hash: |b3|::Hash = |b3|::hash_from_bytes(derive_2048_bytes);
+    let derive_2048_hex: |b3|::HexDigest = |b3|::hash_to_hex(@derive_2048_hash);
+    let exp_derive_2048: [u8; 64] = "7b2945cb4fef70885cc5d78a87bf6f6207dd901ff239201351ffac04e1088a23";
+    require_true(bytes_eq(@derive_2048_hex.bytes[..], 64u64, @exp_derive_2048[..]));
+
+    // Extended output (XOF): 131 bytes for empty input and "abc", plus OutputReader split & seek
+    |b3|::hash_xof(@bufs.pattern_buf[0u64..0u64], @mutable bufs.xof_out[0u64..131u64]);
+    let empty_xof_hex: |dde|::HexEncodeResult = |dde|::hex_encode(@bufs.xof_out[0u64..131u64], @mutable bufs.hex_out[..]);
+    let exp_xof_empty: [u8; 262] = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421cce14d";
+    require_true(empty_xof_hex.ok && empty_xof_hex.out_len == 262u64);
+    require_true(bytes_eq(@bufs.hex_out[..], 262u64, @exp_xof_empty[..]));
+
+    let abc_input: [u8; 3] = "abc";
+    |b3|::hash_xof(@abc_input[..], @mutable bufs.xof_out[0u64..131u64]);
+    let abc_xof_hex: |dde|::HexEncodeResult = |dde|::hex_encode(@bufs.xof_out[0u64..131u64], @mutable bufs.hex_out[..]);
+    let exp_xof_abc: [u8; 262] = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d851fb250ae7393f5d02813b65d521a0d492d9ba09cf7ce7f4cffd900f23374bf0bc08a1fb0b38ed276181ccbd9f7b7edbddf9f86404ad7929605f6ffa3fb1ac87983105f013384f2f11d38879c985d47003804b905f0c38975e28d36804bb60d8c303653";
+    require_true(abc_xof_hex.ok && abc_xof_hex.out_len == 262u64);
+    require_true(bytes_eq(@bufs.hex_out[..], 262u64, @exp_xof_abc[..]));
+
+    // Streaming OutputReader in uneven chunks (19 + 45 + 67 = 131) matches one-shot XOF
+    |b3|::hasher_init(@mutable bufs.blake3_hasher);
+    |b3|::hasher_update(@mutable bufs.blake3_hasher, @abc_input[..]);
+    mutable reader: |b3|::OutputReader = |b3|::hasher_finalize_xof(@bufs.blake3_hasher);
+    |b3|::output_reader_fill(@mutable reader, @mutable bufs.xof_stream_out[0u64..19u64]);
+    |b3|::output_reader_fill(@mutable reader, @mutable bufs.xof_stream_out[19u64..64u64]);
+    |b3|::output_reader_fill(@mutable reader, @mutable bufs.xof_stream_out[64u64..131u64]);
+    require_true(bytes_eq(@bufs.xof_stream_out[0u64..131u64], 131u64, @bufs.xof_out[0u64..131u64]));
+
+    // Seeking OutputReader to byte 65 across a 64-byte XOF block boundary
+    |b3|::output_reader_set_position(@mutable reader, 65u64);
+    |b3|::output_reader_fill(@mutable reader, @mutable bufs.scratch[0u64..66u64]);
+    require_true(bytes_eq(@bufs.scratch[0u64..66u64], 66u64, @bufs.xof_out[65u64..131u64]));
+
+    // derive_key_xof 70 bytes for empty key material
+    |b3|::derive_key_xof(@official_context[..], @bufs.pattern_buf[0u64..0u64], @mutable bufs.xof_out[0u64..70u64]);
+    let derive_xof_hex: |dde|::HexEncodeResult = |dde|::hex_encode(@bufs.xof_out[0u64..70u64], @mutable bufs.hex_out[..]);
+    let exp_derive_xof: [u8; 140] = "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d905630c8be290dfcf3e6842f13bddd573c098c3f17361f1f206b8cad9d088aa4a3f746752c6b";
+    require_true(derive_xof_hex.ok && derive_xof_hex.out_len == 140u64);
+    require_true(bytes_eq(@bufs.hex_out[..], 140u64, @exp_derive_xof[..]));
+}
+
+machine test_record_views_schema_and_projections(
+    bufs: @mutable WireExtraTestBufs
+)
+    satisfies WireExtraTests::run
+    crashes? Trap
+{
+    let name_pool: [u8; 25] = "tagflagportcountidpayload";
+    let descriptors: [|rv|::FieldViewDescriptor; 6] = [
+        |rv|::FieldViewDescriptor {
+            name_offset: 0u64,
+            name_length: 3u64,
+            accessor_kind: |rv|::ACCESSOR_COPIED,
+            byte_offset: 0u64,
+            byte_length: 1u64
+        },
+        |rv|::FieldViewDescriptor {
+            name_offset: 3u64,
+            name_length: 4u64,
+            accessor_kind: |rv|::ACCESSOR_COPIED,
+            byte_offset: 1u64,
+            byte_length: 1u64
+        },
+        |rv|::FieldViewDescriptor {
+            name_offset: 7u64,
+            name_length: 4u64,
+            accessor_kind: |rv|::ACCESSOR_SHARED,
+            byte_offset: 2u64,
+            byte_length: 2u64
+        },
+        |rv|::FieldViewDescriptor {
+            name_offset: 11u64,
+            name_length: 5u64,
+            accessor_kind: |rv|::ACCESSOR_SHARED,
+            byte_offset: 4u64,
+            byte_length: 4u64
+        },
+        |rv|::FieldViewDescriptor {
+            name_offset: 16u64,
+            name_length: 2u64,
+            accessor_kind: |rv|::ACCESSOR_BORROWED,
+            byte_offset: 8u64,
+            byte_length: 8u64
+        },
+        |rv|::FieldViewDescriptor {
+            name_offset: 18u64,
+            name_length: 7u64,
+            accessor_kind: |rv|::ACCESSOR_SLICE,
+            byte_offset: 16u64,
+            byte_length: 5u64
+        }
+    ];
+    let valid_schema: |rv|::RecordViewSchema = |rv|::RecordViewSchema {
+        has_constructor: true,
+        field_count: 6u64,
+        total_byte_length: 21u64
+    };
+    let valid_check: |rv|::SchemaValidationResult = |rv|::record_view_validate(@descriptors[..], 25u64, @valid_schema);
+    require_true(valid_check.status == |rv|::SCHEMA_VALID);
+    require_true(|rv|::record_view_count_by_kind(@descriptors[..], |rv|::ACCESSOR_COPIED) == 2u64);
+    require_true(|rv|::record_view_count_by_kind(@descriptors[..], |rv|::ACCESSOR_SHARED) == 2u64);
+    require_true(|rv|::record_view_count_by_kind(@descriptors[..], |rv|::ACCESSOR_BORROWED) == 1u64);
+    require_true(|rv|::record_view_count_by_kind(@descriptors[..], |rv|::ACCESSOR_SLICE) == 1u64);
+
+    // Lookup by field name
+    let payload_name: [u8; 7] = "payload";
+    let found_payload: |rv|::FieldLookupResult = |rv|::record_view_find_field(@descriptors[..], @name_pool[..], @payload_name[..]);
+    require_true(found_payload.found && found_payload.field_index == 5u64);
+    let payload_span: |rv|::FieldSpan = |rv|::field_descriptor_span(found_payload.descriptor);
+    require_true(|rv|::field_span_eq(payload_span, |rv|::field_span_new(16u64, 5u64)));
+    require_true(!|rv|::field_span_is_empty(payload_span));
+
+    let missing_name: [u8; 4] = "none";
+    let missing_lookup: |rv|::FieldLookupResult = |rv|::record_view_find_field(@descriptors[..], @name_pool[..], @missing_name[..]);
+    require_true(!missing_lookup.found);
+
+    // Negative schema validations
+    let wrong_count_schema: |rv|::RecordViewSchema = |rv|::RecordViewSchema {
+        has_constructor: true,
+        field_count: 5u64,
+        total_byte_length: 21u64
+    };
+    require_true(|rv|::record_view_validate(@descriptors[..], 25u64, @wrong_count_schema).status == |rv|::SCHEMA_FIELD_COUNT_MISMATCH);
+
+    let short_record_schema: |rv|::RecordViewSchema = |rv|::RecordViewSchema {
+        has_constructor: true,
+        field_count: 6u64,
+        total_byte_length: 20u64
+    };
+    let oob_check: |rv|::SchemaValidationResult = |rv|::record_view_validate(@descriptors[..], 25u64, @short_record_schema);
+    require_true(oob_check.status == |rv|::SCHEMA_FIELD_OUT_OF_BOUNDS && oob_check.offending_field_index == 5u64);
+
+    let shared_only_descriptors: [|rv|::FieldViewDescriptor; 1] = [|rv|::FieldViewDescriptor { name_offset: 0u64, name_length: 3u64, accessor_kind: |rv|::ACCESSOR_SHARED, byte_offset: 0u64, byte_length: 1u64 }];
+    let missing_copied_schema: |rv|::RecordViewSchema = |rv|::RecordViewSchema {
+        has_constructor: true,
+        field_count: 1u64,
+        total_byte_length: 1u64
+    };
+    require_true(|rv|::record_view_validate(@shared_only_descriptors[..], 25u64, @missing_copied_schema).status == |rv|::SCHEMA_CONSTRUCTOR_MISSING_COPIED_FIELDS);
+
+    let bad_kind_descriptors: [|rv|::FieldViewDescriptor; 1] = [|rv|::FieldViewDescriptor { name_offset: 0u64, name_length: 3u64, accessor_kind: 9u8, byte_offset: 0u64, byte_length: 1u64 }];
+    require_true(|rv|::record_view_validate(@bad_kind_descriptors[..], 25u64, @missing_copied_schema).status == |rv|::SCHEMA_INVALID_ACCESSOR_KIND);
+
+    // Encode binary record and test scalar & slice read-only views
+    let write_tag: |cb|::WriteResult = |cb|::write_byte(@mutable bufs.scratch[..], 0u64, 0x7Au8);
+    let write_flag: |cb|::WriteResult = |cb|::write_byte(@mutable bufs.scratch[..], write_tag.next_pos, 1u8);
+    let write_port: |cb|::WriteResult = |cb|::write_u16(@mutable bufs.scratch[..], write_flag.next_pos, 8080u16);
+    let write_count: |cb|::WriteResult = |cb|::write_u32(@mutable bufs.scratch[..], write_port.next_pos, 0x1234_5678u32);
+    let write_id: |cb|::WriteResult = |cb|::write_u64(@mutable bufs.scratch[..], write_count.next_pos, 0x0102_0304_0506_0708u64);
+    let payload_bytes: [u8; 5] = "omega";
+    let write_payload: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.scratch[..], write_id.next_pos, @payload_bytes[..]);
+    require_true(write_payload.ok && write_payload.next_pos == 21u64);
+
+    let record_slice: @[u8] = @bufs.scratch[0u64..21u64];
+    let read_tag: |cur|::ReadU8Result = |rv|::view_read_u8(record_slice, 0u64);
+    require_true(read_tag.ok && read_tag.value == 0x7Au8);
+    let read_flag: |rv|::ReadBoolViewResult = |rv|::view_read_bool(record_slice, 1u64);
+    require_true(read_flag.ok && read_flag.value);
+    let invalid_bool: |rv|::ReadBoolViewResult = |rv|::view_read_bool(record_slice, 0u64);
+    require_true(!invalid_bool.ok);
+    let read_port: |cur|::ReadU16Result = |rv|::view_read_u16(record_slice, 2u64);
+    require_true(read_port.ok && read_port.value == 8080u16);
+    let read_count: |cur|::ReadU32Result = |rv|::view_read_u32(record_slice, 4u64);
+    require_true(read_count.ok && read_count.value == 0x1234_5678u32);
+    let read_id: |cur|::ReadU64Result = |rv|::view_read_u64(record_slice, 8u64);
+    require_true(read_id.ok && read_id.value == 0x0102_0304_0506_0708u64);
+    require_true(|rv|::view_bytes_equal(record_slice, payload_span, @payload_bytes[..]));
+
+    mutable copied_payload: [u8; 8];
+    let copy_ok: |rv|::SliceCopyResult = |rv|::view_copy_slice(record_slice, payload_span, @mutable copied_payload[..]);
+    require_true(copy_ok.ok && copy_ok.copied_length == 5u64);
+    require_true(bytes_eq(@copied_payload[..], 5u64, @payload_bytes[..]));
+
+    mutable tiny_dest: [u8; 3];
+    let copy_fail: |rv|::SliceCopyResult = |rv|::view_copy_slice(record_slice, payload_span, @mutable tiny_dest[..]);
+    require_true(!copy_fail.ok && copy_fail.copied_length == 0u64);
+}
+
+machine test_tagged_vocabulary_validation_and_lookup(
+    bufs: @mutable WireExtraTestBufs
+)
+    satisfies WireExtraTests::run
+    crashes? Trap
+{
+    let label_pool: [u8; 18] = "alpha_betagamma_id";
+    let variants: [|tv|::TaggedVariant; 3] = [
+        |tv|::tagged_variant_new(1u8, 0u16, 0u64, 6u64),
+        |tv|::tagged_variant_new(7u8, 1u16, 6u64, 4u64),
+        |tv|::tagged_variant_new(42u8, 2u16, 10u64, 8u64)
+    ];
+
+    let validation: |tv|::VocabularyValidationResult = |tv|::vocabulary_validate(@variants[..], 18u64);
+    require_true(validation.status == |tv|::VOCAB_VALID);
+
+    // Tag lookup hits and unknown-tag miss
+    let hit_7: |tv|::TagLookupResult = |tv|::vocabulary_from_tag(@variants[..], 7u8);
+    require_true(hit_7.found && hit_7.ordinal == 1u16 && hit_7.wire_tag == 7u8);
+
+    let miss_99: |tv|::TagLookupResult = |tv|::vocabulary_from_tag(@variants[..], 99u8);
+    require_true(!miss_99.found && miss_99.unknown_tag == 99u8);
+
+    // Flat ALL tag-table lookup
+    let all_tags: [u8; 3] = [1u8, 7u8, 42u8];
+    let table_hit: |tv|::TagLookupResult = |tv|::vocabulary_from_tag_table(@all_tags[..], 42u8);
+    require_true(table_hit.found && table_hit.ordinal == 2u16 && table_hit.wire_tag == 42u8);
+    let table_miss: |tv|::TagLookupResult = |tv|::vocabulary_from_tag_table(@all_tags[..], 5u8);
+    require_true(!table_miss.found && table_miss.unknown_tag == 5u8);
+
+    // Ordinal -> tag projection
+    let tag_at_2: |tv|::ReadTagResult = |tv|::vocabulary_tag_at(@variants[..], 2u64);
+    require_true(tag_at_2.ok && tag_at_2.wire_tag == 42u8);
+    require_true(!|tv|::vocabulary_tag_at(@variants[..], 3u64).ok);
+
+    // Label copy & reverse lookup
+    let copy_beta: |tv|::CopyNameResult = |tv|::vocabulary_copy_name(@variants[..], @label_pool[..], 7u8, @mutable bufs.scratch[..]);
+    let expected_beta: [u8; 4] = "beta";
+    require_true(copy_beta.ok && copy_beta.written_length == 4u64);
+    require_true(bytes_eq(@bufs.scratch[..], 4u64, @expected_beta[..]));
+
+    mutable tiny_name_buf: [u8; 2];
+    let copy_too_small: |tv|::CopyNameResult = |tv|::vocabulary_copy_name(@variants[..], @label_pool[..], 7u8, @mutable tiny_name_buf[..]);
+    require_true(!copy_too_small.ok && copy_too_small.written_length == 0u64);
+
+    let expected_gamma: [u8; 8] = "gamma_id";
+    let by_name_hit: |tv|::TagLookupResult = |tv|::vocabulary_from_name(@variants[..], @label_pool[..], @expected_gamma[..]);
+    require_true(by_name_hit.found && by_name_hit.ordinal == 2u16 && by_name_hit.wire_tag == 42u8);
+
+    let unknown_name: [u8; 5] = "delta";
+    require_true(!|tv|::vocabulary_from_name(@variants[..], @label_pool[..], @unknown_name[..]).found);
+
+    // Negative validation controls: empty, duplicate tag, non-monotonic ordinal, invalid name span
+    require_true(|tv|::vocabulary_validate(@variants[0u64..0u64], 18u64).status == |tv|::VOCAB_EMPTY);
+
+    let duplicate_variants: [|tv|::TaggedVariant; 2] = [
+        |tv|::tagged_variant_unnamed(5u8, 0u16),
+        |tv|::tagged_variant_unnamed(5u8, 1u16)
+    ];
+    let dup_check: |tv|::VocabularyValidationResult = |tv|::vocabulary_validate(@duplicate_variants[..], 0u64);
+    require_true(dup_check.status == |tv|::VOCAB_DUPLICATE_TAG && dup_check.offending_index == 1u64 && dup_check.offending_tag == 5u8);
+
+    let bad_ordinal_variants: [|tv|::TaggedVariant; 2] = [
+        |tv|::tagged_variant_unnamed(1u8, 0u16),
+        |tv|::tagged_variant_unnamed(2u8, 5u16)
+    ];
+    let ord_check: |tv|::VocabularyValidationResult = |tv|::vocabulary_validate(@bad_ordinal_variants[..], 0u64);
+    require_true(ord_check.status == |tv|::VOCAB_NON_MONOTONIC_ORDINAL && ord_check.offending_index == 1u64);
+
+    let bad_span_variants: [|tv|::TaggedVariant; 1] = [|tv|::tagged_variant_new(1u8, 0u16, 15u64, 5u64)];
+    let span_check: |tv|::VocabularyValidationResult = |tv|::vocabulary_validate(@bad_span_variants[..], 18u64);
+    require_true(span_check.status == |tv|::VOCAB_INVALID_NAME_SPAN && span_check.offending_index == 0u64);
+}
+
+machine test_error_display_fixed_and_invalid_formatting(
+    bufs: @mutable WireExtraTestBufs
+)
+    satisfies WireExtraTests::run
+    crashes? Trap
+{
+    // Fixed error display
+    let fixed_message: [u8; 24] = "budget cannot be negated";
+    require_true(|ed|::fixed_error_formatted_length(24u64) == 24u64);
+    let fixed_result: |ed|::DisplayResult = |ed|::format_fixed_error(@fixed_message[..], @mutable bufs.scratch[..], 0u64);
+    require_true(fixed_result.ok && fixed_result.written_length == 24u64 && fixed_result.next_offset == 24u64);
+    require_true(bytes_eq(@bufs.scratch[..], 24u64, @fixed_message[..]));
+
+    // Atomic capacity rejection for fixed error
+    mutable tiny_buf: [u8; 8];
+    let fixed_fail: |ed|::DisplayResult = |ed|::format_fixed_error(@fixed_message[..], @mutable tiny_buf[..], 0u64);
+    require_true(!fixed_fail.ok && fixed_fail.written_length == 0u64 && fixed_fail.next_offset == 0u64);
+
+    // Invalid error display: "invalid <subject>: <detail>"
+    let subject: [u8; 15] = "analysis report";
+    let detail: [u8; 16] = "truncated header";
+    let expected_invalid: [u8; 41] = "invalid analysis report: truncated header";
+    require_true(|ed|::invalid_error_formatted_length(15u64, 16u64) == 41u64);
+    let invalid_result: |ed|::DisplayResult = |ed|::format_invalid_error(@subject[..], @detail[..], @mutable bufs.scratch[..], 0u64);
+    require_true(invalid_result.ok && invalid_result.written_length == 41u64 && invalid_result.next_offset == 41u64);
+    require_true(bytes_eq(@bufs.scratch[..], 41u64, @expected_invalid[..]));
+
+    // Atomic capacity rejection when 1 byte short
+    let invalid_short: |ed|::DisplayResult = |ed|::format_invalid_error(@subject[..], @detail[..], @mutable bufs.scratch[0u64..40u64], 0u64);
+    require_true(!invalid_short.ok && invalid_short.written_length == 0u64);
+
+    // Invalid error display with decimal u64 suffix
+    let header_subject: [u8; 11] = "wire header";
+    let version_prefix: [u8; 20] = "unsupported version ";
+    let expected_u64: [u8; 43] = "invalid wire header: unsupported version 42";
+    let u64_result: |ed|::DisplayResult = |ed|::format_invalid_error_with_u64(@header_subject[..], @version_prefix[..], 42u64, @mutable bufs.scratch[..], 0u64);
+    require_true(u64_result.ok && u64_result.written_length == 43u64);
+    require_true(bytes_eq(@bufs.scratch[..], 43u64, @expected_u64[..]));
+
+    // Zero edge case for decimal u64 formatting
+    let expected_zero: [u8; 42] = "invalid wire header: unsupported version 0";
+    let zero_result: |ed|::DisplayResult = |ed|::format_invalid_error_with_u64(@header_subject[..], @version_prefix[..], 0u64, @mutable bufs.scratch[..], 0u64);
+    require_true(zero_result.ok && zero_result.written_length == 42u64);
+    require_true(bytes_eq(@bufs.scratch[..], 42u64, @expected_zero[..]));
+
+    // Invalid error display with 0x<hh> hex u8 suffix (both high & low nibble leading zero)
+    let opcode_subject: [u8; 6] = "opcode";
+    let tag_prefix: [u8; 12] = "unknown tag ";
+    let expected_hex_ff: [u8; 32] = "invalid opcode: unknown tag 0xff";
+    let hex_ff: |ed|::DisplayResult = |ed|::format_invalid_error_with_hex_u8(@opcode_subject[..], @tag_prefix[..], 0xFFu8, @mutable bufs.scratch[..], 0u64);
+    require_true(hex_ff.ok && hex_ff.written_length == 32u64);
+    require_true(bytes_eq(@bufs.scratch[..], 32u64, @expected_hex_ff[..]));
+
+    let expected_hex_0a: [u8; 32] = "invalid opcode: unknown tag 0x0a";
+    let hex_0a: |ed|::DisplayResult = |ed|::format_invalid_error_with_hex_u8(@opcode_subject[..], @tag_prefix[..], 0x0Au8, @mutable bufs.scratch[..], 0u64);
+    require_true(hex_0a.ok && hex_0a.written_length == 32u64);
+    require_true(bytes_eq(@bufs.scratch[..], 32u64, @expected_hex_0a[..]));
 }

@@ -1,0 +1,305 @@
+// Allocation-free error display formatting for leaf validation and decode errors.
+// Mirrors `source-rust/foundation/wire/src/error_display.rs` (`invalid_error_display!`
+// and `fixed_error_display!`) with atomic capacity checks.
+
+public const ERROR_DISPLAY_FIXED: u8 = 0u8;
+public const ERROR_DISPLAY_INVALID: u8 = 1u8;
+
+public data DisplayResult [copy] {
+    ok: bool;
+    next_offset: u64;
+    written_length: u64;
+}
+
+machine copy_bytes_into(
+    source_bytes: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+)
+    requires write_offset <= output.length && source_bytes.length <= output.length - write_offset
+{
+    copy_loop(source_bytes, output, write_offset, 0u64)
+
+    machine copy_loop(
+        input_slice: @[u8],
+        target_slice: @mutable [u8],
+        base_offset: u64,
+        byte_index: u64
+    )
+        requires byte_index <= input_slice.length
+        requires base_offset <= target_slice.length && input_slice.length <= target_slice.length - base_offset
+        terminates by input_slice.length - byte_index
+    {
+        transition byte_index < input_slice.length {
+            true -> {
+                target_slice[base_offset + byte_index] = input_slice[byte_index];
+                copy_loop(input_slice, target_slice, base_offset, byte_index + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine hex_nibble_ascii(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        _ -> 87u8 + nibble
+    }
+}
+
+machine format_u64_decimal_digits(
+    value: u64,
+    digit_buffer: @mutable [u8; 20]
+) -> u64 {
+    mutable reversed_digits: [u8; 20];
+    let digit_count: u64 = extract_digits(value, @mutable reversed_digits, 0u64);
+    let bounded_count: u64 = match digit_count <= 20u64 {
+        true -> digit_count,
+        _ -> 20u64
+    };
+    reverse_copy(@reversed_digits, digit_buffer, bounded_count, 0u64);
+    bounded_count
+
+    machine extract_digits(
+        remaining_value: u64,
+        target_digits: @mutable [u8; 20],
+        digit_index: u64
+    ) -> u64
+        requires digit_index <= 20u64
+        terminates by 20u64 - digit_index
+    {
+        transition digit_index < 20u64 {
+            true -> {
+                let digit_byte: u8 = ((remaining_value % 10u64) as u8) + 48u8;
+                target_digits[digit_index] = digit_byte;
+                let quotient: u64 = remaining_value / 10u64;
+                match quotient > 0u64 {
+                    true -> extract_digits(quotient, target_digits, digit_index + 1u64),
+                    _ -> digit_index + 1u64
+                }
+            },
+            _ -> digit_index
+        }
+    }
+
+    machine reverse_copy(
+        source_digits: @[u8; 20],
+        target_digits: @mutable [u8; 20],
+        total_digits: u64,
+        output_index: u64
+    )
+        requires total_digits <= 20u64 && output_index <= total_digits
+        terminates by total_digits - output_index
+    {
+        transition output_index < total_digits {
+            true -> {
+                let source_index: u64 = total_digits - 1u64 - output_index;
+                target_digits[output_index] = source_digits[source_index];
+                reverse_copy(source_digits, target_digits, total_digits, output_index + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine fixed_error_formatted_length(
+    message_length: u64
+) -> u64 {
+    message_length
+}
+
+public machine invalid_error_formatted_length(
+    subject_length: u64,
+    detail_length: u64
+) -> u64 {
+    // Prefix "invalid " (8 bytes) + separator ": " (2 bytes) = 10 bytes.
+    let prefix_and_separator: u64 = 10u64;
+    let remaining_after_prefix: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - prefix_and_separator;
+    match subject_length <= remaining_after_prefix {
+        true -> {
+            let with_subject: u64 = prefix_and_separator + subject_length;
+            let remaining_after_subject: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - with_subject;
+            match detail_length <= remaining_after_subject {
+                true -> with_subject + detail_length,
+                _ -> 0xFFFF_FFFF_FFFF_FFFFu64
+            }
+        },
+        _ -> 0xFFFF_FFFF_FFFF_FFFFu64
+    }
+}
+
+// Mirrors `fixed_error_display!($error, $message)` by writing `$message` verbatim.
+public machine format_fixed_error(
+    message: @[u8],
+    output: @mutable [u8],
+    start_offset: u64
+) -> DisplayResult {
+    match start_offset <= output.length && message.length <= output.length - start_offset {
+        true -> {
+            copy_bytes_into(message, output, start_offset);
+            DisplayResult {
+                ok: true,
+                next_offset: start_offset + message.length,
+                written_length: message.length
+            }
+        },
+        _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+    }
+}
+
+data BoundedOffset [copy] {
+    ok: bool;
+    offset: u64;
+}
+
+machine add_bounded(
+    current: u64,
+    delta: u64,
+    limit: u64
+) -> BoundedOffset {
+    match current <= limit && delta <= limit - current {
+        true -> BoundedOffset { ok: true, offset: current + delta },
+        _ -> BoundedOffset { ok: false, offset: current }
+    }
+}
+
+machine write_chunk(
+    source_bytes: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> DisplayResult {
+    match write_offset <= output.length && source_bytes.length <= output.length - write_offset {
+        true -> {
+            copy_bytes_into(source_bytes, output, write_offset);
+            DisplayResult {
+                ok: true,
+                next_offset: write_offset + source_bytes.length,
+                written_length: source_bytes.length
+            }
+        },
+        _ -> DisplayResult { ok: false, next_offset: write_offset, written_length: 0u64 }
+    }
+}
+
+// Mirrors `invalid_error_display!($error, $subject)` by writing
+// `"invalid <subject>: <detail>"` atomically.
+public machine format_invalid_error(
+    subject: @[u8],
+    detail: @[u8],
+    output: @mutable [u8],
+    start_offset: u64
+) -> DisplayResult {
+    let invalid_prefix: [u8; 8] = "invalid ";
+    let separator: [u8; 2] = ": ";
+    let after_prefix: BoundedOffset = add_bounded(start_offset, 8u64, output.length);
+    let after_subject: BoundedOffset = add_bounded(after_prefix.offset, subject.length, output.length);
+    let after_separator: BoundedOffset = add_bounded(after_subject.offset, 2u64, output.length);
+    let after_detail: BoundedOffset = add_bounded(after_separator.offset, detail.length, output.length);
+    match after_prefix.ok && after_subject.ok && after_separator.ok && after_detail.ok {
+        true -> {
+            let step_1: DisplayResult = write_chunk(@invalid_prefix[..], output, start_offset);
+            let step_2: DisplayResult = write_chunk(subject, output, step_1.next_offset);
+            let step_3: DisplayResult = write_chunk(@separator[..], output, step_2.next_offset);
+            let step_4: DisplayResult = write_chunk(detail, output, step_3.next_offset);
+            match step_1.ok && step_2.ok && step_3.ok && step_4.ok && start_offset <= step_4.next_offset {
+                true -> DisplayResult {
+                        ok: true,
+                        next_offset: step_4.next_offset,
+                        written_length: step_4.next_offset - start_offset
+                    },
+                _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+            }
+        },
+        _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+    }
+}
+
+// Formats `"invalid <subject>: <detail_prefix><decimal_value>"` atomically.
+public machine format_invalid_error_with_u64(
+    subject: @[u8],
+    detail_prefix: @[u8],
+    value: u64,
+    output: @mutable [u8],
+    start_offset: u64
+) -> DisplayResult {
+    mutable decimal_digits: [u8; 20];
+    let digit_count: u64 = format_u64_decimal_digits(value, @mutable decimal_digits);
+    let bounded_digits: u64 = match digit_count <= 20u64 {
+        true -> digit_count,
+        _ -> 20u64
+    };
+    let invalid_prefix: [u8; 8] = "invalid ";
+    let separator: [u8; 2] = ": ";
+    let after_prefix: BoundedOffset = add_bounded(start_offset, 8u64, output.length);
+    let after_subject: BoundedOffset = add_bounded(after_prefix.offset, subject.length, output.length);
+    let after_separator: BoundedOffset = add_bounded(after_subject.offset, 2u64, output.length);
+    let after_detail: BoundedOffset = add_bounded(after_separator.offset, detail_prefix.length, output.length);
+    let after_digits: BoundedOffset = add_bounded(after_detail.offset, bounded_digits, output.length);
+    match after_prefix.ok && after_subject.ok && after_separator.ok && after_detail.ok && after_digits.ok {
+        true -> {
+            let step_1: DisplayResult = write_chunk(@invalid_prefix[..], output, start_offset);
+            let step_2: DisplayResult = write_chunk(subject, output, step_1.next_offset);
+            let step_3: DisplayResult = write_chunk(@separator[..], output, step_2.next_offset);
+            let step_4: DisplayResult = write_chunk(detail_prefix, output, step_3.next_offset);
+            let step_5: DisplayResult = write_chunk(@decimal_digits[0u64..bounded_digits], output, step_4.next_offset);
+            match step_1.ok && step_2.ok && step_3.ok && step_4.ok && step_5.ok && start_offset <= step_5.next_offset {
+                true -> DisplayResult {
+                        ok: true,
+                        next_offset: step_5.next_offset,
+                        written_length: step_5.next_offset - start_offset
+                    },
+                _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+            }
+        },
+        _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+    }
+}
+
+// Formats `"invalid <subject>: <detail_prefix>0x<hh>"` atomically.
+public machine format_invalid_error_with_hex_u8(
+    subject: @[u8],
+    detail_prefix: @[u8],
+    byte_value: u8,
+    output: @mutable [u8],
+    start_offset: u64
+) -> DisplayResult {
+    let invalid_prefix: [u8; 8] = "invalid ";
+    let separator: [u8; 2] = ": ";
+    let hex_tag: [u8; 4] = [
+        48u8,
+        120u8,
+        hex_nibble_ascii((byte_value >> 4u8) & 15u8),
+        hex_nibble_ascii(byte_value & 15u8)
+    ];
+    let after_prefix: BoundedOffset = add_bounded(start_offset, 8u64, output.length);
+    let after_subject: BoundedOffset = add_bounded(after_prefix.offset, subject.length, output.length);
+    let after_separator: BoundedOffset = add_bounded(after_subject.offset, 2u64, output.length);
+    let after_detail: BoundedOffset = add_bounded(after_separator.offset, detail_prefix.length, output.length);
+    let after_hex: BoundedOffset = add_bounded(after_detail.offset, 4u64, output.length);
+    match after_prefix.ok && after_subject.ok && after_separator.ok && after_detail.ok && after_hex.ok {
+        true -> {
+            let step_1: DisplayResult = write_chunk(@invalid_prefix[..], output, start_offset);
+            let step_2: DisplayResult = write_chunk(subject, output, step_1.next_offset);
+            let step_3: DisplayResult = write_chunk(@separator[..], output, step_2.next_offset);
+            let step_4: DisplayResult = write_chunk(detail_prefix, output, step_3.next_offset);
+            let step_5: DisplayResult = write_chunk(@hex_tag[..], output, step_4.next_offset);
+            match step_1.ok && step_2.ok && step_3.ok && step_4.ok && step_5.ok && start_offset <= step_5.next_offset {
+                true -> DisplayResult {
+                        ok: true,
+                        next_offset: step_5.next_offset,
+                        written_length: step_5.next_offset - start_offset
+                    },
+                _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+            }
+        },
+        _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
+    }
+}
