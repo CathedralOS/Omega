@@ -1,4 +1,4 @@
-//! Restrict a register only on paths forced by signed comparisons.
+//! Restrict a register only on paths forced by witnessed comparisons.
 //! The independent inventory supplies the entire successor graph. An
 //! interval associated with a parameter is never a premise of this proof.
 use super::{Site, numbers};
@@ -9,6 +9,7 @@ struct Test {
     limit: i128,
     flags: u32,
     taken_less: bool,
+    unsigned: bool,
 }
 
 #[derive(Default)]
@@ -42,9 +43,11 @@ fn comparison(compare: &Site, branch: &Site, effects: &[&str]) -> Option<Test> {
         ) => 97,
         _ => return None,
     };
-    let taken_less = match branch.kind.as_str() {
-        "ConditionalBranchI64LessThan" => true,
-        "ConditionalBranchI64GreaterOrEqual" => false,
+    let (taken_less, unsigned) = match branch.kind.as_str() {
+        "ConditionalBranchI64LessThan" => (true, false),
+        "ConditionalBranchI64GreaterOrEqual" => (false, false),
+        "ConditionalBranchU64LessThan" => (true, true),
+        "ConditionalBranchU64GreaterOrEqual" => (false, true),
         _ => return None,
     };
     let limit = match compare.kind.as_str() {
@@ -60,6 +63,7 @@ fn comparison(compare: &Site, branch: &Site, effects: &[&str]) -> Option<Test> {
         limit: i128::from(limit),
         flags,
         taken_less,
+        unsigned,
     })
 }
 
@@ -91,7 +95,7 @@ impl Flow {
             let (branch, body) = rows[bounds[0]..bounds[1]].split_last().unwrap();
             assert_eq!(branch.id.to_string(), *id);
             let successors = numbers(edges);
-            let signed = match *shape {
+            let condition = match *shape {
                 jump if jump.starts_with("jump,") => {
                     assert_eq!(successors, [jump[5..].parse::<usize>().unwrap()]);
                     None
@@ -105,6 +109,8 @@ impl Flow {
                     let less = less.parse::<usize>().unwrap();
                     let other = other.parse::<usize>().unwrap();
                     match *sense {
+                        // Old inventories recorded two successors without
+                        // an unsigned opcode. Such a pair proves no bound.
                         "pair" => {
                             assert_eq!(successors, [less, other]);
                             None
@@ -117,16 +123,27 @@ impl Flow {
                             assert_eq!(successors, [other, less]);
                             Some("ConditionalBranchI64GreaterOrEqual")
                         }
+                        "ult" => {
+                            assert_eq!(successors, [less, other]);
+                            Some("ConditionalBranchU64LessThan")
+                        }
+                        "uge" => {
+                            assert_eq!(successors, [other, less]);
+                            Some("ConditionalBranchU64GreaterOrEqual")
+                        }
                         _ => panic!("invalid control terminator"),
                     }
                 }
             };
-            if let Some(expected) = signed {
+            if let Some(expected) = condition {
                 assert_eq!(branch.kind, expected);
             } else {
                 assert!(!matches!(
                     branch.kind.as_str(),
-                    "ConditionalBranchI64LessThan" | "ConditionalBranchI64GreaterOrEqual"
+                    "ConditionalBranchI64LessThan"
+                        | "ConditionalBranchI64GreaterOrEqual"
+                        | "ConditionalBranchU64LessThan"
+                        | "ConditionalBranchU64GreaterOrEqual"
                 ));
             }
             for (ordinal, &target) in successors.iter().enumerate() {
@@ -175,11 +192,21 @@ impl Flow {
         }
         let mut low = i128::from(i64::MIN);
         let mut high = i128::from(i64::MAX);
+        let mut unsigned_low = 0;
+        let mut unsigned_high = i128::from(u64::MAX);
         let mut constrained = false;
         // Require a single path back to entry. A join, back edge or
         // exhausted traversal invalidates this particular derivation.
         for _ in 0..self.tests.len().min(64) {
             if block == self.entry {
+                // An unsigned lower bound admits words with the high bit
+                // set, even under a signed upper bound. Intersect only if
+                // the unsigned path itself excludes all such words.
+                if unsigned_high <= i128::from(i64::MAX) {
+                    low = low.max(unsigned_low);
+                    high = high.min(unsigned_high);
+                    constrained = true;
+                }
                 return (constrained && low < high).then_some((low, high));
             }
             let (parent, ordinal) = self.predecessors[block]?;
@@ -190,11 +217,16 @@ impl Flow {
                 if parent == self.entry && definition + 2 >= end {
                     return None;
                 }
-                constrained = true;
-                if (ordinal == 0) == test.taken_less {
-                    high = high.min(test.limit - 1);
+                let (minimum, maximum) = if test.unsigned {
+                    (&mut unsigned_low, &mut unsigned_high)
                 } else {
-                    low = low.max(test.limit);
+                    constrained = true;
+                    (&mut low, &mut high)
+                };
+                if (ordinal == 0) == test.taken_less {
+                    *maximum = (*maximum).min(test.limit - 1);
+                } else {
+                    *minimum = (*minimum).max(test.limit);
                 }
             }
             block = parent;
@@ -207,35 +239,164 @@ mod tests {
     use super::super::{Input, Span};
     use crate::aegraph::byte_replay::correspondence::{Premises, verify};
 
+    const ROSTER: &str = "p0,b1,t2,b3,t4,t5,p6,t7,";
+    const SIGNED: &str = concat!(
+        "0~0~u64~EntryParameter{source_value:ValueId(1),parameter_index:0}~Some(FunctionParameter(0))~Some(RegisterViewId(0))~;",
+        "1~0~u64~Scratch~None~None~;2~0~u64~Scratch~None~None~;!",
+        "CopyI64~0,~1,~;CompareI64Zero~1,~~;ConditionalBranchI64LessThan~~~;",
+        "CompareI64Immediate{immediate:Unsigned(10)}~1,~~;ConditionalBranchI64LessThan~~~;",
+        "ReturnScalar~~~;SignExtendI32~1,~2,~;ReturnScalar~2,~~;!!flow2~0;",
+        "2~lt,2,1~2,1,~1~[]~[RegisterUnitId(97)]~[]~[RegisterUnitId(97),RegisterUnitId(100)]~[RegisterUnitId(100)]~[];",
+        "4~lt,3,2~3,2,~3~[]~[RegisterUnitId(97)]~[]~[RegisterUnitId(97),RegisterUnitId(100)]~[RegisterUnitId(100)]~[];",
+        "5~stop~~~[]~[]~[]~[]~[]~[];7~stop~~6~[]~[]~[]~[]~[]~[];"
+    );
+    fn replay(text: &str, roster: &str, target: usize) -> (Option<(i128, i128)>, bool) {
+        let (flags, bytes) = match target {
+            0 => ("RegisterUnitId(96)", 3),
+            1 => ("RegisterUnitId(97)", 4),
+            _ => unreachable!(),
+        };
+        let witness = format!(
+            "0![]!!6~SignExtendI32~1.0.Use,2.0.Def,~1~{bytes}~[]~[]~[]~;!1,!6~CopyI64~1.0.Use,2.0.Def,~0~{bytes}~[]~[]~[]~;"
+        );
+        let mut input = Input::new(1, 1, roster, text);
+        let mut premises = Premises {
+            flags: Some(flags),
+            ..Default::default()
+        };
+        let span = Span {
+            visit: 1,
+            target,
+            block: 3,
+            start: 0,
+            width: 1,
+        };
+        assert!(input.consume(&span, &witness, &mut premises));
+        assert!(premises.literals.is_empty() && premises.entries.is_empty());
+        let interval = match premises.carriers.as_slice() {
+            [] => None,
+            &[(1, low, high)] => Some((low, high)),
+            _ => panic!("unexpected carriers"),
+        };
+        let graph = format!("rewrite {bytes} {bytes} 0/,0 0 input~0@0");
+        (
+            interval,
+            verify(&witness, 1, &graph, &premises, false).is_ok(),
+        )
+    }
+
+    fn unsigned(low: u16, end: u16) -> String {
+        SIGNED
+            .replace("Unsigned(10)", &format!("Unsigned({end})"))
+            .replace(
+                "CompareI64Zero",
+                &format!("CompareI64Immediate{{immediate:Unsigned({low})}}"),
+            )
+            .replace("BranchI64", "BranchU64")
+            .replace("~lt,", "~ult,")
+    }
+
+    #[test]
+    fn unsigned_byte_ranges_require_the_same_source_and_polarity_on_both_targets() {
+        for (low, end) in [(48, 58), (65, 71), (97, 103)] {
+            let original = unsigned(low, end);
+            let reversed = original
+                .replace("LessThan", "GreaterOrEqual")
+                .replace("ult,2,1~2,1,", "uge,2,1~1,2,")
+                .replace("ult,3,2~3,2,", "uge,3,2~2,3,");
+            for arm in [original, reversed] {
+                let x86 = arm.replace("Id(97)", "Id(96)").replace("Id(100)", "Id(98)");
+                let expected = (Some((i128::from(low), i128::from(end) - 1)), true);
+                assert_eq!(replay(&arm, ROSTER, 1), expected);
+                assert_eq!(replay(&x86, ROSTER, 0), expected);
+                assert_eq!(replay(&arm, ROSTER, 0), (None, false));
+                assert_eq!(replay(&x86, ROSTER, 1), (None, false));
+            }
+        }
+    }
+
+    #[test]
+    fn unsigned_minimum_does_not_exclude_negative_signed_words() {
+        let original = unsigned(48, 58);
+        let check = |text: &str| replay(text, ROSTER, 1);
+        let lower_only = original.replace("Unsigned(58)}~1,", "Unsigned(58)}~0,");
+        assert_eq!(check(&lower_only), (None, false));
+        let signed_upper = original
+            .replace(
+                "Unsigned(58)}~1,~~;ConditionalBranchU64",
+                "Unsigned(58)}~1,~~;ConditionalBranchI64",
+            )
+            .replace("4~ult,", "4~lt,");
+        // Both -1 and i64::MIN satisfy the two comparisons. The latter
+        // changes on sign extension from its low word.
+        let (range, accepted) = check(&signed_upper);
+        assert_eq!(range, Some((i128::from(i64::MIN), 57)));
+        assert!(!accepted);
+        for word in [-1_i64, i64::MIN] {
+            assert!(word as u64 >= 48 && word < 58);
+            let (low, high) = range.unwrap();
+            assert!((low..=high).contains(&i128::from(word)));
+        }
+        let signed_lower = original
+            .replacen("BranchU64", "BranchI64", 1)
+            .replacen("~ult,", "~lt,", 1);
+        assert_eq!(check(&signed_lower), (Some((48, 57)), true));
+        assert_eq!(
+            check(&original.replace("Unsigned(48)}~1,", "Unsigned(48)}~0,")),
+            (Some((0, 57)), true)
+        );
+        assert_eq!(check(&unsigned(58, 48)), (None, false));
+        assert_eq!(check(&unsigned(0, 0)), (None, false));
+    }
+
+    #[test]
+    fn unsigned_edges_flags_and_operands_cannot_be_invented() {
+        let original = unsigned(48, 58);
+        let check = |text: &str| replay(text, ROSTER, 1);
+        let legacy = original
+            .replace("ConditionalBranchU64LessThan", "")
+            .replace("~ult,", "~pair,");
+        assert_eq!(check(&legacy), (None, false));
+        for changed in [
+            original.replace("4~ult,3,2~3,2,", "4~ult,2,3~2,3,"),
+            original.replace("4~ult,3,2~3,2,", "4~ult,3,3~3,3,"),
+            original.replace("5~stop~~~", "5~jump,3~3,~~"),
+            original.replace("~1,~~;Conditional", "~0,~~;Conditional"),
+            original.replace("~[RegisterUnitId(97)]~", "~[]~"),
+            original.replace(
+                "[RegisterUnitId(97),RegisterUnitId(100)]",
+                "[RegisterUnitId(100)]",
+            ),
+            original.replace("~[RegisterUnitId(100)]~", "~[]~"),
+            original
+                .replace("~[];4~ult,", "~[RegisterUnitId(97)];4~ult,")
+                .replace("~[];5~stop", "~[RegisterUnitId(97)];5~stop"),
+            original.replace("Unsigned(58)", "Unsigned(18446744073709551615)"),
+            original.replace("!flow2", "d1,!flow2"),
+        ] {
+            assert_ne!(changed, original);
+            assert_eq!(check(&changed), (None, false), "{changed}");
+        }
+        for malformed in [
+            original.replace("~ult,", "~lt,"),
+            original.replace("~ult,", "~pair,"),
+            original.replace("LessThan", "GreaterOrEqual"),
+            original.replace("~3,2,~", "~2,3,~"),
+            original
+                .replace("LessThan", "GreaterOrEqual")
+                .replace("~ult,", "~uge,"),
+            original.replace("4~ult,3,2~3,2,~3~", "4~ult,3,2~3,2,~0~"),
+            original.replace("ConditionalBranchU64LessThan", ""),
+        ] {
+            assert_ne!(malformed, original);
+            assert!(std::panic::catch_unwind(|| check(&malformed)).is_err());
+        }
+    }
+
     #[test]
     fn branch_constraints_bind_signed_flags_source_and_all_predecessors() {
-        let original = concat!(
-            "0~0~u64~EntryParameter{source_value:ValueId(1),parameter_index:0}~Some(FunctionParameter(0))~Some(RegisterViewId(0))~;",
-            "1~0~u64~Scratch~None~None~;2~0~u64~Scratch~None~None~;!",
-            "CopyI64~0,~1,~;CompareI64Zero~1,~~;ConditionalBranchI64LessThan~~~;",
-            "CompareI64Immediate{immediate:Unsigned(10)}~1,~~;ConditionalBranchI64LessThan~~~;",
-            "ReturnScalar~~~;SignExtendI32~1,~2,~;ReturnScalar~2,~~;!!flow2~0;",
-            "2~lt,2,1~2,1,~1~[]~[RegisterUnitId(97)]~[]~[RegisterUnitId(97),RegisterUnitId(100)]~[RegisterUnitId(100)]~[];",
-            "4~lt,3,2~3,2,~3~[]~[RegisterUnitId(97)]~[]~[RegisterUnitId(97),RegisterUnitId(100)]~[RegisterUnitId(100)]~[];",
-            "5~stop~~~[]~[]~[]~[]~[]~[];7~stop~~6~[]~[]~[]~[]~[]~[];"
-        );
-        let witness = "0![]!!6~SignExtendI32~1.0.Use,2.0.Def,~1~4~[]~[]~[]~;!1,!6~CopyI64~1.0.Use,2.0.Def,~0~4~[]~[]~[]~;";
-        let replay = |text: &str, roster: &str| {
-            let mut input = Input::new(1, 1, roster, text);
-            let mut premises = Premises {
-                flags: Some("RegisterUnitId(97)"),
-                ..Default::default()
-            };
-            let span = Span {
-                visit: 1,
-                target: 1,
-                block: 3,
-                start: 0,
-                width: 1,
-            };
-            assert!(input.consume(&span, witness, &mut premises));
-            verify(witness, 1, "rewrite 4 4 0/,0 0 input~0@0", &premises, false).is_ok()
-        };
+        let original = SIGNED;
+        let replay = |text: &str, roster: &str| replay(text, roster, 1).1;
         let check = |text: &str| replay(text, "p0,b1,t2,b3,t4,t5,p6,t7,");
         assert!(check(original));
         let moved = original
