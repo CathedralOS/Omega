@@ -2281,9 +2281,11 @@ public const MAX_STREAM_PARAMS: u64 = 65536;
 
 public const MAX_STREAM_CONTRACTS: u64 = 32768;
 
-// Names for contract substitution refer to retained source, never to a
-// previous file window. Signatures without contracts omit the name.
+// Type syntax and contract formals refer to retained source. A scalar ID
+// alone cannot describe a slice's element type or a borrowed array's extent.
 public data StreamParameter [copy] {
+    type_start: u32;
+    type_len: u32;
     name_start: u32;
     name_len: u32;
     type_id: u16;
