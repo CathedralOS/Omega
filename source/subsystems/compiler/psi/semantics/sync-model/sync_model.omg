@@ -1041,19 +1041,19 @@ machine init_signals_loop(
     }
 }
 
-machine copy_u64_loop(
-    src: @[u64],
-    dst: @mutable [u64],
-    idx: u64
+machine load_pool_capacities(
+    capacities: @[u64],
+    available: @mutable [u64],
+    pool: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx
+    requires pool <= capacities.length
+    terminates by capacities.length - pool
 {
-    match idx < src.length && idx < dst.length {
+    match pool < capacities.length && pool < available.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_loop(src, dst, idx + 1u64)
+            available[pool] = capacities[pool];
+            load_pool_capacities(capacities, available, pool + 1u64)
         }
     }
 }
@@ -1620,92 +1620,97 @@ data PoolPass [copy] {
 }
 
 machine prove_pools(
-    parts: @[ParticipantProtocolRow],
+    participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
     enabled: @[bool],
-    alt: @[u64],
-    caps: @[u64],
+    alternatives: @[u64],
+    capacities: @[u64],
     proved: @mutable [u64],
-    i: u64,
+    index: u64,
     pass: PoolPass
 ) -> PoolPass
-    requires i <= caps.length && caps.length <= proved.length
-    terminates by caps.length - i
+    requires index <= capacities.length && capacities.length <= proved.length
+    terminates by capacities.length - index
 {
-    match i < caps.length {
+    match index < capacities.length {
         false -> pass,
-        true ->
-            match proved[i] != 0u64 {
-                true -> prove_pools(parts, steps, enabled, alt, caps, proved, i + 1u64, pass),
+        true -> {
+            let next: PoolPass = match proved[index] != 0 {
+                true -> pass,
                 false -> {
-                    let result: SyncFailure = check_pool(parts, steps, enabled, alt, @proved[..], i, caps[i], 0u64);
-                    match result.cause == CAUSE_OK {
-                        true -> {
-                            proved[i] = 1u64;
-                            prove_pools(parts, steps, enabled, alt, caps, proved, i + 1u64, PoolPass { changed: true, failure: pass.failure })
+                    let result: SyncFailure = check_pool(participants, steps, enabled, alternatives, @proved[..], index, capacities[index], 0);
+                    match {
+                        result.cause == CAUSE_OK -> {
+                            proved[index] = 1;
+                            PoolPass { changed: true, failure: pass.failure }
                         },
-                        false -> {
-                            let first: SyncFailure = match pass.failure.cause == CAUSE_OK {
-                                true -> result,
-                                false -> pass.failure
-                            };
-                            prove_pools(parts, steps, enabled, alt, caps, proved, i + 1u64, PoolPass { changed: pass.changed, failure: first })
-                        }
+                        pass.failure.cause == CAUSE_OK -> PoolPass { changed: pass.changed, failure: result },
+                        _ -> pass
                     }
                 }
-            }
+            };
+            prove_pools(participants, steps, enabled, alternatives, capacities, proved, index + 1, next)
+        }
     }
 }
 
 machine valid_protocol(
-    parts: @[ParticipantProtocolRow],
+    participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    i: u64
+    index: u64
 ) -> bool
-    requires i <= parts.length
-    terminates by parts.length - i
+    requires index <= participants.length
+    terminates by participants.length - index
 {
-    match i < parts.length {
+    match index < participants.length {
         false -> true,
         true -> {
-            let p: ParticipantProtocolRow = parts[i];
-            match p.step_start <= steps.length && p.step_len <= steps.length - p.step_start {
+            let protocol: ParticipantProtocolRow = participants[index];
+            match protocol.step_start <= steps.length && protocol.step_len <= steps.length - protocol.step_start {
                 false -> false,
-                true -> valid_protocol(parts, steps, i + 1u64)
+                true -> valid_protocol(participants, steps, index + 1u64)
             }
         }
     }
 }
 
 machine check_capacity_interleaving(
-    parts: @[ParticipantProtocolRow],
+    participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
     enabled: @[bool],
-    alt: @[u64],
-    caps: @[u64],
+    alternatives: @[u64],
+    capacities: @[u64],
     proved: @mutable [u64]
 ) -> SyncFailure {
-    clear_u64_loop(proved, 0u64);
-    match caps.length <= proved.length && valid_protocol(parts, steps, 0u64) {
-        false -> SyncFailure { cause: CAUSE_UNPROVED, machine_id: 0u64, operation_id: 0u64 },
-        true -> rounds(parts, steps, enabled, alt, caps, proved, caps.length)
+    match capacities.length <= proved.length && valid_protocol(participants, steps, 0u64) {
+        false -> unproved(),
+        true -> rounds(participants, steps, enabled, alternatives, capacities, @mutable proved[0..capacities.length], capacities.length)
     }
     machine rounds(
-        parts: @[ParticipantProtocolRow],
+        participants: @[ParticipantProtocolRow],
         steps: @[ProtocolStepRow],
         enabled: @[bool],
-        alt: @[u64],
-        caps: @[u64],
+        alternatives: @[u64],
+        capacities: @[u64],
         proved: @mutable [u64],
-        left: u64
+        remaining: u64
     ) -> SyncFailure
-        requires caps.length <= proved.length
-        terminates by left
+        requires capacities.length <= proved.length
+        terminates by remaining
     {
-        let pass: PoolPass = prove_pools(parts, steps, enabled, alt, caps, proved, 0u64, PoolPass { changed: false, failure: failure_ok() });
-        match left > 0u64 && pass.changed && pass.failure.cause != CAUSE_OK {
+        let pass: PoolPass = prove_pools(
+            participants,
+            steps,
+            enabled,
+            alternatives,
+            capacities,
+            proved,
+            0u64,
+            PoolPass { changed: false, failure: failure_ok() }
+        );
+        match remaining > 0u64 && pass.changed && pass.failure.cause != CAUSE_OK {
             false -> pass.failure,
-            true -> rounds(parts, steps, enabled, alt, caps, proved, left - 1u64)
+            true -> rounds(participants, steps, enabled, alternatives, capacities, proved, remaining - 1u64)
         }
     }
 }
@@ -1733,11 +1738,18 @@ public machine check_protocol_composition(
         },
         false -> {}
     };
+    // The proof writes flags only for declared pools. Loading capacities
+    // overwrites each flag and leaves unused scratch at zero.
+    clear_u64_loop(available, 0);
     let proof: SyncFailure = check_capacity_interleaving(participants, steps, @enabled[..], alt_signals, pool_caps, available);
-    clear_u64_loop(available, 0u64);
-    copy_u64_loop(pool_caps, available, 0u64);
-    clear_bool_loop(enabled, 0u64);
-    init_signals_loop(initial_signals, enabled, 0u64);
+    match pool_caps.length != 0 {
+        true -> {
+            load_pool_capacities(pool_caps, available, 0);
+            clear_bool_loop(enabled, 0);
+            init_signals_loop(initial_signals, enabled, 0);
+        },
+        false -> {}
+    };
     let complete: bool = match pool_caps.length <= available.length {
         true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..pool_caps.length], initial_steps),
         false -> false

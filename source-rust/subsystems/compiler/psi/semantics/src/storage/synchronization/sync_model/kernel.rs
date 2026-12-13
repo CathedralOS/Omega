@@ -360,35 +360,55 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
         enabled.dedup();
     }
 
-    let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
-    if pool_caps.len() > 1 && pool_caps.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+    // Worker pools already arrive in ID order. Only arbitrary compositions
+    // need a private copy to sort or combine conflicting declarations.
+    let mut normalized;
+    let pools = if pools.windows(2).all(|pair| pair[0].id < pair[1].id) {
+        pools
+    } else {
+        normalized = pools.to_vec();
+        normalized.sort_unstable_by_key(|pool| (pool.id, pool.capacity));
         // Keep the least capacity if declarations disagree.
-        pool_caps.sort_unstable();
-        pool_caps.dedup_by_key(|(id, _)| *id);
-    }
-    let mut positions = vec![0usize; participants.len()];
+        normalized.dedup_by_key(|pool| pool.id);
+        &normalized
+    };
+
+    // Positions and pool balances coexist during scheduling. The order and
+    // interleaving proofs then reuse the balances as held counts and flags.
+    let mut scratch = Vec::with_capacity(participants.len() + pools.len());
+    scratch.resize(participants.len(), 0usize);
+    scratch.extend(pools.iter().map(|pool| pool.capacity));
+    let (positions, pool_scratch) = scratch.split_at_mut(participants.len());
+
     // Publications reachable without consuming capacity are guaranteed even
     // if every contested pool is exhausted. Keep this set apart from signals
     // observed only on the successful schedule.
-    let guaranteed = if pool_caps.is_empty() {
+    let guaranteed = if pools.is_empty() {
         Vec::new()
     } else {
         let mut guaranteed = enabled.clone();
-        advance_protocols(participants, &mut positions, &mut guaranteed, &mut []);
+        advance_protocols(participants, positions, &mut guaranteed, &[], &mut []);
         positions.fill(0);
         guaranteed
     };
-    let complete = advance_protocols(
-        participants,
-        &mut positions,
-        &mut enabled,
-        &mut pool_caps.clone(),
-    );
-    if !complete && let Some(failure) = classify_stuck(participants, &positions) {
+    let complete = advance_protocols(participants, positions, &mut enabled, pools, pool_scratch);
+    if !complete && let Some(failure) = classify_stuck(participants, positions) {
         return Some(failure);
     }
-    check_pool_order(&pool_caps, participants)
-        .or_else(|| check_capacity_interleaving_sorted(&guaranteed, &pool_caps, participants))
+    check_pool_order(pools, participants, pool_scratch).or_else(|| {
+        check_capacity_interleaving_sorted(&guaranteed, pools, participants, pool_scratch)
+    })
+}
+
+// Lock-derived pool IDs are dense. A sparse ID can still name a declared
+// pool anywhere in the sorted slice.
+fn pool_index(pools: &[CapacityPool], id: PoolId) -> Option<usize> {
+    let index = id.0 as usize;
+    if pools.get(index).is_some_and(|pool| pool.id == id) {
+        Some(index)
+    } else {
+        pools.binary_search_by_key(&id, |pool| pool.id).ok()
+    }
 }
 
 fn classify_stuck(
@@ -458,7 +478,8 @@ fn advance_protocols(
     participants: &[ParticipantProtocol],
     positions: &mut [usize],
     enabled: &mut Vec<SignalId>,
-    available: &mut [(PoolId, usize)],
+    pools: &[CapacityPool],
+    available: &mut [usize],
 ) -> bool {
     loop {
         let mut progressed = false;
@@ -475,15 +496,15 @@ fn advance_protocols(
                         }
                     }
                     ProtocolStep::ReleaseCapacity { pool, permits } => {
-                        if let Ok(index) = available.binary_search_by_key(pool, |(id, _)| *id) {
-                            available[index].1 = available[index].1.saturating_add(*permits);
+                        if let Some(index) = pool_index(pools, *pool) {
+                            available[index] = available[index].saturating_add(*permits);
                         }
                     }
                     ProtocolStep::AcquireCapacity { pool, permits, .. } => {
-                        if let Ok(index) = available.binary_search_by_key(pool, |(id, _)| *id)
-                            && available[index].1 >= *permits
+                        if let Some(index) = pool_index(pools, *pool)
+                            && available[index] >= *permits
                         {
-                            available[index].1 -= *permits;
+                            available[index] -= *permits;
                         } else {
                             break;
                         }
@@ -502,9 +523,7 @@ fn advance_protocols(
                             .iter()
                             .any(|signal| enabled.binary_search(signal).is_ok());
                         let timeout_runnable = timeout_pool.is_some_and(|pool| {
-                            available
-                                .binary_search_by_key(&pool, |(id, _)| *id)
-                                .is_ok_and(|index| available[index].1 > 0)
+                            pool_index(pools, pool).is_some_and(|index| available[index] > 0)
                         });
                         if !any_signal && !timeout_runnable {
                             break;
@@ -525,16 +544,15 @@ fn advance_protocols(
 
 /// Retain the strict cross-pool acquisition order check and its cycle diagnostic.
 fn check_pool_order(
-    pool_caps: &[(PoolId, usize)],
+    pools: &[CapacityPool],
     participants: &[ParticipantProtocol],
+    held: &mut [usize],
 ) -> Option<PrivateWaitFailure> {
-    if pool_caps.len() < 2 || participants.is_empty() {
+    if pools.len() < 2 || participants.is_empty() {
         return None;
     }
-    let pool_index = |id: PoolId| pool_caps.binary_search_by_key(&id, |&(pid, _)| pid).ok();
 
     let mut cross_pool_edges: Vec<LockOrderEdge<PoolId>> = Vec::new();
-    let mut held = vec![0usize; pool_caps.len()];
 
     for participant in participants {
         held.fill(0);
@@ -547,31 +565,31 @@ fn check_pool_order(
                     machine,
                     operation,
                 } if *permits > 0 => {
-                    let Some(dst) = pool_index(*pool) else {
+                    let Some(destination) = pool_index(pools, *pool) else {
                         continue;
                     };
-                    if held_pools > usize::from(held[dst] > 0) {
-                        for (src, &count) in held.iter().enumerate() {
-                            if count > 0 && src != dst {
+                    if held_pools > usize::from(held[destination] > 0) {
+                        for (source, &count) in held.iter().enumerate() {
+                            if count > 0 && source != destination {
                                 cross_pool_edges.push(LockOrderEdge {
-                                    before: pool_caps[src].0,
-                                    after: pool_caps[dst].0,
+                                    before: pools[source].id,
+                                    after: pools[destination].id,
                                     machine: *machine,
                                     operation: *operation,
                                 });
                             }
                         }
                     }
-                    if held[dst] == 0 {
+                    if held[destination] == 0 {
                         held_pools += 1;
                     }
-                    held[dst] = held[dst].saturating_add(*permits);
+                    held[destination] = held[destination].saturating_add(*permits);
                 }
                 ProtocolStep::ReleaseCapacity { pool, permits } => {
-                    if let Some(idx) = pool_index(*pool) {
-                        let was_held = held[idx] > 0;
-                        held[idx] = held[idx].saturating_sub(*permits);
-                        if was_held && held[idx] == 0 {
+                    if let Some(index) = pool_index(pools, *pool) {
+                        let was_held = held[index] > 0;
+                        held[index] = held[index].saturating_sub(*permits);
+                        if was_held && held[index] == 0 {
                             held_pools -= 1;
                         }
                     }
@@ -590,26 +608,25 @@ fn check_pool_order(
 /// its wait sites and repeat. This also handles nested requests and timeouts.
 fn check_capacity_interleaving_sorted(
     initial: &[SignalId],
-    pools: &[(PoolId, usize)],
+    pools: &[CapacityPool],
     participants: &[ParticipantProtocol],
+    proved: &mut [usize],
 ) -> Option<PrivateWaitFailure> {
-    let mut proved = vec![false; pools.len()];
+    proved.fill(0);
     loop {
         let mut changed = false;
         let mut failure = None;
-        for (idx, &(pool, capacity)) in pools.iter().enumerate() {
-            if proved[idx] {
+        for (index, pool) in pools.iter().enumerate() {
+            if proved[index] != 0 {
                 continue;
             }
-            let settled = |id: PoolId| {
-                pools
-                    .binary_search_by_key(&id, |p| p.0)
-                    .is_ok_and(|i| proved[i])
-            };
-            if let Some(blocked) = check_pool(initial, participants, pool, capacity, settled) {
+            let settled = |id: PoolId| pool_index(pools, id).is_some_and(|slot| proved[slot] != 0);
+            if let Some(blocked) =
+                check_pool(initial, participants, pool.id, pool.capacity, settled)
+            {
                 failure.get_or_insert(blocked);
             } else {
-                proved[idx] = true;
+                proved[index] = 1;
                 changed = true;
             }
         }
@@ -1324,6 +1341,65 @@ mod tests {
         );
         participants[1].steps.swap(0, 2);
         assert_eq!(check_protocol_composition(&[], &pools, &participants), None);
+    }
+
+    #[test]
+    fn retained_permits_are_not_proof_flags_for_sparse_pools() {
+        let first = PoolId(1);
+        let second = PoolId(u32::MAX);
+        let pools = [
+            CapacityPool {
+                id: second,
+                capacity: 3,
+            },
+            CapacityPool {
+                id: first,
+                capacity: 1,
+            },
+            CapacityPool {
+                id: second,
+                capacity: 2,
+            },
+        ];
+        let acquire = |pool, permits, site| ProtocolStep::AcquireCapacity {
+            pool,
+            permits,
+            machine: machine(1),
+            operation: op(site),
+        };
+        let participants = [
+            ParticipantProtocol {
+                steps: vec![
+                    acquire(first, 1, 1),
+                    acquire(second, 2, 2),
+                    ProtocolStep::ReleaseCapacity {
+                        pool: second,
+                        permits: 2,
+                    },
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![acquire(second, 1, 4)],
+            },
+        ];
+        // The concrete sweep finishes, but the last worker could run first
+        // and keep one permit. The smaller duplicate capacity must win.
+        assert_eq!(
+            check_protocol_composition(&[], &pools, &participants),
+            Some(PrivateWaitFailure {
+                machine: machine(1),
+                operation: op(2),
+                cause: ProgressFailure::CapacityExhausted,
+            })
+        );
+        assert_eq!(
+            check_protocol_composition(&[], &pools[..2], &participants),
+            None
+        );
+        assert_eq!(
+            check_protocol_composition(&[], &[pools[1], pools[0]], &participants),
+            None
+        );
     }
 
     #[test]
