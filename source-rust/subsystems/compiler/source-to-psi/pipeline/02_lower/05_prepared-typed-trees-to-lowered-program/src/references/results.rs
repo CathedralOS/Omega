@@ -340,30 +340,26 @@ fn publish_retained_call_loans(
             )
         })
     };
-    let mut callers: Vec<_> = module
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine
-                .blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .any(retains_borrowed)
-        })
-        .map(|machine| machine.id)
-        .collect();
+    let mut callers = arena::IdSet::<MachineId>::default();
+    for machine in &module.machines {
+        if machine
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .any(retains_borrowed)
+        {
+            callers.insert(machine.id);
+        }
+    }
     if callers.is_empty() {
         return Ok((Vec::new(), None));
-    }
-    if callers.len() > 1 && !callers.is_sorted() {
-        callers.sort_unstable();
     }
     // A caller's retained regions come from its callees' actual returns and
     // stored effects, so the one closure covers every body that returns or
     // stores a reference.
     let bodies = module.machines.iter().filter(|machine| {
         !machine.blocks.is_empty()
-            && (callers.binary_search(&machine.id).is_ok()
+            && (callers.contains(machine.id)
                 || machine
                     .result
                     .structural()
@@ -508,7 +504,7 @@ fn publish_retained_call_loans(
     let caller_machines: Vec<_> = module
         .machines
         .iter()
-        .filter(|machine| callers.binary_search(&machine.id).is_ok())
+        .filter(|machine| callers.contains(machine.id))
         .collect();
     let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>)>> =
         if parallel && caller_machines.len() >= 2 {
@@ -1088,7 +1084,7 @@ fn publish_parents(
         }
         // Reborrowing an existing descriptor needs its immediate parent even
         // when the machine only observes the new view locally.
-        let mut view_reborrows = Vec::new();
+        let mut view_reborrows = arena::IdSet::<semantic_vocabulary::OperationId>::default();
         let mut publish_call_payloads = |arguments, formals, before| {
             publish_payload_children(
                 module,
@@ -1125,7 +1121,7 @@ fn publish_parents(
                         )
                     }
                 {
-                    view_reborrows.push(operation.id);
+                    view_reborrows.insert(operation.id);
                 }
                 if let Some(call) = operation.declared_invocation() {
                     publish_call_payloads(
@@ -1216,9 +1212,6 @@ fn publish_parents(
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
             continue;
         }
-        if view_reborrows.len() > 1 && !view_reborrows.is_sorted() {
-            view_reborrows.sort_unstable();
-        }
         queries.push((machine, loan_index, children, view_reborrows));
     }
     if queries.is_empty() {
@@ -1246,7 +1239,7 @@ fn publish_parents(
             semantic_vocabulary::ObligationId,
             Option<(ProgramPoint, DescriptorContentsQuery)>,
         >,
-        Vec<semantic_vocabulary::OperationId>,
+        arena::IdSet<semantic_vocabulary::OperationId>,
     )| {
         let (machine, loan_index, mut children, view_reborrows) = query;
         // Calls share one immutable graph and the module's callee summaries.
@@ -1263,7 +1256,7 @@ fn publish_parents(
             &flow,
             &predecessors,
         );
-        let mut op_positions = Vec::new();
+        let mut op_positions = OperationPositionTable::for_machine(machine);
         let mut parents = Vec::new();
         for block in &machine.blocks {
             let mut before = ProgramPoint::BlockEntry(block.id);
@@ -1272,7 +1265,7 @@ fn publish_parents(
                     identity(machine.id, "reference formation position exceeds its graph")
                 })?;
                 if let Some(after_pos) = pos_u32.checked_add(1) {
-                    op_positions.push((operation.id, (block.id, after_pos)));
+                    op_positions.record(operation.id, (block.id, after_pos));
                 }
                 use terminal_psi::OperationKind as Op;
                 let formation = match &operation.kind {
@@ -1291,7 +1284,7 @@ fn publish_parents(
                         )
                         .map_err(|reason| identity(machine.id, reason))?;
                         let access = if matches!(operation.kind, Op::UpgradeMutability { .. }) {
-                            if view_reborrows.binary_search(&operation.id).is_err() {
+                            if !view_reborrows.contains(operation.id) {
                                 path.push(terminal_check_tables::bindings::Segment::Referent);
                             }
                             language_core::ReferenceAccess::Mutable
@@ -1361,7 +1354,7 @@ fn publish_parents(
                             "reference formation has no unique exact Loan row",
                         ));
                     };
-                    if view_reborrows.binary_search(&operation.id).is_ok() {
+                    if view_reborrows.contains(operation.id) {
                         let root_type = machine.structural_place_type(root).ok_or_else(|| {
                             identity(machine.id, "view formation has no source storage type")
                         })?;
@@ -1488,9 +1481,7 @@ fn publish_parents(
                 before = ProgramPoint::AfterOperation(operation.id);
             }
         }
-        if op_positions.len() > 1 && !op_positions.is_sorted_by_key(|(id, _)| *id) {
-            op_positions.sort_unstable_by_key(|(id, _)| *id);
-        }
+        op_positions.finish();
         for successor in successor_loans
             .iter()
             .filter(|loan| loan.machine == machine.id)
@@ -1818,12 +1809,86 @@ fn captured_path(
     Err("reference capture does not reach its exact storage root")
 }
 
-fn formation_position_indexed(
-    machine: &terminal_psi::TerminalMachine,
-    op_positions: &[(
+struct OperationPositionTable {
+    dense_positions: Vec<Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>>,
+    sparse_positions: Vec<(
         semantic_vocabulary::OperationId,
         terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-    )],
+    )>,
+}
+
+impl OperationPositionTable {
+    fn for_machine(machine: &terminal_psi::TerminalMachine) -> Self {
+        let mut operation_count = 0usize;
+        let mut max_operation_id = 0u64;
+        for block in &machine.blocks {
+            operation_count = operation_count.saturating_add(block.operations.len());
+            for operation in &block.operations {
+                max_operation_id = max_operation_id.max(operation.id.get());
+            }
+        }
+        Self::with_bounds(operation_count, max_operation_id)
+    }
+
+    fn with_bounds(operation_count: usize, max_operation_id: u64) -> Self {
+        let dense_cap = (operation_count as u64).saturating_mul(2).max(64);
+        let dense_len = if max_operation_id <= dense_cap {
+            usize::try_from(max_operation_id).unwrap_or(0)
+        } else {
+            0
+        };
+        Self {
+            dense_positions: vec![None; dense_len],
+            sparse_positions: Vec::new(),
+        }
+    }
+
+    fn record(
+        &mut self,
+        operation: semantic_vocabulary::OperationId,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    ) {
+        if let Some(operation_index) = operation
+            .get()
+            .checked_sub(1)
+            .and_then(|raw| usize::try_from(raw).ok())
+            && let Some(slot) = self.dense_positions.get_mut(operation_index)
+        {
+            *slot = Some(position);
+            return;
+        }
+        self.sparse_positions.push((operation, position));
+    }
+
+    fn finish(&mut self) {
+        if self.sparse_positions.len() > 1 && !self.sparse_positions.is_sorted_by_key(|(id, _)| *id)
+        {
+            self.sparse_positions.sort_unstable_by_key(|(id, _)| *id);
+        }
+    }
+
+    fn get(
+        &self,
+        operation: semantic_vocabulary::OperationId,
+    ) -> Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition> {
+        if let Some(operation_index) = operation
+            .get()
+            .checked_sub(1)
+            .and_then(|raw| usize::try_from(raw).ok())
+            && let Some(&Some(position)) = self.dense_positions.get(operation_index)
+        {
+            return Some(position);
+        }
+        self.sparse_positions
+            .binary_search_by_key(&operation, |(id, _)| *id)
+            .ok()
+            .map(|sparse_index| self.sparse_positions[sparse_index].1)
+    }
+}
+
+fn formation_position_indexed(
+    machine: &terminal_psi::TerminalMachine,
+    op_positions: &OperationPositionTable,
     point: terminal_check_tables::ProgramPoint,
 ) -> Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition> {
     match point {
@@ -1832,10 +1897,9 @@ fn formation_position_indexed(
         terminal_check_tables::ProgramPoint::BeforeCleanup { .. }
         | terminal_check_tables::ProgramPoint::AfterCleanup { .. } => None,
         terminal_check_tables::ProgramPoint::BlockEntry(block) => Some((block, 0)),
-        terminal_check_tables::ProgramPoint::AfterOperation(operation) => op_positions
-            .binary_search_by_key(&operation, |(id, _)| *id)
-            .ok()
-            .map(|pos| op_positions[pos].1),
+        terminal_check_tables::ProgramPoint::AfterOperation(operation) => {
+            op_positions.get(operation)
+        }
         terminal_check_tables::ProgramPoint::Edge(edge) => {
             machine.blocks.iter().find_map(|block| {
                 block
@@ -1957,5 +2021,66 @@ mod tests {
         assert_eq!(at_after.len(), 1);
         assert_eq!(at_after[0].1.id, ob_after);
         assert_eq!(at_after[0].1.lender, Lender::Incoming);
+    }
+
+    #[test]
+    fn operation_position_table_handles_dense_and_sparse_ids() {
+        let machine = super::super::empty_machine(MachineId::new(1).unwrap());
+        let b1 = semantic_vocabulary::BlockId::new(1).unwrap();
+        let b2 = semantic_vocabulary::BlockId::new(2).unwrap();
+        let op1 = semantic_vocabulary::OperationId::new(1).unwrap();
+        let op3 = semantic_vocabulary::OperationId::new(3).unwrap();
+        let op_missing = semantic_vocabulary::OperationId::new(2).unwrap();
+
+        // Dense IDs go straight into O(1) direct array storage with no sparse entries.
+        let mut dense = OperationPositionTable::with_bounds(2, 3);
+        dense.record(op3, (b2, 5));
+        dense.record(op1, (b1, 1));
+        dense.finish();
+        assert!(dense.sparse_positions.is_empty());
+        assert_eq!(
+            formation_position_indexed(
+                &machine,
+                &dense,
+                terminal_check_tables::ProgramPoint::AfterOperation(op1),
+            ),
+            Some((b1, 1))
+        );
+        assert_eq!(
+            formation_position_indexed(
+                &machine,
+                &dense,
+                terminal_check_tables::ProgramPoint::AfterOperation(op3),
+            ),
+            Some((b2, 5))
+        );
+        assert_eq!(
+            formation_position_indexed(
+                &machine,
+                &dense,
+                terminal_check_tables::ProgramPoint::AfterOperation(op_missing),
+            ),
+            None
+        );
+        assert_eq!(
+            formation_position_indexed(
+                &machine,
+                &dense,
+                terminal_check_tables::ProgramPoint::BlockEntry(b2),
+            ),
+            Some((b2, 0))
+        );
+
+        // Arbitrarily sparse IDs bypass dense allocation and sort cleanly for binary search.
+        let op_high = semantic_vocabulary::OperationId::new(100_000).unwrap();
+        let op_mid = semantic_vocabulary::OperationId::new(50_000).unwrap();
+        let mut sparse = OperationPositionTable::with_bounds(2, op_high.get());
+        sparse.record(op_high, (b2, 9));
+        sparse.record(op_mid, (b1, 4));
+        sparse.finish();
+        assert!(sparse.dense_positions.is_empty());
+        assert_eq!(sparse.get(op_mid), Some((b1, 4)));
+        assert_eq!(sparse.get(op_high), Some((b2, 9)));
+        assert_eq!(sparse.get(op1), None);
     }
 }

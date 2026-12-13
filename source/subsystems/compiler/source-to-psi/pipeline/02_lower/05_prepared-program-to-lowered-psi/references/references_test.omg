@@ -14,8 +14,7 @@ machine require_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -579,4 +578,103 @@ public machine test_reference_ends_active_gate_and_unique_formation_loan()
     require_true(ambiguous.status == |re|::LOAN_MATCH_AMBIGUOUS);
     let absent: |re|::UniqueLoanMatch = |re|::find_unique_formation_loan(@loans[..], 1u8, 6u64, 99u64);
     require_true(absent.status == |re|::LOAN_MATCH_ABSENT);
+}
+
+public machine test_dense_id_bitset_and_operation_position_table()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    // Dense 64-bit word bitset for callers and view_reborrows across multiple words.
+    mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable bitset_state: |re|::DenseIdBitsetState = |re|::new_dense_id_bitset_state();
+    require_true(|re|::insert_dense_id(@mutable bitset_state, @mutable words[..], 1u64));
+    require_true(!|re|::insert_dense_id(@mutable bitset_state, @mutable words[..], 1u64));
+    require_true(|re|::insert_dense_id(@mutable bitset_state, @mutable words[..], 64u64));
+    require_true(|re|::insert_dense_id(@mutable bitset_state, @mutable words[..], 65u64));
+    require_true(|re|::insert_dense_id(@mutable bitset_state, @mutable words[..], 192u64));
+    require_true(bitset_state.member_count == 4u64);
+    require_true(|re|::contains_dense_id(@words[..], 1u64));
+    require_true(|re|::contains_dense_id(@words[..], 64u64));
+    require_true(|re|::contains_dense_id(@words[..], 65u64));
+    require_true(|re|::contains_dense_id(@words[..], 192u64));
+    require_true(!|re|::contains_dense_id(@words[..], 0u64));
+    require_true(!|re|::contains_dense_id(@words[..], 2u64));
+    require_true(!|re|::contains_dense_id(@words[..], 193u64));
+
+    // Dense OperationPositionTable: O(1) array indexing without sparse sorting.
+    let empty_pos: |re|::DescriptorPosition = |re|::DescriptorPosition { present: false, block_id: 0u64, position: 0u64 };
+    let empty_sparse: |re|::SparseOperationPosition = |re|::SparseOperationPosition { operation_id: 0u64, block_id: 0u64, position: 0u64 };
+    mutable dense_slots: [|re|::DescriptorPosition; 4] = [empty_pos, empty_pos, empty_pos, empty_pos];
+    mutable sparse_slots: [|re|::SparseOperationPosition; 4] = [empty_sparse, empty_sparse, empty_sparse, empty_sparse];
+    mutable dense_state: |re|::OperationPositionTableState = |re|::new_operation_position_table_state(2u64, 3u64, 4u64);
+    require_true(|re|::record_operation_position(@mutable dense_state, @mutable dense_slots[..], @mutable sparse_slots[..], 3u64, 2u64, 5u64));
+    require_true(|re|::record_operation_position(@mutable dense_state, @mutable dense_slots[..], @mutable sparse_slots[..], 1u64, 1u64, 1u64));
+    require_true(dense_state.sparse_count == 0u64);
+    let dense_snap: |re|::OperationPositionTableState = |re|::OperationPositionTableState {
+        dense_limit: dense_state.dense_limit,
+        sparse_count: dense_state.sparse_count
+    };
+    _ = |re|::finish_operation_position_table(dense_snap, @mutable sparse_slots[..]);
+
+    let hit1: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        dense_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 1u64 }
+    );
+    require_true(hit1.present && hit1.block_id == 1u64 && hit1.position == 1u64);
+    let hit3: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        dense_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 3u64 }
+    );
+    require_true(hit3.present && hit3.block_id == 2u64 && hit3.position == 5u64);
+    let miss2: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        dense_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 2u64 }
+    );
+    require_true(!miss2.present);
+    let blk: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        dense_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: 2u64 }
+    );
+    require_true(blk.present && blk.block_id == 2u64 && blk.position == 0u64);
+
+    // Sparse OperationPositionTable: skips dense array and sorts sparse entries for binary search.
+    mutable sparse_state: |re|::OperationPositionTableState = |re|::new_operation_position_table_state(2u64, 100000u64, 4u64);
+    require_true(sparse_state.dense_limit == 0u64);
+    require_true(|re|::record_operation_position(@mutable sparse_state, @mutable dense_slots[..], @mutable sparse_slots[..], 100000u64, 2u64, 9u64));
+    require_true(|re|::record_operation_position(@mutable sparse_state, @mutable dense_slots[..], @mutable sparse_slots[..], 50000u64, 1u64, 4u64));
+    let sparse_snap: |re|::OperationPositionTableState = |re|::OperationPositionTableState {
+        dense_limit: sparse_state.dense_limit,
+        sparse_count: sparse_state.sparse_count
+    };
+    _ = |re|::finish_operation_position_table(sparse_snap, @mutable sparse_slots[..]);
+
+    let s_hit1: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        sparse_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 50000u64 }
+    );
+    require_true(s_hit1.present && s_hit1.block_id == 1u64 && s_hit1.position == 4u64);
+    let s_hit2: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        sparse_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 100000u64 }
+    );
+    require_true(s_hit2.present && s_hit2.block_id == 2u64 && s_hit2.position == 9u64);
+    let s_miss: |re|::DescriptorPosition = |re|::lookup_formation_position(
+        sparse_snap,
+        @dense_slots[..],
+        @sparse_slots[..],
+        |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 1u64 }
+    );
+    require_true(!s_miss.present);
 }
