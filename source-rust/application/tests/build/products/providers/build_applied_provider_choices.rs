@@ -81,7 +81,7 @@ machine build(builder: @mutable BuildPlan) {
     project::write(&root.path().join("reading"), files);
     project::status(&project::omega(
         &root.path().join("program"),
-        &["--target", "linux_x86_64", "build.omg"],
+        &["build", "--target", "linux_x86_64", "build.omg"],
     ))
 }
 

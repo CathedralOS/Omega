@@ -303,7 +303,7 @@ fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
         &[("build.omg", CP_BUILD), ("main.omg", CP_MAIN)],
     );
     let dir = dir.path();
-    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
@@ -334,7 +334,14 @@ fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
         let out_dir = format!("out-{target}");
         let cross = project::omega(
             dir,
-            &["--target", target, "--build-dir", &out_dir, "build.omg"],
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                &out_dir,
+                "build.omg",
+            ],
         );
         assert!(
             cross.status.success(),

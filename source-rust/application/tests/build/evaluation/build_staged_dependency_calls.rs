@@ -121,7 +121,11 @@ machine hidden() -> i32 {{ 7 }}
     if let Some(support) = support {
         project::write(scratch.path(), &[("support/support.omg", support)]);
     }
-    let output = project::observe(scratch.path(), arguments);
+    let output = if arguments.contains(&"--build-dir") {
+        project::omega(scratch.path(), arguments)
+    } else {
+        project::observe(scratch.path(), arguments)
+    };
     (
         output.status.success(),
         format!(
@@ -1103,7 +1107,12 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
             after,
             7,
             "",
-            &["--build-dir", output.path().to_str().unwrap(), "build.omg"],
+            &[
+                "build",
+                "--build-dir",
+                output.path().to_str().unwrap(),
+                "build.omg",
+            ],
         );
         assert!(built, "{report}");
         let completed = report

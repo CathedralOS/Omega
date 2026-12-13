@@ -593,7 +593,8 @@ fn packed_instruction_catalog_target_applies_to_checks_and_native_builds() {
         let (output, report) =
             observations::run(&scratch, &["--check", "--target", target], &["build.omg"]);
         assert!(output.status.success(), "{target} --check: {report}");
-        let (output, report) = observations::run(&scratch, &["--target", target], &["build.omg"]);
+        let (output, report) =
+            observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
         assert!(output.status.success(), "{target} build: {report}");
     }
 }
@@ -711,7 +712,7 @@ public machine main() {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -839,7 +840,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -997,7 +998,7 @@ public machine main() crashes? Trap {{
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -1345,7 +1346,7 @@ public machine main() crashes? Trap {{
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -1647,7 +1648,7 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -1819,7 +1820,8 @@ machine dual_fma_loop(
     assert_silent_return_under_each_selection(&source);
 
     let scratch = selected_project_source(&source, &["SelectedPackedVectorPromotion"]);
-    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    let (output, report) =
+        observations::run(&scratch, &["build", "--every-validator"], &["build.omg"]);
     assert!(
         output.status.success(),
         "--every-validator build failed: {report}"
@@ -2004,7 +2006,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -2028,7 +2030,7 @@ public machine main() {
 }
 "#;
     let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
     assert!(
         !output.status.success(),
         "out-of-bounds u8x16::from_slice must be refused, but succeeded:\n{report}"
@@ -2212,7 +2214,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -2392,7 +2394,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -2523,7 +2525,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -2633,7 +2635,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -2875,7 +2877,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -2988,7 +2990,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -3096,7 +3098,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -3205,7 +3207,8 @@ public machine main() crashes? Trap {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(&build, build_source).unwrap();
-        let (output, report) = observations::run(&scratch, &["--target", target], &["build.omg"]);
+        let (output, report) =
+            observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
         assert!(output.status.success(), "{target} build: {report}");
     }
 }
@@ -3360,7 +3363,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -3453,7 +3456,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -3616,7 +3619,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -3769,7 +3772,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -3944,7 +3947,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -4045,7 +4048,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -4228,7 +4231,7 @@ public machine main() crashes? Trap {{
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -4445,7 +4448,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -4604,7 +4607,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -4727,7 +4730,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -4963,7 +4966,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -5014,7 +5017,7 @@ public machine main() {}
     ];
     for (label, source) in cases {
         let scratch = project_source(source);
-        let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+        let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
         assert!(
             !output.status.success(),
             "{label} must be refused, but succeeded:\n{report}"
@@ -5113,7 +5116,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -5149,7 +5152,7 @@ public machine main() {}
     ];
     for (label, source) in cases {
         let scratch = project_source(source);
-        let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+        let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
         assert!(
             !output.status.success(),
             "{label} must be refused, but succeeded:\n{report}"
@@ -5341,7 +5344,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -5363,7 +5366,7 @@ requires dst.length >= 15u64 {
 public machine main() {}
 "#;
     let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
     assert!(
         !output.status.success(),
         "store_le_bytes with length >= 15 must be refused, but succeeded:\n{report}"
@@ -5510,7 +5513,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -5530,7 +5533,7 @@ public machine bad(src: @[u32; 4]) -> [f32; 4] {
 public machine main() {}
 "#;
     let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
     assert!(
         !output.status.success(),
         "vcvtdq2ps with [u32; 4] must be refused, but succeeded:\n{report}"
@@ -5637,7 +5640,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -5657,7 +5660,7 @@ public machine bad(hi: @[u8; 16], lo: @[u8; 16]) -> [u8; 16] {
 public machine main() {}
 "#;
     let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
     assert!(
         !output.status.success(),
         "vpalignr with count 16 must be refused, but succeeded:\n{report}"
@@ -5764,7 +5767,7 @@ public machine main() crashes? Trap {
                 .join("\n");
             fs::write(&build, build_source).unwrap();
             let (output, report) =
-                observations::run(&scratch, &["--target", target], &["build.omg"]);
+                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
             assert!(
                 output.status.success(),
                 "{target} build ({selected:?}): {report}"
@@ -5784,7 +5787,7 @@ public machine bad(src: @[u32; 4]) -> [u32; 4] {
 public machine main() {}
 "#;
     let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
     assert!(
         !output.status.success(),
         "vpshufd with control 256 must be refused, but succeeded:\n{report}"

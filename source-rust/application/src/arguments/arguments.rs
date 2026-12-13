@@ -6,8 +6,8 @@ We parse the entire invocation into an `Invocation` value before any compiler
 or package work starts. After any global flags, the first argument selects
 the command surface (`packages`, `psi`, `source`, `build`, `run`, `--help`, or
 `--version`). Any other first token goes back on the argument list for
-`compile::parse_arguments`, because `omega <root.omg>` and
-`omega --check <root.omg>` are the default command.
+`compile::parse_arguments`, which accepts explicit check, Psi emission and
+saved artifact requests. Source publication requires the build command.
 
 Every subcommand parser in `compile`, `run`, `inspect`, `packages`, and `audit`
 returns `Result<Option<T>, String>`:
@@ -1004,18 +1004,7 @@ mod tests {
         }
 
         for flat_name in ["install", "update", "audit", "inspect-terminal"] {
-            match parse_slice(&[flat_name]) {
-                Ok(Invocation::Compile(compile_arguments)) => {
-                    assert_eq!(
-                        compile_arguments.root_path,
-                        std::path::PathBuf::from(flat_name)
-                    );
-                }
-                Ok(_) => panic!("{flat_name} should fall through to default compile invocation"),
-                Err(error) => {
-                    panic!("{flat_name} should fall through to default compile, got: {error}")
-                }
-            }
+            assert!(parse_slice(&[flat_name]).is_err());
         }
     }
 
@@ -1076,7 +1065,7 @@ mod tests {
             }
             _ => panic!("audit with a repeated --target did not parse"),
         }
-        match parse_slice(&typed(&["main.omg"])) {
+        match parse_slice(&typed(&["build", "main.omg"])) {
             Ok(Invocation::Compile(arguments)) => {
                 assert_eq!(arguments.target_names, ["linux_x86_64", "linux_arm64"]);
             }
@@ -1192,6 +1181,29 @@ mod tests {
     fn inspect_reports_specific_errors() {
         let error = parse_slice(&["psi", "inspect", "--unknown"]).err().unwrap();
         assert!(error.contains("unrecognized option `--unknown`"), "{error}");
+    }
+
+    #[test]
+    fn native_source_publication_requires_build() {
+        for args in [
+            &["main.omg"][..],
+            &["path/to/build.omg"],
+            &["--target", "linux_x86_64", "main.omg"],
+            &["main.omg", "--stats"],
+        ] {
+            let error = parse_slice(args).err().expect("missing build command");
+            assert!(
+                error.starts_with("native source compilation requires `omega build"),
+                "{error}"
+            );
+        }
+        for args in [
+            &["build", "main.omg"][..],
+            &["--check", "main.omg"],
+            &["--emit-psi", "main.psi", "main.omg"],
+        ] {
+            assert!(matches!(parse_slice(args), Ok(Invocation::Compile(_))));
+        }
     }
 
     #[test]

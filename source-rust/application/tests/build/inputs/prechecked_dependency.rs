@@ -344,7 +344,13 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     let control = dir.path().join("edited-cli-control");
     let start = Instant::now();
     let compiled = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--target", "linux_x86_64", "--offline", "--build-dir"])
+        .args([
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--offline",
+            "--build-dir",
+        ])
         .arg(&control)
         .arg(&root)
         .output()
@@ -417,7 +423,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     )
     .unwrap();
     let refused = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--target", "linux_x86_64", "--build-dir"])
+        .args(["build", "--target", "linux_x86_64", "--build-dir"])
         .arg(dir.path().join("missing-import"))
         .arg(&root)
         .output()

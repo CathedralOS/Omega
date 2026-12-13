@@ -61,7 +61,14 @@ public machine main() reaches |process_authority|::StandardOutput {{
     let scratch = project::stage(name, &[("build.omg", &build), ("main.omg", &main)]);
     let output = project::omega(
         scratch.path(),
-        &["--target", target, "--build-dir", "out", "build.omg"],
+        &[
+            "build",
+            "--target",
+            target,
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
     );
     let report = format!(
         "{}{}",

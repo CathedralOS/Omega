@@ -122,7 +122,7 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
     let consumer = entryless_supplier_sources(scratch.path());
     let output = scratch.path().join("out");
     let build = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--target", "windows_arm64", "--build-dir"])
+        .args(["build", "--target", "windows_arm64", "--build-dir"])
         .arg(&output)
         .arg(consumer.join("build.omg"))
         .output()
@@ -181,7 +181,7 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
 #[cfg(target_os = "linux")]
 fn require_native_suppliers(consumer: &Path, output: &Path, expected: usize) {
     let build = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--target", "linux_x86_64", "--build-dir"])
+        .args(["build", "--target", "linux_x86_64", "--build-dir"])
         .arg(output)
         .arg(consumer.join("build.omg"))
         .output()
@@ -382,6 +382,7 @@ fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
         let (built, diagnostic) = project::status(&project::omega(
             &application,
             &[
+                "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",
@@ -592,6 +593,7 @@ fn a_fused_wait_uses_the_body_selected_by_the_actual_target() {
         let project_dir = scratch.path().join("application");
         for command in [
             &[
+                "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",

@@ -66,6 +66,7 @@ fn independent_guards_use_the_callers_resource_identity() {
         let (built, report) = project::status(&project::omega(
             &root,
             &[
+                "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",

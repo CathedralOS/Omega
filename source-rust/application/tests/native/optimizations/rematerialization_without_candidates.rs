@@ -54,7 +54,14 @@ fn rematerialization_with_nothing_to_rewrite_builds_and_runs() {
             );
             let output = project::omega(
                 scratch.path(),
-                &["--target", target, "--build-dir", "out", "build.omg"],
+                &[
+                    "build",
+                    "--target",
+                    target,
+                    "--build-dir",
+                    "out",
+                    "build.omg",
+                ],
             );
             let (ok, report) = project::status(&output);
             assert!(ok, "{name} on {target}: {report}");

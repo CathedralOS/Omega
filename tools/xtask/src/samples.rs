@@ -1132,7 +1132,7 @@ fn verify_native_rejection(
         verify_check_accepts(cli, source_entry, evidence, source_inputs, cli_args)?;
     }
     let mut build_cmd = cli.command();
-    build_cmd.args(["--target", target]);
+    build_cmd.args(["build", "--target", target]);
     with_cli_args(&mut build_cmd, cli_args, CliCommand::Build);
     with_source_inputs(&mut build_cmd, source_inputs);
     build_cmd.arg(product_entry).stdin(Stdio::null());
@@ -1564,7 +1564,7 @@ fn verify_one(
             return Ok(hosted::Verdict::status("no-oracle"));
         }
         let mut cmd = cli.command();
-        cmd.args(["--target", target]);
+        cmd.args(["build", "--target", target]);
         with_cli_args(&mut cmd, &project.cli_args, CliCommand::Build);
         with_source_inputs(&mut cmd, &project.source_inputs);
         cmd.arg(product_entry).stdin(Stdio::null());
@@ -2848,9 +2848,12 @@ if [ "$main" != yes ] || { [ -f "${0%/*}/build.omg" ] && [ "$build" != yes ]; };
   echo 'caller inventory was lost' >&2
   exit 91
 fi
-case "$1:$3" in
-  --target:--build-dir) shift 2;;
-  run:*)
+case "$1" in
+  build)
+    [ "$2" = --target ] || exit 94
+    if [ "$4" = --build-dir ]; then shift 3; fi
+    ;;
+  run)
     [ "$2" = --target ] || exit 94
     shift 3
     set -- run "$@"
@@ -3625,9 +3628,12 @@ esac
             format!(
                 r#"#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
-case "$1:$3" in
-  --target:--build-dir) shift 2;;
-  run:*)
+case "$1" in
+  build)
+    [ "$2" = --target ] || exit 94
+    if [ "$4" = --build-dir ]; then shift 3; fi
+    ;;
+  run)
     [ "$2" = --target ] || exit 94
     shift 3
     set -- run "$@"
@@ -3678,7 +3684,7 @@ case "$1" in
     printf 'psi\treturn\n' > "$3/termination.tsv"
     exit 0
     ;;
-  --target)
+  build)
     case "$*" in
       *"--allow ProgramLaunch"*) exit 0;;
       *) echo 'missing --allow ProgramLaunch in no-oracle build' >&2; exit 64;;

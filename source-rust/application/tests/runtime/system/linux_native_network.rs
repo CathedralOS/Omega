@@ -227,7 +227,7 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
         &[("build.omg", NET_BUILD), ("main.omg", NET_MAIN)],
     );
     let dir = dir.path();
-    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
@@ -255,7 +255,14 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
         let out_dir = format!("out-{target}");
         let cross = project::omega(
             dir,
-            &["--target", target, "--build-dir", &out_dir, "build.omg"],
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                &out_dir,
+                "build.omg",
+            ],
         );
         assert!(
             cross.status.success(),
@@ -501,7 +508,7 @@ crashes? Abort {
         ],
     );
     let dir = dir.path();
-    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",

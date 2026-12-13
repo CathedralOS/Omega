@@ -144,6 +144,7 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
     let first_build = project::omega(
         root,
         &[
+            "build",
             "--target",
             "macos_x86_64",
             "--target",
@@ -263,6 +264,7 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
     let second_build = project::omega(
         root,
         &[
+            "build",
             "--target",
             "macos_x86_64",
             "--target",
@@ -375,7 +377,14 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
         let out_dir = format!("out-{mac_target}");
         let refused = project::omega(
             &no_id,
-            &["--target", mac_target, "--build-dir", &out_dir, "build.omg"],
+            &[
+                "build",
+                "--target",
+                mac_target,
+                "--build-dir",
+                &out_dir,
+                "build.omg",
+            ],
         );
         assert!(
             !refused.status.success(),
@@ -396,6 +405,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
     let win_ok = project::omega(
         &no_id,
         &[
+            "build",
             "--target",
             "windows_x86_64",
             "--build-dir",
@@ -437,6 +447,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
     let unspec_ok = project::omega(
         &unspec2,
         &[
+            "build",
             "--target",
             "macos_x86_64",
             "--build-dir",
@@ -462,6 +473,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
     let console_ok = project::omega(
         &console_id,
         &[
+            "build",
             "--target",
             "macos_x86_64",
             "--build-dir",
@@ -491,6 +503,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
     let bad_refused = project::omega(
         &bad_id,
         &[
+            "build",
             "--target",
             "macos_x86_64",
             "--build-dir",

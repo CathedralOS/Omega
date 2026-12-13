@@ -317,7 +317,7 @@ fn run_artifact(
     let report = evidence.join("native-build.txt");
     let mut compiler = cli.command();
     compiler
-        .args(["--target", target])
+        .args(["build", "--target", target])
         .arg("--build-dir")
         .arg(&build)
         .arg("--report-file")

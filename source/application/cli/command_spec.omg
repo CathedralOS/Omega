@@ -1519,10 +1519,7 @@ machine route_command(
         arg_eq(av, 0, @s_psi[..]) -> route_psi(av, p),
         arg_eq(av, 0, @s_src[..]) -> route_source(av, p),
         arg_eq(av, 0, @s_pkg[..]) || arg_eq(av, 0, @s_pkg2[..]) -> route_pkg(av, p),
-        arg_starts_with_dash(av, 0) -> {
-            p.cmd = SCMD_BUILD;
-            0
-        },
+        // Top-level flags may still request Psi emission or a saved artifact.
         _ -> {
             p.cmd = SCMD_BUILD;
             0
@@ -1657,12 +1654,16 @@ machine validate_plan_constraints(
     };
     p.disable_opt_mask = |optsel|::psi_passes(p.requested_disabled) as u64;
     let saved_psi: bool = (p.cmd == SCMD_BUILD || p.cmd == SCMD_CHECK) && arg_span_is_psi(av, p.input_start as u64, p.input_len as u64);
+    let build_command: [u8; 5] = "build";
     let bad_saved_psi: bool = saved_psi && saved_psi_has_disallowed_flag(p);
     let test_mode: bool = p.run_tests || p.compare_tests;
     let selectors_present: bool = has_test_selectors(p);
     let bad_test_mode: bool = (p.compare_tests && p.cmd != SCMD_BUILD) || (test_mode && (p.emit_psi || (p.cmd != SCMD_BUILD && p.cmd != SCMD_RUN)
         || arg_span_is_psi(av, p.input_start as u64, p.input_len as u64))) || (selectors_present && !test_mode);
     transition {
+        p.cmd == SCMD_BUILD && !p.emit_psi && !saved_psi && !arg_eq(av, 0, @build_command[..]) -> {
+            p.exit_code = EXIT_USAGE_ERROR;
+        },
         p.cmd == SCMD_PSI_INSPECT && (p.emit_psi || p.has_max_psi_out || p.no_opt || p.explicit_disable_opt || count_target_mask(p.target_mask) > 1) -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },

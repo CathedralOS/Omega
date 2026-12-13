@@ -1286,7 +1286,7 @@ public machine run_os_argv(
                 _ ->
                     fail_usage(
                         parse_rc as i32,
-                        "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse | source format] ..."
+                        "usage: omega (--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse | source format) ..."
                     )
             },
         _ -> blocks? dispatch_plan(av, @plan)
@@ -1406,7 +1406,7 @@ public machine run_os_argv(
         |console|::Console::write_line("Omega compiler (MARK III)");
         |console|::Console::write_line("");
         |console|::Console::write_line("Usage:");
-        |console|::Console::write_line("  omega [build] [options] <root.omg|build.omg>");
+        |console|::Console::write_line("  omega build [options] <root.omg|build.omg>");
         |console|::Console::write_line("  omega check | --check [<root.omg|build.omg>]");
         |console|::Console::write_line("  omega run [options] <root.omg|build.omg|file.psi>");
         |console|::Console::write_line("  omega batch-check | scan-list <manifest.txt>");

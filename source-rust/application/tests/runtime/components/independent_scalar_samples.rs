@@ -58,6 +58,7 @@ fn provider_observations_are_specific_to_one_invocation() {
         let output = project::omega(
             &root,
             &[
+                "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",
