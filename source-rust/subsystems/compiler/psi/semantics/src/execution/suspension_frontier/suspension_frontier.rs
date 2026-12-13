@@ -244,26 +244,213 @@ fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
-/// The sorted unique names live after the operation at `position` of `block`,
-/// given what is live when the block ends.
-fn live_after(block: &Block, position: usize, mut live: Vec<Name>) -> Vec<Name> {
-    push_terminator_uses(block, &mut live);
-    sort_dedup_if_needed(&mut live);
-    let mut op_uses = Vec::new();
-    for operation in block.operations.iter().skip(position + 1).rev() {
-        if let Some(defined) = operation_definition(operation)
-            && let Ok(idx) = live.binary_search(&defined)
-        {
-            live.remove(idx);
+const LIVE_SET_MAX_DENSE_WORDS: usize = 1024;
+const LIVE_SET_SPARSE_INITIAL_SLOTS: usize = 16;
+
+#[derive(Default)]
+struct PackedRawIdSet {
+    dense_words: Vec<u64>,
+    touched_words: Vec<usize>,
+    sparse_slots: Vec<u64>,
+    sparse_len: usize,
+}
+
+impl PackedRawIdSet {
+    fn key_hash(raw_id: u64) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(raw_id) as usize
+    }
+
+    fn grow_sparse(&mut self, new_capacity: usize) {
+        let mut rebuilt = vec![0u64; new_capacity];
+        let mask = new_capacity - 1;
+        for &existing in &self.sparse_slots {
+            if existing != 0 {
+                let mut slot_index = Self::key_hash(existing) & mask;
+                while rebuilt[slot_index] != 0 {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                rebuilt[slot_index] = existing;
+            }
         }
-        op_uses.clear();
-        push_operation_uses(operation, &mut op_uses);
-        for used in op_uses.drain(..) {
-            if let Err(idx) = live.binary_search(&used) {
-                live.insert(idx, used);
+        self.sparse_slots = rebuilt;
+    }
+
+    fn insert_raw(&mut self, raw_id: u64) {
+        debug_assert!(raw_id > 0);
+        let zero_based = raw_id - 1;
+        if zero_based < (LIVE_SET_MAX_DENSE_WORDS as u64) * 64 {
+            let word_index = (zero_based >> 6) as usize;
+            if word_index >= self.dense_words.len() {
+                self.dense_words.resize(word_index + 1, 0);
+            }
+            let prev = self.dense_words[word_index];
+            if prev == 0 {
+                self.touched_words.push(word_index);
+            }
+            self.dense_words[word_index] = prev | (1u64 << (zero_based & 63));
+            return;
+        }
+        if self.sparse_slots.is_empty() {
+            self.sparse_slots = vec![0u64; LIVE_SET_SPARSE_INITIAL_SLOTS];
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::key_hash(raw_id) & mask;
+        loop {
+            let existing = self.sparse_slots[slot_index];
+            if existing == raw_id {
+                return;
+            }
+            if existing == 0 {
+                break;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        if self.sparse_len.saturating_add(1).saturating_mul(4)
+            > self.sparse_slots.len().saturating_mul(3)
+        {
+            self.grow_sparse(self.sparse_slots.len().saturating_mul(2));
+            let mask = self.sparse_slots.len() - 1;
+            slot_index = Self::key_hash(raw_id) & mask;
+            while self.sparse_slots[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
+        self.sparse_slots[slot_index] = raw_id;
+        self.sparse_len += 1;
+    }
+
+    fn remove_raw(&mut self, raw_id: u64) {
+        debug_assert!(raw_id > 0);
+        let zero_based = raw_id - 1;
+        if zero_based < (LIVE_SET_MAX_DENSE_WORDS as u64) * 64 {
+            let word_index = (zero_based >> 6) as usize;
+            if let Some(word) = self.dense_words.get_mut(word_index) {
+                *word &= !(1u64 << (zero_based & 63));
+            }
+            return;
+        }
+        if self.sparse_len == 0 {
+            return;
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::key_hash(raw_id) & mask;
+        loop {
+            let existing = self.sparse_slots[slot_index];
+            if existing == 0 {
+                return;
+            }
+            if existing == raw_id {
+                break;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        // Tombstone-free backward-shift deletion to keep linear-probe chains intact.
+        let mut hole = slot_index;
+        let mut cursor = (hole + 1) & mask;
+        loop {
+            let candidate = self.sparse_slots[cursor];
+            if candidate == 0 {
+                self.sparse_slots[hole] = 0;
+                self.sparse_len -= 1;
+                return;
+            }
+            let home = Self::key_hash(candidate) & mask;
+            let dist_candidate = cursor.wrapping_sub(home) & mask;
+            let dist_hole = cursor.wrapping_sub(hole) & mask;
+            if dist_candidate >= dist_hole {
+                self.sparse_slots[hole] = candidate;
+                hole = cursor;
+            }
+            cursor = (cursor + 1) & mask;
+        }
+    }
+
+    fn drain_sorted_into<T>(&mut self, out: &mut Vec<T>, wrap: impl Fn(u64) -> T) {
+        if self.touched_words.len() > 1 {
+            self.touched_words.sort_unstable();
+        }
+        for &word_index in &self.touched_words {
+            let mut word = std::mem::take(&mut self.dense_words[word_index]);
+            while word != 0 {
+                let bit = word.trailing_zeros();
+                let raw_id = ((word_index as u64) << 6) + u64::from(bit) + 1;
+                out.push(wrap(raw_id));
+                word &= word - 1;
+            }
+        }
+        self.touched_words.clear();
+        if self.sparse_len > 0 {
+            let mut sparse_ids = Vec::with_capacity(self.sparse_len);
+            for slot in &mut self.sparse_slots {
+                if *slot != 0 {
+                    sparse_ids.push(std::mem::take(slot));
+                }
+            }
+            self.sparse_len = 0;
+            sparse_ids.sort_unstable();
+            for raw_id in sparse_ids {
+                out.push(wrap(raw_id));
             }
         }
     }
+}
+
+/// Packed bitset + sparse open-addressed set of live `Name`s, mirroring the
+/// O(1) per-operation bitset transfer pass in `suspension_frontier.omg`.
+#[derive(Default)]
+struct LiveNameSet {
+    values: PackedRawIdSet,
+    roots: PackedRawIdSet,
+}
+
+impl LiveNameSet {
+    fn insert(&mut self, name: Name) {
+        match name {
+            Name::Value(id) => self.values.insert_raw(id.get()),
+            Name::Root(id) => self.roots.insert_raw(id.get()),
+        }
+    }
+
+    fn remove(&mut self, name: Name) {
+        match name {
+            Name::Value(id) => self.values.remove_raw(id.get()),
+            Name::Root(id) => self.roots.remove_raw(id.get()),
+        }
+    }
+
+    fn drain_sorted_into(&mut self, out: &mut Vec<Name>) {
+        self.values.drain_sorted_into(out, |raw_id| {
+            Name::Value(ValueId::new(raw_id).expect("non-zero value id"))
+        });
+        self.roots.drain_sorted_into(out, |raw_id| {
+            Name::Root(PlaceId::new(raw_id).expect("non-zero place id"))
+        });
+    }
+}
+
+/// The sorted unique names live after the operation at `position` of `block`,
+/// given what is live when the block ends.
+fn live_after(block: &Block, position: usize, mut live: Vec<Name>) -> Vec<Name> {
+    let mut live_set = LiveNameSet::default();
+    for name in live.drain(..) {
+        live_set.insert(name);
+    }
+    let mut op_uses = Vec::new();
+    push_terminator_uses(block, &mut op_uses);
+    for used in op_uses.drain(..) {
+        live_set.insert(used);
+    }
+    for operation in block.operations.iter().skip(position + 1).rev() {
+        if let Some(defined) = operation_definition(operation) {
+            live_set.remove(defined);
+        }
+        push_operation_uses(operation, &mut op_uses);
+        for used in op_uses.drain(..) {
+            live_set.insert(used);
+        }
+    }
+    live_set.drain_sorted_into(&mut live);
     live
 }
 
@@ -285,7 +472,7 @@ impl BlockLiveness {
             };
         }
         // Pass 1: extract each block's upward-exposed uses and killed defs into
-        // flat CSR arrays (reusing hoisted per-block scratch buffers).
+        // flat CSR arrays using O(1) bitset ops (reusing per-block scratch).
         let mut block_use_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
         let mut block_use_names: Vec<Name> = Vec::new();
         let mut block_def_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
@@ -293,35 +480,32 @@ impl BlockLiveness {
         block_use_offsets.push(0);
         block_def_offsets.push(0);
         let mut all_names: Vec<Name> = Vec::new();
+        let mut use_set = LiveNameSet::default();
         let mut uses: Vec<Name> = Vec::new();
         let mut defs: Vec<Name> = Vec::new();
         let mut op_uses = Vec::new();
         for block in &machine.blocks {
             uses.clear();
             defs.clear();
-            push_terminator_uses(block, &mut uses);
-            sort_dedup_if_needed(&mut uses);
+            push_terminator_uses(block, &mut op_uses);
+            for used in op_uses.drain(..) {
+                use_set.insert(used);
+            }
             for operation in block.operations.iter().rev() {
                 if let Some(defined) = operation_definition(operation) {
-                    if let Ok(idx) = uses.binary_search(&defined) {
-                        uses.remove(idx);
-                    }
+                    use_set.remove(defined);
                     defs.push(defined);
                 }
-                op_uses.clear();
                 push_operation_uses(operation, &mut op_uses);
                 for used in op_uses.drain(..) {
-                    if let Err(idx) = uses.binary_search(&used) {
-                        uses.insert(idx, used);
-                    }
+                    use_set.insert(used);
                 }
             }
             for defined in entry_definitions(block) {
-                if let Ok(idx) = uses.binary_search(&defined) {
-                    uses.remove(idx);
-                }
+                use_set.remove(defined);
                 defs.push(defined);
             }
+            use_set.drain_sorted_into(&mut uses);
             sort_dedup_if_needed(&mut defs);
             all_names.extend_from_slice(&uses);
             all_names.extend_from_slice(&defs);
@@ -797,5 +981,54 @@ mod liveness_worklist_tests {
             &def_bits,
         );
         assert_eq!(entering, vec![0b0001, 0b0011, 0b1011, 0b0001]);
+    }
+
+    #[test]
+    fn live_name_set_handles_dense_word_boundaries_and_sparse_deletions() {
+        use super::{LiveNameSet, Name, PlaceId, ValueId};
+
+        let val = |raw| Name::Value(ValueId::new(raw).expect("nonzero"));
+        let root = |raw| Name::Root(PlaceId::new(raw).expect("nonzero"));
+        let mut set = LiveNameSet::default();
+        for item in [
+            root(200_000),
+            val(129),
+            val(1),
+            root(64),
+            val(100_000),
+            val(64),
+            val(100_001),
+            root(1),
+            val(65),
+            root(100_000),
+        ] {
+            set.insert(item);
+        }
+        // Duplicate insert + remove dense & sparse entries + re-insert dense entry.
+        set.insert(val(64));
+        set.remove(val(64));
+        set.remove(val(100_000));
+        set.remove(root(100_000));
+        set.remove(val(999_999));
+        set.insert(val(65));
+
+        let mut drained = Vec::new();
+        set.drain_sorted_into(&mut drained);
+        assert_eq!(
+            drained,
+            vec![
+                val(1),
+                val(65),
+                val(129),
+                val(100_001),
+                root(1),
+                root(64),
+                root(200_000),
+            ]
+        );
+        // Set must be completely empty after drain for block-scratch reuse.
+        drained.clear();
+        set.drain_sorted_into(&mut drained);
+        assert!(drained.is_empty());
     }
 }

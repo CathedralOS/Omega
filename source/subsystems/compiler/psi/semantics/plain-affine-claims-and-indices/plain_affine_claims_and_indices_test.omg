@@ -220,20 +220,36 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     assert_true(|cpt|::plan_call_is_unreachable(@plan, s_clean1));
     assert_true(!|cpt|::plan_call_is_unreachable(@plan, s_missing));
 
-    // Assigned claim ID roster: sorted unique insert, next_id high-water, duplicate/overflow refusal.
+    // Assigned claim ID roster: O(1) dense bitset + sparse open table, next_id high-water, duplicate/overflow refusal.
     mutable roster: |cpt|::AssignedClaimRoster;
     |cpt|::roster_reset(@mutable roster);
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, 9u64) == |cpt|::ROSTER_OK);
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, 3u64) == |cpt|::ROSTER_OK);
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, 5u64) == |cpt|::ROSTER_OK);
     assert_true(roster.len == 3u64 && roster.next_id == 10u64);
-    assert_true(roster.ids[0u64] == 3u64 && roster.ids[1u64] == 5u64 && roster.ids[2u64] == 9u64);
+    assert_true(|cpt|::roster_contains(@roster, 3u64));
+    assert_true(|cpt|::roster_contains(@roster, 5u64));
+    assert_true(|cpt|::roster_contains(@roster, 9u64));
+    assert_true(!|cpt|::roster_contains(@roster, 4u64));
 
-    // Negative twins: duplicate ID, zero ID, and u64::MAX overflow all fail closed.
+    // Dense word boundary (64, 65, 512) and sparse open-table overflow (513, 100_000).
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 64u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 65u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 512u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 513u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 100000u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_contains(@roster, 64u64) && |cpt|::roster_contains(@roster, 65u64));
+    assert_true(|cpt|::roster_contains(@roster, 512u64) && |cpt|::roster_contains(@roster, 513u64));
+    assert_true(|cpt|::roster_contains(@roster, 100000u64));
+    assert_true(!|cpt|::roster_contains(@roster, 100001u64));
+    assert_true(roster.len == 8u64 && roster.next_id == 100001u64);
+
+    // Negative twins: dense/sparse duplicate ID, zero ID, and u64::MAX overflow all fail closed.
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, 5u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 100000u64) == |cpt|::ROSTER_ERR_DUPLICATE);
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, 0u64) == |cpt|::ROSTER_ERR_ZERO);
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, |cpt|::U64_MAX_VAL) == |cpt|::ROSTER_ERR_OVERFLOW);
-    assert_true(roster.len == 3u64 && roster.next_id == 10u64);
+    assert_true(roster.len == 8u64 && roster.next_id == 100001u64);
 
     // Call transfers & completion receipts flat sorted site tables:
     // ascending tail-push fast path, out-of-order insert, overwrite, and miss.

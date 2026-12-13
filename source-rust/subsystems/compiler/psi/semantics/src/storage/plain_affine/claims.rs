@@ -997,6 +997,91 @@ pub(super) struct Flow<'types> {
     disposable_type_parameter_types: Vec<StructuralTypeId>,
     pub plan: ClaimsPlan,
 }
+const CLAIM_SET_MAX_DENSE_WORDS: usize = 1024;
+const CLAIM_SET_SPARSE_INITIAL_SLOTS: usize = 16;
+
+/// O(1) uniqueness set for declared `ClaimId`s: packed `u64` bitset up to
+/// 65,536 IDs plus open-addressed overflow for larger sparse IDs.
+#[derive(Default)]
+struct SeenClaimIds {
+    dense_words: Vec<u64>,
+    sparse_slots: Vec<u64>,
+    sparse_len: usize,
+}
+
+impl SeenClaimIds {
+    fn key_hash(raw_id: u64) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(raw_id) as usize
+    }
+
+    fn grow_sparse(&mut self, new_capacity: usize) {
+        let mut rebuilt = vec![0u64; new_capacity];
+        let mask = new_capacity - 1;
+        for &existing in &self.sparse_slots {
+            if existing != 0 {
+                let mut slot_index = Self::key_hash(existing) & mask;
+                while rebuilt[slot_index] != 0 {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                rebuilt[slot_index] = existing;
+            }
+        }
+        self.sparse_slots = rebuilt;
+    }
+
+    fn insert(&mut self, id: ClaimId) -> bool {
+        let raw_id = id.get();
+        let zero_based = raw_id - 1;
+        if zero_based < (CLAIM_SET_MAX_DENSE_WORDS as u64) * 64 {
+            let word_index = (zero_based >> 6) as usize;
+            if word_index >= self.dense_words.len() {
+                self.dense_words.resize(word_index + 1, 0);
+            }
+            let bit_mask = 1u64 << (zero_based & 63);
+            if (self.dense_words[word_index] & bit_mask) != 0 {
+                return false;
+            }
+            self.dense_words[word_index] |= bit_mask;
+            return true;
+        }
+        if self.sparse_slots.is_empty() {
+            self.sparse_slots = vec![0u64; CLAIM_SET_SPARSE_INITIAL_SLOTS];
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::key_hash(raw_id) & mask;
+        loop {
+            let existing = self.sparse_slots[slot_index];
+            if existing == raw_id {
+                return false;
+            }
+            if existing == 0 {
+                break;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        if self.sparse_len.saturating_add(1).saturating_mul(4)
+            > self.sparse_slots.len().saturating_mul(3)
+        {
+            self.grow_sparse(self.sparse_slots.len().saturating_mul(2));
+            let mask = self.sparse_slots.len() - 1;
+            slot_index = Self::key_hash(raw_id) & mask;
+            while self.sparse_slots[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
+        self.sparse_slots[slot_index] = raw_id;
+        self.sparse_len += 1;
+        true
+    }
+
+    fn extend(&mut self, ids: impl IntoIterator<Item = ClaimId>) {
+        for id in ids {
+            self.insert(id);
+        }
+    }
+}
+
 impl<'types> Flow<'types> {
     /// Whether this walk checks claim rows the machine already publishes.
     pub(super) fn verifies(&self) -> bool {
@@ -1025,23 +1110,10 @@ impl<'types> Flow<'types> {
         if mode == Mode::Publish {
             publish_claims(&mut contract, &mut cache)?;
         }
-        fn insert_unique_claim(assigned: &mut Vec<ClaimId>, id: ClaimId) -> bool {
-            if assigned.last().is_some_and(|&last| last < id) {
-                assigned.push(id);
-                return true;
-            }
-            match assigned.binary_search(&id) {
-                Ok(_) => false,
-                Err(position) => {
-                    assigned.insert(position, id);
-                    true
-                }
-            }
-        }
-        let mut assigned: Vec<ClaimId> = Vec::new();
+        let mut assigned = SeenClaimIds::default();
         let mut next = 1;
         let mut check_id = |id: ClaimId| -> Result<(), Error> {
-            if !insert_unique_claim(&mut assigned, id) {
+            if !assigned.insert(id) {
                 return Err(Error::malformed("claim declaration repeats an identity"));
             }
             next = next.max(
@@ -1111,7 +1183,7 @@ impl<'types> Flow<'types> {
                 };
                 validate_bindings(expected, &rows)?;
                 for row in rows {
-                    if !insert_unique_claim(&mut assigned, row.claim) {
+                    if !assigned.insert(row.claim) {
                         return Err(Error::malformed("block claim repeats an identity"));
                     }
                     block_claims.push(EntryClaim {
@@ -1208,7 +1280,7 @@ impl<'types> Flow<'types> {
         }
         let indexed_published = indexed_published.into_iter().cloned().collect::<Vec<_>>();
         for claim in indexed_published.iter().flat_map(|row| &row.claims) {
-            if !insert_unique_claim(&mut assigned, claim.claim) {
+            if !assigned.insert(claim.claim) {
                 return Err(Error::malformed(
                     "an indexed completion repeats a claim identity",
                 ));
@@ -1251,11 +1323,10 @@ impl<'types> Flow<'types> {
                     _ => {}
                 }
             }
-            sort_dedup_if_needed(&mut assigned);
             if loan_completions
                 .iter()
                 .flat_map(|row| &row.claims)
-                .any(|binding| !insert_unique_claim(&mut assigned, binding.claim))
+                .any(|binding| !assigned.insert(binding.claim))
             {
                 return Err(Error::malformed(
                     "loan completion reuses a declared claim identity",
@@ -2642,5 +2713,24 @@ mod claims_plan_table_tests {
         assert_eq!(plan.call_frontier(absent), None);
         assert_eq!(plan.released_claim_at(absent), None);
         assert!(!plan.call_is_unreachable(absent));
+    }
+
+    #[test]
+    fn seen_claim_ids_handles_dense_word_boundaries_and_sparse_overflow() {
+        let mut seen = SeenClaimIds::default();
+        for raw_id in [1u64, 64, 65, 128, 129, 65_536] {
+            let id = ClaimId::new(raw_id).expect("nonzero claim");
+            assert!(seen.insert(id));
+            assert!(!seen.insert(id));
+        }
+        for offset in (0u64..32).rev() {
+            let id = ClaimId::new(100_000 + offset * 13).expect("nonzero claim");
+            assert!(seen.insert(id));
+            assert!(!seen.insert(id));
+        }
+        for offset in 0u64..32 {
+            let id = ClaimId::new(100_000 + offset * 13).expect("nonzero claim");
+            assert!(!seen.insert(id));
+        }
     }
 }
