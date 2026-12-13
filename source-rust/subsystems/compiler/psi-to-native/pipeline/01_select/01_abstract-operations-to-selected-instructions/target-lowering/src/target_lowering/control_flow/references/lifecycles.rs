@@ -72,11 +72,10 @@ pub(crate) fn discard_subtree(
     if !contains_reference(types, selected) {
         return Ok(false);
     }
-    live.references.retain(|(carrier, path), _| {
-        *carrier != source
-            || !path
-                .strip_prefix(prefix)
-                .is_some_and(|relative| !relative.contains(&StructuralPathSegment::Referent))
+    live.references.retain_for_first_key(&source, |path, _| {
+        !path
+            .strip_prefix(prefix)
+            .is_some_and(|relative| !relative.contains(&StructuralPathSegment::Referent))
     });
     Ok(true)
 }
@@ -183,10 +182,9 @@ pub(crate) fn subtree_leaves(
     if leaf_type(types, contract, &argument.path) != Some(nested) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    for ((carrier, source_path), descriptor) in &live.references {
-        if *carrier != argument.place {
-            continue;
-        }
+    for ((carrier, source_path), descriptor) in
+        live.references.entries_for_first_key(&argument.place)
+    {
         let Some(path) = source_path.strip_prefix(argument.path.as_slice()) else {
             continue;
         };

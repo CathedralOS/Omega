@@ -440,19 +440,25 @@ impl<K, V> SortedMap<K, V> {
 
 impl<K: Ord, V> SortedMap<K, V> {
     pub(crate) fn from_unsorted(mut entries: Vec<(K, V)>) -> Self {
+        if entries.len() <= 1 || entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            return Self { entries };
+        }
         entries.sort_by(|(left, _), (right, _)| left.cmp(right));
-        // Keep last value for duplicate keys, matching `BTreeMap::from_iter`.
-        let mut deduped: Vec<(K, V)> = Vec::with_capacity(entries.len());
-        for (key, value) in entries {
-            if let Some(last) = deduped.last_mut()
-                && last.0 == key
-            {
-                last.1 = value;
+        // Keep last value for duplicate keys, matching `BTreeMap::from_iter`,
+        // coalescing in place without allocating a second buffer.
+        let mut write_index = 0usize;
+        for read_index in 0..entries.len() {
+            if write_index > 0 && entries[write_index - 1].0 == entries[read_index].0 {
+                entries.swap(write_index - 1, read_index);
             } else {
-                deduped.push((key, value));
+                if write_index != read_index {
+                    entries.swap(write_index, read_index);
+                }
+                write_index += 1;
             }
         }
-        Self { entries: deduped }
+        entries.truncate(write_index);
+        Self { entries }
     }
 
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
@@ -472,6 +478,23 @@ impl<K: Ord, V> SortedMap<K, V> {
     }
 
     pub(crate) fn get_or_insert_with(&mut self, key: K, init: impl FnOnce() -> V) -> &mut V {
+        if let Some((last_key, _)) = self.entries.last() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, init()));
+                    let last_index = self.entries.len() - 1;
+                    return &mut self.entries[last_index].1;
+                }
+                std::cmp::Ordering::Equal => {
+                    let last_index = self.entries.len() - 1;
+                    return &mut self.entries[last_index].1;
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, init()));
+            return &mut self.entries[0].1;
+        }
         match self
             .entries
             .binary_search_by(|(existing, _)| existing.cmp(&key))
@@ -491,6 +514,21 @@ impl<K: Ord, V> SortedMap<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some((last_key, last_value)) = self.entries.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, value));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_value, value));
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, value));
+            return None;
+        }
         match self
             .entries
             .binary_search_by(|(existing, _)| existing.cmp(&key))
@@ -504,11 +542,72 @@ impl<K: Ord, V> SortedMap<K, V> {
     }
 
     pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
+        if let Some((last_key, _)) = self.entries.last() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => return None,
+                std::cmp::Ordering::Equal => return self.entries.pop().map(|(_, value)| value),
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            return None;
+        }
         let index = self
             .entries
             .binary_search_by(|(existing, _)| existing.cmp(key))
             .ok()?;
         Some(self.entries.remove(index).1)
+    }
+}
+
+impl<A: Ord, B, V> SortedMap<(A, B), V> {
+    pub(crate) fn entries_for_first_key(&self, first: &A) -> &[((A, B), V)] {
+        if self.entries.is_empty() {
+            return &[];
+        }
+        let start_index = self
+            .entries
+            .partition_point(|((candidate, _), _)| candidate < first);
+        if start_index == self.entries.len() || &self.entries[start_index].0.0 != first {
+            return &[];
+        }
+        let run_len =
+            self.entries[start_index..].partition_point(|((candidate, _), _)| candidate == first);
+        &self.entries[start_index..start_index + run_len]
+    }
+
+    pub(crate) fn retain_for_first_key(
+        &mut self,
+        first: &A,
+        mut predicate: impl FnMut(&B, &mut V) -> bool,
+    ) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let start_index = self
+            .entries
+            .partition_point(|((candidate, _), _)| candidate < first);
+        if start_index == self.entries.len() || &self.entries[start_index].0.0 != first {
+            return;
+        }
+        let run_len =
+            self.entries[start_index..].partition_point(|((candidate, _), _)| candidate == first);
+        let end_index = start_index + run_len;
+        let mut write_index = start_index;
+        for read_index in start_index..end_index {
+            let keep = {
+                let ((_, second), value) = &mut self.entries[read_index];
+                predicate(second, value)
+            };
+            if keep {
+                if write_index != read_index {
+                    self.entries.swap(write_index, read_index);
+                }
+                write_index += 1;
+            }
+        }
+        if write_index < end_index {
+            self.entries.drain(write_index..end_index);
+        }
     }
 }
 
@@ -605,6 +704,42 @@ mod tests {
             ((2u32, 1u32), "B"),
         ]);
         assert_eq!(m, built);
+
+        let strictly_sorted =
+            SortedMap::from_unsorted(vec![((1u32, 0u32), "a"), ((2u32, 1u32), "B")]);
+        assert_eq!(m, strictly_sorted);
+    }
+
+    #[test]
+    fn sorted_map_tail_fast_paths_and_first_key_prefix_queries() {
+        let mut map = SortedMap::new();
+        assert_eq!(map.insert((1u32, 10u32), "a"), None);
+        assert_eq!(map.insert((2u32, 1u32), "b1"), None);
+        assert_eq!(map.insert((2u32, 2u32), "b2"), None);
+        assert_eq!(map.insert((2u32, 3u32), "b3"), None);
+        assert_eq!(*map.get_or_insert_with((3u32, 0u32), || "c"), "c");
+        assert_eq!(*map.get_or_insert_with((3u32, 0u32), || "ignored"), "c");
+
+        assert!(map.entries_for_first_key(&0u32).is_empty());
+        assert!(map.entries_for_first_key(&9u32).is_empty());
+        assert_eq!(
+            map.entries_for_first_key(&2u32),
+            &[
+                ((2u32, 1u32), "b1"),
+                ((2u32, 2u32), "b2"),
+                ((2u32, 3u32), "b3"),
+            ]
+        );
+
+        map.retain_for_first_key(&9u32, |_, _| false);
+        map.retain_for_first_key(&2u32, |second, _| *second == 2u32);
+        assert_eq!(map.entries_for_first_key(&2u32), &[((2u32, 2u32), "b2")]);
+        assert_eq!(map.remove(&(4u32, 0u32)), None);
+        assert_eq!(map.remove(&(3u32, 0u32)), Some("c"));
+        assert_eq!(
+            map.into_iter().collect::<Vec<_>>(),
+            vec![((1u32, 10u32), "a"), ((2u32, 2u32), "b2")]
+        );
     }
 
     #[test]

@@ -252,11 +252,10 @@ pub(crate) fn moved_argument_leaves(
         {
             continue;
         }
-        for ((carrier, path), leaf) in &live.references {
-            if *carrier == argument.place
-                && path
-                    .strip_prefix(argument.path.as_slice())
-                    .is_some_and(|relative| !relative.contains(&StructuralPathSegment::Referent))
+        for ((carrier, path), leaf) in live.references.entries_for_first_key(&argument.place) {
+            if path
+                .strip_prefix(argument.path.as_slice())
+                .is_some_and(|relative| !relative.contains(&StructuralPathSegment::Referent))
             {
                 moved.insert((*carrier, path.clone()), leaf.clone());
             }
