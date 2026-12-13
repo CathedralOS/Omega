@@ -2621,8 +2621,12 @@ machine run_vm(
                 set_reg(vm, rb, ins.dst, sv25);
                 walk(src, prog, pool, vm)
             }, // OP_SELECT
-            _ if pool.checked_boolean -> fail_vm(vm, 211),
-            _ -> walk(src, prog, pool, vm)
+            _ -> {
+                transition pool.checked_boolean {
+                    true -> fail_vm(vm, 211),
+                    _ -> walk(src, prog, pool, vm)
+                }
+            }
         }
     }
     machine exec_hi(
@@ -2811,8 +2815,12 @@ machine run_vm(
                 exec_reflect_query(src, prog, vm, rb, ins);
                 walk(src, prog, pool, vm)
             }, // OP_REFLECT_QUERY
-            _ if pool.checked_boolean -> fail_vm(vm, 212),
-            _ -> walk(src, prog, pool, vm)
+            _ -> {
+                transition pool.checked_boolean {
+                    true -> fail_vm(vm, 212),
+                    _ -> walk(src, prog, pool, vm)
+                }
+            }
         }
     }
     machine exec_bits_extract(
