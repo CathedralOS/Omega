@@ -756,6 +756,38 @@ machine consumed_storage_sites(
     |fix|::require_true(|cli|::cli_check_source_diag("copy.omg", reusable, ts, prog, ir, cs, @mutable buf) && buf.len == 0);
 }
 
+machine domain_cast_sites(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: |diag|::DiagBuffer;
+    let local: @[u8] = "domain u32::Positive requires self > 0; machine main() { let raw: u32 = 0; let pos: u32 in u32::Positive = raw as + u32::Positive; }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("cast.omg", local, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE
+        && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "cannot prove the value of this cast is in the domain it adds in machine `main` state `entry` local `pos`: domain `u32::Positive` requires `self > 0`"
+    ));
+    let detail: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message("", detail, @mutable buf) && slice_contains(@buf.bytes[..], buf.len, "domain predicate not proved"));
+    // An assertion without a corresponding admission is not a cast.
+    ir.inst_count = cs.err_inst;
+    let bare: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(local, bare, @mutable buf) && slice_contains(@buf.bytes[..], buf.len, "domain predicate not proved"));
+    let grouped: @[u8] = "domain u64::Range requires self > 0 && self < 5; machine issue() -> u64 in u64::Range { 0u64 as + u64::Range }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("range.omg", grouped, ts, prog, ir, cs, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "in machine `issue` state `entry` return value: domain `u64::Range` requires `self > 0 && self < 5`"
+    ));
+}
+
 machine contract_failure_sites(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

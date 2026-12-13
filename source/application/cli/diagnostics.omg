@@ -719,6 +719,10 @@ public data CheckMessage [copy] {
     clause: u64;
     predicate_start: u64;
     predicate_length: u64;
+    domain_start: u64;
+    domain_length: u64;
+    base_start: u64;
+    base_length: u64;
     index_op: u8;
     extent: u64;
     constant_index: bool;
@@ -743,7 +747,7 @@ public machine checked_message(
     let named: bool = site && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE;
     transition {
         site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, carrier),
-        named && carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) -> {
+        named && ((carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW)) || (code == |cst|::CHK_DOMAIN_PREDICATE && ir.insts[index].op == |psi|::OP_DOMAIN_ASSERT)) -> {
             mutable message: CheckMessage = CheckMessage {
                 code: code,
                 carrier: carrier,
@@ -751,9 +755,18 @@ public machine checked_message(
                 caller_length: prog.decls[owner].name_len,
                 ..
             };
-            let result_id: u64 = ir.insts[index].dst;
-            match result_id > 0 && result_id <= ir.val_count && result_id < |psi|::MAX_VALS && index + 1 <= ir.inst_count && index + 1 < |psi|::MAX_INSTS {
-                true -> bind_result(ir, ir.insts[index + 1], result_id, @mutable message),
+            let producer: u64 = match code == |cst|::CHK_DOMAIN_PREDICATE {
+                true -> domain_cast(prog, ir, index, ir.insts[index], @mutable message),
+                _ -> index
+            };
+            match producer > 0 && producer < ir.inst_count && producer < |psi|::MAX_INSTS - 1 {
+                true -> {
+                    let result_id: u64 = ir.insts[producer].dst;
+                    match result_id > 0 && result_id <= ir.val_count && result_id < |psi|::MAX_VALS {
+                        true -> bind_result(ir, ir.insts[producer + 1], result_id, @mutable message),
+                        _ -> {}
+                    };
+                },
                 _ -> {}
             };
             message
@@ -836,8 +849,60 @@ public machine checked_message(
         _ -> CheckMessage { code: code, carrier: carrier, .. }
     }
 
-    // Only a literal producer names a constant index. Flow facts may be
-    // narrower than the expression, or already restored after a failed proof.
+    // Restoration checks can also emit a domain assertion. Only an
+    // admission at this same site, for this bit, identifies a cast.
+    machine domain_cast(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        index: u64,
+        failed: |psi|::Inst,
+        message: @mutable CheckMessage
+    ) -> u64 {
+        let bit: u64 = failed.imm;
+        let next: u64 = after_assertion(ir, index, ir.contract_group_count as u64);
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 && next > index && next <= ir.inst_count && next < |psi|::MAX_INSTS {
+            true -> {
+                let admit: |psi|::Inst = ir.insts[next];
+                let domain_id: u64 = prog.domains[bit].decl_id;
+                transition admit.op == |psi|::OP_ADMIT_DOMAIN && admit.src_tok == failed.src_tok && (admit.imm & |arena|::bit_u64(bit as u8)) != 0
+                        && domain_id > 0 && domain_id <= prog.decl_count && domain_id < |arena|::MAX_DECLS && prog.decls[domain_id].kind == |arena|::DECL_DOMAIN {
+                    true -> {
+                        message.domain_start = prog.decls[domain_id].name_start;
+                        message.domain_length = prog.decls[domain_id].name_len;
+                        message.base_start = prog.domains[bit].carrier_start;
+                        message.base_length = prog.domains[bit].carrier_len;
+                        message.predicate_start = prog.domains[bit].pred_start;
+                        message.predicate_length = prog.domains[bit].pred_len;
+                        next
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    // Every conjunct of a cast shares the admission after its group.
+    machine after_assertion(
+        ir: @|psi|::TerminalMachine,
+        index: u64,
+        count: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            count > 0 && count <= 32 -> {
+                let group: |psi|::ContractGroup = ir.contract_groups[count - 1];
+                transition group.is_assert == 1 && (group.start_inst as u64) <= index && index < (group.end_inst as u64) {
+                    true -> (group.end_inst as u64),
+                    _ -> after_assertion(ir, index, count - 1)
+                }
+            },
+            count == 0 && index < |psi|::MAX_INSTS -> (index + 1),
+            _ -> 0
+        }
+    }
+
     // A direct consumer identifies the binding without guessing from
     // nearby source tokens. Intermediate expressions retain the owner.
     machine bind_result(
@@ -859,6 +924,8 @@ public machine checked_message(
         };
     }
 
+    // Only a literal producer names a constant index. Flow facts may be
+    // narrower than the expression, or already restored after a failed proof.
     machine index_message(
         ir: @|psi|::TerminalMachine,
         before: u64,
@@ -932,7 +999,21 @@ machine append_check_message(
     let code: u8 = message.code;
     let caller: bool = message.caller_length > 0 && message.caller_length <= 128 && message.caller_start <= src.length && message.caller_length <= src.length - message.caller_start;
     let target: bool = message.target_length > 0 && message.target_length <= 128 && message.target_start <= src.length && message.target_length <= src.length - message.target_start;
+    let base: u64 = message.base_start;
+    let width: u64 = message.base_length;
+    let name: u64 = message.domain_start;
+    let size: u64 = message.domain_length;
+    let cast_site: bool = code == |cst|::CHK_DOMAIN_PREDICATE && caller && width > 0 && width <= 128 && base <= src.length && width <= src.length - base
+        && printable(src, base, width) && size > 0 && size <= 128 && name <= src.length && size <= src.length - name && printable(src, name, size);
     let written: bool = match {
+        cast_site ->
+            diag_push_slice(out, "cannot prove the value of this cast is in the domain it adds") && append_owner(src, message, target, out) && diag_push_slice(
+                out,
+                ": domain `"
+            ) && diag_push_subslice(out, src, base, width) && diag_push_slice(out, "::") && diag_push_subslice(out, src, name, size) && diag_push_slice(
+                out,
+                "`"
+            ),
         message.index_op == |psi|::OP_INDEX_READ || message.index_op == |psi|::OP_INDEX_WRITE ->
             diag_push_slice(out, "cannot prove index") && (!message.constant_index || (diag_push_slice(out, " `") && diag_push_u64(out, message.index)
                 && diag_push_slice(out, "`"))) && diag_push_slice(out, " is within length ") && diag_push_u64(out, message.extent),
@@ -975,7 +1056,12 @@ machine append_check_message(
     // A diagnostic is one record. Never emit a partial predicate or introduce
     // a second line from a multi-line contract into the record.
     match written && caller && len > 0 && len <= 256 && start <= src.length && len <= src.length - start && printable(src, start, len) {
-        true -> diag_push_slice(out, ": ") && diag_push_subslice(out, src, start, len),
+        true ->
+            match {
+                cast_site -> diag_push_slice(out, " requires `") && diag_push_subslice(out, src, start, len) && diag_push_slice(out, "`"),
+                code == |cst|::CHK_DOMAIN_PREDICATE -> written,
+                _ -> diag_push_slice(out, ": ") && diag_push_subslice(out, src, start, len)
+            },
         _ -> written
     }
 
