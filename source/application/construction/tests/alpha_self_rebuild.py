@@ -613,6 +613,57 @@ public machine main() -> u8 {
     )
 
 
+def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
+    """Reach both source limits together, then exceed each independently."""
+    unit_limit = 192 * 1024
+    retained_limit = 256 * 1024
+    helper = b"public machine helper() -> u8 { 1 }\n"
+    main = b"public machine main() -> u8 { 42 }\n"
+
+    def packet(first: bytes, second: bytes, extra: int = 0) -> bytes:
+        # The final byte belongs to the selected Build path. Its lookup must
+        # accept an exclusive end offset equal to the retained capacity.
+        units = [(0, "helper.omg", first), (0, "main.omg", second)]
+        units.extend((0, f"extra{i}.omg", b"\n") for i in range(extra))
+        return encode_packet(
+            packages=[("sized", 0)],
+            edges=[],
+            units=units,
+            entry_unit=1,
+            entry_name="main",
+            build_sources=[(0, "build.omg", build)],
+            build_entries=[(0, 0)],
+        )
+
+    # The ninth header word includes names, paths and Build bytes.
+    overhead = struct.unpack_from("<I", packet(b"", b""), 32)[0]
+    first = helper.ljust(unit_limit)
+    second = main.rjust(retained_limit - overhead - unit_limit)
+    assert len(second) > len(main)
+    at_limit = packet(first, second)
+    over_unit = packet(first + b" ", second[1:])
+    over_total = packet(first, b" " + second)
+    at_count = packet(helper, main, extra=62)
+    over_count = packet(helper, main, extra=63)
+    for limit, data in (("bytes", at_limit), ("unit count", at_count)):
+        tapes = []
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=data, capture_output=True)
+            assert result.returncode == 0 and result.stdout and not result.stderr, (
+                f"{compiler} rejected the exact {limit} limit with exit {result.returncode}"
+            )
+            tapes.append(result.stdout)
+        assert tapes[0] == tapes[1]
+        assert run_alpha_native(tapes[0]) == (42, b"")
+
+    for limit, data in (("unit", over_unit), ("aggregate", over_total), ("unit count", over_count)):
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=data, capture_output=True)
+            assert result.returncode == 252 and not result.stdout and not result.stderr, (
+                f"{compiler} returned exit {result.returncode} for an over-limit {limit}"
+            )
+
+
 def verify_full_multi_unit_self_compilation(binary: Path) -> None:
     """Compile all six authored units of source/application/construction/
     (main.omg, alpha_compiler.omg, alpha_compiler_core.omg, build_sources.omg,
@@ -693,17 +744,18 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         nat_code, nat_out = run_alpha_native(f_g2.stdout, b"")
         assert nat_code == 42 and nat_out == b""
 
+        verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
+
     print(
         f"PASS: Full 6-unit FullGen1 == FullGen2 == FullGen3 fixed point verified "
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)})"
     )
 
-    # Verify streaming compaction on the complete construction closure, plus a
-    # negative twin where retained authored bytes exceed 196,608 (exit 252).
+    # Verify streaming compaction on the complete construction closure.
     from independent import construct as construct_mod  # noqa: E402
 
     prod_pkt, _ = construct_mod.compiler_input(with_build_sources=True)
-    assert len(prod_pkt) > 196608
+    assert len(prod_pkt) > 256 * 1024
     p1 = subprocess.run([str(binary)], input=prod_pkt, capture_output=True)
     assert p1.returncode == 0 and len(p1.stdout) > 0 and p1.stderr == b"", (
         f"ProductGen1 failed: exit={p1.returncode}, out={len(p1.stdout)}B"
@@ -714,20 +766,6 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
     )
     p3_rc, p3_tape = run_alpha_native(p2_tape, prod_pkt)
     assert p3_rc == 0 and p3_tape == p2_tape, "ProductGen2 != ProductGen3"
-
-    # Negative twin: > 196,608 retained authored bytes inside a <= 4 MiB packet
-    # must still be rejected with STATUS_CAPACITY (252) and empty stdout.
-    big_authored = b"public machine main() -> u8 { 0 }\n" + (b"// " + b"a" * 97 + b"\n") * 2000
-    over_ret_pkt = encode_packet(
-        packages=[("big", 0)],
-        edges=[],
-        units=[(0, "main.omg", big_authored)],
-        entry_unit=0,
-        entry_name="main",
-    )
-    assert 196608 < len(over_ret_pkt) <= 4194304
-    or_rc, or_out = run_alpha_native(p2_tape, over_ret_pkt)
-    assert or_rc == 252 and or_out == b""
 
     print(
         f"PASS: Full {len(prod_pkt)}-byte un-stubbed product.bin ProductGen1 == ProductGen2 == ProductGen3 "

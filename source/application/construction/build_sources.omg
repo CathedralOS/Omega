@@ -10,7 +10,7 @@ machine byte_slice(
     start: u64,
     end: u64
 ) -> @[u8] {
-    transition start < end && end <= input.buffer_length as u64 && end <= 229376 {
+    transition start < end && end <= input.buffer_length as u64 && end <= |input_packet|::MAX_BUFFER_BYTES {
         true -> view(input, start, end),
         _ -> empty(input)
     }
@@ -20,7 +20,7 @@ machine byte_slice(
         start: u64,
         end: u64
     ) -> @[u8]
-        requires start <= end && end <= 229376
+        requires start <= end && end <= |input_packet|::MAX_BUFFER_BYTES
     {
         @input.bytes[start..end]
     }
@@ -450,8 +450,7 @@ public machine check_closed_input(
     ) {
         transition input.has_build_sources {
             true -> validate_build(input),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -459,8 +458,7 @@ public machine check_closed_input(
         input: @|input_packet|::ConstructionInput
     ) {
         transition build_evidence_valid(input) {
-            true -> {
-            },
+            true -> {},
             _ -> |input_packet|::malformed()
         }
     }

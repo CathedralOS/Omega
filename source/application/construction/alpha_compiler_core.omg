@@ -3,7 +3,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Allow multiple units and their package paths to share a larger arena
 // without increasing the maximum source handled by one lexer pass.
-public const PKT_CAP: u64 = 229376;
+public const PKT_CAP: u64 = 262144;
 public const MAX_UNIT_BYTES: u64 = 196608;
 public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 160;
@@ -128,7 +128,7 @@ public const REG_SP: u8 = 253;
 public const REG_WORD: u8 = 252;
 
 public data CompilerState {
-    pkt: [u8; 229376];
+    pkt: [u8; 262144];
     pkt_len: u64;
     src_start: u64;
     src_end: u64;
