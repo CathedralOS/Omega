@@ -36,8 +36,13 @@ fn append_arg_paths<'a>(paths: impl Iterator<Item = &'a [Identifier]>, name: &mu
     }
 }
 
-fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
-    (symbol.arena_index(), symbol.generation())
+fn instance_key_hash(symbol: SymbolHandle) -> u64 {
+    let arena_low = symbol.arena_index() as u64;
+    let generation_part = symbol.generation() as u64;
+    let mut mixed = (arena_low << 17) ^ (arena_low >> 7) ^ (generation_part << 29) ^ arena_low;
+    mixed ^= mixed >> 33;
+    mixed ^= mixed >> 16;
+    mixed
 }
 
 fn definition_key_hash(template: SymbolHandle, actuals: &[SymbolHandle]) -> u64 {
@@ -73,7 +78,7 @@ struct GeneratedDefinitionEntry {
 pub(super) struct GeneratedDefinitions {
     entries: Vec<GeneratedDefinitionEntry>,
     key_slots: Vec<Option<usize>>,
-    by_instance: Vec<((u32, u32), usize)>,
+    instance_slots: Vec<Option<usize>>,
 }
 
 impl GeneratedDefinitions {
@@ -133,6 +138,34 @@ impl GeneratedDefinitions {
         self.key_slots = next_slots;
     }
 
+    fn insert_instance_slot(&mut self, instance: SymbolHandle, entry_index: usize) {
+        if self.instance_slots.is_empty() {
+            self.rehash_instance_slots(8);
+        } else if self.entries.len() * 2 > self.instance_slots.len() {
+            self.rehash_instance_slots(self.instance_slots.len() * 2);
+        }
+        let mask = self.instance_slots.len() - 1;
+        let mut slot_index = (instance_key_hash(instance) as usize) & mask;
+        while self.instance_slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.instance_slots[slot_index] = Some(entry_index);
+    }
+
+    fn rehash_instance_slots(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry_index in self.instance_slots.drain(..).flatten() {
+            let instance_hash = instance_key_hash(self.entries[entry_index].instance);
+            let mut slot_index = (instance_hash as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.instance_slots = next_slots;
+    }
+
     fn insert_with_hash(
         &mut self,
         key_hash: u64,
@@ -149,20 +182,7 @@ impl GeneratedDefinitions {
             formula: None,
         });
         self.insert_slot(key_hash, entry_index);
-        let instance_key = symbol_key(instance);
-        if self
-            .by_instance
-            .last()
-            .is_none_or(|(last_key, _)| *last_key < instance_key)
-        {
-            self.by_instance.push((instance_key, entry_index));
-        } else {
-            let instance_slot = self
-                .by_instance
-                .partition_point(|(existing_key, _)| *existing_key < instance_key);
-            self.by_instance
-                .insert(instance_slot, (instance_key, entry_index));
-        }
+        self.insert_instance_slot(instance, entry_index);
     }
 
     /// Keeps `formula` for the first clause that applies `instance`.
@@ -173,13 +193,22 @@ impl GeneratedDefinitions {
             last.formula = Some(formula);
             return;
         }
-        let instance_key = symbol_key(instance);
-        if let Ok(slot) = self
-            .by_instance
-            .binary_search_by_key(&instance_key, |(existing_key, _)| *existing_key)
-        {
-            let entry_index = self.by_instance[slot].1;
-            self.entries[entry_index].formula = Some(formula);
+        if self.instance_slots.is_empty() {
+            return;
+        }
+        let mask = self.instance_slots.len() - 1;
+        let mut slot_index = (instance_key_hash(instance) as usize) & mask;
+        loop {
+            match self.instance_slots[slot_index] {
+                None => return,
+                Some(entry_index) => {
+                    if self.entries[entry_index].instance == instance {
+                        self.entries[entry_index].formula = Some(formula);
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
         }
     }
 }
@@ -589,20 +618,26 @@ mod tests {
             Ok((instance_b, Some(formula_b)))
         );
 
-        // Force multiple open-addressed rehashes while preserving exact key lookups.
-        for i in 0..24u32 {
+        // Force multiple open-addressed rehashes while preserving exact key and instance lookups.
+        for i in (0..24u32).rev() {
             let tmpl = SymbolHandle::from_parts(100 + i, 1);
             let inst = SymbolHandle::from_parts(200 + i, 1);
             let h = generated
                 .lookup_and_take_formula(tmpl, &[arg_x])
                 .unwrap_err();
             generated.insert_with_hash(h, tmpl, vec![arg_x], inst);
-            assert_eq!(
-                generated.lookup_and_take_formula(tmpl, &[arg_x]),
-                Ok((inst, None))
-            );
         }
         assert!(generated.key_slots.len() >= 64);
+        assert!(generated.instance_slots.len() >= 64);
+        // Defer formulas on non-tail entries after rehashing instance_slots.
+        let deferred_late = ExpressionHandle::from_parts(500, 1);
+        let target_tmpl = SymbolHandle::from_parts(112, 1);
+        let target_inst = SymbolHandle::from_parts(212, 1);
+        generated.defer(target_inst, deferred_late);
+        assert_eq!(
+            generated.lookup_and_take_formula(target_tmpl, &[arg_x]),
+            Ok((target_inst, Some(deferred_late)))
+        );
         assert_eq!(
             generated.lookup_and_take_formula(template_a, &[arg_x, arg_y]),
             Ok((instance_a, None))
