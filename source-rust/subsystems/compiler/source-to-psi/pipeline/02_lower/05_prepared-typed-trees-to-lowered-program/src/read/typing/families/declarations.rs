@@ -348,9 +348,7 @@ impl Program<'_> {
         if let Err(position) = self.self_containing.binary_search(&record) {
             self.self_containing.insert(position, record);
         }
-        if let Err(position) = self.value_records.binary_search(&record) {
-            self.value_records.insert(position, record);
-        }
+        self.value_records.insert(record);
         self.families.push(FamilyRecord {
             record,
             declaration: symbol,

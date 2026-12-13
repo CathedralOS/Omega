@@ -505,9 +505,7 @@ impl<'t> Program<'t> {
             erased: Vec::new(),
         };
         let record = self.push_record_row(record_type, source);
-        if let Err(position) = self.value_records.binary_search(&record) {
-            self.value_records.insert(position, record);
-        }
+        self.value_records.insert(record);
         self.admitted_declarations.include(symbol);
         self.quotients.push(QuotientRecord {
             record,
@@ -724,9 +722,7 @@ impl<'t> Program<'t> {
             erased: Vec::new(),
         };
         let record = self.push_record_row(record_type, source);
-        if let Err(position) = self.value_records.binary_search(&record) {
-            self.value_records.insert(position, record);
-        }
+        self.value_records.insert(record);
         self.admitted_declarations.include(symbol);
         self.executable_quotients.push(ExecutableQuotient {
             record,

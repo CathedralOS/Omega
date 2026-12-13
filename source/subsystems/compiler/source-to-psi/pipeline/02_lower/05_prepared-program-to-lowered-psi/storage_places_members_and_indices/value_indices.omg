@@ -183,8 +183,7 @@ machine collect_indices_loop(
                                     out_ids[cur] = row.field_id;
                                     $out_count = cur + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             collect_indices_loop(erased, count, out_ids, out_count, status, idx + 1u64)
                         }
@@ -439,6 +438,75 @@ public machine plan_field_zero(
                                 }
                             }
                     }
+            }
+        }
+    }
+}
+
+// 1:1 mirror of Stage 05 `read/read.rs` `value_records: arena::IdSet<StructuralTypeId>`:
+// O(1) dense bitset tracking structural record IDs whose full nested source
+// types were read for value uses, without O(N^2) sorted-vector shifts.
+
+public data ValueRecordSet [copy] {
+    any_recorded: bool;
+    record_count: u64;
+}
+
+public machine new_value_record_set(
+) -> ValueRecordSet {
+    ValueRecordSet { any_recorded: false, record_count: 0u64 }
+}
+
+public machine mark_value_record_id(
+    set: @mutable ValueRecordSet,
+    words: @mutable [u64],
+    record_id: u64
+) -> bool {
+    match record_id == 0u64 {
+        true -> false,
+        false -> {
+            let bit_position: u64 = record_id - 1u64;
+            let word_index: u64 = bit_position / 64u64;
+            let bit_offset: u64 = bit_position % 64u64;
+            match word_index < words.length {
+                false -> false,
+                true -> {
+                    let bit_mask: u64 = 1u64 << bit_offset;
+                    let current_word: u64 = words[word_index];
+                    match (current_word & bit_mask) != 0u64 {
+                        true -> false,
+                        false -> {
+                            words[word_index] = current_word | bit_mask;
+                            set.any_recorded = true;
+                            match set.record_count < 18446744073709551615u64 {
+                                true -> {
+                                    set.record_count = set.record_count + 1u64;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine value_record_contains(
+    set: ValueRecordSet,
+    words: @[u64],
+    record_id: u64
+) -> bool {
+    match !set.any_recorded || record_id == 0u64 {
+        true -> false,
+        false -> {
+            let bit_position: u64 = record_id - 1u64;
+            let word_index: u64 = bit_position / 64u64;
+            let bit_offset: u64 = bit_position % 64u64;
+            match word_index < words.length {
+                false -> false,
+                true -> (words[word_index] & (1u64 << bit_offset)) != 0u64
             }
         }
     }

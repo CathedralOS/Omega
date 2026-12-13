@@ -205,8 +205,8 @@ pub(crate) struct AppliedOperation {
 pub(crate) struct Program<'t> {
     pub(crate) field_openings: field_openings::FieldOpenings,
     type_purpose: storage_metadata::TypePurpose,
-    /// Sorted record IDs whose full nested source types were read for value uses.
-    value_records: Vec<StructuralTypeId>,
+    /// Dense bitset of record IDs whose full nested source types were read for value uses.
+    value_records: arena::IdSet<StructuralTypeId>,
     pub publication: terminal_codec::TerminalPublication,
     pub(super) typed: &'t TypedTrees,
     /// Declarations accepted by this reader before source checks run.
@@ -793,7 +793,7 @@ impl<'t> Program<'t> {
             typed,
             type_purpose: storage_metadata::TypePurpose::Value,
             field_openings: Default::default(),
-            value_records: Vec::new(),
+            value_records: arena::IdSet::new(),
             admitted_declarations:
                 crate::source_state::references::DeclarationSelection::from_symbols([]),
             admitted_bodies: crate::source_state::references::DeclarationSelection::from_symbols([]),

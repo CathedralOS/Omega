@@ -13,8 +13,7 @@ machine assert_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -249,4 +248,26 @@ public machine test_field_zero_expansion_plans()
     dyn_in.shape.shape_kind = |vi|::shape_dynamic_array();
     let dyn_res: |vi|::ZeroPlanResult = |vi|::plan_field_zero(@dyn_in);
     assert_true(dyn_res.status == |vi|::vi_err_dynamic_array_unserved());
+}
+
+public machine test_value_records_dense_bitset()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+{
+    mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable set: |vi|::ValueRecordSet = |vi|::new_value_record_set();
+    assert_true(!|vi|::value_record_contains(set, @words[..], 1u64));
+    assert_true(|vi|::mark_value_record_id(@mutable set, @mutable words[..], 5u64));
+    assert_true(|vi|::mark_value_record_id(@mutable set, @mutable words[..], 130u64));
+    assert_true(|vi|::mark_value_record_id(@mutable set, @mutable words[..], 1u64));
+    assert_true(|vi|::mark_value_record_id(@mutable set, @mutable words[..], 65u64));
+    assert_true(!|vi|::mark_value_record_id(@mutable set, @mutable words[..], 5u64));
+    assert_true(set.any_recorded && set.record_count == 4u64);
+    assert_true(|vi|::value_record_contains(set, @words[..], 1u64));
+    assert_true(|vi|::value_record_contains(set, @words[..], 5u64));
+    assert_true(|vi|::value_record_contains(set, @words[..], 65u64));
+    assert_true(|vi|::value_record_contains(set, @words[..], 130u64));
+    assert_true(!|vi|::value_record_contains(set, @words[..], 2u64));
+    assert_true(!|vi|::value_record_contains(set, @words[..], 64u64));
+    assert_true(!|vi|::value_record_contains(set, @words[..], 129u64));
 }
