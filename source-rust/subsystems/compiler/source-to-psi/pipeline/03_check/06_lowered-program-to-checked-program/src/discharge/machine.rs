@@ -1157,7 +1157,7 @@ fn check_prepared_machine(
         }
     }
     // Check byte-domain establishments at their producer, even if the result is unused.
-    for judged in storage.byte_predicate_establishments(module, references)? {
+    for judged in storage.byte_predicate_establishments(analyses, references)? {
         match use_index.find_first_at(&uses, judged.at) {
             Some(used_slot) if uses[used_slot].verdict.is_ok() => {
                 uses[used_slot].verdict = judged.verdict;

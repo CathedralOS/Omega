@@ -708,6 +708,9 @@ pub struct ModuleAnalyses<'m> {
     machine_slots: MachineSlots,
     /// The module's machines sorted by identity, as row adaptation reads them.
     roster: Box<[&'m TerminalMachine]>,
+    // Borrowed rows belong to this module. Rebinding a reusable bundle
+    // must start with an empty index, even when machine IDs are unchanged.
+    qualification_changes: OnceLock<crate::structural_qualifications::MachineChangesIndex<'m>>,
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
     dynamic_slots: OnceLock<Box<[usize]>>,
@@ -769,6 +772,7 @@ impl<'m> ModuleAnalyses<'m> {
             module,
             machine_slots,
             roster,
+            qualification_changes: OnceLock::new(),
             zeroed_cases: ZeroedCases::new(&module.types.structural_types),
             dynamic_slots: OnceLock::new(),
             clause_operations: OnceLock::new(),
@@ -857,6 +861,7 @@ impl<'m> ModuleAnalyses<'m> {
             nominal_calls: &[],
             machine_slots: carried.machine_slots,
             roster,
+            qualification_changes: OnceLock::new(),
             zeroed_cases: ZeroedCases::from_reusable(
                 &module.types.structural_types,
                 carried.zeroed_cases,
@@ -874,6 +879,19 @@ impl<'m> ModuleAnalyses<'m> {
             callable_values: carried.callable_values,
             package_sites: carried.package_sites,
         })
+    }
+
+    pub(crate) fn qualification_changes(
+        &self,
+        machine: MachineId,
+    ) -> &[&'m terminal_psi::StructuralQualificationChange] {
+        self.qualification_changes
+            .get_or_init(|| {
+                crate::structural_qualifications::MachineChangesIndex::new(
+                    &self.module.types.structural_qualification_changes,
+                )
+            })
+            .for_machine(machine)
     }
 
     /// Replay the package sites once for all consumers of this module's analyses.

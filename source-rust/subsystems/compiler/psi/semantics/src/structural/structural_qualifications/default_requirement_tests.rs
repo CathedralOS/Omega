@@ -152,6 +152,120 @@ fn byte_checks_validate_declarations_even_without_matching_changes() {
     );
 }
 
+fn change(owner: u64, edge: u64, ordinal: u32) -> StructuralQualificationChange {
+    StructuralQualificationChange {
+        machine: MachineId::new(owner).unwrap(),
+        edge: EdgeId::new(edge).unwrap(),
+        argument_ordinal: ordinal,
+        source: PlaceId::new(2).unwrap(),
+        destination: PlaceId::new(2).unwrap(),
+        establishments: Vec::new(),
+    }
+}
+
+#[test]
+fn shared_byte_changes_preserve_errors_and_rebind_to_the_new_module() {
+    let body = machine();
+    let mut module = TerminalModule::for_entry(body.id);
+    module.types.structural_types = types(8);
+    module.machines.push(body);
+    module.types.structural_qualification_changes = vec![
+        change(9, 1, 0),
+        change(1, 3, 1),
+        change(9, 1, 0),
+        change(1, 2, 0),
+        change(1, 3, 0),
+        change(1, 3, 1),
+    ];
+    let mut carried = None;
+    for (count, expected) in [
+        (
+            6,
+            Some("byte qualification change repeats an exact successor argument"),
+        ),
+        (
+            5,
+            Some("byte qualification change names no successor argument"),
+        ),
+        (1, None),
+        (0, None),
+    ] {
+        module
+            .types
+            .structural_qualification_changes
+            .truncate(count);
+        let bundle = match carried {
+            None => crate::ModuleAnalyses::new(&module),
+            Some(cache) => crate::ModuleAnalyses::from_reusable(&module, cache, &[0]),
+        }
+        .unwrap();
+        let mut analysis =
+            crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                &module.types.structural_types,
+                &[],
+            );
+        let machine = &module.machines[0];
+        let shared =
+            byte_qualification_change_judgments_with_analyses(&bundle, machine, &mut analysis);
+        assert_eq!(
+            shared,
+            byte_qualification_change_judgments_in(&module, machine, &mut analysis)
+        );
+        assert_eq!(shared.err().map(|error| error.detail), expected);
+        let rows = bundle.qualification_changes(machine.id);
+        assert!(rows.iter().all(|row| row.machine == machine.id));
+        assert!(rows.is_sorted_by_key(|row| (row.edge, row.argument_ordinal)));
+        assert!(
+            bundle
+                .qualification_changes(MachineId::new(8).unwrap())
+                .is_empty()
+        );
+        carried = Some(bundle.into_reusable());
+    }
+}
+
+#[test]
+fn byte_check_scaling_with_unrelated_changes() {
+    use std::hint::black_box;
+    let machine = machine();
+    for count in [0, 1024, 16384] {
+        let mut module = TerminalModule::for_entry(machine.id);
+        module.types.structural_types = types(8);
+        module.types.structural_qualification_changes =
+            (1..=count).rev().map(|edge| change(2, edge, 0)).collect();
+        let mut analysis =
+            crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                &module.types.structural_types,
+                &[],
+            );
+        let bundle = crate::ModuleAnalyses::new(&module).unwrap();
+        for indexed in [false, true] {
+            let start = std::time::Instant::now();
+            for _ in 0..512 {
+                let rows = if indexed {
+                    byte_qualification_change_judgments_with_analyses(
+                        black_box(&bundle),
+                        &machine,
+                        &mut analysis,
+                    )
+                } else {
+                    byte_qualification_change_judgments_in(
+                        black_box(&module),
+                        &machine,
+                        &mut analysis,
+                    )
+                }
+                .unwrap();
+                assert!(rows.is_empty());
+            }
+            eprintln!(
+                "changes={count} calls=512 indexed={indexed} elapsed_us={}",
+                start.elapsed().as_micros()
+            );
+        }
+    }
+}
+
 #[test]
 fn byte_check_scaling_without_changes() {
     use crate::descriptors::descriptor_lifetimes::locations::SlotInventoryTemplate;
