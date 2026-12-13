@@ -316,10 +316,7 @@ machine lower_one_rank_comp(
         transition def > 0 && def <= ir.inst_count && def < 1024 && ir.inst_count < |psi|::MAX_INSTS {
             true -> {
                 let ins: |psi|::Inst = ir.insts[def];
-                let saved: u64 = match def < ir.inst_count && def < 1023 {
-                    true -> |lcor|::saved_record_place(ir, vid, def + 1),
-                    false -> 0
-                };
+                let saved: u64 = |lcor|::record_argument_place(ir, vid, def);
                 match {
                     saved > 0 -> saved,
                     (ins.op == |psi|::OP_READ || (ins.op == |psi|::OP_MOVE && ins.arg1 == |psi|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 && |psi|::observed_place_unchanged(ir, def + 1, ir.inst_count + 1) ->

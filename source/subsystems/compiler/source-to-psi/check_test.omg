@@ -8545,6 +8545,31 @@ machine check_ranked_field_bounds(
     require_true(!compile_and_check_mono(unchanged_rank, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_record_argument_storage(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Six calls would otherwise allocate 126 additional field slots for
+    // reads of the same two immutable bindings.
+    let many: @[u8] = "data Op [copy] { tag:u8; ty:u16; dst:u64; a:u64; b:u64; imm:u64; pos:u64; } machine evaluate(a: Op, b: Op, c: Op) requires a.dst < 1024 {} machine invoke(op: Op) requires op.dst < 1024 { let local: Op = op; evaluate(op, local, op); evaluate(op, local, op); evaluate(op, local, op); evaluate(op, local, op); evaluate(op, local, op); evaluate(local, op, local); }";
+    require_true(compile_and_check_mono(many, ts, prog, mono, ir, cs));
+    let unchanged: @[u8] = "data Input [copy] { key: u64; } machine alter(x: @mutable Input) -> u64 { x.key = 1; 0 } machine accept(x: Input, y: u64) requires x.key == 0 {} machine invoke(saved: Input) requires saved.key == 0 { mutable scratch: Input = saved; accept(saved, alter(@mutable scratch)); }";
+    require_true(compile_and_check_mono(unchanged, ts, prog, mono, ir, cs));
+    let bad: @[u8] = "data Input [copy] { key: u64; } machine alter(x: @mutable Input) -> u64 { x.key = 1; 0 } machine accept(x: Input, y: u64) requires x.key == 0 {} machine invoke(saved: Input) requires saved.key == 1 { mutable scratch: Input = saved; accept(saved, alter(@mutable scratch)); }";
+    require_true(!compile_and_check_mono(bad, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let captured: @[u8] = "data Input [copy] { key: u64; } machine alter(x: @mutable Input) -> u64 { x.key = 1; 0 } machine accept(x: Input, y: u64) requires x.key == 0 {} machine invoke() { mutable saved: Input = Input { key: 0 }; accept(saved, alter(@mutable saved)); }";
+    require_true(compile_and_check_mono(captured, ts, prog, mono, ir, cs));
+    let stale: @[u8] = "data Input [copy] { key: u64; } machine alter(x: @mutable Input) -> u64 { x.key = 0; 0 } machine accept(x: Input, y: u64) requires x.key == 0 {} machine invoke() { mutable saved: Input = Input { key: 1 }; accept(saved, alter(@mutable saved)); }";
+    require_true(!compile_and_check_mono(stale, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_wide_field_value_arguments(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

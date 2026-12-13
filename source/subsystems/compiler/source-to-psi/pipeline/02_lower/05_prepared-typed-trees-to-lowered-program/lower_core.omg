@@ -2137,7 +2137,32 @@ public machine is_ident_span(
     }
 }
 
-public machine saved_record_place(
+// A whole read of an immutable copy binding already names its value
+// at argument evaluation. Other record arguments need a snapshot before
+// later arguments or the call can change the source.
+public machine record_argument_place(
+    ir: @|psi|::TerminalMachine,
+    vid: u64,
+    def: u64
+) -> u64
+    terminates?
+{
+    transition def > 0 && def <= ir.inst_count && def < |psi|::MAX_INSTS {
+        true -> {
+            let read: |psi|::Inst = ir.insts[def];
+            let pid: u64 = read.arg0;
+            match {
+                read.op == |psi|::OP_READ && read.dst == vid && |psi|::is_data_type(read.type_id) && pid > 0 && pid < |psi|::MAX_PLACES && pid <= ir.place_count && ir.places[pid].type_id == read.type_id && ir.places[pid].mutable_flag == 0 && ir.places[pid].copy_kind == |arena|::COPY_COPY && (ir.places[pid].kind == |psi|::PLACE_PARAM || (ir.places[pid].kind == |psi|::PLACE_LOCAL && ir.places[pid].name_len > 0)) ->
+                    pid,
+                def < ir.inst_count && def < 1023 -> saved_record_place(ir, vid, def + 1),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine saved_record_place(
     ir: @|psi|::TerminalMachine,
     vid: u64,
     idx: u64

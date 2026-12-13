@@ -544,10 +544,7 @@ machine lower_contract_plain_leaf(
         let is_reference: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, ins.type_id));
         let record_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ins.type_id));
         let record: bool = record_did > 0 && record_did < |arena|::MAX_DECLS && (prog.decls[record_did].flags & |arena|::FLAG_IS_SUM) == 0;
-        let saved: u64 = match di < 1023 && di + 1 <= ir.inst_count {
-            true -> |lcor|::saved_record_place(ir, ins.dst, di + 1),
-            false -> 0
-        };
+        let saved: u64 = |lcor|::record_argument_place(ir, ins.dst, di);
         let loan_field: bool = ins.op == |psi|::OP_BORROW_FIELD || (ins.op == |psi|::OP_REBORROW && ins.arg1 != |psi|::FIELD_WHOLE);
         let value_field: bool = ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || (ins.op == |psi|::OP_MOVE && ins.arg1 != |psi|::FIELD_WHOLE
             && ir.erased_mode != 0);
