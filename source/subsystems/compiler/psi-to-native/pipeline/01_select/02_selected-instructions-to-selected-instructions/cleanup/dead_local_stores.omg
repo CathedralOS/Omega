@@ -311,8 +311,7 @@ machine summarize_all_blocks_loop(
             summaries_out[block_index] = summarize_block_gen_and_not_kill(@function.blocks[block_index], @function.slots, slot_count);
             summarize_all_blocks_loop(function, block_count, block_index + 1u64, slot_count, summaries_out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -338,57 +337,315 @@ machine union_successor_live_in_loop(
     }
 }
 
-machine liveness_sweep_rev(
-    function: @StoreCleanFunction,
-    summaries: @[BlockGenKill; 8],
+machine transpose_predecessor_masks_for_block(
+    successor_mask: u64,
+    pred_block_index: u64,
     block_count: u64,
-    remaining: u64,
-    live_in: @mutable [u64; 8],
-    live_out: @mutable [u64; 8],
-    changed: bool
-) -> bool
-    requires block_count <= MAX_CFG_BLOCKS && remaining <= block_count
-    terminates by remaining
+    target_block_index: u64,
+    pred_masks: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && pred_block_index < block_count && target_block_index <= block_count
+    terminates by block_count - target_block_index
 {
-    transition remaining > 0u64 {
+    transition target_block_index < block_count {
+        false -> {},
         true -> {
-            let block_index: u64 = remaining - 1u64;
-            let succ_union: u64 = union_successor_live_in_loop(function.blocks[block_index].successor_mask, block_count, 0u64, live_in, 0u64);
-            let out_mask: u64 = succ_union | function.blocks[block_index].structural_edge_read_mask;
-            live_out[block_index] = out_mask;
-            let summary: BlockGenKill = summaries[block_index];
-            let new_in: u64 = (out_mask & summary.not_kill_mask) | summary.gen_mask;
-            let did_change: bool = new_in != live_in[block_index];
-            live_in[block_index] = new_in;
-            liveness_sweep_rev(function, summaries, block_count, block_index, live_in, live_out, changed || did_change)
-        },
-        _ -> changed
+            match (successor_mask & bit_at_u64(target_block_index)) != 0u64 {
+                true -> {
+                    pred_masks[target_block_index] = pred_masks[target_block_index] | bit_at_u64(pred_block_index);
+                },
+                false -> {}
+            };
+            transpose_predecessor_masks_for_block(successor_mask, pred_block_index, block_count, target_block_index + 1u64, pred_masks)
+        }
     }
 }
 
-machine liveness_fixpoint_loop(
+machine build_function_predecessor_masks(
+    function: @StoreCleanFunction,
+    block_count: u64,
+    block_index: u64,
+    pred_masks: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            transpose_predecessor_masks_for_block(function.blocks[block_index].successor_mask, block_index, block_count, 0u64, pred_masks);
+            build_function_predecessor_masks(function, block_count, block_index + 1u64, pred_masks)
+        }
+    }
+}
+
+machine build_array_predecessor_masks(
+    successor_masks: @[u64; 8],
+    block_count: u64,
+    block_index: u64,
+    pred_masks: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            transpose_predecessor_masks_for_block(successor_masks[block_index], block_index, block_count, 0u64, pred_masks);
+            build_array_predecessor_masks(successor_masks, block_count, block_index + 1u64, pred_masks)
+        }
+    }
+}
+
+machine seed_liveness_worklist(
+    block_count: u64,
+    block_index: u64,
+    worklist: @mutable [u64; 8],
+    in_worklist: @mutable [bool; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            worklist[block_index] = block_index;
+            in_worklist[block_index] = true;
+            seed_liveness_worklist(block_count, block_index + 1u64, worklist, in_worklist)
+        }
+    }
+}
+
+machine enqueue_predecessors_from_mask(
+    pred_mask: u64,
+    block_count: u64,
+    pred_index: u64,
+    worklist: @mutable [u64; 8],
+    in_worklist: @mutable [bool; 8],
+    worklist_len: u64
+) -> u64
+    requires block_count <= MAX_CFG_BLOCKS && pred_index <= block_count && worklist_len <= MAX_CFG_BLOCKS
+    ensures result <= MAX_CFG_BLOCKS
+    terminates by block_count - pred_index
+{
+    transition pred_index < block_count {
+        false -> worklist_len,
+        true -> {
+            let next_len: u64 = match (pred_mask & bit_at_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < MAX_CFG_BLOCKS {
+                true -> {
+                    in_worklist[pred_index] = true;
+                    worklist[worklist_len] = pred_index;
+                    worklist_len + 1u64
+                },
+                false -> worklist_len
+            };
+            enqueue_predecessors_from_mask(pred_mask, block_count, pred_index + 1u64, worklist, in_worklist, next_len)
+        }
+    }
+}
+
+machine drain_dead_store_liveness_worklist(
+    function: @StoreCleanFunction,
+    summaries: @[BlockGenKill; 8],
+    pred_masks: @[u64; 8],
+    block_count: u64,
+    worklist: @mutable [u64; 8],
+    in_worklist: @mutable [bool; 8],
+    worklist_len: u64,
+    remaining_steps: u64,
+    live_in: @mutable [u64; 8],
+    live_out: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && worklist_len <= MAX_CFG_BLOCKS
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && worklist_len > 0u64 {
+        false -> {},
+        true -> {
+            let popped_len: u64 = worklist_len - 1u64;
+            let block_index: u64 = worklist[popped_len];
+            let next_len: u64 = match block_index < block_count {
+                false -> popped_len,
+                true -> {
+                    in_worklist[block_index] = false;
+                    let succ_union: u64 = union_successor_live_in_loop(function.blocks[block_index].successor_mask, block_count, 0u64, live_in, 0u64);
+                    let out_mask: u64 = succ_union | function.blocks[block_index].structural_edge_read_mask;
+                    live_out[block_index] = out_mask;
+                    let summary: BlockGenKill = summaries[block_index];
+                    let new_in: u64 = (out_mask & summary.not_kill_mask) | summary.gen_mask;
+                    match new_in != live_in[block_index] {
+                        true -> {
+                            live_in[block_index] = new_in;
+                            enqueue_predecessors_from_mask(pred_masks[block_index], block_count, 0u64, worklist, in_worklist, popped_len)
+                        },
+                        false -> popped_len
+                    }
+                }
+            };
+            drain_dead_store_liveness_worklist(
+                function,
+                summaries,
+                pred_masks,
+                block_count,
+                worklist,
+                in_worklist,
+                next_len,
+                remaining_steps - 1u64,
+                live_in,
+                live_out
+            )
+        }
+    }
+}
+
+// 1:1 port of `cleanup.rs::solve_dead_store_liveness_worklist`.
+public machine solve_dead_local_store_liveness_worklist(
     function: @StoreCleanFunction,
     summaries: @[BlockGenKill; 8],
     block_count: u64,
-    remaining_rounds: u64,
     live_in: @mutable [u64; 8],
     live_out: @mutable [u64; 8]
 )
     requires block_count <= MAX_CFG_BLOCKS
-    terminates by remaining_rounds
 {
-    transition remaining_rounds > 0u64 {
+    mutable pred_masks: [u64; 8];
+    build_function_predecessor_masks(function, block_count, 0u64, @mutable pred_masks);
+    mutable worklist: [u64; 8];
+    mutable in_worklist: [bool; 8];
+    seed_liveness_worklist(block_count, 0u64, @mutable worklist, @mutable in_worklist);
+    let step_budget: u64 = block_count * 65u64;
+    drain_dead_store_liveness_worklist(
+        function,
+        summaries,
+        @pred_masks,
+        block_count,
+        @mutable worklist,
+        @mutable in_worklist,
+        block_count,
+        step_budget,
+        live_in,
+        live_out
+    );
+}
+
+machine union_protected_successor_live_in_loop(
+    successor_mask: u64,
+    block_count: u64,
+    target_block_index: u64,
+    block_params: @[u64; 8],
+    live_in: @[u64; 8],
+    acc_live: u64
+) -> u64
+    requires block_count <= MAX_CFG_BLOCKS && target_block_index <= block_count
+    terminates by block_count - target_block_index
+{
+    transition target_block_index < block_count {
+        false -> acc_live,
         true -> {
-            let changed: bool = liveness_sweep_rev(function, summaries, block_count, block_count, live_in, live_out, false);
-            match changed {
-                true -> liveness_fixpoint_loop(function, summaries, block_count, remaining_rounds - 1u64, live_in, live_out),
-                _ -> {
-                }
-            }
-        },
-        _ -> {
+            let next_live: u64 = match (successor_mask & bit_at_u64(target_block_index)) != 0u64 {
+                true -> acc_live | (live_in[target_block_index] & (18446744073709551615u64 ^ block_params[target_block_index])),
+                false -> acc_live
+            };
+            union_protected_successor_live_in_loop(successor_mask, block_count, target_block_index + 1u64, block_params, live_in, next_live)
         }
     }
+}
+
+machine drain_protected_liveness_worklist(
+    successor_masks: @[u64; 8],
+    pred_masks: @[u64; 8],
+    block_params: @[u64; 8],
+    use_before_def: @[u64; 8],
+    def_masks: @[u64; 8],
+    block_count: u64,
+    worklist: @mutable [u64; 8],
+    in_worklist: @mutable [bool; 8],
+    worklist_len: u64,
+    remaining_steps: u64,
+    live_in: @mutable [u64; 8],
+    live_out: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && worklist_len <= MAX_CFG_BLOCKS
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && worklist_len > 0u64 {
+        false -> {},
+        true -> {
+            let popped_len: u64 = worklist_len - 1u64;
+            let block_index: u64 = worklist[popped_len];
+            let next_len: u64 = match block_index < block_count {
+                false -> popped_len,
+                true -> {
+                    in_worklist[block_index] = false;
+                    let incoming: u64 = union_protected_successor_live_in_loop(
+                        successor_masks[block_index],
+                        block_count,
+                        0u64,
+                        block_params,
+                        live_in,
+                        live_out[block_index]
+                    );
+                    live_out[block_index] = incoming;
+                    let next_in: u64 = live_in[block_index] | use_before_def[block_index] | (incoming & (18446744073709551615u64 ^ def_masks[block_index]));
+                    match next_in != live_in[block_index] {
+                        true -> {
+                            live_in[block_index] = next_in;
+                            enqueue_predecessors_from_mask(pred_masks[block_index], block_count, 0u64, worklist, in_worklist, popped_len)
+                        },
+                        false -> popped_len
+                    }
+                }
+            };
+            drain_protected_liveness_worklist(
+                successor_masks,
+                pred_masks,
+                block_params,
+                use_before_def,
+                def_masks,
+                block_count,
+                worklist,
+                in_worklist,
+                next_len,
+                remaining_steps - 1u64,
+                live_in,
+                live_out
+            )
+        }
+    }
+}
+
+// 1:1 port of `cleanup.rs::solve_protected_liveness_worklist`.
+public machine solve_protected_vreg_liveness_worklist(
+    successor_masks: @[u64; 8],
+    block_params: @[u64; 8],
+    use_before_def: @[u64; 8],
+    def_masks: @[u64; 8],
+    block_count: u64,
+    live_in: @mutable [u64; 8],
+    live_out: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS
+{
+    mutable pred_masks: [u64; 8];
+    build_array_predecessor_masks(successor_masks, block_count, 0u64, @mutable pred_masks);
+    mutable worklist: [u64; 8];
+    mutable in_worklist: [bool; 8];
+    seed_liveness_worklist(block_count, 0u64, @mutable worklist, @mutable in_worklist);
+    let step_budget: u64 = block_count * 65u64;
+    drain_protected_liveness_worklist(
+        successor_masks,
+        @pred_masks,
+        block_params,
+        use_before_def,
+        def_masks,
+        block_count,
+        @mutable worklist,
+        @mutable in_worklist,
+        block_count,
+        step_budget,
+        live_in,
+        live_out
+    );
 }
 
 machine block_has_non_store_transfer_host_loop(
@@ -619,14 +876,12 @@ machine rewrite_blocks_dead_stores_loop(
                                                 _ -> 18446744073709551615u64
                                             };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 }
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     function.blocks[block_index].instructions = kept_insts;
                     function.blocks[block_index].instruction_count = kept_count;
@@ -662,7 +917,7 @@ public machine eliminate_dead_local_stores_cfg(
             summarize_all_blocks_loop(function, block_count, 0u64, slot_count, @mutable summaries);
             mutable live_in: [u64; 8];
             mutable live_out: [u64; 8];
-            liveness_fixpoint_loop(function, @summaries, block_count, block_count + 1u64, @mutable live_in, @mutable live_out);
+            solve_dead_local_store_liveness_worklist(function, @summaries, block_count, @mutable live_in, @mutable live_out);
             let removed_count: u64 = rewrite_blocks_dead_stores_loop(function, block_count, 0u64, slot_count, @live_out, 0u64);
             res.any_removed = removed_count > 0u64;
             res.removed_count = removed_count;

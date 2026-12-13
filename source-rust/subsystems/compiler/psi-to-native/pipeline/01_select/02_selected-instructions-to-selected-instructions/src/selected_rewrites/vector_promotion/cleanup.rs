@@ -1014,35 +1014,18 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         }
 
         let mut live_in = vec![0u64; n * words];
-        loop {
-            let mut changed = false;
-            for b_idx in (0..n).rev() {
-                let block_range = b_idx * words..(b_idx + 1) * words;
-                cur.copy_from_slice(&block_edge_reads[block_range.clone()]);
-                let succ_start = succ_offsets[b_idx];
-                let succ_end = succ_offsets[b_idx + 1];
-                for &succ in &succ_targets[succ_start..succ_end] {
-                    let succ_in = &live_in[succ * words..(succ + 1) * words];
-                    for (dst, &src) in cur.iter_mut().zip(succ_in.iter()) {
-                        *dst |= src;
-                    }
-                }
-                live_out[block_range.clone()].copy_from_slice(&cur);
-                let gen_row = &block_gen[block_range.clone()];
-                let nk_row = &block_not_kill[block_range.clone()];
-                let block_in = &mut live_in[block_range];
-                for w in 0..words {
-                    let next_word = (cur[w] & nk_row[w]) | gen_row[w];
-                    if next_word != block_in[w] {
-                        block_in[w] = next_word;
-                        changed = true;
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        solve_dead_store_liveness_worklist(
+            n,
+            words,
+            &succ_offsets,
+            &succ_targets,
+            &block_edge_reads,
+            &block_gen,
+            &block_not_kill,
+            &mut live_in,
+            &mut live_out,
+            &mut cur,
+        );
     }
 
     let mut any_removed = false;
@@ -1825,6 +1808,21 @@ pub(super) fn dce_and_copy_prop_with_policy(
         prot_succ_offsets.push(prot_succ_targets.len());
     }
     let has_protected_liveness = prot_words > 0 && !prot_succ_targets.is_empty();
+    let (prot_pred_offsets, prot_pred_targets) = if has_protected_liveness {
+        build_predecessor_csr(num_blocks, &prot_succ_offsets, &prot_succ_targets)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let mut prot_worklist: Vec<usize> = if has_protected_liveness {
+        Vec::with_capacity(num_blocks)
+    } else {
+        Vec::new()
+    };
+    let mut prot_in_worklist: Vec<bool> = if has_protected_liveness {
+        vec![false; num_blocks]
+    } else {
+        Vec::new()
+    };
     let prot_table_len = if has_protected_liveness {
         num_blocks * prot_words
     } else {
@@ -2097,37 +2095,21 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     }
                 }
             }
-            loop {
-                let mut liveness_changed = false;
-                for b_idx in (0..num_blocks).rev() {
-                    let b_row = b_idx * prot_words;
-                    let edge_start = prot_succ_offsets[b_idx];
-                    let edge_end = prot_succ_offsets[b_idx + 1];
-                    for &t_idx in &prot_succ_targets[edge_start..edge_end] {
-                        let t_row = t_idx * prot_words;
-                        for w in 0..prot_words {
-                            let incoming = protected_live_in[t_row + w] & !block_params[t_row + w];
-                            let prev = protected_live_out[b_row + w];
-                            if (prev | incoming) != prev {
-                                protected_live_out[b_row + w] = prev | incoming;
-                                liveness_changed = true;
-                            }
-                        }
-                    }
-                    for w in 0..prot_words {
-                        let next_in = protected_use_before_def[b_row + w]
-                            | (protected_live_out[b_row + w] & !protected_def[b_row + w]);
-                        let prev = protected_live_in[b_row + w];
-                        if (prev | next_in) != prev {
-                            protected_live_in[b_row + w] = prev | next_in;
-                            liveness_changed = true;
-                        }
-                    }
-                }
-                if !liveness_changed {
-                    break;
-                }
-            }
+            solve_protected_liveness_worklist(
+                num_blocks,
+                prot_words,
+                &prot_succ_offsets,
+                &prot_succ_targets,
+                &prot_pred_offsets,
+                &prot_pred_targets,
+                &block_params,
+                &protected_use_before_def,
+                &protected_def,
+                &mut protected_live_in,
+                &mut protected_live_out,
+                &mut prot_worklist,
+                &mut prot_in_worklist,
+            );
         }
 
         // Propagate CopyI64, CSE identical Load64/PackedLoad128/PackedLoad256, and forward
@@ -3196,4 +3178,233 @@ pub(super) fn match_vec_half_bytes(slice: &[SymByte]) -> Option<(VirtualRegister
         }
     }
     Some((vreg, is_high))
+}
+
+fn build_predecessor_csr(
+    block_count: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut pred_counts = vec![0usize; block_count];
+    for &target_block in succ_targets {
+        pred_counts[target_block] += 1;
+    }
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(running_offset);
+        running_offset += count;
+    }
+    pred_offsets.push(running_offset);
+    let mut pred_targets = vec![0usize; running_offset];
+    let mut write_cursors = pred_offsets[..block_count].to_vec();
+    for block_index in 0..block_count {
+        for &target_block in &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]]
+        {
+            let cursor = write_cursors[target_block];
+            pred_targets[cursor] = block_index;
+            write_cursors[target_block] = cursor + 1;
+        }
+    }
+    (pred_offsets, pred_targets)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_dead_store_liveness_worklist(
+    block_count: usize,
+    words_per_block: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    block_edge_reads: &[u64],
+    block_gen: &[u64],
+    block_not_kill: &[u64],
+    live_in: &mut [u64],
+    live_out: &mut [u64],
+    cur_out_row: &mut [u64],
+) {
+    if block_count == 0 || words_per_block == 0 {
+        return;
+    }
+    let (pred_offsets, pred_targets) =
+        build_predecessor_csr(block_count, succ_offsets, succ_targets);
+    // Seed 0..block_count so LIFO pops visit blocks in reverse order first (1 pass on DAGs).
+    let mut worklist: Vec<usize> = (0..block_count).collect();
+    let mut in_worklist = vec![true; block_count];
+    while let Some(block_index) = worklist.pop() {
+        in_worklist[block_index] = false;
+        let block_range = block_index * words_per_block..(block_index + 1) * words_per_block;
+        cur_out_row.copy_from_slice(&block_edge_reads[block_range.clone()]);
+        let succ_start = succ_offsets[block_index];
+        let succ_end = succ_offsets[block_index + 1];
+        for &succ_block in &succ_targets[succ_start..succ_end] {
+            let succ_in =
+                &live_in[succ_block * words_per_block..(succ_block + 1) * words_per_block];
+            for (dst, &src) in cur_out_row.iter_mut().zip(succ_in.iter()) {
+                *dst |= src;
+            }
+        }
+        live_out[block_range.clone()].copy_from_slice(cur_out_row);
+        let gen_row = &block_gen[block_range.clone()];
+        let not_kill_row = &block_not_kill[block_range.clone()];
+        let block_in = &mut live_in[block_range];
+        let mut live_in_changed = false;
+        for word_index in 0..words_per_block {
+            let next_word =
+                (cur_out_row[word_index] & not_kill_row[word_index]) | gen_row[word_index];
+            if next_word != block_in[word_index] {
+                block_in[word_index] = next_word;
+                live_in_changed = true;
+            }
+        }
+        if live_in_changed {
+            for &pred_block in
+                &pred_targets[pred_offsets[block_index]..pred_offsets[block_index + 1]]
+            {
+                if !in_worklist[pred_block] {
+                    in_worklist[pred_block] = true;
+                    worklist.push(pred_block);
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_protected_liveness_worklist(
+    block_count: usize,
+    words_per_block: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    pred_offsets: &[usize],
+    pred_targets: &[usize],
+    block_params: &[u64],
+    protected_use_before_def: &[u64],
+    protected_def: &[u64],
+    protected_live_in: &mut [u64],
+    protected_live_out: &mut [u64],
+    worklist: &mut Vec<usize>,
+    in_worklist: &mut [bool],
+) {
+    if block_count == 0 || words_per_block == 0 {
+        return;
+    }
+    worklist.clear();
+    worklist.extend(0..block_count);
+    in_worklist.fill(true);
+    while let Some(block_index) = worklist.pop() {
+        in_worklist[block_index] = false;
+        let block_row = block_index * words_per_block;
+        let edge_start = succ_offsets[block_index];
+        let edge_end = succ_offsets[block_index + 1];
+        for &target_block in &succ_targets[edge_start..edge_end] {
+            let target_row = target_block * words_per_block;
+            for word_index in 0..words_per_block {
+                let incoming = protected_live_in[target_row + word_index]
+                    & !block_params[target_row + word_index];
+                protected_live_out[block_row + word_index] |= incoming;
+            }
+        }
+        let mut live_in_changed = false;
+        for word_index in 0..words_per_block {
+            let next_in = protected_use_before_def[block_row + word_index]
+                | (protected_live_out[block_row + word_index]
+                    & !protected_def[block_row + word_index]);
+            let prev = protected_live_in[block_row + word_index];
+            if (prev | next_in) != prev {
+                protected_live_in[block_row + word_index] = prev | next_in;
+                live_in_changed = true;
+            }
+        }
+        if live_in_changed {
+            for &pred_block in
+                &pred_targets[pred_offsets[block_index]..pred_offsets[block_index + 1]]
+            {
+                if !in_worklist[pred_block] {
+                    in_worklist[pred_block] = true;
+                    worklist.push(pred_block);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod liveness_worklist_tests {
+    use super::*;
+
+    #[test]
+    fn dead_store_liveness_worklist_handles_loop_backedge_and_kills() {
+        // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (backedge), 3 -> {}
+        // Block 0: no gen, no kill
+        // Block 1: kills bit 1 (not_kill = !0b10), gen = 0
+        // Block 2: gen = bit 0 | bit 1 (0b11), edge read = bit 2 (0b100), kills nothing
+        // Block 3: gen = bit 3 (0b1000), edge read = 0
+        let succ_offsets = [0usize, 1, 3, 4, 4];
+        let succ_targets = [1usize, 2, 3, 1];
+        let block_edge_reads = [0u64, 0, 0b100, 0];
+        let block_gen = [0u64, 0, 0b11, 0b1000];
+        let block_not_kill = [!0u64, !0b10u64, !0u64, !0u64];
+        let mut live_in = vec![0u64; 4];
+        let mut live_out = vec![0u64; 4];
+        let mut cur = vec![0u64; 1];
+        solve_dead_store_liveness_worklist(
+            4,
+            1,
+            &succ_offsets,
+            &succ_targets,
+            &block_edge_reads,
+            &block_gen,
+            &block_not_kill,
+            &mut live_in,
+            &mut live_out,
+            &mut cur,
+        );
+        // Block 3: out=0, in=0b1000
+        // Block 2: out=0b100 | in[1] = 0b1101, in = 0b1111
+        // Block 1: out=in[2]|in[3] = 0b1111, in = (0b1111 & !0b10) = 0b1101
+        // Block 0: out=in[1]=0b1101, in=0b1101
+        assert_eq!(live_out, vec![0b1101, 0b1111, 0b1101, 0]);
+        assert_eq!(live_in, vec![0b1101, 0b1101, 0b1111, 0b1000]);
+    }
+
+    #[test]
+    fn protected_liveness_worklist_respects_block_params_and_backedges() {
+        // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1, 3 -> {}
+        // Block 1 has block_param = bit 0 (blocks propagation of bit 0 across edges into 1).
+        // Block 2 uses bit 0 and bit 1, pre-seeded live_out bit 2 (edge argument).
+        // Block 1 defines bit 2.
+        let succ_offsets = [0usize, 1, 3, 4, 4];
+        let succ_targets = [1usize, 2, 3, 1];
+        let (pred_offsets, pred_targets) = build_predecessor_csr(4, &succ_offsets, &succ_targets);
+        let block_params = [0u64, 0b001, 0, 0];
+        let use_before_def = [0u64, 0, 0b011, 0b1000];
+        let defs = [0u64, 0b100, 0, 0];
+        let mut live_in = vec![0u64; 4];
+        let mut live_out = vec![0u64, 0, 0b100, 0];
+        let mut worklist = Vec::new();
+        let mut in_worklist = vec![false; 4];
+        solve_protected_liveness_worklist(
+            4,
+            1,
+            &succ_offsets,
+            &succ_targets,
+            &pred_offsets,
+            &pred_targets,
+            &block_params,
+            &use_before_def,
+            &defs,
+            &mut live_in,
+            &mut live_out,
+            &mut worklist,
+            &mut in_worklist,
+        );
+        // Block 3: live_in = 0b1000
+        // Block 1: receives bit 0,1,2 from 2 and bit 3 from 3 -> live_out[1] = 0b1111;
+        //          defs bit 2 -> live_in[1] = 0b1011.
+        // Incoming across edges into 1 masks out block_params[1] = 0b001 -> 0b1010.
+        // Block 2: pre-seeded 0b100 | 0b1010 = 0b1110 -> live_in[2] = 0b1111.
+        // Block 0: live_out[0] = 0b1010 -> live_in[0] = 0b1010.
+        assert_eq!(live_out, vec![0b1010, 0b1111, 0b1110, 0]);
+        assert_eq!(live_in, vec![0b1010, 0b1011, 0b1111, 0b1000]);
+    }
 }

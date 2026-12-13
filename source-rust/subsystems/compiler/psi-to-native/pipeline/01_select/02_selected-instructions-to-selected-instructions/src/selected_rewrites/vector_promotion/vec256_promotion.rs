@@ -904,32 +904,14 @@ fn compute_wide_chunk_liveness(
         }
     }
 
-    let mut live_in = vec![0u64; n * words_per_block];
-    let mut out = vec![0u64; words_per_block];
-    loop {
-        let mut changed = false;
-        for &b_idx in cfg.rpo.iter().rev() {
-            let row_base = b_idx * words_per_block;
-            out.copy_from_slice(&edge_read_bits[row_base..row_base + words_per_block]);
-            for &(_, succ) in cfg.succs(b_idx) {
-                let succ_base = succ * words_per_block;
-                for word_index in 0..words_per_block {
-                    out[word_index] |= live_in[succ_base + word_index];
-                }
-            }
-            for word_index in 0..words_per_block {
-                let next_in = chunk_use[row_base + word_index]
-                    | (out[word_index] & !chunk_kill[row_base + word_index]);
-                if next_in != live_in[row_base + word_index] {
-                    live_in[row_base + word_index] = next_in;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let live_in = solve_wide_chunk_liveness_worklist(
+        n,
+        words_per_block,
+        cfg,
+        &edge_read_bits,
+        &chunk_use,
+        &chunk_kill,
+    );
 
     (
         chunks,
@@ -938,6 +920,56 @@ fn compute_wide_chunk_liveness(
             words_per_block,
         },
     )
+}
+
+fn solve_wide_chunk_liveness_worklist(
+    block_count: usize,
+    words_per_block: usize,
+    cfg: &CfgInfo,
+    edge_read_bits: &[u64],
+    chunk_use: &[u64],
+    chunk_kill: &[u64],
+) -> Vec<u64> {
+    let mut live_in = vec![0u64; block_count * words_per_block];
+    if block_count == 0 || words_per_block == 0 {
+        return live_in;
+    }
+    let mut out_row = vec![0u64; words_per_block];
+    // Seed reachable blocks in RPO order so LIFO pops visit reverse-RPO first (1 pass on DAGs).
+    let mut worklist: Vec<usize> = cfg.rpo.clone();
+    let mut in_worklist = vec![false; block_count];
+    for &block_index in &cfg.rpo {
+        in_worklist[block_index] = true;
+    }
+    while let Some(block_index) = worklist.pop() {
+        in_worklist[block_index] = false;
+        let row_base = block_index * words_per_block;
+        out_row.copy_from_slice(&edge_read_bits[row_base..row_base + words_per_block]);
+        for &(_, succ_block) in cfg.succs(block_index) {
+            let succ_base = succ_block * words_per_block;
+            for word_index in 0..words_per_block {
+                out_row[word_index] |= live_in[succ_base + word_index];
+            }
+        }
+        let mut live_in_changed = false;
+        for word_index in 0..words_per_block {
+            let next_in = chunk_use[row_base + word_index]
+                | (out_row[word_index] & !chunk_kill[row_base + word_index]);
+            if next_in != live_in[row_base + word_index] {
+                live_in[row_base + word_index] = next_in;
+                live_in_changed = true;
+            }
+        }
+        if live_in_changed {
+            for &(pred_block, _) in cfg.incoming_edges(block_index) {
+                if cfg.reachable[pred_block] && !in_worklist[pred_block] {
+                    in_worklist[pred_block] = true;
+                    worklist.push(pred_block);
+                }
+            }
+        }
+    }
+    live_in
 }
 
 #[derive(Clone)]
@@ -2483,4 +2515,42 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         analysis.non_escaping_slots,
         analysis.structural_edge_read_slots,
     ))
+}
+
+#[cfg(test)]
+mod wide_chunk_liveness_worklist_tests {
+    use super::*;
+
+    #[test]
+    fn wide_chunk_liveness_worklist_propagates_across_loop_and_respects_kills() {
+        // Reachable blocks: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
+        // Unreachable block 4 -> 1 (must not be visited or updated).
+        let cfg = CfgInfo {
+            succ_offsets: vec![0, 1, 3, 4, 4, 5],
+            succ_edges: vec![(0, 1), (0, 2), (1, 3), (0, 1), (0, 1)],
+            in_offsets: vec![0, 0, 3, 4, 5, 5],
+            in_edges: vec![(0, 0), (2, 0), (4, 0), (1, 0), (1, 1)],
+            rpo: vec![0, 1, 2, 3],
+            reachable: vec![true, true, true, true, false],
+            dom: DominatorTree {
+                tin: vec![0, 1, 2, 4, u32::MAX],
+                tout: vec![6, 5, 3, 5, 0],
+            },
+            in_call_cycle: vec![false; 5],
+        };
+        // Block 1 kills chunk 1; block 2 uses chunk 0 & 1 and has edge_read chunk 2;
+        // block 3 uses chunk 3; unreachable block 4 uses chunk 4 (must stay 0).
+        let edge_read_bits = [0u64, 0, 0b100, 0, 0];
+        let chunk_use = [0u64, 0, 0b11, 0b1000, 0b10000];
+        let chunk_kill = [0u64, 0b10, 0, 0, 0];
+        let live_in = solve_wide_chunk_liveness_worklist(
+            5,
+            1,
+            &cfg,
+            &edge_read_bits,
+            &chunk_use,
+            &chunk_kill,
+        );
+        assert_eq!(live_in, vec![0b1101, 0b1101, 0b1111, 0b1000, 0]);
+    }
 }

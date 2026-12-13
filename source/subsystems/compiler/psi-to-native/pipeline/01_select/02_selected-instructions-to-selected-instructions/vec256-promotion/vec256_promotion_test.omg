@@ -681,3 +681,56 @@ public machine test_sorted_slot_vector_qword_range_lookup()
     require_true(!|vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 1u32, 64u32, 32u32).matched);
     require_true(!|vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 2u32, 32u32, 32u32).matched);
 }
+
+public machine test_vec256_chunk_liveness_worklist_loop_and_kill()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
+    let blocks: [|vp|::BlockSpan; 4] = [
+        |vp|::BlockSpan {
+            inst_start: 0u32,
+            inst_count: 0u32,
+            succ0: 1u32,
+            succ1: 0u32,
+            succ_count: 1u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        },
+        |vp|::BlockSpan {
+            inst_start: 0u32,
+            inst_count: 0u32,
+            succ0: 2u32,
+            succ1: 3u32,
+            succ_count: 2u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        },
+        |vp|::BlockSpan {
+            inst_start: 0u32,
+            inst_count: 0u32,
+            succ0: 1u32,
+            succ1: 0u32,
+            succ_count: 1u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        },
+        |vp|::BlockSpan {
+            inst_start: 0u32,
+            inst_count: 0u32,
+            succ0: 0u32,
+            succ1: 0u32,
+            succ_count: 0u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        }
+    ];
+    let use_masks: [u64; 4] = [0u64, 0u64, 7u64, 8u64];
+    let kill_masks: [u64; 4] = [0u64, 2u64, 0u64, 0u64];
+    mutable live_in: [u64; 4];
+    |vp|::solve_vec256_chunk_liveness_worklist(@blocks[..], @use_masks[..], @kill_masks[..], @mutable live_in[..]);
+    require_true(live_in[0u64] == 13u64);
+    require_true(live_in[1u64] == 13u64);
+    require_true(live_in[2u64] == 15u64);
+    require_true(live_in[3u64] == 8u64);
+}
