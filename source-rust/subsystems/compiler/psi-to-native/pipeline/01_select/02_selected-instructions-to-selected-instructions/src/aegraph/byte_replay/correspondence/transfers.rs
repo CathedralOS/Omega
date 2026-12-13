@@ -8,7 +8,7 @@ use std::fmt::Write;
 #[derive(Clone, Copy, PartialEq)]
 enum Expression {
     Input(u32),
-    Zero,
+    Literal(u64),
     Subtract(u32, u32),
 }
 
@@ -507,20 +507,18 @@ pub(crate) fn verify(
             if state.iter().any(|&(number, _)| number == source) {
                 continue;
             }
-            let value = if premises
+            let value = premises
                 .literals
                 .iter()
-                .any(|&(input, bits, _)| input == source && bits == 0)
-            {
-                Expression::Zero
-            } else {
-                Expression::Input(source)
-            };
+                .find_map(|&(input, bits, _)| {
+                    (input == source).then_some(Expression::Literal(bits))
+                })
+                .unwrap_or(Expression::Input(source));
             state.push((source, value));
             sources.push((source, value));
         }
         let value = match row.reads.as_slice() {
-            [] => Expression::Zero,
+            [] => Expression::Literal(0),
             [source] => state.iter().find(|item| item.0 == *source).unwrap().1,
             [left, right] => Expression::Subtract(*left, *right),
             _ => unreachable!(),
@@ -549,6 +547,14 @@ pub(crate) fn verify(
             outputs.push((row.destination, position));
         }
     }
+    // Omit a leaf only when every use is a dead copy. Its row
+    // still contributes to the original price and reference list.
+    sources.retain(|&(source, _)| {
+        !original
+            .iter()
+            .filter(|row| row.reads.contains(&source))
+            .all(|row| row.kind == "CopyI64" && row.uses == 0)
+    });
     if outputs.len() != retained.len() || sources.iter().any(|(_, value)| !classes.contains(value))
     {
         return Err(Invalid("incomplete transfer roots"));
@@ -604,18 +610,22 @@ pub(crate) fn verify(
                     vec![outputs[first(left)].0, outputs[first(right)].0],
                 )
             }
-            Expression::Input(_) | Expression::Zero => {
-                if value == Expression::Zero {
-                    merged = alternatives.len() > 1;
-                    let cost = if copy == 3 { 5 } else { 4 };
-                    alternatives.insert(0, format!("Const(0)~1@{cost}"));
+            Expression::Input(_) | Expression::Literal(_) => {
+                if let Expression::Literal(bits) = value {
+                    merged |= alternatives.len() > 1;
+                    let cost = match copy {
+                        3 if bits <= u64::from(u32::MAX) => 5,
+                        4 if bits <= u64::from(u16::MAX) => 4,
+                        _ => return Err(Invalid("unsupported transfer literal cost")),
+                    };
+                    alternatives.insert(0, format!("Const({bits})~1@{cost}"));
                 }
                 let (_, source) = latest.ok_or(Invalid("missing raw input"))?;
                 ("CopyI64", vec![source])
             }
         };
         expected.push(action);
-        choices.push(usize::from(value == Expression::Zero).to_string());
+        choices.push(usize::from(matches!(value, Expression::Literal(_))).to_string());
         graph.push(alternatives.join(";"));
     }
     let root_list = roots

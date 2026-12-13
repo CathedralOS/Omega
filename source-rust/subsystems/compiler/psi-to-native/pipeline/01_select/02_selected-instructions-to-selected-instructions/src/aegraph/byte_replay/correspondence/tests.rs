@@ -794,6 +794,70 @@ fn equal_select_keeps_both_leaves_and_copies_only_the_first() {
 }
 
 #[test]
+fn transferred_literal_groups_do_not_inherit_dead_sources_or_neighbor_values() {
+    let premises = super::Premises {
+        literals: vec![(1, 1, 1), (2, 1, 2), (3, 6, 3)],
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    let original = concat!(
+        "0![]!1=1,2=1,3=6,!",
+        "0~CopyI64~4.0.Use,5.0.Def,~0~4~[]~[]~[]~;",
+        "1~CopyI64~1.0.Use,6.0.Def,~1~4~[]~[]~[]~;",
+        "2~CopyI64~2.0.Use,7.0.Def,~1~4~[]~[]~[]~;",
+        "3~CopyI64~3.0.Use,8.0.Def,~1~4~[]~[]~[]~;!1,2,3,!"
+    );
+    let placed = concat!(
+        "1~CopyI64~2.0.Use,6.0.Def,~0~4~[]~[]~[]~;",
+        "2~CopyI64~6.0.Use,7.0.Def,~0~4~[]~[]~[]~;",
+        "3~CopyI64~3.0.Use,8.0.Def,~0~4~[]~[]~[]~;"
+    );
+    let graph =
+        "rewrite 16 12 1,1/,0,1,2 0,0,1 Const(1)~1@4;input~0@0;input~0@0|Const(6)~1@4;input~0@0";
+    let check = |source: &str, output: &str, plan: &str| {
+        super::transfers::verify(&format!("{source}{output}"), 4, plan, &premises)
+    };
+    check(original, placed, graph).unwrap();
+    for changed in [
+        graph.replace("Const(1)", "Const(6)"),
+        graph.replace("1,1/", "2,1/"),
+        graph.replace("Const(6)", "Const(0)"),
+        graph.replace("@4", "@5"),
+    ] {
+        assert!(check(original, placed, &changed).is_err());
+    }
+    for changed in [
+        placed.replace("~2.0.Use", "~1.0.Use"),
+        placed.replace("~2.0.Use", "~4.0.Use"),
+        placed.replace("~3.0.Use", "~6.0.Use"),
+    ] {
+        assert!(check(original, &changed, graph).is_err());
+    }
+    assert!(check(&original.replace("5.0.Def,~0", "5.0.Def,~1"), placed, graph).is_err());
+}
+
+#[test]
+fn a_zero_operand_bounds_and_but_not_or() {
+    let registers = (0..5)
+        .map(|index| format!("{index}~0~u64~Scratch~None~None~;"))
+        .collect::<String>();
+    let run = |bits: u64, kind: &str, edges: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!("DAGPASS2 1 X86_64 7 b0,b1,b2,p3,t4, {registers}!MaterializeI64{{value:Unsigned({bits})}}~~0,~;BitwiseAndI64Mask{{width:23}}~0,~1,~;{kind}~0,3,~2,~;SelectI64{{condition:Equal}}~2,1,~4,~;~~~;!u4,{edges}"));
+        coverage.read("DAGBYTES4 X86_64 1 0 3 1 0![RegisterUnitId(96)]!!3~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!3~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0");
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    run(0, "BitwiseAndI64", "");
+    for (bits, kind, edges) in [
+        (1, "BitwiseAndI64", ""),
+        (0, "BitwiseOrI64", ""),
+        (0, "BitwiseAndI64", "d0,"),
+    ] {
+        assert!(std::panic::catch_unwind(|| run(bits, kind, edges)).is_err());
+    }
+}
+
+#[test]
 fn tied_zero_arms_preserve_the_first_input_and_each_result() {
     let premises = super::Premises {
         literals: vec![(7, 0, 7), (5, 0, 5)],
