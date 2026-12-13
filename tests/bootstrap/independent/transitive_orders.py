@@ -12287,6 +12287,207 @@ machine main() -> u8 { let a: [u64; 2] = [1u64, 2u64]; _ = bad(@a[..]); 0 }
     )
 
 
+def slice_ceiling_order_upper_nested_result_field_and_clamped_match_cases():
+    pos_src = rb"""
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; tag: u64; }
+
+machine low_bits(x: u64) -> u64
+    ensures result < 64u64
+{
+    x & 63u64
+}
+
+machine inner_scale(masks: @[u64], idx: u64) -> u64
+    requires idx < masks.length, masks.length <= 288230376151711743u64
+{
+    let b: u64 = low_bits(masks[idx]);
+    idx * 64u64 + b
+}
+
+machine forward_scale(masks: @[u64], next_idx: u64) -> u64
+    requires next_idx <= masks.length, next_idx > 0u64, masks.length <= 288230376151711743u64
+{
+    let b: u64 = low_bits(masks[next_idx - 1u64]);
+    let prev: u64 = (next_idx - 1u64) * 64u64 + b;
+    let direct: u64 = inner_scale(masks, next_idx - 1u64);
+    prev ^ direct ^ prev
+}
+
+machine init_inner(masks: @[u64]) -> Inner
+    ensures result.pos <= masks.length
+{
+    Inner { pos: 0u64 }
+}
+
+machine step_outer(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length, masks.length <= 288230376151711743u64
+    ensures result.inner.pos <= masks.length
+{
+    match cur.pos < masks.length {
+        true -> Outer { inner: Inner { pos: cur.pos + 1u64 }, tag: masks[cur.pos] },
+        false -> Outer { inner: cur, tag: 0u64 }
+    }
+}
+
+machine step_forward(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length, masks.length <= 288230376151711743u64
+    ensures result.inner.pos <= masks.length
+{
+    step_outer(masks, cur)
+}
+
+machine accept_both(src: @[u64], dst: @[u64], n: u64) -> u64
+    requires n <= src.length, n <= dst.length
+{ n }
+
+machine clamped_two_slices(src: @[u64], dst: @[u64], want: u64) -> u64 {
+    let sc: u64 = src.length;
+    let c1: u64 = match want <= sc { true -> want, false -> sc };
+    let c2: u64 = match c1 <= dst.length { true -> c1, false -> dst.length };
+    accept_both(src, dst, c2)
+}
+
+machine main() -> u8 {
+    let m: [u64; 3] = [5u64, 7u64, 9u64];
+    let d: [u64; 2] = [1u64, 2u64];
+    let r1: u64 = forward_scale(@m[..], 2u64);
+    let c0: Inner = init_inner(@m[..]);
+    let o1: Outer = step_forward(@m[..], c0);
+    let o2: Outer = step_forward(@m[..], o1.inner);
+    let c: u64 = clamped_two_slices(@m[..], @d[..], 10u64);
+    match (r1 == 71u64) && (o1.tag == 5u64) && (o2.tag == 7u64) && (o2.inner.pos == 2u64) && (c == 2u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "slice-ceiling-too-wide-forward-refused",
+            rb"""
+machine callee(masks: @[u64]) -> u64 requires masks.length <= 288230376151711743u64 { masks.length }
+machine bad(masks: @[u64]) -> u64 requires masks.length <= 288230376151711744u64 { callee(masks) }
+machine main() -> u8 { let a: [u64; 1] = [0u64]; _ = bad(@a[..]); 0 }
+""",
+            2,
+            b"callee(masks)",
+        ),
+        neg_case(
+            "slice-ceiling-fixed-array-too-long-refused",
+            rb"""
+machine callee(masks: @[u64]) -> u64 requires masks.length <= 2u64 { masks.length }
+machine main() -> u8 { let a: [u64; 3] = [0u64, 1u64, 2u64]; _ = callee(@a[..]); 0 }
+""",
+            2,
+            b"callee(@a[..])",
+        ),
+        neg_case(
+            "order-ceiling-non-strict-mul-overflow-refused",
+            rb"""
+machine bad(masks: @[u64], idx: u64) -> u64
+    requires idx <= masks.length, masks.length <= 288230376151711743u64
+{
+    idx * 64u64 + 64u64
+}
+machine main() -> u8 { let a: [u64; 1] = [0u64]; _ = bad(@a[..], 0u64); 0 }
+""",
+            2,
+            b"+ 64u64",
+        ),
+        neg_case(
+            "nested-result-field-unproven-exit-refused",
+            rb"""
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; }
+machine bad(masks: @[u64], x: u64) -> Outer
+    ensures result.inner.pos <= masks.length
+{
+    Outer { inner: Inner { pos: x } }
+}
+machine main() -> u8 { let a: [u64; 1] = [0u64]; _ = bad(@a[..], 5u64); 0 }
+""",
+            2,
+            b"ensures result.inner.pos",
+        ),
+        neg_case(
+            "nested-result-field-shorter-slice-chain-refused",
+            rb"""
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; }
+machine init_inner(masks: @[u64]) -> Inner ensures result.pos <= masks.length { Inner { pos: 0u64 } }
+machine step(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length
+    ensures result.inner.pos <= masks.length
+{
+    Outer { inner: cur }
+}
+machine main() -> u8 {
+    let big: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let small: [u64; 2] = [0u64, 1u64];
+    let c0: Inner = init_inner(@big[..]);
+    let o1: Outer = step(@big[..], c0);
+    let o2: Outer = step(@small[..], o1.inner);
+    0
+}
+""",
+            2,
+            b"step(@small[..], o1.inner)",
+        ),
+        neg_case(
+            "nested-result-field-mutable-holder-refused",
+            rb"""
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; }
+machine init_inner(masks: @[u64]) -> Inner ensures result.pos <= masks.length { Inner { pos: 0u64 } }
+machine step(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length
+    ensures result.inner.pos <= masks.length
+{
+    Outer { inner: cur }
+}
+machine main() -> u8 {
+    let a: [u64; 2] = [0u64, 1u64];
+    let c0: Inner = init_inner(@a[..]);
+    mutable o1: Outer = step(@a[..], c0);
+    o1 = Outer { inner: Inner { pos: 99u64 } };
+    let o2: Outer = step(@a[..], o1.inner);
+    0
+}
+""",
+            2,
+            b"step(@a[..], o1.inner)",
+        ),
+        neg_case(
+            "clamped-match-weak-arm-slice-refused",
+            rb"""
+machine accept_both(src: @[u64], dst: @[u64], n: u64) -> u64
+    requires n <= src.length, n <= dst.length
+{ n }
+machine bad(src: @[u64], dst: @[u64], want: u64, other: u64) -> u64 {
+    let c1: u64 = match want <= src.length { true -> want, false -> other };
+    let c2: u64 = match c1 <= dst.length { true -> c1, false -> dst.length };
+    accept_both(src, dst, c2)
+}
+machine main() -> u8 { let a: [u64; 2] = [1u64, 2u64]; let b: [u64; 2] = [1u64, 2u64]; _ = bad(@a[..], @b[..], 9u64, 9u64); 0 }
+""",
+            2,
+            b"accept_both(src, dst, c2)",
+        ),
+    ]
+
+    return (
+        [("slice-ceiling-order-upper-nested-result-field-and-clamped-match", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -12527,6 +12728,9 @@ if __name__ == "__main__":
     sd_pr79_pos, sd_pr79_neg = saturating_ops_diff_ceiling_sub_monotone_and_field_slice_cases()
     programs.extend(sd_pr79_pos)
     refusals.extend(sd_pr79_neg)
+    sc_pr80_pos, sc_pr80_neg = slice_ceiling_order_upper_nested_result_field_and_clamped_match_cases()
+    programs.extend(sc_pr80_pos)
+    refusals.extend(sc_pr80_neg)
     run_cases(__doc__, programs, refusals)
 
 

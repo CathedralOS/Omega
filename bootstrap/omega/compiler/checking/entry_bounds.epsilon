@@ -1162,6 +1162,27 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine upper_reference(index: i32, bound: OmegaEntryBound, argument: i32) {
+        transition (bound.field < 0) && (bound.offset == 8) &&
+            (omega_slice_element(self.parameter_types[bound.root]) > 0) {
+            true -> upper_slice(index, bound, argument)
+            _ -> upper_borrow(index, bound, argument)
+        }
+    }
+    machine upper_slice(index: i32, bound: OmegaEntryBound, argument: i32) {
+        transition self.value_kinds[argument] {
+            OmegaCheckedValueKind::ForwardedReference -> proved_order(index,
+                self.prove_word_place(source, state_index, before, self.value_payloads[argument],
+                    8, -1, 64, bound.maximum, bound.ceiling_high, guard, truth))
+            _ -> upper_known_slice(index, bound, self.known_slice_length(source, argument))
+        }
+    }
+    machine upper_known_slice(index: i32, bound: OmegaEntryBound, len: i32) {
+        transition (len >= 0) && (omega_word_at_most(len, 0, bound.maximum, bound.ceiling_high) == 1) {
+            true -> requirement(index + 1)
+            _ -> unsupported()
+        }
+    }
+    machine upper_borrow(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition self.value_kinds[argument] {
             OmegaCheckedValueKind::Borrow -> upper_place(index, bound, self.value_payloads[argument])
             OmegaCheckedValueKind::ForwardedReference -> upper_place(index, bound, argument)
@@ -1301,7 +1322,13 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
 ) -> i32 {
     transition self.immutable_record_place(state_index, argument) {
         1 -> try_place(argument, 1)
-        _ -> return 0
+        _ -> nested_call_place(argument)
+    }
+    machine nested_call_place(place: i32) {
+        transition self.value_kinds[place] {
+            OmegaCheckedValueKind::Place -> call_origin(place)
+            _ -> return 0
+        }
     }
     machine try_place(place: i32, allow_origin: i32) {
         let arg_root: i32 = self.place_roots[place];
@@ -1330,7 +1357,79 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         let origin: i32 = self.immutable_value_source(place);
         transition (allow_origin == 1) && (origin != place) && (self.immutable_record_place(state_index, origin) == 1) {
             true -> try_place(origin, 0)
+            _ -> fallback_call(place, origin)
+        }
+    }
+    machine fallback_call(place: i32, origin: i32) {
+        transition origin != place {
+            true -> fallback_origin_kind(place, origin)
+            _ -> call_origin(place)
+        }
+    }
+    machine fallback_origin_kind(place: i32, origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> call_origin(origin)
+            _ -> call_origin(place)
+        }
+    }
+    machine call_origin(place: i32) {
+        let root: i32 = self.place_roots[place];
+        transition (self.place_indirect[place] == 0) && (root >= 16384) && (root < 32768) {
+            true -> call_local(self.place_fields[place], self.parser.local_data_statements[root - 16384])
             _ -> return 0
+        }
+    }
+    machine call_local(outer_fld: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
+            true -> call_init(outer_fld, decl.initial_value)
+            _ -> return 0
+        }
+    }
+    machine call_init(outer_fld: i32, init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::Call -> call_callee(outer_fld, self.value_payloads[init_expr],
+                self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
+            _ -> return 0
+        }
+    }
+    machine call_callee(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) {
+            true -> call_scan(outer_fld, callee, crow, 0)
+            _ -> return 0
+        }
+    }
+    machine call_scan(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_bound(outer_fld, callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> return 0
+        }
+    }
+    machine call_bound(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field == outer_fld) && (b.field == bound.field) && (b.is_slice_len == 1) &&
+            (b.strict >= strict) && (b.param_offset < crow.argument_count) {
+            true -> call_slice_match(outer_fld, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_scan(outer_fld, callee, crow, offset + 1)
+        }
+    }
+    machine call_slice_match(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ForwardedReference -> call_slice_forward(outer_fld, callee, crow, offset, arg, self.value_payloads[other])
+            _ -> call_slice_known(outer_fld, callee, crow, offset, b, self.known_slice_length(source, arg), self.known_slice_length(source, other))
+        }
+    }
+    machine call_slice_forward(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, target_slot: i32) {
+        transition self.arg_forwards_slice(arg, target_slot) {
+            1 -> return 1
+            _ -> call_scan(outer_fld, callee, crow, offset + 1)
+        }
+    }
+    machine call_slice_known(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, alen: i32, olen: i32) {
+        let need_strict: i32 = (strict == 1) && (b.strict == 0);
+        transition (alen >= 0) && (olen >= need_strict) && (alen <= olen - need_strict) {
+            true -> return 1
+            _ -> call_scan(outer_fld, callee, crow, offset + 1)
         }
     }
 }

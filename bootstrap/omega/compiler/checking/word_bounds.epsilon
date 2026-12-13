@@ -261,14 +261,26 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) {
             true -> initializer(root - 16384, self.parser.local_data_statements[root - 16384])
-            _ -> return 0
+            _ -> place_upper()
         }
     }
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> return self.prove_word_ceiling(source, state_index, self.local_befores[index],
+            true -> initializer_result(self.prove_word_ceiling(source, state_index, self.local_befores[index],
                 row.initial_value, maximum, cap_high,
-                self.local_guard_conditions[index] - 1, self.local_guard_truths[index])
+                self.local_guard_conditions[index] - 1, self.local_guard_truths[index]))
+            _ -> place_upper()
+        }
+    }
+    machine initializer_result(ok: i32) {
+        transition ok {
+            1 -> return 1
+            _ -> place_upper()
+        }
+    }
+    machine place_upper() {
+        transition self.expr_u64_upper(source, state_index, before, expression, guard, truth, 16) {
+            OmegaWordUpper::AtMost{low, high} -> return omega_word_at_most(low, high, maximum, cap_high)
             _ -> return 0
         }
     }

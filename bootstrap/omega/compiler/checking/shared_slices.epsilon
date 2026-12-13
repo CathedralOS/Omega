@@ -1542,13 +1542,13 @@ machine OmegaScalarCompiler::derived_scalar_order(
         }
     }
     machine rf_bound(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
+        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
             true -> rf_check(fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
             _ -> rf_bound_slice(fld, callee, crow, offset, b)
         }
     }
     machine rf_bound_slice(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) {
+        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) {
             true -> rf_slice_arg(fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
             _ -> rf_scan(fld, callee, crow, offset + 1)
         }
@@ -1619,14 +1619,14 @@ machine OmegaScalarCompiler::derived_scalar_order(
         }
     }
     machine rf_right_bound(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (lfld >= 0) && (b.is_slice_len == 4) && (b.field == lfld) &&
+        transition (b.outer_field < 0) && (lfld >= 0) && (b.is_slice_len == 4) && (b.field == lfld) &&
             (b.param_offset == rfld) && (b.strict >= strict) {
             true -> return 1
             _ -> rf_right_lower(rfld, lfld, callee, crow, offset, b)
         }
     }
     machine rf_right_lower(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.is_slice_len == 3) && (b.field == rfld) && (b.param_offset < crow.argument_count) {
+        transition (b.outer_field < 0) && (b.is_slice_len == 3) && (b.field == rfld) && (b.param_offset < crow.argument_count) {
             true -> rf_right_lower_check(rfld, lfld, callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
             _ -> rf_right_scan(rfld, lfld, callee, crow, offset + 1)
@@ -2682,7 +2682,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_bound(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.field == fld) && (b.is_slice_len == 1) && (b.strict >= strict) &&
+        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.strict >= strict) &&
             (b.param_offset < crow.argument_count) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
             true -> return 1
@@ -2690,7 +2690,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_param_bound(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
+        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
             true -> rf_len_param_bound_arg(origin, fld, callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
             _ -> rf_len_scan(origin, fld, callee, crow, offset + 1)
