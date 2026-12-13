@@ -1054,6 +1054,58 @@ public machine enqueue_file(
     }
 }
 
+machine read_package_dependencies(
+    pool: @mutable |pl_pool|::ProjectPool,
+    ds: u64,
+    dl: u64,
+    depth: u64,
+    ts: @mutable |lex|::TokenStream,
+    info: @mutable |pl_pool|::BuildParseInfo,
+    deps: @mutable |sa_cor|::BuildDepList
+) -> bool
+    requires depth < 8, ds <= |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable path: [u8; 512];
+    let len: u64 = join_paths(@pool.buf[ds..ds + dl], "build.omg", @mutable path[..]);
+    mutable start: u64 = 0;
+    mutable size: u64 = 0;
+    info.has_pkg_name = false;
+    info.pkg_name_s = 0;
+    info.pkg_name_l = 0;
+    deps.count = 0;
+    let found: bool = len > 0 && len <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_build_scratch(
+        pool,
+        @path[0..len],
+        depth,
+        @mutable start,
+        @mutable size
+    );
+    transition {
+        !found -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
+        len <= |pl_pool|::PATH_BUF_CAP && start <= |pl_pool|::POOL_CAP && size <= |pl_pool|::POOL_CAP - start -> {
+            let scanned: bool = |lex|::lex_slice(@pool.buf[start..start + size], ts);
+            mutable uses: |pl_pool|::BuildUseMap;
+            let parsed: bool = match scanned {
+                true -> {
+                    |pl_pool|::shift_toks(ts, start);
+                    |pl_deps|::read_build_dependencies(pool, |pl_pool|::BuildPath { bytes: path, len: len }, start, ts, @mutable uses, info, deps)
+                },
+                _ -> false
+            };
+            |lex|::reset_tokens(ts);
+            transition {
+                parsed -> true,
+                pool.err_stage == |pl_pool|::LOAD_ERR_BUILD_IMPORT -> false,
+                _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
+            }
+        },
+        _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
+    }
+}
+
 public machine register_build_deps(
     pool: @mutable |pl_pool|::ProjectPool,
     parent_pid: u16,
@@ -1315,44 +1367,9 @@ public machine register_build_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        mutable bpath: [u8; 512];
-        let blen: u64 = join_paths(@pool.buf[ds..ds + dl], "build.omg", @mutable bpath[..]);
-        mutable bsrc_s: u64 = 0;
-        mutable bsrc_l: u64 = 0;
-        let has_b: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_build_scratch(
-            pool,
-            @bpath[0..blen],
-            depth + 1,
-            @mutable bsrc_s,
-            @mutable bsrc_l
-        );
         mutable pinfo: |pl_pool|::BuildParseInfo;
-        mutable buses: |pl_pool|::BuildUseMap;
         mutable sub_deps: |sa_cor|::BuildDepList;
-        pinfo.has_pkg_name = false;
-        pinfo.pkg_name_s = 0;
-        pinfo.pkg_name_l = 0;
-        sub_deps.count = 0;
-        mutable dep_parse_ok: bool = has_b;
-        match has_b && bsrc_s <= |pl_pool|::POOL_CAP && bsrc_l <= |pl_pool|::POOL_CAP - bsrc_s {
-            true -> {
-                let lx_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s..bsrc_s + bsrc_l], ts);
-                match lx_ok {
-                    true -> {
-                        |pl_pool|::shift_toks(ts, bsrc_s);
-                        |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable pinfo);
-                        dep_parse_ok = !pinfo.has_bad_build_pkg_use && |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable sub_deps);
-                    },
-                    _ -> {
-                        dep_parse_ok = false;
-                    }
-                };
-                |lex|::reset_tokens(ts);
-            },
-            _ -> {
-                dep_parse_ok = false;
-            }
-        };
+        let dep_parse_ok: bool = blocks? read_package_dependencies(pool, ds, dl, depth + 1, ts, @mutable pinfo, @mutable sub_deps);
         let fallback_base: u64 = |pl_pool|::path_dir_len(@pool.buf[ds..ds + dl]);
         let raw_ns: u64 = match pinfo.has_pkg_name {
             true -> pinfo.pkg_name_s,
@@ -1370,10 +1387,13 @@ public machine register_build_deps(
                     _ -> 0
                 }
         };
-        let ns: u64 = pool_copy_span_to_meta(pool, raw_ns, nl);
+        let ns: u64 = match dep_parse_ok {
+            true -> pool_copy_span_to_meta(pool, raw_ns, nl),
+            _ -> |pl_pool|::POOL_CAP
+        };
         transition {
-            !has_b -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
-            dep_parse_ok && ns < |pl_pool|::POOL_CAP && nl > 0 -> blocks? commit_path_pkg(pool, parent_pid, rds, rdl, deps, depth, i, ns, nl, ds, dl, ts, prog),
+            !dep_parse_ok -> false,
+            ns < |pl_pool|::POOL_CAP && nl > 0 -> blocks? commit_path_pkg(pool, parent_pid, rds, rdl, deps, depth, i, ns, nl, ds, dl, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
         }
     }
@@ -1511,45 +1531,14 @@ public machine register_transitive_pkg_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        mutable bpath: [u8; 512];
-        let blen: u64 = join_paths(@pool.buf[ds..ds + dl], "build.omg", @mutable bpath[..]);
-        mutable bsrc_s: u64 = 0;
-        mutable bsrc_l: u64 = 0;
-        let has_b: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_build_scratch(
-            pool,
-            @bpath[0..blen],
-            1,
-            @mutable bsrc_s,
-            @mutable bsrc_l
-        );
+        mutable info: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |sa_cor|::BuildDepList;
-        sub_deps.count = 0;
-        mutable sub_ok: bool = has_b;
-        match has_b && bsrc_s <= |pl_pool|::POOL_CAP && bsrc_l <= |pl_pool|::POOL_CAP - bsrc_s {
-            true -> {
-                let lx_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s..bsrc_s + bsrc_l], ts);
-                match lx_ok {
-                    true -> {
-                        |pl_pool|::shift_toks(ts, bsrc_s);
-                        sub_ok = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable sub_deps);
-                    },
-                    _ -> {
-                        sub_ok = false;
-                    }
-                };
-                |lex|::reset_tokens(ts);
-            },
-            _ -> {
-                sub_ok = false;
-            }
-        };
+        let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, 1, ts, @mutable info, @mutable sub_deps);
         let ok: bool = sub_ok && match sub_deps.count > 0 {
             true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, 2, ts, prog),
             _ -> true
         };
         transition {
-            !has_b -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
-            !sub_ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
             ok -> blocks? register_transitive_pkg_deps(pool, pidx + 1, ts, prog),
             _ -> false
         }

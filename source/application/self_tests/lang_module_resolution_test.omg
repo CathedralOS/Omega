@@ -763,7 +763,7 @@ machine g5_build_parsing(
     let w1: bool = write_pool_src(@mutable pool, b1) && |lex|::lex_slice(@pool.buf[0..b1.length], ts);
     |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable info);
     let want_tgts: u8 = |cli|::target_bit(|cli|::TGT_WINDOWS_ARM64) | |cli|::target_bit(|cli|::TGT_MACOS_X86_64);
-    let ok_b1: bool = w1 && ts.ok && buses.imports.count == 1 && buses.imports.entries[0].root_len == 3 && !info.has_bad_build_pkg_use && info.is_package
+    let ok_b1: bool = w1 && ts.ok && buses.imports.count == 1 && buses.imports.entries[0].root_len == 3 && info.import_error.code == 0 && info.is_package
         && info.has_pkg_name && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
 
     // 2. SharedLibrary + Workspace non-app products
@@ -1161,14 +1161,15 @@ machine build_imports_preserve_late_qualifiers(
     let src: @[u8] = "use p0.omg; use p1.omg; use p2.omg; use p3.omg; use p4.omg; use p5.omg; use p6.omg; use p7.omg; use p8.omg; use p9.omg; use p10.omg; use p11.omg; use p12.omg; use p13.omg; use p14.omg; use p15.omg; use {omega}/language/core/memory/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); }";
     |fix|::require_true(|lex|::lex_slice(src, ts));
     |pl_deps|::inspect_build_tokens(src, ts, @mutable uses, @mutable info);
-    |fix|::require_true(!info.has_bad_build_pkg_use && uses.imports.count == 17 && uses.imports.entries[16].effective_len == 5);
+    |fix|::require_true(info.import_error.code == 0 && uses.imports.count == 17 && uses.imports.entries[16].effective_len == 5);
     |fix|::require_true(|cli|::parse_build_file(src, ts, @mutable cfg, @mutable providers) && cfg.imports.count == 17 && providers.admitted_unsafe_mask == 64);
 
     // A bundled import still reserves its name before dependency filtering.
     let duplicate: @[u8] = "use {system}/time_host.omg; use local.omg as time_host; machine build(builder: @mutable BuildPlan) {}";
     |fix|::require_true(|lex|::lex_slice(duplicate, ts));
     |pl_deps|::inspect_build_tokens(duplicate, ts, @mutable uses, @mutable info);
-    |fix|::require_true(info.has_bad_build_pkg_use);
+    |fix|::require_true(info.import_error.code == |arena|::CHK_IMPORT_DUP_ALIAS && info.import_error.position == 45 && info.import_error.first == 13
+        && info.import_error.alias_len == 9);
     |fix|::require_true(!|cli|::parse_build_file(duplicate, ts, @mutable cfg, @mutable providers) && cfg.err_code == |arena|::CHK_IMPORT_DUP_ALIAS);
 }
 

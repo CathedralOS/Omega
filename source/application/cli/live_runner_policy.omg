@@ -268,6 +268,13 @@ public machine report_load_fail_pool(
     transition {
         stage == |loader|::LOAD_ERR_UNDECLARED_DEP -> report_undeclared_dep(path, pool),
         stage == |loader|::LOAD_ERR_GIT_SOURCE -> report_git_source(path, pool),
+        stage == |pl_pool|::LOAD_ERR_BUILD_IMPORT -> {
+            let len: u64 = pool.err_build_path.len;
+            transition len > 0 && len <= |pl_pool|::PATH_BUF_CAP {
+                true -> report_import(@pool.err_build_path.bytes[0..len], pool),
+                _ -> report_import(path, pool)
+            }
+        },
         stage == |pl_pool|::LOAD_ERR_AUTHORED_REGISTRATION && pool.err_build_source_start <= pool.err_dep_site && pool.err_dep_site < |pl_pool|::POOL_CAP -> {
             let offset: u64 = pool.err_dep_site - pool.err_build_source_start;
             let position: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[pool.err_build_source_start..pool.err_dep_site + 1], offset);
@@ -292,6 +299,47 @@ public machine report_load_fail_pool(
                 true -> |lr_hlp|::write_project_site(pool, site.file, failure.position),
                 _ -> {}
             };
+        }
+    }
+
+    machine report_import(
+        path: @[u8],
+        pool: @|pl_pool|::ProjectPool
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let failure: |pl_pool|::ImportFailure = pool.err_import;
+        let base: u64 = pool.err_build_source_start;
+        let site: u64 = failure.position;
+        let first: u64 = failure.first;
+        let len: u64 = failure.alias_len;
+        |stderr_svc|::ErrorConsole::write("error: ");
+        |stderr_svc|::ErrorConsole::write(path);
+        match base <= site && site < |pl_pool|::POOL_CAP {
+            true -> {
+                let position: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[base..site + 1], site - base);
+                |stderr_svc|::ErrorConsole::write(":");
+                |lr_hlp|::write_err_u64(position.line as u64);
+                |stderr_svc|::ErrorConsole::write(":");
+                |lr_hlp|::write_err_u64(position.col as u64);
+            },
+            _ -> {
+            }
+        };
+        |stderr_svc|::ErrorConsole::write(": ");
+        transition failure.code == |arena|::CHK_IMPORT_DUP_ALIAS && base <= first && first < site && site < |pl_pool|::POOL_CAP && len <= |pl_pool|::POOL_CAP - site {
+            true -> {
+                let original: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[base..first + 1], first - base);
+                |stderr_svc|::ErrorConsole::write("duplicate file import alias `");
+                |stderr_svc|::ErrorConsole::write(@pool.buf[site..site + len]);
+                |stderr_svc|::ErrorConsole::write("`, first imported at line ");
+                |lr_hlp|::write_err_u64(original.line as u64);
+                |stderr_svc|::ErrorConsole::write(", column ");
+                |lr_hlp|::write_err_u64(original.col as u64);
+                |stderr_svc|::ErrorConsole::write_line("");
+            },
+            _ -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(failure.code))
         }
     }
 
