@@ -577,8 +577,7 @@ public machine unique_snapshot_owner_calls(
         true -> count,
         false -> {
             match calls_are_sorted_loop(@calls[..], count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     _ = sort_calls_loop(calls, count, 1u64);
                 }
@@ -721,6 +720,245 @@ public machine insert_erased_field_index(
                         }
                     }
             }
+        }
+    }
+}
+
+// 1:1 mirror of Stage 05 `lower/places/contents.rs::ElementDemands`:
+// inline-16 deduplication spilling into an open-addressed slot table while
+// preserving exact first-seen insertion order and first-root identity.
+
+public const ELEMENT_DEMAND_INLINE_LIMIT: u64 = 16u64;
+public const ELEMENT_DEMAND_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data ElementDemandEntry [copy] {
+    record_id: u64;
+    root_id: u64;
+    segment_tag: u64;
+    segment_index: u64;
+    scalar_type_tag: u64;
+}
+
+public data ElementDemandTable [copy] {
+    demand_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_element_demand_table(
+) -> ElementDemandTable {
+    ElementDemandTable { demand_count: 0u64, using_open_slots: false }
+}
+
+machine element_demand_keys_equal(
+    left_entry: ElementDemandEntry,
+    right_entry: ElementDemandEntry
+) -> bool {
+    left_entry.record_id == right_entry.record_id && left_entry.segment_tag == right_entry.segment_tag && left_entry.segment_index == right_entry.segment_index
+        && left_entry.scalar_type_tag == right_entry.scalar_type_tag
+}
+
+machine element_demand_key_hash(
+    demand: ElementDemandEntry
+) -> u64 {
+    let record_part: u64 = demand.record_id ^ ((demand.segment_tag & 4294967295u64) << 17u64);
+    let index_part: u64 = demand.segment_index ^ ((demand.scalar_type_tag & 4294967295u64) << 23u64);
+    let step_one: u64 = record_part ^ index_part ^ (demand.segment_index >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_demand_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = ELEMENT_DEMAND_EMPTY_SLOT;
+            clear_demand_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_demand_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    demand_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == ELEMENT_DEMAND_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = demand_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_demand_slot_step(probe_step + 1u64, next_slot, slot_count, demand_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_demand_slots_step(
+    demand_index: u64,
+    demand_limit: u64,
+    slot_count: u64,
+    ordered: @[ElementDemandEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires demand_limit <= ordered.length
+    requires demand_index <= demand_limit
+    terminates by demand_limit - demand_index
+{
+    transition demand_index == demand_limit {
+        true -> demand_limit,
+        false -> {
+            let start_slot: u64 = element_demand_key_hash(ordered[demand_index]) % slot_count;
+            _ = place_demand_slot_step(0u64, start_slot, slot_count, demand_index, slots);
+            rebuild_demand_slots_step(demand_index + 1u64, demand_limit, slot_count, ordered, slots)
+        }
+    }
+}
+
+machine has_demand_inline_step(
+    demand_index: u64,
+    demand_limit: u64,
+    ordered: @[ElementDemandEntry],
+    incoming: ElementDemandEntry
+) -> bool
+    requires demand_limit <= ordered.length
+    requires demand_index <= demand_limit
+    terminates by demand_limit - demand_index
+{
+    transition demand_index == demand_limit {
+        true -> false,
+        false ->
+            match element_demand_keys_equal(ordered[demand_index], incoming) {
+                true -> true,
+                false -> has_demand_inline_step(demand_index + 1u64, demand_limit, ordered, incoming)
+            }
+    }
+}
+
+machine retain_demand_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    demand_limit: u64,
+    ordered: @mutable [ElementDemandEntry],
+    slots: @mutable [u64],
+    incoming: ElementDemandEntry
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires demand_limit <= ordered.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> demand_limit,
+        false -> {
+            let stored_demand_index: u64 = slots[slot_index];
+            match stored_demand_index == ELEMENT_DEMAND_EMPTY_SLOT {
+                true ->
+                    match demand_limit < ordered.length {
+                        true -> {
+                            ordered[demand_limit] = incoming;
+                            slots[slot_index] = demand_limit;
+                            demand_limit + 1u64
+                        },
+                        false -> demand_limit
+                    },
+                false ->
+                    match stored_demand_index < demand_limit && stored_demand_index < ordered.length {
+                        true ->
+                            match element_demand_keys_equal(ordered[stored_demand_index], incoming) {
+                                true -> demand_limit,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    retain_demand_open_step(probe_step + 1u64, next_slot, slot_count, demand_limit, ordered, slots, incoming)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            retain_demand_open_step(probe_step + 1u64, next_slot, slot_count, demand_limit, ordered, slots, incoming)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine retain_element_demand(
+    table: @mutable ElementDemandTable,
+    ordered: @mutable [ElementDemandEntry],
+    slots: @mutable [u64],
+    incoming: ElementDemandEntry
+) -> bool
+    requires slots.length > 0u64
+{
+    let demand_limit: u64 = match table.demand_count <= ordered.length {
+        true -> table.demand_count,
+        false -> ordered.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false ->
+            match has_demand_inline_step(0u64, demand_limit, @ordered[..], incoming) {
+                true -> false,
+                false ->
+                    match demand_limit < ordered.length {
+                        false -> false,
+                        true -> {
+                            ordered[demand_limit] = incoming;
+                            let next_count: u64 = demand_limit + 1u64;
+                            table.demand_count = next_count;
+                            match next_count > ELEMENT_DEMAND_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_demand_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_demand_slots_step(0u64, next_count, slot_count, @ordered[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+            },
+        true -> {
+            let start_slot: u64 = element_demand_key_hash(incoming) % slot_count;
+            let next_count: u64 = retain_demand_open_step(0u64, start_slot, slot_count, demand_limit, ordered, slots, incoming);
+            let inserted: bool = next_count > demand_limit;
+            table.demand_count = next_count;
+            inserted
         }
     }
 }
