@@ -90,7 +90,7 @@ impl<Source> ActivationBacking<Source> {
 
 /// A helper stepping an incoming owner can return its original stack. Keep the
 /// query until the helper's caller supplies that particular preparation packet.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OwnerBacking<Source> {
     pub(crate) preparation: semantic_vocabulary::BoundaryMachineId,
     pub(crate) owner: Box<Source>,

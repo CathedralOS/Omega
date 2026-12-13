@@ -3,7 +3,7 @@ use crate::storage::borrowed_storage::Projection;
 use semantic_vocabulary::{PlaceId, ScalarTerm, StructuralTypeId};
 use terminal_psi::StructuralAccess;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DescriptorContentsStep {
     Address(DescriptorPathSegment),
     Element {
@@ -34,7 +34,7 @@ impl DescriptorContentsStep {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DescriptorContentsQuery {
     pub root: PlaceId,
     pub steps: Vec<DescriptorContentsStep>,
