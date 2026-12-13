@@ -857,3 +857,130 @@ public machine test_recolor_repair_fanout_coalesce_and_kempe_exchange()
     // Kempe swap moves dom0 -> 1 (matching dom2) and dom1 -> 0 (matching dom3), and retires dom4 from preserved 5 -> 6!
     require_ok(ex_homes[0u64] == 1u16 && ex_homes[1u64] == 0u16 && ex_homes[2u64] == 1u16 && ex_homes[3u64] == 0u16 && ex_homes[4u64] == 6u16);
 }
+
+public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirement()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. Group coalescing with displaced blocker moving into a vacated register:
+    //    - dom0 (view 0, cands {0,1,2}), dom1 (view 1, cands {0,1,2}), dom2 (view 2, cands {0,1,2})
+    //    - affinities: 0<->1 and 1<->2 (3-node copy chain, initially 0 matches!)
+    //    - blocker dom3 (view 0, cands {0,1}) interferes with dom1 and dom2 (not dom0).
+    //    Moving group {dom0, dom1, dom2} onto view 0 vacates view 1 for blocker dom3 -> +2 copy matches!
+    // 2. Bulk preserved-view retirement:
+    //    - dom4 and dom5 BOTH occupy preserved view 5 (pres_cost[5] == 4), do not interfere with each other,
+    //      and share free caller-saved view 6 (pres_cost[6] == 0).
+    //    Single-domain retirement cannot retire view 5 (count == 2), but `exchange_refine_groups` moves BOTH to view 6!
+    let aliases: [u64; 8] = [1u64, 2u64, 4u64, 8u64, 16u64, 32u64, 64u64, 128u64];
+    let pres_cost: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8];
+    let no_extra: [u32; 1] = [0u32];
+    // Conflicts: dom1<->dom3, dom2<->dom3
+    let conflicts: [u32; 4] = [3u32, 3u32, 1u32, 2u32];
+    // Affinities: dom0->[1], dom1->[0, 2], dom2->[1]
+    let affs: [|rc|::WeightedAffinity; 4] = [
+        |rc|::WeightedAffinity {
+            partner_vreg: 1u32,
+            has_partner_domain: true,
+            partner_domain: 1u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 0u32,
+            has_partner_domain: true,
+            partner_domain: 0u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 2u32,
+            has_partner_domain: true,
+            partner_domain: 2u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 1u32,
+            has_partner_domain: true,
+            partner_domain: 1u32,
+            weight: 1u16
+        }
+    ];
+    let domains: [|rc|::RecolorDomain; 6] = [
+        |rc|::RecolorDomain {
+            leader_vreg: 0u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 7u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 0u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 1u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 7u64,
+            conflicts_start: 0u32,
+            conflicts_len: 1u32,
+            affinities_start: 1u32,
+            affinities_len: 2u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 2u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 7u64,
+            conflicts_start: 1u32,
+            conflicts_len: 1u32,
+            affinities_start: 3u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 3u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 3u64,
+            conflicts_start: 2u32,
+            conflicts_len: 2u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 4u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 96u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 5u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 96u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        }
+    ];
+    mutable homes: [u16; 6] = [0u16, 1u16, 2u16, 0u16, 5u16, 5u16];
+    mutable ws: |rc|::ExchangeWorkspace;
+    |rc|::exchange_refine_groups(
+        6u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        4096u64,
+        @mutable homes[..],
+        @mutable ws
+    );
+    // Group {0, 1, 2} coalesced to view 0, displaced blocker dom3 moved to vacated view 1,
+    // and both dom4 & dom5 retired together from preserved view 5 -> view 6!
+    require_ok(homes[0u64] == 0u16 && homes[1u64] == 0u16 && homes[2u64] == 0u16 && homes[3u64] == 1u16);
+    require_ok(homes[4u64] == 6u16 && homes[5u64] == 6u16);
+}
