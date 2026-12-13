@@ -15,89 +15,212 @@ use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use numeric_literals::IntegerLiteral;
 use std::borrow::Borrow;
+use std::hash::{BuildHasher, Hash};
 use syntax_trees::SyntaxTrees;
 
-/// Flat sorted key-value table for small generic parameter and local-type
-/// environments.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SortedMap<K, V>(Vec<(K, V)>);
+const GENERIC_ENV_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn generic_env_hash<Q: Hash + ?Sized>(key: &Q) -> u64 {
+    arena::BuildIndexHasher.hash_one(key)
+}
+
+/// Hash-prefiltered inline-16-to-open-addressed key-value table for generic
+/// parameter and local-type environments.
+#[derive(Clone, Debug)]
+pub(crate) struct SortedMap<K, V> {
+    rows: Vec<(u64, K, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
 
 impl<K, V> Default for SortedMap<K, V> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self {
+            rows: Vec::new(),
+            slots: None,
+        }
     }
 }
 
-impl<K: Ord, V> SortedMap<K, V> {
+impl<K: Eq + Hash, V: PartialEq> PartialEq for SortedMap<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows.len() == other.rows.len()
+            && self
+                .rows
+                .iter()
+                .all(|(hash, key, value)| other.get_with_hash(*hash, key) == Some(value))
+    }
+}
+
+impl<K: Eq + Hash, V: Eq> Eq for SortedMap<K, V> {}
+
+impl<K: Eq + Hash, V> SortedMap<K, V> {
     pub(crate) fn new() -> Self {
-        Self(Vec::new())
+        Self::default()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
+    }
+
+    fn find_position_with_hash<Q>(&self, key_hash: u64, key: &Q) -> Option<(usize, usize)>
+    where
+        K: Borrow<Q>,
+        Q: Eq + ?Sized,
+    {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (key_hash as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                let (candidate_hash, candidate_key, _) = &self.rows[row_position];
+                if *candidate_hash == key_hash && candidate_key.borrow() == key {
+                    return Some((row_position, slot_position));
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate_hash, candidate_key, _)| {
+                    *candidate_hash == key_hash && candidate_key.borrow() == key
+                })
+                .map(|row_position| (row_position, 0))
+        }
+    }
+
+    fn get_with_hash<Q>(&self, key_hash: u64, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Eq + ?Sized,
+    {
+        let (row_position, _) = self.find_position_with_hash(key_hash, key)?;
+        Some(&self.rows[row_position].2)
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (entry_hash, _, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (self.rows[row_position].0 as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > GENERIC_ENV_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
     }
 
     pub(crate) fn contains_key<Q>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
-        Q: Ord + ?Sized,
+        Q: Hash + Eq + ?Sized,
     {
-        self.0
-            .binary_search_by(|(existing, _)| existing.borrow().cmp(key))
-            .is_ok()
+        self.find_position_with_hash(generic_env_hash(key), key)
+            .is_some()
     }
 
     pub(crate) fn get<Q>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
-        Q: Ord + ?Sized,
+        Q: Hash + Eq + ?Sized,
     {
-        self.0
-            .binary_search_by(|(existing, _)| existing.borrow().cmp(key))
-            .ok()
-            .map(|index| &self.0[index].1)
+        self.get_with_hash(generic_env_hash(key), key)
     }
 
     pub(crate) fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
-        Q: Ord + ?Sized,
+        Q: Hash + Eq + ?Sized,
     {
-        self.0
-            .binary_search_by(|(existing, _)| existing.borrow().cmp(key))
-            .ok()
-            .map(|index| &mut self.0[index].1)
+        let (row_position, _) = self.find_position_with_hash(generic_env_hash(key), key)?;
+        Some(&mut self.rows[row_position].2)
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        match self.0.binary_search_by(|(existing, _)| existing.cmp(&key)) {
-            Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
-            Err(index) => {
-                self.0.insert(index, (key, value));
-                None
-            }
+        let key_hash = generic_env_hash(&key);
+        if let Some((row_position, _)) = self.find_position_with_hash(key_hash, &key) {
+            return Some(std::mem::replace(&mut self.rows[row_position].2, value));
         }
+        let row_position = self.rows.len();
+        self.rows.push((key_hash, key, value));
+        self.index_new_row(row_position);
+        None
     }
 
     pub(crate) fn remove<Q>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
-        Q: Ord + ?Sized,
+        Q: Hash + Eq + ?Sized,
     {
-        self.0
-            .binary_search_by(|(existing, _)| existing.borrow().cmp(key))
-            .ok()
-            .map(|index| self.0.remove(index).1)
+        let (removed_row_index, removed_slot) =
+            self.find_position_with_hash(generic_env_hash(key), key)?;
+        let last_row_index = self.rows.len() - 1;
+        if let Some(slots) = &mut self.slots {
+            let mask = slots.len() - 1;
+            let mut hole_slot = removed_slot;
+            let mut scan_slot = (hole_slot + 1) & mask;
+            while let Some(candidate_row) = slots[scan_slot] {
+                let home_slot = (self.rows[candidate_row].0 as usize) & mask;
+                let dist_from_home = scan_slot.wrapping_sub(home_slot) & mask;
+                let dist_from_hole = scan_slot.wrapping_sub(hole_slot) & mask;
+                if dist_from_home >= dist_from_hole {
+                    slots[hole_slot] = Some(candidate_row);
+                    hole_slot = scan_slot;
+                }
+                scan_slot = (scan_slot + 1) & mask;
+            }
+            slots[hole_slot] = None;
+        }
+        let (_, _, removed_value) = self.rows.swap_remove(removed_row_index);
+        if removed_row_index != last_row_index
+            && let Some(slots) = &mut self.slots
+        {
+            let mask = slots.len() - 1;
+            let mut slot_position = (self.rows[removed_row_index].0 as usize) & mask;
+            while let Some(candidate_row) = slots[slot_position] {
+                if candidate_row == last_row_index {
+                    slots[slot_position] = Some(removed_row_index);
+                    break;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        Some(removed_value)
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.0.iter().map(|(key, value)| (key, value))
+        self.rows.iter().map(|(_, key, value)| (key, value))
     }
 }
 
-impl<K: Ord, V> FromIterator<(K, V)> for SortedMap<K, V> {
+impl<K: Eq + Hash, V> FromIterator<(K, V)> for SortedMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        let mut out = Self::new();
+        let iter = iter.into_iter();
+        let (lower_bound, _) = iter.size_hint();
+        let mut out = Self {
+            rows: Vec::with_capacity(lower_bound),
+            slots: None,
+        };
         for (key, value) in iter {
             out.insert(key, value);
         }
@@ -105,51 +228,124 @@ impl<K: Ord, V> FromIterator<(K, V)> for SortedMap<K, V> {
     }
 }
 
-/// Flat sorted key set for small symbolic-parameter and variant-name sets.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SortedSet<K>(Vec<K>);
+/// Hash-prefiltered inline-16-to-open-addressed key set for symbolic-parameter
+/// and variant-name sets.
+#[derive(Clone, Debug)]
+pub(crate) struct SortedSet<K> {
+    rows: Vec<(u64, K)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
 
 impl<K> Default for SortedSet<K> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self {
+            rows: Vec::new(),
+            slots: None,
+        }
     }
 }
 
-impl<K: Ord> SortedSet<K> {
+impl<K: Eq + Hash> PartialEq for SortedSet<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows.len() == other.rows.len()
+            && self
+                .rows
+                .iter()
+                .all(|(hash, key)| other.contains_with_hash(*hash, key))
+    }
+}
+
+impl<K: Eq + Hash> Eq for SortedSet<K> {}
+
+impl<K: Eq + Hash> SortedSet<K> {
     pub(crate) fn new() -> Self {
-        Self(Vec::new())
+        Self::default()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
+    }
+
+    fn contains_with_hash<Q>(&self, key_hash: u64, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Eq + ?Sized,
+    {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (key_hash as usize) & mask;
+            while let Some(row_position) = slots[slot_position] {
+                let (candidate_hash, candidate_key) = &self.rows[row_position];
+                if *candidate_hash == key_hash && candidate_key.borrow() == key {
+                    return true;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+            false
+        } else {
+            self.rows.iter().any(|(candidate_hash, candidate_key)| {
+                *candidate_hash == key_hash && candidate_key.borrow() == key
+            })
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (entry_hash, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (self.rows[row_position].0 as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > GENERIC_ENV_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
     }
 
     pub(crate) fn contains<Q>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
-        Q: Ord + ?Sized,
+        Q: Hash + Eq + ?Sized,
     {
-        self.0
-            .binary_search_by(|existing| existing.borrow().cmp(key))
-            .is_ok()
+        self.contains_with_hash(generic_env_hash(key), key)
     }
 
     pub(crate) fn insert(&mut self, key: K) -> bool {
-        match self.0.binary_search(&key) {
-            Ok(_) => false,
-            Err(index) => {
-                self.0.insert(index, key);
-                true
-            }
+        let key_hash = generic_env_hash(&key);
+        if self.contains_with_hash(key_hash, &key) {
+            return false;
         }
+        let row_position = self.rows.len();
+        self.rows.push((key_hash, key));
+        self.index_new_row(row_position);
+        true
     }
 
-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, K> {
-        self.0.iter()
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &K> {
+        self.rows.iter().map(|(_, key)| key)
     }
 }
 
-impl<K: Ord> Extend<K> for SortedSet<K> {
+impl<K: Eq + Hash> Extend<K> for SortedSet<K> {
     fn extend<T: IntoIterator<Item = K>>(&mut self, iter: T) {
         for item in iter {
             self.insert(item);
@@ -157,12 +353,18 @@ impl<K: Ord> Extend<K> for SortedSet<K> {
     }
 }
 
-impl<K: Ord> FromIterator<K> for SortedSet<K> {
+impl<K: Eq + Hash> FromIterator<K> for SortedSet<K> {
     fn from_iter<T: IntoIterator<Item = K>>(iter: T) -> Self {
-        let mut rows: Vec<K> = iter.into_iter().collect();
-        rows.sort_unstable();
-        rows.dedup();
-        Self(rows)
+        let iter = iter.into_iter();
+        let (lower_bound, _) = iter.size_hint();
+        let mut out = Self {
+            rows: Vec::with_capacity(lower_bound),
+            slots: None,
+        };
+        for item in iter {
+            out.insert(item);
+        }
+        out
     }
 }
 use syntax_trees::expression::{BinaryOperator, ExpressionHandle, ExpressionNode};
@@ -515,4 +717,70 @@ pub(crate) fn validate_direct_const_arguments(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod open_env_tests {
+    use super::{SortedMap, SortedSet};
+
+    #[test]
+    fn generic_env_map_promotes_and_removes_with_backward_shift() {
+        let mut map = SortedMap::<String, u64>::new();
+        for item_index in 0u64..40u64 {
+            assert_eq!(map.insert(format!("P{item_index}"), item_index * 3), None);
+        }
+        assert!(map.slots.is_some());
+        assert_eq!(map.insert(String::from("P7"), 700), Some(21));
+        assert_eq!(map.get("P7"), Some(&700));
+        *map.get_mut("P12").expect("P12 present") = 1200;
+        assert_eq!(map.get("P12"), Some(&1200));
+
+        // Remove every even key to exercise backward-shift deletion and swap_remove relocation.
+        for item_index in (0u64..40u64).step_by(2) {
+            let expected = if item_index == 12 {
+                1200
+            } else {
+                item_index * 3
+            };
+            assert_eq!(
+                map.remove(format!("P{item_index}").as_str()),
+                Some(expected)
+            );
+            assert!(!map.contains_key(format!("P{item_index}").as_str()));
+        }
+        for item_index in (1u64..40u64).step_by(2) {
+            let expected = if item_index == 7 { 700 } else { item_index * 3 };
+            assert_eq!(map.get(format!("P{item_index}").as_str()), Some(&expected));
+        }
+
+        // Order-independent equality across inline vs open-indexed maps.
+        let forward: SortedMap<String, u64> = (0u64..20u64)
+            .map(|item_index| (format!("K{item_index}"), item_index))
+            .collect();
+        let reverse: SortedMap<String, u64> = (0u64..20u64)
+            .rev()
+            .map(|item_index| (format!("K{item_index}"), item_index))
+            .collect();
+        assert_eq!(forward, reverse);
+    }
+
+    #[test]
+    fn generic_env_set_promotes_and_deduplicates() {
+        let mut set = SortedSet::<String>::new();
+        for item_index in 0u64..32u64 {
+            assert!(set.insert(format!("V{item_index}")));
+        }
+        assert!(set.slots.is_some());
+        assert!(!set.insert(String::from("V15")));
+        set.extend([String::from("V15"), String::from("V99")]);
+        assert!(set.contains("V99"));
+        assert!(!set.contains("V100"));
+
+        let from_iter_set: SortedSet<String> = (0u64..32u64)
+            .rev()
+            .map(|item_index| format!("V{item_index}"))
+            .chain(std::iter::once(String::from("V99")))
+            .collect();
+        assert_eq!(set, from_iter_set);
+    }
 }
