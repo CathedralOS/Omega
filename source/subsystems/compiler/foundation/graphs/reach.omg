@@ -121,8 +121,7 @@ public machine reach_add_row(
                 ws.in_fixed[base + item_index] = src[item_index];
                 copy_fixed(ws, src, base, item_index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -140,13 +139,12 @@ public machine reach_add_row(
                 ws.in_deps[base + dependency_index] = src[dependency_index];
                 copy_deps(ws, src, base, dependency_index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
 
-// Insertion sort a slice `arr[start..end]` ascending (small per-row slices).
+// Insertion sort a slice `arr[start..end]` ascending (small per-row slices), skipping sorted runs.
 machine sort_u32_range(
     arr: @mutable [u32; 256],
     start: u64,
@@ -154,7 +152,10 @@ machine sort_u32_range(
 )
     requires start <= end && end <= 256
 {
-    outer(arr, start, end, start)
+    match end - start <= 1 {
+        true -> {},
+        _ -> outer(arr, start, end, start + 1)
+    }
 
     machine outer(
         arr: @mutable [u32; 256],
@@ -162,17 +163,21 @@ machine sort_u32_range(
         end: u64,
         item_index: u64
     )
-        requires start <= item_index && item_index <= end && end <= 256
+        requires start < item_index && item_index <= end && end <= 256
         terminates by end - item_index
     {
         transition item_index < end {
             true -> {
                 let key: u32 = arr[item_index];
-                shift(arr, start, item_index, key);
-                outer(arr, start, end, item_index + 1)
+                match arr[item_index - 1] <= key {
+                    true -> outer(arr, start, end, item_index + 1),
+                    _ -> {
+                        shift(arr, start, item_index, key);
+                        outer(arr, start, end, item_index + 1)
+                    }
+                }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -212,7 +217,10 @@ machine sort_u32_512(
 )
     requires start <= end && end <= 512
 {
-    outer(arr, start, end, start)
+    match end - start <= 1 {
+        true -> {},
+        _ -> outer(arr, start, end, start + 1)
+    }
 
     machine outer(
         arr: @mutable [u32; 512],
@@ -220,17 +228,21 @@ machine sort_u32_512(
         end: u64,
         item_index: u64
     )
-        requires start <= item_index && item_index <= end && end <= 512
+        requires start < item_index && item_index <= end && end <= 512
         terminates by end - item_index
     {
         transition item_index < end {
             true -> {
                 let key: u32 = arr[item_index];
-                shift(arr, start, item_index, key);
-                outer(arr, start, end, item_index + 1)
+                match arr[item_index - 1] <= key {
+                    true -> outer(arr, start, end, item_index + 1),
+                    _ -> {
+                        shift(arr, start, item_index, key);
+                        outer(arr, start, end, item_index + 1)
+                    }
+                }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -272,10 +284,51 @@ machine dedup_row_deps(
 ) -> u64
     requires start <= end && end <= 256
 {
-    sort_u32_range(arr, start, end);
-    match start == end {
+    match end - start <= 1 {
         true -> end,
-        _ -> scan(arr, start, end, start + 1, start + 1)
+        _ -> {
+            // 0u8 = already sorted & canonical, 1u8 = sorted with dup `Some`, 2u8 = unsorted.
+            let order_state: u8 = classify(@arr[..], start, end, start + 1, 0u8);
+            match order_state == 0u8 {
+                true -> end,
+                false -> {
+                    match order_state == 2u8 {
+                        true -> sort_u32_range(arr, start, end),
+                        false -> {}
+                    };
+                    scan(arr, start, end, start + 1, start + 1)
+                }
+            }
+        }
+    }
+
+    machine classify(
+        arr: @[u32],
+        start: u64,
+        end: u64,
+        item_index: u64,
+        state: u8
+    ) -> u8
+        requires arr.length == 256 && start < item_index && item_index <= end && end <= 256
+        terminates by end - item_index
+    {
+        transition item_index < end {
+            false -> state,
+            true -> {
+                let prev: u32 = arr[item_index - 1];
+                let cur: u32 = arr[item_index];
+                match prev > cur {
+                    true -> 2u8,
+                    false -> {
+                        let next_state: u8 = match prev == cur && cur != REACH_DEP_NONE {
+                            true -> 1u8,
+                            false -> state
+                        };
+                        classify(arr, start, end, item_index + 1, next_state)
+                    }
+                }
+            }
+        }
     }
 
     machine scan(
@@ -296,7 +349,12 @@ machine dedup_row_deps(
                 match is_dup {
                     true -> scan(arr, start, end, read_index + 1, write_index),
                     _ -> {
-                        arr[write_index] = cur;
+                        match write_index != read_index {
+                            true -> {
+                                arr[write_index] = cur;
+                            },
+                            _ -> {}
+                        };
                         scan(arr, start, end, read_index + 1, write_index + 1)
                     }
                 }
@@ -405,8 +463,7 @@ public machine reach_resolve(
                                 ws.ready[queue_index] = row_index as u32;
                                 ws.ready_len = queue_index + 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         ReachResult {
                             status: REACH_OK,
@@ -888,17 +945,14 @@ public machine reach_resolve(
                                 ws.ready[queue_index] = parent as u32;
                                 ws.ready_len = queue_index + 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 notify_parents(ws, count, edge_index + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
