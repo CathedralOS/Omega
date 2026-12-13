@@ -185,10 +185,8 @@ impl<'program> Collector<'program, '_> {
     fn mathematical_declaration(&mut self, symbol: SymbolHandle) -> Result<(), String> {
         let program = self.program;
         use crate::source_resolved::mathematical::{MathematicalBody, MathematicalType};
-        let definition = program
-            .mathematical_definitions
-            .iter()
-            .find(|d| d.symbol == symbol)
+        let definition = self
+            .lookup_first_mathematical_definition(symbol)
             .ok_or_else(|| {
                 format!(
                     "mathematical dependency `{}` has no declaration",
@@ -242,16 +240,12 @@ impl<'program> Collector<'program, '_> {
     fn proposition_declaration(&mut self, symbol: SymbolHandle) -> Result<(), String> {
         let program = self.program;
         use crate::source_resolved::proposition::PropositionBinderKind;
-        let declaration = program
-            .propositions
-            .iter()
-            .find(|d| d.symbol == symbol)
-            .ok_or_else(|| {
-                format!(
-                    "proposition dependency `{}` has no declaration",
-                    program.symbols.display_path(symbol, "::")
-                )
-            })?;
+        let declaration = self.lookup_first_proposition(symbol).ok_or_else(|| {
+            format!(
+                "proposition dependency `{}` has no declaration",
+                program.symbols.display_path(symbol, "::")
+            )
+        })?;
         for binder in program
             .tables
             .declarations
@@ -300,17 +294,7 @@ impl<'program> Collector<'program, '_> {
             if !self.follow_dependencies || self.visited_type_declarations.contains(symbol) {
                 return Ok(());
             }
-            let mut aliases = self
-                .program
-                .type_aliases
-                .iter()
-                .filter(|alias| alias.symbol == symbol);
-            let alias = aliases
-                .next()
-                .ok_or("constant dependency lost its selected alias declaration")?;
-            if aliases.next().is_some() {
-                return Err("constant dependency has ambiguous alias declaration custody".into());
-            }
+            let alias = self.lookup_unique_type_alias(symbol)?;
             self.visited_type_declarations.insert(symbol);
             self.type_parameters(alias.type_parameters)?;
             for bound in &alias.conformance_bounds {
@@ -374,21 +358,7 @@ impl<'program> Collector<'program, '_> {
         {
             return Ok(());
         }
-        let mut definitions = self
-            .program
-            .conformances
-            .iter()
-            .filter(|definition| definition.symbol == symbol);
-        let Some(definition) = definitions.next() else {
-            return Err(
-                "constant dependency lost its exact selected implementation declaration".into(),
-            );
-        };
-        if definitions.next().is_some() {
-            return Err(
-                "constant dependency lost its exact selected implementation declaration".into(),
-            );
-        }
+        let definition = self.lookup_unique_conformance(symbol)?;
         self.visited_type_declarations.insert(symbol);
         self.type_parameters(definition.type_parameters)?;
         self.type_arguments(definition.arguments)?;
