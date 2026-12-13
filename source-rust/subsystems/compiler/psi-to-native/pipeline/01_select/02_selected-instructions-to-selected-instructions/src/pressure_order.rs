@@ -42,6 +42,36 @@ pub(super) fn experiment(program: &mut SelectedProgram, budget: OptimizationWork
     let Some(directory) = std::env::var_os("OMEGA_ALLOCATION_DIR") else {
         return;
     };
+    // The optional trace is a diagnostic for examining declined shapes. It
+    // never supplies input to a transformation or modifies the work budget.
+    if std::env::var_os("OMEGA_PRESSURE_TRACE").is_some() {
+        let mut output =
+            std::fs::File::create(std::path::Path::new(&directory).join("selected.txt")).unwrap();
+        writeln!(output, "{budget:?}").unwrap();
+        for function in program.plan.functions.iter().take(256) {
+            if function.calls.len() < 2
+                || function.blocks.len() != 1
+                || function.virtual_registers.len() > 4096
+                || function.blocks[0].instructions.len() > 1024
+            {
+                continue;
+            }
+            writeln!(
+                output,
+                "machine {:?} {} blocks {} calls",
+                function.machine,
+                function.blocks.len(),
+                function.calls.len()
+            )
+            .unwrap();
+            for value in &function.virtual_registers {
+                writeln!(output, "{value:?}").unwrap();
+            }
+            for row in function.instructions_and_terminators() {
+                writeln!(output, "{row:?}").unwrap();
+            }
+        }
+    }
     let Some(mode) = std::env::var("OMEGA_ORDER_RESEARCH")
         .ok()
         .and_then(|name| Mode::parse(&name))
