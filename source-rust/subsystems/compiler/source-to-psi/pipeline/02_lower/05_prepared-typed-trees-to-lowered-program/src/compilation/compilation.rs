@@ -251,12 +251,11 @@ fn collect_callee_summaries(
                 .map(|cleanup| cleanup.cleanup_machine)
         })
         .collect();
-    let mut visited = Vec::new();
+    let mut visited = SmallOpenSet::default();
     while let Some(id) = pending.pop() {
-        let Err(insert_at) = visited.binary_search(&id) else {
+        if !visited.insert(id) {
             continue;
-        };
-        visited.insert(insert_at, id);
+        }
         if let Some(machine) = module.machine(id) {
             if let Some(&symbol) = prepared.program.machines.get(id) {
                 summaries.block(symbol);
@@ -728,12 +727,10 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
     let mut selection_witnesses = Vec::new();
     if let Ok(closure) = &mut closure {
         templates = std::mem::take(&mut closure.generic_templates);
-        let mut indexed_templates: Vec<(u32, u32)> = templates
-            .iter()
-            .map(|template| (template.arena_index(), template.generation()))
-            .collect();
-        indexed_templates.sort_unstable();
-        indexed_templates.dedup();
+        let mut indexed_templates = SmallOpenSet::default();
+        for template in &templates {
+            indexed_templates.insert((template.arena_index(), template.generation()));
+        }
         rows.extend(
             std::mem::take(&mut closure.conformance_witnesses)
                 .into_iter()
@@ -753,10 +750,8 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             // template (and any parent template it was generated from).
             let mut next = template;
             while let Some(current) = next
-                && let key = (current.arena_index(), current.generation())
-                && let Err(insert_at) = indexed_templates.binary_search(&key)
+                && indexed_templates.insert((current.arena_index(), current.generation()))
             {
-                indexed_templates.insert(insert_at, key);
                 if !typed
                     .machine_by_symbol(current)
                     .is_some_and(|machine| crate::is_generic_template(typed, machine))
@@ -1530,4 +1525,124 @@ fn prepare_generic_forms(
         })
         .collect();
     (forms, summaries, bases)
+}
+
+fn mix_compilation_key_u64(raw_value: u64) -> usize {
+    let mut mixed = raw_value ^ (raw_value >> 30);
+    mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+    mixed ^= mixed >> 31;
+    mixed as usize
+}
+
+trait CompilationSetKey: Copy + Eq {
+    fn key_hash(self) -> usize;
+}
+
+impl CompilationSetKey for semantic_vocabulary::MachineId {
+    fn key_hash(self) -> usize {
+        mix_compilation_key_u64(self.get())
+    }
+}
+
+impl CompilationSetKey for (u32, u32) {
+    fn key_hash(self) -> usize {
+        let arena_bits = u64::from(self.0);
+        let generation_bits = u64::from(self.1);
+        mix_compilation_key_u64(arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11))
+    }
+}
+
+struct SmallOpenSet<K> {
+    entries: Vec<K>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<K> Default for SmallOpenSet<K> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<K: CompilationSetKey> SmallOpenSet<K> {
+    const INLINE_LIMIT: usize = 16;
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot_index = entry_key.key_hash() & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn insert(&mut self, key: K) -> bool {
+        if self.slots.is_empty() {
+            if self.entries.contains(&key) {
+                return false;
+            }
+            self.entries.push(key);
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return true;
+        }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = key.key_hash() & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index] == key {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(key);
+                    self.slots[slot_index] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SmallOpenSet;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn compilation_small_open_set_handles_inline_and_open_spill() {
+        let mut templates = SmallOpenSet::<(u32, u32)>::default();
+        assert!(templates.insert((5, 1)));
+        assert!(!templates.insert((5, 1)));
+        assert!(templates.slots.is_empty());
+        for arena_index in (10u32..=90u32).rev() {
+            assert!(templates.insert((arena_index, 1)));
+        }
+        assert!(!templates.slots.is_empty());
+        assert!(!templates.insert((5, 1)));
+        assert!(!templates.insert((42, 1)));
+        assert!(templates.insert((42, 2)));
+        assert!(!templates.insert((42, 2)));
+
+        let mut machines = SmallOpenSet::<MachineId>::default();
+        for raw in (1u64..=64u64).rev() {
+            assert!(machines.insert(MachineId::new(raw).unwrap()));
+        }
+        assert!(!machines.slots.is_empty());
+        assert!(!machines.insert(MachineId::new(32).unwrap()));
+        assert!(machines.insert(MachineId::new(99).unwrap()));
+    }
 }

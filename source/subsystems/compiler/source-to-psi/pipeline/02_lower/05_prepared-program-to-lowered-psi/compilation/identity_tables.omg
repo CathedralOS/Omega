@@ -339,8 +339,7 @@ machine copy_u64_range_step(
                 true -> {
                     dst[dst_base + offset] = src[src_base + offset];
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_u64_range_step(src, src_base, dst, dst_base, count, offset + 1u64)
         }
@@ -403,16 +402,13 @@ machine lower_scalar_postorder_loop(
                                                                 true -> {
                                                                     arg_buf[dst_idx] = child_pos;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match cur_arg < node.arg_count {
                                                 true ->
@@ -663,12 +659,10 @@ machine copy_remapped_args_step(
                         true -> {
                             out_args[out_arg_start + offset] = remap_pos[arg_slot];
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_remapped_args_step(in_args, in_arg_start, remap_pos, out_args, out_arg_start, count, offset + 1u64)
         }
@@ -1488,8 +1482,7 @@ machine copy_domains_step(
                 true -> {
                     dst_domains[dst_start + offset] = src_domains[src_start + offset];
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_domains_step(src_domains, src_start, dst_domains, dst_start, count, offset + 1u64)
         }
@@ -2426,8 +2419,7 @@ machine copy_clause_values_step(
                 true -> {
                     dst[dst_start + offset] = src[src_start + offset];
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_clause_values_step(src, src_start, dst, dst_start, count, offset + 1u64)
         }
@@ -2847,4 +2839,239 @@ public machine should_run_forwarded_binder_rename(
     forwarded_binder_count: u64
 ) -> bool {
     operation_count > 0u64 && forwarded_binder_count > 0u64
+}
+
+// 1:1 mirror of `SmallOpenSet` in Stage 05 `compilation/compilation.rs`
+// (`indexed_templates` and `collect_callee_summaries` visited set):
+// inline-16 fast path spilling into an open-addressed slot table without O(N^2) shifts.
+
+public const INDEXED_TEMPLATE_INLINE_LIMIT: u64 = 16u64;
+public const INDEXED_TEMPLATE_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data IndexedTemplateKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data IndexedTemplateSet [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_indexed_template_set(
+) -> IndexedTemplateSet {
+    IndexedTemplateSet { entry_count: 0u64, using_open_slots: false }
+}
+
+machine indexed_template_keys_equal(
+    left_key: IndexedTemplateKey,
+    right_key: IndexedTemplateKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine indexed_template_key_hash(
+    template_key: IndexedTemplateKey
+) -> u64 {
+    let arena_bits: u64 = template_key.arena_index as u64;
+    let generation_bits: u64 = template_key.generation as u64;
+    let step_one: u64 = arena_bits ^ ((generation_bits & 4294967295u64) << 17u64) ^ (generation_bits >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_template_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = INDEXED_TEMPLATE_EMPTY_SLOT;
+            clear_template_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_template_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == INDEXED_TEMPLATE_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_template_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_template_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[IndexedTemplateKey],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = indexed_template_key_hash(entries[entry_index]) % slot_count;
+            _ = place_template_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_template_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine has_template_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[IndexedTemplateKey],
+    template_key: IndexedTemplateKey
+) -> bool
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> false,
+        false ->
+            match indexed_template_keys_equal(entries[entry_index], template_key) {
+                true -> true,
+                false -> has_template_inline_step(entry_index + 1u64, entry_limit, entries, template_key)
+            }
+    }
+}
+
+machine insert_template_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @mutable [IndexedTemplateKey],
+    slots: @mutable [u64],
+    template_key: IndexedTemplateKey
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> entry_limit,
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == INDEXED_TEMPLATE_EMPTY_SLOT {
+                true ->
+                    match entry_limit < entries.length {
+                        true -> {
+                            entries[entry_limit] = template_key;
+                            slots[slot_index] = entry_limit;
+                            entry_limit + 1u64
+                        },
+                        false -> entry_limit
+                    },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match indexed_template_keys_equal(entries[stored_entry_index], template_key) {
+                                true -> entry_limit,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    insert_template_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, template_key)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            insert_template_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, template_key)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine indexed_template_insert(
+    set: @mutable IndexedTemplateSet,
+    entries: @mutable [IndexedTemplateKey],
+    slots: @mutable [u64],
+    template_key: IndexedTemplateKey
+) -> bool
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match set.entry_count <= entries.length {
+        true -> set.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    match set.using_open_slots {
+        false ->
+            match has_template_inline_step(0u64, entry_limit, @entries[..], template_key) {
+                true -> false,
+                false ->
+                    match entry_limit < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[entry_limit] = template_key;
+                            let next_count: u64 = entry_limit + 1u64;
+                            set.entry_count = next_count;
+                            match next_count > INDEXED_TEMPLATE_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_template_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_template_slots_step(0u64, next_count, slot_count, @entries[..], slots);
+                                    set.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+            },
+        true -> {
+            let start_slot: u64 = indexed_template_key_hash(template_key) % slot_count;
+            let next_count: u64 = insert_template_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, template_key);
+            let inserted: bool = next_count > entry_limit;
+            set.entry_count = next_count;
+            inserted
+        }
+    }
 }
