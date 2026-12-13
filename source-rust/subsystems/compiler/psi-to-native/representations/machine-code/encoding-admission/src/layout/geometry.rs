@@ -158,11 +158,31 @@ impl<T> InstructionTable<T> {
     }
 }
 
-/// Flat sorted set of AArch64 conditional branches widened to 8-byte skip+branch pairs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Inline 256-bit bitset plus open-addressed overflow set of AArch64
+/// conditional branches widened to 8-byte skip+branch pairs.
+#[derive(Debug, Clone, Default)]
 pub struct WidenedBranches {
-    instructions: Vec<SelectedInstructionId>,
+    inline_words: [u64; 4],
+    overflow_slots: Option<Box<[Option<u32>]>>,
+    overflow_count: usize,
 }
+
+impl PartialEq for WidenedBranches {
+    fn eq(&self, other: &Self) -> bool {
+        if self.inline_words != other.inline_words || self.overflow_count != other.overflow_count {
+            return false;
+        }
+        let Some(slots) = &self.overflow_slots else {
+            return true;
+        };
+        slots
+            .iter()
+            .flatten()
+            .all(|&raw| other.contains_overflow(raw))
+    }
+}
+
+impl Eq for WidenedBranches {}
 
 impl WidenedBranches {
     pub fn new() -> Self {
@@ -170,25 +190,91 @@ impl WidenedBranches {
     }
 
     pub fn contains(&self, instruction: SelectedInstructionId) -> bool {
-        if self.instructions.is_empty() {
-            return false;
+        let raw = instruction.0;
+        if raw < 256 {
+            let word_index = (raw >> 6) as usize;
+            let bit_mask = 1u64 << (raw & 63);
+            return (self.inline_words[word_index] & bit_mask) != 0;
         }
-        self.instructions.binary_search(&instruction).is_ok()
+        self.contains_overflow(raw)
     }
 
     pub fn insert(&mut self, instruction: SelectedInstructionId) {
-        if self
-            .instructions
-            .last()
-            .is_none_or(|&last| last < instruction)
-        {
-            self.instructions.push(instruction);
+        let raw = instruction.0;
+        if raw < 256 {
+            let word_index = (raw >> 6) as usize;
+            let bit_mask = 1u64 << (raw & 63);
+            self.inline_words[word_index] |= bit_mask;
             return;
         }
-        if let Err(position) = self.instructions.binary_search(&instruction) {
-            self.instructions.insert(position, instruction);
+        self.insert_overflow(raw);
+    }
+
+    fn contains_overflow(&self, raw: u32) -> bool {
+        let Some(slots) = &self.overflow_slots else {
+            return false;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_instruction_raw(raw) as usize) & slot_mask;
+        while let Some(existing) = slots[slot_position] {
+            if existing == raw {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert_overflow(&mut self, raw: u32) {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow widened branches table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_instruction_raw(raw) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(raw);
+                    self.overflow_count += 1;
+                    return;
+                }
+                Some(existing) if existing == raw => return,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
         }
     }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_instruction_raw(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_instruction_raw(raw: u32) -> u64 {
+    let mut state = u64::from(raw);
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58476d1ce4e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d049bb133111eb);
+    state ^ (state >> 31)
 }
 
 pub struct LayoutPlan {
@@ -1108,5 +1194,30 @@ mod tests {
         assert_eq!(separated.resolve(SelectedBlockId(2)), SelectedBlockId(0));
         assert!(!separated.is_elided(SelectedInstructionId(21)));
         assert!(!separated.is_elided(SelectedInstructionId(31)));
+    }
+
+    #[test]
+    fn widened_branches_tracks_inline_overflow_and_canonical_equality() {
+        let mut forward = WidenedBranches::new();
+        let mut reverse = WidenedBranches::new();
+        let ids: Vec<u32> = [0u32, 63, 64, 128, 255]
+            .into_iter()
+            .chain((0..40u32).map(|step| 1_000 + step * 11))
+            .collect();
+        for &raw in &ids {
+            forward.insert(SelectedInstructionId(raw));
+        }
+        for &raw in ids.iter().rev() {
+            reverse.insert(SelectedInstructionId(raw));
+            reverse.insert(SelectedInstructionId(raw));
+        }
+        assert_eq!(forward, reverse);
+        for &raw in &ids {
+            assert!(forward.contains(SelectedInstructionId(raw)));
+        }
+        assert!(!forward.contains(SelectedInstructionId(99)));
+        assert!(!forward.contains(SelectedInstructionId(9_999)));
+        reverse.insert(SelectedInstructionId(9_999));
+        assert_ne!(forward, reverse);
     }
 }

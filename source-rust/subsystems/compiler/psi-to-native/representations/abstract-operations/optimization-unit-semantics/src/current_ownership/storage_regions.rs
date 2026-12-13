@@ -5,7 +5,8 @@ use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTy
 #[derive(Default)]
 pub(crate) struct EstablishedLoanFreedom {
     dense: Vec<u8>,
-    sparse: Vec<(StructuralTypeId, bool)>,
+    sparse_slots: Option<Box<[Option<(StructuralTypeId, bool)>]>>,
+    sparse_count: usize,
 }
 
 impl EstablishedLoanFreedom {
@@ -21,10 +22,16 @@ impl EstablishedLoanFreedom {
                 _ => None,
             };
         }
-        self.sparse
-            .binary_search_by_key(&id, |(candidate, _)| *candidate)
-            .ok()
-            .map(|position| self.sparse[position].1)
+        let slots = self.sparse_slots.as_ref()?;
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_structural_type_id(id) as usize) & slot_mask;
+        while let Some((candidate, value)) = slots[slot_position] {
+            if candidate == id {
+                return Some(value);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        None
     }
 
     fn set(&mut self, id: StructuralTypeId, value: bool) {
@@ -37,24 +44,58 @@ impl EstablishedLoanFreedom {
             self.dense[index] = if value { 2 } else { 1 };
             return;
         }
-        if let Some(last) = self.sparse.last_mut() {
-            if last.0 < id {
-                self.sparse.push((id, value));
-                return;
-            }
-            if last.0 == id {
-                last.1 = value;
-                return;
-            }
+        let capacity = self.sparse_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_sparse(32);
+        } else if (self.sparse_count + 1) * 4 >= capacity * 3 {
+            self.grow_sparse(capacity * 2);
         }
-        match self
-            .sparse
-            .binary_search_by_key(&id, |(candidate, _)| *candidate)
-        {
-            Ok(position) => self.sparse[position].1 = value,
-            Err(position) => self.sparse.insert(position, (id, value)),
+        let slots = self
+            .sparse_slots
+            .as_mut()
+            .expect("sparse loan-freedom table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_structural_type_id(id) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some((id, value));
+                    self.sparse_count += 1;
+                    return;
+                }
+                Some((existing_id, _)) if existing_id == id => {
+                    slots[slot_position] = Some((id, value));
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
         }
     }
+
+    fn grow_sparse(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.sparse_slots.take() {
+            for entry in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_structural_type_id(entry.0) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(entry);
+            }
+        }
+        self.sparse_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_structural_type_id(id: StructuralTypeId) -> u64 {
+    let mut state = id.get();
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58476d1ce4e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d049bb133111eb);
+    state ^ (state >> 31)
 }
 
 pub(crate) fn storage_cannot_retain_loan(
@@ -117,4 +158,34 @@ fn fields_cannot_retain_loan(
         }
         StructuralFieldType::Erased { .. } => field.relevance.is_erased(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EstablishedLoanFreedom;
+    use semantic_vocabulary::StructuralTypeId;
+
+    #[test]
+    fn established_loan_freedom_handles_dense_and_sparse_ids() {
+        let mut table = EstablishedLoanFreedom::default();
+        let dense_id = StructuralTypeId::new(17).unwrap();
+        assert_eq!(table.get(dense_id), None);
+        table.set(dense_id, false);
+        assert_eq!(table.get(dense_id), Some(false));
+        table.set(dense_id, true);
+        assert_eq!(table.get(dense_id), Some(true));
+        assert!(table.sparse_slots.is_none());
+
+        for step in (0..40u64).rev() {
+            let sparse_id = StructuralTypeId::new(10_000 + step * 9).unwrap();
+            assert_eq!(table.get(sparse_id), None);
+            table.set(sparse_id, step % 2 == 0);
+        }
+        assert!(table.sparse_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        let overwritten = StructuralTypeId::new(10_000 + 11 * 9).unwrap();
+        assert_eq!(table.get(overwritten), Some(false));
+        table.set(overwritten, true);
+        assert_eq!(table.get(overwritten), Some(true));
+        assert_eq!(table.get(StructuralTypeId::new(99_999).unwrap()), None);
+    }
 }
