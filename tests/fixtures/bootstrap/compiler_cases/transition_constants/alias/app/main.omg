@@ -1,0 +1,3 @@
+use {lib}/limits.omg as k;
+machine choose(code: u8) -> u8 { transition code { |k|::VALUE -> 42, _ -> 3 } }
+machine main() -> u8 { choose(7) }

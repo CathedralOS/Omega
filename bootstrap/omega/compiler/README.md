@@ -750,14 +750,19 @@ operand fits. The upper limit is the carrier maximum minus the addend. Entry
 predicates and branch guards retain both words of a wide endpoint, including
 the borrow across a low zero word in a strict comparison.
 
-An integer value match evaluates its subject once and tries literal patterns
+An integer value match evaluates its subject once and tries value patterns
 in source order. Every arm and the fallback must produce the expected type.
-Integer transition guards and value-match patterns use the same checked literal
-expression. A signed pattern retains the minus and operand spans. The subject
+Integer transitions and value matches share the path expression for a
+file-selected constant such as `|limits|::MAX`. The normal constant checker
+resolves the supplier, visibility, value and carrier. A bare name still
+denotes a binding. Case paths have a separate member after the type.
+Boolean constant transitions remain incomplete.
+A signed pattern retains the minus and operand spans. The subject
 carrier determines whether the value fits. The POSIX network provider uses
 negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
 [Integer match regressions](../../../tests/fixtures/bootstrap/compiler_cases/integer_matches)
+· [File-selected guards](../../../tests/fixtures/bootstrap/compiler_cases/transition_constants)
 
 Named case patterns in a value match use the same syntax record as transition
 guards. Each arm owns its qualified case name, payload bindings, waivers and

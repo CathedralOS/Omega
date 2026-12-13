@@ -1,0 +1,2 @@
+public const VALUE: u8 = PREV + 1;
+const PREV: u8 = 6;

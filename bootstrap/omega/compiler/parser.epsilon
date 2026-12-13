@@ -7146,6 +7146,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine retain_transition_arrow() {
         transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 1) {
             true -> retain_named_pattern(self.match_depth - 1)
+            _ -> transition_pattern_arrow()
+        }
+    }
+    machine transition_pattern_arrow() {
+        transition self.transition_guard.kind {
+            OmegaTransitionGuardKind::Path -> transition_path_arrow()
+            _ -> transition_result_arrow()
+        }
+    }
+    machine transition_path_arrow() {
+        transition (self.transition_guard.path_member_count == 1) && (source[self.transition_guard.start] == '|') {
+            true -> selected_pattern(OmegaIntegerPatternSite::Transition)
             _ -> transition_result_arrow()
         }
     }
@@ -7153,17 +7165,33 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition (self.transition_guard.path_member_count == 1) &&
             (source[self.transition_guard.start] == '|') &&
             ((self.match_frames[frame].first_arm < 0) || (self.match_frames[frame].integer_subject >= 0)) {
-            true -> selected_pattern(frame)
+            true -> selected_pattern(OmegaIntegerPatternSite::Match)
             _ -> case_pattern(frame)
         }
     }
     // A file-qualified constant tests a value. A case selected on a
     // qualified type has a further path member and stays a case pattern.
-    machine selected_pattern(frame: i32) {
+    machine selected_pattern(site: OmegaIntegerPatternSite) {
         transition self.expression_count < self.body_row_limit {
-            true -> retain_selected_pattern(frame)
+            true -> selected_value(site)
             _ -> expression_rows_full(1)
         }
+    }
+    machine selected_value(site: OmegaIntegerPatternSite) {
+        self.write_path_expression(self.transition_guard.first_path_member, 1, OmegaPathExpressionKind::Name, 0, 1);
+        transition site {
+            OmegaIntegerPatternSite::Transition -> selected_guard()
+            OmegaIntegerPatternSite::Match -> retain_selected_pattern(self.match_depth - 1)
+        }
+    }
+    // The arrow is already current. Preserve the selected name's span
+    // and let ordinary constant demand and integer checking own the value.
+    machine selected_guard() {
+        self.transition_guard.expression = self.expression_count;
+        self.expression_count = self.expression_count + 1;
+        self.transition_guard.kind = OmegaTransitionGuardKind::Integer;
+        self.transition_guard.path_member_count = 0;
+        transition true { true -> transition_result_arrow() }
     }
     machine retain_selected_pattern(frame: i32) {
         transition self.match_frames[frame].integer_subject < 0 {
@@ -7177,7 +7205,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> selected_condition(frame) }
     }
     machine selected_condition(frame: i32) {
-        self.write_path_expression(self.transition_guard.first_path_member, 1, OmegaPathExpressionKind::Name, 0, 1);
         self.match_frames[frame].subject = self.expression_count;
         self.expression_count = self.expression_count + 1;
         transition true { true -> finish_pattern(frame) }
