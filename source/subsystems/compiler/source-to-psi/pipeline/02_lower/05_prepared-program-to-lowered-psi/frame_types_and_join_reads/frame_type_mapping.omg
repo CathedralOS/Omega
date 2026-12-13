@@ -256,12 +256,243 @@ public machine insert_mapped_identifier(
         terminates by write_index - stop_pos
     {
         transition write_index > stop_pos {
-            false -> {
-            },
+            false -> {},
             true -> {
                 entries[write_index] = entries[write_index - 1u64];
                 shift_right_loop(entries, stop_pos, write_index - 1u64)
             }
         }
+    }
+}
+
+/*
+    1:1 mirror of `SmallIdMap<K, V>` in `components/frame_types.rs`:
+    16-entry inline fast path that spills into an open-addressed index table
+    for O(1) amortized insert/overwrite and O(1) lookup without O(N^2) shifts.
+*/
+public const INLINE_ID_MAP_LIMIT: u64 = 16u64;
+
+public data IdentifierMapSlot [copy] {
+    occupied: bool;
+    entry_index: u64;
+}
+
+public data SmallIdentifierMap [copy] {
+    entry_count: u64;
+    spilled: bool;
+}
+
+public machine frame_identifier_hash(
+    identifier: u32
+) -> u64 {
+    let raw: u64 = identifier as u64;
+    let step_0: u64 = raw ^ (raw << 17u64);
+    let step_1: u64 = step_0 ^ (step_0 >> 33u64);
+    step_1 ^ (step_1 >> 16u64)
+}
+
+public machine small_identifier_map_new(
+) -> SmallIdentifierMap {
+    SmallIdentifierMap { entry_count: 0u64, spilled: false }
+}
+
+machine find_inline_id_entry_loop(
+    entries: @[IdentifierMappingEntry],
+    count: u64,
+    source_identifier: u32,
+    entry_index: u64
+) -> u64
+    requires count <= entries.length && entry_index <= count
+    ensures result <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> count,
+        true ->
+            match entries[entry_index].source_identifier == source_identifier {
+                true -> entry_index,
+                false -> find_inline_id_entry_loop(entries, count, source_identifier, entry_index + 1u64)
+            }
+    }
+}
+
+machine find_open_id_entry_loop(
+    entries: @[IdentifierMappingEntry],
+    count: u64,
+    slots: @[IdentifierMapSlot],
+    source_identifier: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> u64
+    requires count <= entries.length && slots.length > 0u64 && slot_index < slots.length
+    ensures result <= count
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> count,
+        false -> {
+            let current: IdentifierMapSlot = slots[slot_index];
+            match current.occupied {
+                false -> count,
+                true ->
+                    match current.entry_index < count && entries[current.entry_index].source_identifier == source_identifier {
+                        true -> current.entry_index,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            find_open_id_entry_loop(entries, count, slots, source_identifier, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_id_entry_position(
+    id_map: @SmallIdentifierMap,
+    entries: @[IdentifierMappingEntry],
+    slots: @[IdentifierMapSlot],
+    source_identifier: u32
+) -> u64
+    requires slots.length > 0u64
+    ensures result <= entries.length
+{
+    let limit: u64 = match id_map.entry_count <= entries.length {
+        true -> id_map.entry_count,
+        false -> entries.length
+    };
+    match id_map.spilled {
+        false -> find_inline_id_entry_loop(entries, limit, source_identifier, 0u64),
+        true -> {
+            let slot_count: u64 = slots.length;
+            let start_slot: u64 = frame_identifier_hash(source_identifier) % slot_count;
+            find_open_id_entry_loop(entries, limit, slots, source_identifier, start_slot, slot_count)
+        }
+    }
+}
+
+machine insert_id_slot_open_loop(
+    slots: @mutable [IdentifierMapSlot],
+    entry_index: u64,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match slots[slot_index].occupied {
+                false -> {
+                    slots[slot_index] = IdentifierMapSlot { occupied: true, entry_index: entry_index };
+                    true
+                },
+                true -> {
+                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    insert_id_slot_open_loop(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine spill_inline_id_entries_loop(
+    entries: @[IdentifierMappingEntry],
+    count: u64,
+    slots: @mutable [IdentifierMapSlot],
+    entry_index: u64
+)
+    requires count <= entries.length && slots.length > 0u64 && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
+        true -> {
+            let slot_count: u64 = slots.length;
+            let start_slot: u64 = frame_identifier_hash(entries[entry_index].source_identifier) % slot_count;
+            let ignored: bool = insert_id_slot_open_loop(slots, entry_index, start_slot, slot_count);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_id_entries_loop(entries, count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine identifier_map_insert_open(
+    id_map: @mutable SmallIdentifierMap,
+    entries: @mutable [IdentifierMappingEntry],
+    slots: @mutable [IdentifierMapSlot],
+    source_identifier: u32,
+    target_identifier: u32
+) -> bool
+    requires slots.length > 0u64
+{
+    let current_count: u64 = match id_map.entry_count <= entries.length {
+        true -> id_map.entry_count,
+        false -> entries.length
+    };
+    let existing: u64 = lookup_id_entry_position(id_map, entries, slots, source_identifier);
+    match existing < current_count {
+        true -> {
+            entries[existing] = IdentifierMappingEntry {
+                source_identifier: source_identifier,
+                target_identifier: target_identifier
+            };
+            true
+        },
+        false ->
+            match current_count < entries.length {
+                false -> false,
+                true -> {
+                    entries[current_count] = IdentifierMappingEntry {
+                        source_identifier: source_identifier,
+                        target_identifier: target_identifier
+                    };
+                    let next_count: u64 = current_count + 1u64;
+                    id_map.entry_count = next_count;
+                    match id_map.spilled {
+                        false ->
+                            match next_count > INLINE_ID_MAP_LIMIT {
+                                true -> {
+                                    spill_inline_id_entries_loop(entries, next_count, slots, 0u64);
+                                    id_map.spilled = true;
+                                    true
+                                },
+                                false -> true
+                            },
+                        true -> {
+                            let slot_count: u64 = slots.length;
+                            let start_slot: u64 = frame_identifier_hash(source_identifier) % slot_count;
+                            insert_id_slot_open_loop(slots, current_count, start_slot, slot_count)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine identifier_map_lookup_open(
+    id_map: @SmallIdentifierMap,
+    entries: @[IdentifierMappingEntry],
+    slots: @[IdentifierMapSlot],
+    source_identifier: u32
+) -> u32
+    requires slots.length > 0u64
+{
+    let limit: u64 = match id_map.entry_count <= entries.length {
+        true -> id_map.entry_count,
+        false -> entries.length
+    };
+    let existing: u64 = lookup_id_entry_position(id_map, entries, slots, source_identifier);
+    match existing < limit {
+        true -> entries[existing].target_identifier,
+        false -> source_identifier
     }
 }

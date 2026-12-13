@@ -20,38 +20,152 @@ use crate::body::{
     Statement, Target, ValueIndexExpectation, ValueType,
 };
 
-#[derive(Default)]
-pub(crate) struct FrameTypeMap {
-    pub(crate) types: Vec<(StructuralTypeId, StructuralTypeId)>,
-    pub(crate) fields: Vec<(StructuralFieldId, StructuralFieldId)>,
-    pub(crate) cases: Vec<(StructuralCaseId, StructuralCaseId)>,
+const INLINE_ID_MAP_LIMIT: usize = 16;
+
+#[inline]
+fn mix_frame_key_u64(raw: u64) -> usize {
+    let low_bits = raw & 4_294_967_295u64;
+    let high_bits = raw >> 32;
+    let mut mixed = raw ^ (low_bits << 17) ^ (high_bits << 23);
+    mixed ^= mixed >> 33;
+    mixed ^= mixed >> 16;
+    mixed as usize
 }
 
-fn map_insert<K: Copy + Ord, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
-    if let Some(last) = table.last_mut() {
-        match last.0.cmp(&key) {
-            std::cmp::Ordering::Less => {
-                table.push((key, value));
-                return;
-            }
-            std::cmp::Ordering::Equal => {
-                last.1 = value;
-                return;
-            }
-            std::cmp::Ordering::Greater => {}
+pub(crate) trait FrameKeyHash: Copy + Eq {
+    fn key_hash(self) -> usize;
+}
+
+impl FrameKeyHash for StructuralTypeId {
+    fn key_hash(self) -> usize {
+        mix_frame_key_u64(self.get())
+    }
+}
+
+impl FrameKeyHash for StructuralFieldId {
+    fn key_hash(self) -> usize {
+        mix_frame_key_u64(self.get())
+    }
+}
+
+impl FrameKeyHash for StructuralCaseId {
+    fn key_hash(self) -> usize {
+        mix_frame_key_u64(self.get())
+    }
+}
+
+impl FrameKeyHash for (MachineId, MachineId) {
+    fn key_hash(self) -> usize {
+        let left = self.0.get();
+        let right = self.1.get();
+        let right_low = right & 4_294_967_295u64;
+        mix_frame_key_u64(left ^ (right_low << 13) ^ (right >> 11))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct SmallIdMap<K, V> {
+    entries: Vec<(K, V)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<K, V> Default for SmallIdMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
         }
     }
-    match table.binary_search_by_key(&key, |(existing, _)| *existing) {
-        Ok(slot) => table[slot].1 = value,
-        Err(slot) => table.insert(slot, (key, value)),
+}
+
+impl<K, V> IntoIterator for SmallIdMap<K, V> {
+    type Item = (K, V);
+    type IntoIter = std::vec::IntoIter<(K, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
     }
 }
 
-fn map_get<K: Copy + Ord, V: Copy>(table: &[(K, V)], key: K) -> Option<V> {
-    table
-        .binary_search_by_key(&key, |(existing, _)| *existing)
-        .ok()
-        .map(|slot| table[slot].1)
+impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn get_ref(&self, key: K) -> Option<&V> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find_map(|(existing, value)| (*existing == key).then_some(value));
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = key.key_hash() & mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            if self.entries[entry_index].0 == key {
+                return Some(&self.entries[entry_index].1);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.slots.is_empty() {
+            for (existing, slot_value) in &mut self.entries {
+                if *existing == key {
+                    *slot_value = value;
+                    return;
+                }
+            }
+            self.entries.push((key, value));
+            if self.entries.len() > INLINE_ID_MAP_LIMIT {
+                self.rehash(64);
+            }
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = key.key_hash() & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => break,
+                Some(entry_index) => {
+                    if self.entries[entry_index].0 == key {
+                        self.entries[entry_index].1 = value;
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key, value));
+        if self.entries.len() * 10 >= self.slots.len() * 7 {
+            self.rehash(self.slots.len() * 2);
+        } else {
+            self.slots[slot_index] = Some(entry_index);
+        }
+    }
+
+    fn rehash(&mut self, new_capacity: usize) {
+        let mut next_slots = vec![None; new_capacity];
+        let mask = new_capacity - 1;
+        for (entry_index, (key, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = key.key_hash() & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FrameTypeMap {
+    pub(crate) types: SmallIdMap<StructuralTypeId, StructuralTypeId>,
+    pub(crate) fields: SmallIdMap<StructuralFieldId, StructuralFieldId>,
+    pub(crate) cases: SmallIdMap<StructuralCaseId, StructuralCaseId>,
 }
 
 impl FrameTypeMap {
@@ -60,19 +174,19 @@ impl FrameTypeMap {
     }
 
     pub(crate) fn insert_type(&mut self, from: StructuralTypeId, to: StructuralTypeId) {
-        map_insert(&mut self.types, from, to);
+        self.types.insert(from, to);
     }
 
     pub(crate) fn insert_field(&mut self, from: StructuralFieldId, to: StructuralFieldId) {
-        map_insert(&mut self.fields, from, to);
+        self.fields.insert(from, to);
     }
 
     pub(crate) fn insert_case(&mut self, from: StructuralCaseId, to: StructuralCaseId) {
-        map_insert(&mut self.cases, from, to);
+        self.cases.insert(from, to);
     }
 
     pub(crate) fn mapped_type(&self, ty: StructuralTypeId) -> Option<StructuralTypeId> {
-        map_get(&self.types, ty)
+        self.types.get_ref(ty).copied()
     }
 
     pub(crate) fn structural_type(&self, ty: StructuralTypeId) -> StructuralTypeId {
@@ -80,11 +194,11 @@ impl FrameTypeMap {
     }
 
     pub(crate) fn field(&self, id: StructuralFieldId) -> StructuralFieldId {
-        map_get(&self.fields, id).unwrap_or(id)
+        self.fields.get_ref(id).copied().unwrap_or(id)
     }
 
     pub(crate) fn case(&self, id: StructuralCaseId) -> StructuralCaseId {
-        map_get(&self.cases, id).unwrap_or(id)
+        self.cases.get_ref(id).copied().unwrap_or(id)
     }
 
     fn value_type(&self, ty: ValueType) -> ValueType {
@@ -623,20 +737,18 @@ impl FrameTypeMap {
 
 #[derive(Default)]
 pub(crate) struct FoldedFrameTypes {
-    frames: Vec<((MachineId, MachineId), FrameTypeMap)>,
+    frames: SmallIdMap<(MachineId, MachineId), FrameTypeMap>,
 }
 
 impl FoldedFrameTypes {
     pub(crate) fn insert(&mut self, frame: MachineId, member: MachineId, map: FrameTypeMap) {
         if !map.is_empty() {
-            map_insert(&mut self.frames, (frame, member), map);
+            self.frames.insert((frame, member), map);
         }
     }
 
     fn map(&self, frame: MachineId, member: MachineId) -> Option<&FrameTypeMap> {
-        self.frames
-            .iter()
-            .find_map(|((f, m), map)| (*f == frame && *m == member).then_some(map))
+        self.frames.get_ref((frame, member))
     }
 
     pub(crate) fn type_in_frame(
@@ -680,5 +792,53 @@ impl FoldedFrameTypes {
             Some(map) => Cow::Owned(map.rebind_body(body)),
             None => Cow::Borrowed(body),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FoldedFrameTypes, FrameTypeMap};
+    use semantic_vocabulary::{MachineId, StructuralCaseId, StructuralFieldId, StructuralTypeId};
+
+    #[test]
+    fn frame_type_map_and_folded_frames_handle_inline_spill_overwrite_and_growth() {
+        let mut folded = FoldedFrameTypes::default();
+        let frame_id = MachineId::new(1).unwrap();
+        for member_raw in (2u64..=80).rev() {
+            let member_id = MachineId::new(member_raw).unwrap();
+            let mut map = FrameTypeMap::default();
+            for item_raw in (1u64..=40).rev() {
+                let from_ty = StructuralTypeId::new(item_raw).unwrap();
+                let to_ty = StructuralTypeId::new(item_raw + 1000 + member_raw).unwrap();
+                map.insert_type(from_ty, to_ty);
+                // Overwriting replaces the target cleanly.
+                let updated_ty = StructuralTypeId::new(item_raw + 2000 + member_raw).unwrap();
+                map.insert_type(from_ty, updated_ty);
+                assert_eq!(map.structural_type(from_ty), updated_ty);
+            }
+            let from_field = StructuralFieldId::new(member_raw).unwrap();
+            let to_field = StructuralFieldId::new(member_raw + 500).unwrap();
+            map.insert_field(from_field, to_field);
+            assert_eq!(map.field(from_field), to_field);
+
+            let from_case = StructuralCaseId::new(member_raw).unwrap();
+            let to_case = StructuralCaseId::new(member_raw + 700).unwrap();
+            map.insert_case(from_case, to_case);
+            assert_eq!(map.case(from_case), to_case);
+
+            folded.insert(frame_id, member_id, map);
+        }
+        let query_member = MachineId::new(25).unwrap();
+        let query_ty = StructuralTypeId::new(12).unwrap();
+        assert_eq!(
+            folded.type_in_frame(frame_id, query_member, query_ty),
+            StructuralTypeId::new(12 + 2000 + 25).unwrap()
+        );
+        // Unmapped type falls back to identity.
+        let unmapped = StructuralTypeId::new(999).unwrap();
+        assert_eq!(
+            folded.type_in_frame(frame_id, query_member, unmapped),
+            unmapped
+        );
     }
 }
