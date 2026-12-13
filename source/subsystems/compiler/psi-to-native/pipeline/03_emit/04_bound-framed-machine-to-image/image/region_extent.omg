@@ -210,6 +210,50 @@ machine slice_contains_nul(
     }
 }
 
+// Returns 0u8 if slice1 == slice2, 1u8 if slice1 < slice2, 2u8 if slice1 > slice2.
+machine slice_cmp(
+    pool: @[u8],
+    first_start: u64,
+    first_length: u64,
+    second_start: u64,
+    second_length: u64
+) -> u8 {
+    match first_start <= pool.length && first_length <= pool.length - first_start && second_start <= pool.length && second_length <= pool.length - second_start {
+        true -> cmp(@pool[first_start..first_start + first_length], @pool[second_start..second_start + second_length], 0u64),
+        _ -> 2u8
+    }
+
+    machine cmp(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= left_bytes.length && byte_index <= right_bytes.length
+        terminates by left_bytes.length - byte_index
+    {
+        transition byte_index < left_bytes.length && byte_index < right_bytes.length {
+            true ->
+                match left_bytes[byte_index] < right_bytes[byte_index] {
+                    true -> 1u8,
+                    _ ->
+                        match left_bytes[byte_index] > right_bytes[byte_index] {
+                            true -> 2u8,
+                            _ -> cmp(left_bytes, right_bytes, byte_index + 1u64)
+                        }
+                },
+            _ ->
+                match left_bytes.length < right_bytes.length {
+                    true -> 1u8,
+                    _ ->
+                        match left_bytes.length > right_bytes.length {
+                            true -> 2u8,
+                            _ -> 0u8
+                        }
+                }
+        }
+    }
+}
+
 public machine validate_shared_library_exports(
     symbols: @[FinalImageSymbol],
     text_len: u64,
@@ -220,23 +264,23 @@ public machine validate_shared_library_exports(
 ) -> u8 {
     match exports.length == 0u64 {
         true -> EXP_ERR_EMPTY_ROSTER,
-        _ -> check_all(symbols, text_len, data_len, name_pool, exports, allow_ordinals, 0u64)
+        _ -> check_all(symbols, text_len, data_len, name_pool, exports, allow_ordinals, 0u64, false, 0u16, true, false, 0u64, 0u64, true)
     }
 
     machine has_dup_ordinal(
         exports: @[SharedLibraryExport],
         limit: u64,
-        i: u64,
+        prior_index: u64,
         ord: u16
     ) -> bool
-        requires limit <= exports.length && i <= limit
-        terminates by limit - i
+        requires limit <= exports.length && prior_index <= limit
+        terminates by limit - prior_index
     {
-        transition i < limit {
+        transition prior_index < limit {
             true ->
-                match exports[i].has_ordinal && exports[i].ordinal == ord {
+                match exports[prior_index].has_ordinal && exports[prior_index].ordinal == ord {
                     true -> true,
-                    _ -> has_dup_ordinal(exports, limit, i + 1u64, ord)
+                    _ -> has_dup_ordinal(exports, limit, prior_index + 1u64, ord)
                 },
             _ -> false
         }
@@ -246,18 +290,18 @@ public machine validate_shared_library_exports(
         name_pool: @[u8],
         exports: @[SharedLibraryExport],
         limit: u64,
-        i: u64,
+        prior_index: u64,
         ns: u64,
         nl: u64
     ) -> bool
-        requires limit <= exports.length && i <= limit
-        terminates by limit - i
+        requires limit <= exports.length && prior_index <= limit
+        terminates by limit - prior_index
     {
-        transition i < limit {
+        transition prior_index < limit {
             true ->
-                match slice_eq(name_pool, exports[i].name_start, exports[i].name_len, ns, nl) {
+                match slice_eq(name_pool, exports[prior_index].name_start, exports[prior_index].name_len, ns, nl) {
                     true -> true,
-                    _ -> has_dup_name(name_pool, exports, limit, i + 1u64, ns, nl)
+                    _ -> has_dup_name(name_pool, exports, limit, prior_index + 1u64, ns, nl)
                 },
             _ -> false
         }
@@ -270,22 +314,49 @@ public machine validate_shared_library_exports(
         name_pool: @[u8],
         exports: @[SharedLibraryExport],
         allow_ordinals: bool,
-        pos: u64
+        export_index: u64,
+        has_previous_ordinal: bool,
+        previous_ordinal: u16,
+        ordinals_strict: bool,
+        has_previous_name: bool,
+        previous_name_start: u64,
+        previous_name_len: u64,
+        names_strict: bool
     ) -> u8
-        requires pos <= exports.length
-        terminates by exports.length - pos
+        requires export_index <= exports.length
+        terminates by exports.length - export_index
     {
-        transition pos < exports.length {
+        transition export_index < exports.length {
             true -> {
-                let ex: SharedLibraryExport = exports[pos];
+                let ex: SharedLibraryExport = exports[export_index];
                 let ord_err: u8 = match ex.has_ordinal {
                     true ->
                         match !allow_ordinals || ex.ordinal == 0u16 {
                             true -> EXP_ERR_BAD_ORDINAL,
                             _ ->
-                                match has_dup_ordinal(exports, pos, 0u64, ex.ordinal) {
-                                    true -> EXP_ERR_DUP_ORDINAL,
-                                    _ -> EXP_OK
+                                match has_previous_ordinal {
+                                    false -> EXP_OK,
+                                    _ ->
+                                        match ordinals_strict {
+                                            true ->
+                                                match ex.ordinal > previous_ordinal {
+                                                    true -> EXP_OK,
+                                                    _ ->
+                                                        match ex.ordinal == previous_ordinal {
+                                                            true -> EXP_ERR_DUP_ORDINAL,
+                                                            _ ->
+                                                                match has_dup_ordinal(exports, export_index, 0u64, ex.ordinal) {
+                                                                    true -> EXP_ERR_DUP_ORDINAL,
+                                                                    _ -> EXP_OK
+                                                                }
+                                                        }
+                                                },
+                                            _ ->
+                                                match has_dup_ordinal(exports, export_index, 0u64, ex.ordinal) {
+                                                    true -> EXP_ERR_DUP_ORDINAL,
+                                                    _ -> EXP_OK
+                                                }
+                                        }
                                 }
                         },
                     _ -> EXP_OK
@@ -293,6 +364,10 @@ public machine validate_shared_library_exports(
                 match ord_err != EXP_OK {
                     true -> ord_err,
                     _ -> {
+                        let name_order: u8 = match ex.name_len > 0u64 && has_previous_name && names_strict {
+                            true -> slice_cmp(name_pool, previous_name_start, previous_name_len, ex.name_start, ex.name_len),
+                            _ -> 2u8
+                        };
                         let name_err: u8 = match ex.name_len == 0u64 {
                             true ->
                                 match allow_ordinals && ex.has_ordinal {
@@ -303,9 +378,29 @@ public machine validate_shared_library_exports(
                                 match slice_contains_nul(name_pool, ex.name_start, ex.name_len) {
                                     true -> EXP_ERR_NUL_IN_NAME,
                                     _ ->
-                                        match has_dup_name(name_pool, exports, pos, 0u64, ex.name_start, ex.name_len) {
-                                            true -> EXP_ERR_DUP_NAME,
-                                            _ -> EXP_OK
+                                        match has_previous_name {
+                                            false -> EXP_OK,
+                                            _ ->
+                                                match names_strict {
+                                                    true ->
+                                                        match name_order == 1u8 {
+                                                            true -> EXP_OK,
+                                                            _ ->
+                                                                match name_order == 0u8 {
+                                                                    true -> EXP_ERR_DUP_NAME,
+                                                                    _ ->
+                                                                        match has_dup_name(name_pool, exports, export_index, 0u64, ex.name_start, ex.name_len) {
+                                                                            true -> EXP_ERR_DUP_NAME,
+                                                                            _ -> EXP_OK
+                                                                        }
+                                                                }
+                                                        },
+                                                    _ ->
+                                                        match has_dup_name(name_pool, exports, export_index, 0u64, ex.name_start, ex.name_len) {
+                                                            true -> EXP_ERR_DUP_NAME,
+                                                            _ -> EXP_OK
+                                                        }
+                                                }
                                         }
                                 }
                         };
@@ -320,7 +415,46 @@ public machine validate_shared_library_exports(
                                             && sym.offset <= text_len && sym.size <= text_len - sym.offset) || (sym.kind == SYM_KIND_OBJECT && sym.section == |rel|::SEC_DATA
                                             && sym.offset <= data_len && sym.size <= data_len - sym.offset));
                                         match sym_ok {
-                                            true -> check_all(symbols, text_len, data_len, name_pool, exports, allow_ordinals, pos + 1u64),
+                                            true -> {
+                                                let next_has_ordinal: bool = has_previous_ordinal || ex.has_ordinal;
+                                                let next_ordinal: u16 = match ex.has_ordinal {
+                                                    true -> ex.ordinal,
+                                                    _ -> previous_ordinal
+                                                };
+                                                let next_ordinals_strict: bool = match ex.has_ordinal && has_previous_ordinal {
+                                                    true -> ordinals_strict && ex.ordinal > previous_ordinal,
+                                                    _ -> ordinals_strict
+                                                };
+                                                let next_has_name: bool = has_previous_name || ex.name_len > 0u64;
+                                                let next_name_start: u64 = match ex.name_len > 0u64 {
+                                                    true -> ex.name_start,
+                                                    _ -> previous_name_start
+                                                };
+                                                let next_name_len: u64 = match ex.name_len > 0u64 {
+                                                    true -> ex.name_len,
+                                                    _ -> previous_name_len
+                                                };
+                                                let next_names_strict: bool = match ex.name_len > 0u64 && has_previous_name {
+                                                    true -> names_strict && name_order == 1u8,
+                                                    _ -> names_strict
+                                                };
+                                                check_all(
+                                                    symbols,
+                                                    text_len,
+                                                    data_len,
+                                                    name_pool,
+                                                    exports,
+                                                    allow_ordinals,
+                                                    export_index + 1u64,
+                                                    next_has_ordinal,
+                                                    next_ordinal,
+                                                    next_ordinals_strict,
+                                                    next_has_name,
+                                                    next_name_start,
+                                                    next_name_len,
+                                                    next_names_strict
+                                                )
+                                            },
                                             _ -> EXP_ERR_INVALID_SYMBOL
                                         }
                                     }
@@ -415,8 +549,7 @@ machine compute_inventory_evidence(
                 dst[byte_index] = src[byte_index];
                 copy_d32(dst, src, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -448,8 +581,7 @@ machine compute_inventory_evidence(
                 |fnv|::fnv1a_u32(fp, r.symbol_id);
                 feed_regions(enc, fp, inv, region_index + 1u64, region_count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -477,8 +609,7 @@ machine compute_inventory_evidence(
                 |fnv|::fnv1a_u64(fp, g.byte_report_fingerprint);
                 feed_gaps(enc, fp, inv, gap_index + 1u64, gap_count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

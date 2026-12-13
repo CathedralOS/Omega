@@ -43,8 +43,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -63,8 +62,7 @@ machine zero_buf(
             buf[i] = 0u8;
             zero_buf(buf, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -587,6 +585,142 @@ public machine test_final_image_exports_layout_and_state_digests(
         }
     ];
     require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @dup_name_exports[..], @name_pool[..], false) == |fel|::EXPORT_ERR_DUPLICATE_NAME);
+
+    // Unsorted valid exports and non-adjacent duplicates exercise fallback scan after strict-order drops.
+    let unsorted_valid_exports: [|fel|::SharedLibraryExportRow; 2] = [
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: data_handle,
+            name_start: 5u64,
+            name_length: 5u64,
+            has_ordinal: true,
+            ordinal: 4u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: fn_handle,
+            name_start: 0u64,
+            name_length: 5u64,
+            has_ordinal: true,
+            ordinal: 1u16
+        }
+    ];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @unsorted_valid_exports[..], @name_pool[..], true) == |fel|::EXPORT_VALID);
+
+    let non_adjacent_dup_ord_exports: [|fel|::SharedLibraryExportRow; 3] = [
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: fn_handle,
+            name_start: 0u64,
+            name_length: 5u64,
+            has_ordinal: true,
+            ordinal: 5u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: data_handle,
+            name_start: 5u64,
+            name_length: 5u64,
+            has_ordinal: true,
+            ordinal: 2u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: fn_handle,
+            name_start: 10u64,
+            name_length: 3u64,
+            has_ordinal: true,
+            ordinal: 5u16
+        }
+    ];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @non_adjacent_dup_ord_exports[..], @name_pool[..], true) == |fel|::EXPORT_ERR_DUPLICATE_ORDINAL);
+
+    let non_adjacent_dup_name_exports: [|fel|::SharedLibraryExportRow; 3] = [
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: data_handle,
+            name_start: 5u64,
+            name_length: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: fn_handle,
+            name_start: 0u64,
+            name_length: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: data_handle,
+            name_start: 5u64,
+            name_length: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        }
+    ];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @non_adjacent_dup_name_exports[..], @name_pool[..], false) == |fel|::EXPORT_ERR_DUPLICATE_NAME);
+
+    // Same non-adjacent duplicate checks on `region_extent::validate_shared_library_exports`.
+    let re_syms: [|re|::FinalImageSymbol; 2] = [
+        |re|::FinalImageSymbol {
+            valid: true,
+            kind: |re|::SYM_KIND_FUNCTION,
+            section: |rel|::SEC_TEXT,
+            offset: 0u64,
+            size: 16u64
+        },
+        |re|::FinalImageSymbol {
+            valid: true,
+            kind: |re|::SYM_KIND_OBJECT,
+            section: |rel|::SEC_DATA,
+            offset: 0u64,
+            size: 8u64
+        }
+    ];
+    let re_non_adj_ord: [|re|::SharedLibraryExport; 3] = [
+        |re|::SharedLibraryExport {
+            symbol_index: 0u64,
+            name_start: 0u64,
+            name_len: 5u64,
+            has_ordinal: true,
+            ordinal: 7u16
+        },
+        |re|::SharedLibraryExport {
+            symbol_index: 1u64,
+            name_start: 5u64,
+            name_len: 5u64,
+            has_ordinal: true,
+            ordinal: 3u16
+        },
+        |re|::SharedLibraryExport {
+            symbol_index: 0u64,
+            name_start: 10u64,
+            name_len: 3u64,
+            has_ordinal: true,
+            ordinal: 7u16
+        }
+    ];
+    require_ok(|re|::validate_shared_library_exports(@re_syms[..], 16u64, 8u64, @name_pool[..], @re_non_adj_ord[..], true) == |re|::EXP_ERR_DUP_ORDINAL);
+
+    let re_non_adj_name: [|re|::SharedLibraryExport; 3] = [
+        |re|::SharedLibraryExport {
+            symbol_index: 1u64,
+            name_start: 5u64,
+            name_len: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        },
+        |re|::SharedLibraryExport {
+            symbol_index: 0u64,
+            name_start: 0u64,
+            name_len: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        },
+        |re|::SharedLibraryExport {
+            symbol_index: 1u64,
+            name_start: 5u64,
+            name_len: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        }
+    ];
+    require_ok(|re|::validate_shared_library_exports(@re_syms[..], 16u64, 8u64, @name_pool[..], @re_non_adj_name[..], false) == |re|::EXP_ERR_DUP_NAME);
 
     let regs_a: [|fel|::RegisterWireEntry; 2] = [
         |fel|::RegisterWireEntry { register_class: 1u8, register_index: 0u8 },

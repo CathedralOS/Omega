@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use native_object::SymbolKind;
 
 use crate::final_image::{FinalImage, FinalImageSection, FinalImageSymbolHandle};
@@ -26,18 +28,34 @@ pub fn validate_shared_library_exports(
         return Err("shared library has no selected exports");
     }
     let check_duplicates = exports.len() > 1;
-    let mut ordinals: Vec<u16> = Vec::new();
-    let mut names: Vec<&[u8]> = Vec::new();
+    let mut ordinal_count = 0usize;
+    let mut previous_ordinal: Option<u16> = None;
+    let mut ordinals_strictly_increasing = true;
+    let mut has_adjacent_duplicate_ordinal = false;
+    let mut name_count = 0usize;
+    let mut previous_name: Option<&[u8]> = None;
+    let mut names_strictly_increasing = true;
+    let mut has_adjacent_duplicate_name = false;
     for export in exports {
         if let Some(ordinal) = export.ordinal {
             if !allow_ordinals || ordinal == 0 {
                 return Err("shared library has unsupported or zero export ordinal");
             }
             if check_duplicates {
-                if ordinals.is_empty() {
-                    ordinals.reserve(exports.len());
+                ordinal_count += 1;
+                if let Some(previous) = previous_ordinal {
+                    match previous.cmp(&ordinal) {
+                        Ordering::Less => {}
+                        Ordering::Equal => {
+                            has_adjacent_duplicate_ordinal = true;
+                            ordinals_strictly_increasing = false;
+                        }
+                        Ordering::Greater => {
+                            ordinals_strictly_increasing = false;
+                        }
+                    }
                 }
-                ordinals.push(ordinal);
+                previous_ordinal = Some(ordinal);
             }
         }
         if export.name.is_empty() {
@@ -49,10 +67,21 @@ pub fn validate_shared_library_exports(
                 return Err("shared library export name contains a NUL byte");
             }
             if check_duplicates {
-                if names.is_empty() {
-                    names.reserve(exports.len());
+                name_count += 1;
+                let current_name = export.name.as_slice();
+                if let Some(previous) = previous_name {
+                    match previous.cmp(current_name) {
+                        Ordering::Less => {}
+                        Ordering::Equal => {
+                            has_adjacent_duplicate_name = true;
+                            names_strictly_increasing = false;
+                        }
+                        Ordering::Greater => {
+                            names_strictly_increasing = false;
+                        }
+                    }
                 }
-                names.push(export.name.as_slice());
+                previous_name = Some(current_name);
             }
         }
         if !image.symbol_table.symbols.is_valid(export.symbol) {
@@ -82,18 +111,32 @@ pub fn validate_shared_library_exports(
             );
         }
     }
-    if ordinals.len() > 1 {
-        if !ordinals.is_sorted() {
-            ordinals.sort_unstable();
+    if ordinal_count > 1 && !ordinals_strictly_increasing {
+        if has_adjacent_duplicate_ordinal {
+            return Err("shared library has duplicate export ordinal");
         }
+        let mut ordinals = Vec::with_capacity(ordinal_count);
+        for export in exports {
+            if let Some(ordinal) = export.ordinal {
+                ordinals.push(ordinal);
+            }
+        }
+        ordinals.sort_unstable();
         if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("shared library has duplicate export ordinal");
         }
     }
-    if names.len() > 1 {
-        if !names.is_sorted() {
-            names.sort_unstable();
+    if name_count > 1 && !names_strictly_increasing {
+        if has_adjacent_duplicate_name {
+            return Err("shared library has duplicate export name");
         }
+        let mut names = Vec::with_capacity(name_count);
+        for export in exports {
+            if !export.name.is_empty() {
+                names.push(export.name.as_slice());
+            }
+        }
+        names.sort_unstable();
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("shared library has duplicate export name");
         }
@@ -130,6 +173,23 @@ mod tests {
     #[test]
     fn shared_library_export_validation_enforces_ordinals_names_and_duplicates() {
         let (image, fn_handle, data_handle) = sample_image();
+        let strictly_sorted = [
+            SharedLibraryExport {
+                symbol: fn_handle,
+                name: b"alpha".to_vec(),
+                ordinal: Some(1),
+            },
+            SharedLibraryExport {
+                symbol: data_handle,
+                name: b"table".to_vec(),
+                ordinal: Some(2),
+            },
+        ];
+        assert_eq!(
+            validate_shared_library_exports(&image, &strictly_sorted, true),
+            Ok(())
+        );
+
         let ordinal_only = [
             SharedLibraryExport {
                 symbol: fn_handle,
@@ -160,7 +220,32 @@ mod tests {
                 ordinal: Some(4),
             },
         ];
-        assert!(validate_shared_library_exports(&image, &dup_ordinal, true).is_err());
+        assert_eq!(
+            validate_shared_library_exports(&image, &dup_ordinal, true),
+            Err("shared library has duplicate export ordinal")
+        );
+
+        let non_adjacent_dup_ordinal = [
+            SharedLibraryExport {
+                symbol: fn_handle,
+                name: b"alpha".to_vec(),
+                ordinal: Some(5),
+            },
+            SharedLibraryExport {
+                symbol: data_handle,
+                name: b"beta".to_vec(),
+                ordinal: Some(2),
+            },
+            SharedLibraryExport {
+                symbol: fn_handle,
+                name: b"gamma".to_vec(),
+                ordinal: Some(5),
+            },
+        ];
+        assert_eq!(
+            validate_shared_library_exports(&image, &non_adjacent_dup_ordinal, true),
+            Err("shared library has duplicate export ordinal")
+        );
 
         let dup_name = [
             SharedLibraryExport {
@@ -174,6 +259,31 @@ mod tests {
                 ordinal: None,
             },
         ];
-        assert!(validate_shared_library_exports(&image, &dup_name, false).is_err());
+        assert_eq!(
+            validate_shared_library_exports(&image, &dup_name, false),
+            Err("shared library has duplicate export name")
+        );
+
+        let non_adjacent_dup_name = [
+            SharedLibraryExport {
+                symbol: fn_handle,
+                name: b"zeta".to_vec(),
+                ordinal: None,
+            },
+            SharedLibraryExport {
+                symbol: data_handle,
+                name: b"alpha".to_vec(),
+                ordinal: None,
+            },
+            SharedLibraryExport {
+                symbol: fn_handle,
+                name: b"zeta".to_vec(),
+                ordinal: None,
+            },
+        ];
+        assert_eq!(
+            validate_shared_library_exports(&image, &non_adjacent_dup_name, false),
+            Err("shared library has duplicate export name")
+        );
     }
 }
