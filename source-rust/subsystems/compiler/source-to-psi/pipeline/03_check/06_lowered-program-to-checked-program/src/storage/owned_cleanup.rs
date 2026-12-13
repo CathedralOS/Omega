@@ -140,6 +140,137 @@ fn intern_actual(
     Ok(place)
 }
 
+/// Per-machine cleanup invocation site index, rebuilt lazily only for machines
+/// that actually have pending owned cleanups rather than scanning every machine
+/// in the module. Newly materialized sites are tracked in an open-addressed set
+/// to avoid O(S^2) `Vec::insert` shifts.
+#[derive(Default)]
+struct MachineCleanupSiteIndex {
+    active_machine: Option<semantic_vocabulary::MachineId>,
+    raw_sites: Vec<InvocationSite>,
+    existing_counts: Vec<(InvocationSite, usize)>,
+    minted_slots: Vec<Option<(u64, u32)>>,
+    minted_count: usize,
+}
+
+impl MachineCleanupSiteIndex {
+    fn prepare_for_machine(
+        &mut self,
+        machine: semantic_vocabulary::MachineId,
+        invocations: &arena::IdTable<terminal_check_tables::InvocationId, InvocationRow>,
+    ) {
+        if self.active_machine == Some(machine) {
+            return;
+        }
+        self.active_machine = Some(machine);
+        self.raw_sites.clear();
+        self.existing_counts.clear();
+        self.minted_slots.fill(None);
+        self.minted_count = 0;
+
+        self.raw_sites
+            .extend(invocations.values().filter_map(|call| {
+                matches!(call.site, InvocationSite::Cleanup { .. }).then_some(call.site)
+            }));
+        if self.raw_sites.len() > 1 && !self.raw_sites.is_sorted() {
+            self.raw_sites.sort_unstable();
+        }
+        for &site in &self.raw_sites {
+            if let Some((last_site, last_count)) = self.existing_counts.last_mut()
+                && *last_site == site
+            {
+                *last_count += 1;
+            } else {
+                self.existing_counts.push((site, 1));
+            }
+        }
+    }
+
+    fn existing_count(&self, site: InvocationSite) -> usize {
+        if self.existing_counts.len() <= 8 {
+            self.existing_counts
+                .iter()
+                .find(|(key, _)| *key == site)
+                .map(|(_, count)| *count)
+                .unwrap_or(0)
+        } else {
+            self.existing_counts
+                .binary_search_by_key(&site, |(key, _)| *key)
+                .ok()
+                .map(|pos| self.existing_counts[pos].1)
+                .unwrap_or(0)
+        }
+    }
+
+    #[inline]
+    fn site_slot_hash(edge_raw: u64, action_ordinal: u32) -> usize {
+        let mixed_a = edge_raw ^ ((action_ordinal as u64) << 17) ^ ((action_ordinal as u64) >> 5);
+        let mixed_b = mixed_a ^ (mixed_a >> 33);
+        (mixed_b ^ (mixed_b >> 16)) as usize
+    }
+
+    fn contains_minted(&self, edge_raw: u64, action_ordinal: u32) -> bool {
+        if self.minted_count == 0 {
+            return false;
+        }
+        let mask = self.minted_slots.len() - 1;
+        let mut slot_index = Self::site_slot_hash(edge_raw, action_ordinal) & mask;
+        loop {
+            match self.minted_slots[slot_index] {
+                None => return false,
+                Some((existing_edge, existing_ordinal))
+                    if existing_edge == edge_raw && existing_ordinal == action_ordinal =>
+                {
+                    return true;
+                }
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn record_minted(&mut self, edge_raw: u64, action_ordinal: u32) -> bool {
+        if self.minted_slots.is_empty() {
+            self.rehash_minted(8);
+        } else if (self.minted_count + 1) * 2 > self.minted_slots.len() {
+            self.rehash_minted(self.minted_slots.len() * 2);
+        }
+        let mask = self.minted_slots.len() - 1;
+        let mut slot_index = Self::site_slot_hash(edge_raw, action_ordinal) & mask;
+        loop {
+            match self.minted_slots[slot_index] {
+                None => {
+                    self.minted_slots[slot_index] = Some((edge_raw, action_ordinal));
+                    self.minted_count += 1;
+                    return true;
+                }
+                Some((existing_edge, existing_ordinal))
+                    if existing_edge == edge_raw && existing_ordinal == action_ordinal =>
+                {
+                    return false;
+                }
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash_minted(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for (edge_raw, action_ordinal) in self.minted_slots.drain(..).flatten() {
+            let mut slot_index = Self::site_slot_hash(edge_raw, action_ordinal) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some((edge_raw, action_ordinal));
+        }
+        self.minted_slots = next_slots;
+    }
+}
+
 /// Source-side completion of generated rows, before private inference. A
 /// partially supplied invocation is never repaired; the receiving checker
 /// validates the same rows without calling this producer routine.
@@ -211,29 +342,7 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
     if pending.is_empty() {
         return Ok(());
     }
-    let mut site_counts = elaboration.tables.machines.map(|_, tables| {
-        let mut cleanup_sites: Vec<InvocationSite> = tables
-            .invocations
-            .values()
-            .filter_map(|call| {
-                matches!(call.site, InvocationSite::Cleanup { .. }).then_some(call.site)
-            })
-            .collect();
-        if cleanup_sites.len() > 1 && !cleanup_sites.is_sorted() {
-            cleanup_sites.sort_unstable();
-        }
-        let mut counts: Vec<(InvocationSite, usize)> = Vec::new();
-        for site in cleanup_sites {
-            if let Some((last_site, last_count)) = counts.last_mut()
-                && *last_site == site
-            {
-                *last_count += 1;
-            } else {
-                counts.push((site, 1));
-            }
-        }
-        counts
-    });
+    let mut site_index = MachineCleanupSiteIndex::default();
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &elaboration.module.types.structural_types,
     );
@@ -250,15 +359,8 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                 "cleanup caller has no tables",
             )
         })?;
-        let existing = site_counts
-            .get(id)
-            .and_then(|counts| {
-                counts
-                    .binary_search_by_key(&site, |(key, _)| *key)
-                    .ok()
-                    .map(|pos| counts[pos].1)
-            })
-            .unwrap_or(0);
+        site_index.prepare_for_machine(id, &tables.invocations);
+        let existing = site_index.existing_count(site);
         if existing != 0 {
             if existing != 1 {
                 return Err(crate::refusal(
@@ -268,6 +370,9 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                     "cleanup has duplicate invocation rows",
                 ));
             }
+            continue;
+        }
+        if site_index.contains_minted(edge.get(), action_ordinal) {
             continue;
         }
         if !cleanup.requirement_obligations.is_empty() {
@@ -292,11 +397,7 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                 )
             })?;
         let actual = intern_actual(&type_index, caller, tables, &cleanup.subject)?;
-        let counts = site_counts.get_mut(id).expect("the machine was indexed");
-        match counts.binary_search_by_key(&site, |(key, _)| *key) {
-            Ok(pos) => counts[pos].1 = 1,
-            Err(pos) => counts.insert(pos, (site, 1)),
-        }
+        site_index.record_minted(edge.get(), action_ordinal);
         let invocation = tables.invocations.push(InvocationRow {
             site,
             callee: Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(
@@ -1454,5 +1555,75 @@ mod tests {
             )),
             "dropping active MaybeRef::Holding must reject stale pre-drop backing fact: {verdicts:?}"
         );
+    }
+
+    #[test]
+    fn machine_cleanup_site_index_tracks_existing_and_minted_sites_across_machines() {
+        use super::{Callee, InvocationRow, InvocationSite, MachineCleanupSiteIndex};
+        use arena::IdTable;
+        use semantic_vocabulary::{EdgeId, MachineId, TargetMachineCallable};
+        use terminal_check_tables::InvocationId;
+
+        let m1 = MachineId::new(1).expect("m1");
+        let m2 = MachineId::new(2).expect("m2");
+        let e10 = EdgeId::new(10).expect("e10");
+        let e11 = EdgeId::new(11).expect("e11");
+        let e12 = EdgeId::new(12).expect("e12");
+
+        let make_row = |edge: EdgeId, action_ordinal: u32| InvocationRow {
+            site: InvocationSite::Cleanup {
+                edge,
+                action_ordinal,
+            },
+            callee: Callee::Declared(TargetMachineCallable::Machine(m2)),
+            required_contract: None,
+            actuals: Vec::new(),
+            requirements: Vec::new(),
+        };
+
+        let mut inv1: IdTable<InvocationId, InvocationRow> = IdTable::default();
+        inv1.push(make_row(e11, 0));
+        inv1.push(make_row(e10, 0));
+        inv1.push(make_row(e11, 0));
+
+        let mut index = MachineCleanupSiteIndex::default();
+        index.prepare_for_machine(m1, &inv1);
+        assert_eq!(
+            index.existing_count(InvocationSite::Cleanup {
+                edge: e10,
+                action_ordinal: 0,
+            }),
+            1
+        );
+        assert_eq!(
+            index.existing_count(InvocationSite::Cleanup {
+                edge: e11,
+                action_ordinal: 0,
+            }),
+            2
+        );
+        assert_eq!(
+            index.existing_count(InvocationSite::Cleanup {
+                edge: e12,
+                action_ordinal: 1,
+            }),
+            0
+        );
+        assert!(!index.contains_minted(e12.get(), 1));
+        assert!(index.record_minted(e12.get(), 1));
+        assert!(index.contains_minted(e12.get(), 1));
+        assert!(!index.record_minted(e12.get(), 1));
+
+        // Switching machines clears both existing counts and minted sites cleanly.
+        let inv2: IdTable<InvocationId, InvocationRow> = IdTable::default();
+        index.prepare_for_machine(m2, &inv2);
+        assert_eq!(
+            index.existing_count(InvocationSite::Cleanup {
+                edge: e10,
+                action_ordinal: 0,
+            }),
+            0
+        );
+        assert!(!index.contains_minted(e12.get(), 1));
     }
 }
