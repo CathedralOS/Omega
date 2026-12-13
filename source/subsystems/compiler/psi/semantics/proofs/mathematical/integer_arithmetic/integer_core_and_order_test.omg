@@ -1,0 +1,411 @@
+// Unit and parity tests for `integer_core_and_order.omg`.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/tests.rs`.
+
+use integer_core_and_order.omg as ico;
+
+public data IntegerArithmeticTestBufs {
+    arena: |ico|::IntegerProofArena;
+    theory: |ico|::IntegerTheory;
+}
+
+public trait IntegerCoreAndOrderTests {
+    machine run(
+        buffers: @mutable IntegerArithmeticTestBufs
+    )
+        crashes? Trap;
+}
+
+public data IntegerArithmeticTestFn = machine(buffers: @mutable IntegerArithmeticTestBufs) crashes? Trap;
+
+public machine with_integer_arithmetic_bufs<const Test: IntegerArithmeticTestFn>()
+    crashes? Trap
+{
+    mutable buffers: IntegerArithmeticTestBufs;
+    Test(@mutable buffers);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lazy_compare_ops_layer_isolation(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+
+    // Mirrors `compare.rs::emit_compare_ops`: emits `IntegerCore` (28) + `IntegerCompareOps` (11) = 39
+    // without pulling in `IntegerOrderLaws`, `IntegerClampLaws`, `IntegerMulLaws`, or `IntegerPow2Laws`.
+    let emitted_ok: bool = |ico|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory);
+    require_true(emitted_ok);
+    require_true(buffers.theory.has_core);
+    require_true(buffers.theory.has_compare_ops);
+    require_true(!buffers.theory.has_order_laws);
+    require_true(!buffers.theory.has_compare_laws);
+    require_true(!buffers.theory.has_clamp_laws);
+    require_true(!buffers.theory.has_mul_laws);
+    require_true(!buffers.theory.has_pow2_laws);
+    require_true(buffers.arena.declaration_count == 39u64);
+
+    let core_table: |ico|::IntegerCore = buffers.theory.core;
+    let report: |ico|::VerificationReport = |ico|::verify_theorem_signature(@buffers.arena, core_table);
+    require_true(report.status == |ico|::ARITH_STATUS_OK);
+    require_true(report.checked_declarations == 39u64);
+    require_true(report.assumption_count == 0u64);
+}
+
+public machine test_full_integer_theory_checks_with_zero_assumptions(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+
+    let standard_ok: bool = |ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory);
+    require_true(standard_ok);
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
+    require_true(buffers.theory.has_core);
+    require_true(buffers.theory.has_order_laws);
+    require_true(buffers.theory.has_compare_ops);
+    require_true(buffers.theory.has_compare_laws);
+    require_true(buffers.theory.has_clamp_laws);
+    require_true(buffers.theory.has_mul_laws);
+    require_true(buffers.theory.has_pow2_laws);
+
+    // Total declarations: 28 (core) + 55 (order) + 24 (mul) + 12 (pow2) + 16 (clamp) + 11 (compare_ops) + 10 (compare_laws) = 156.
+    let initial_decl_count: u64 = buffers.arena.declaration_count;
+    let initial_term_count: u64 = buffers.arena.term_count;
+    require_true(initial_decl_count == 156u64);
+    require_true(initial_term_count > 0u64 && initial_term_count < |ico|::INTEGER_TERM_CAPACITY);
+
+    // Lazy re-emission must be completely idempotent (zero new declarations or terms).
+    require_true(|ico|::ensure_integer_core(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ico|::ensure_integer_order_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ico|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ico|::ensure_integer_compare_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ico|::ensure_integer_clamp_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ico|::ensure_integer_mul_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ico|::ensure_integer_pow2_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(buffers.arena.declaration_count == initial_decl_count);
+    require_true(buffers.arena.term_count == initial_term_count);
+
+    // Full signature verification: zero assumptions, closed de Bruijn terms, exact binder arity & conclusion shape.
+    let core_table: |ico|::IntegerCore = buffers.theory.core;
+    let order_table: |ico|::IntegerOrderLaws = buffers.theory.order_laws;
+    let compare_ops_table: |ico|::IntegerCompareOps = buffers.theory.compare_ops;
+    let compare_laws_table: |ico|::IntegerCompareLaws = buffers.theory.compare_laws;
+    let clamp_table: |ico|::IntegerClampLaws = buffers.theory.clamp_laws;
+    let mul_table: |ico|::IntegerMulLaws = buffers.theory.mul_laws;
+    let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
+
+    let report: |ico|::VerificationReport = |ico|::verify_theorem_signature(@buffers.arena, core_table);
+    require_true(report.status == |ico|::ARITH_STATUS_OK);
+    require_true(report.checked_declarations == 156u64);
+    require_true(report.assumption_count == 0u64);
+
+    // Every representative theorem across all 7 layers has an empty assumption closure.
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, core_table.int_le) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, core_table.int_lt) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, order_table.int_le_antisym) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, order_table.int_lt_irrefl) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, order_table.int_divisor_case_split) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, compare_ops_table.int_eq_bool_true_to_eq) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, compare_ops_table.int_eq_to_eq_bool_true) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, compare_laws_table.int_le_bool_true_to_le) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, compare_laws_table.int_eq_bool_false_to_ne) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, clamp_table.int_clamp_range_id) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, clamp_table.int_clamp_range_mono) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, mul_table.int_mul_comm) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, mul_table.int_mul_le_mono_left) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, mul_table.int_mul_interval_lower) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, mul_table.int_mul_step_odd) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, pow2_table.int_pow2_add) == 0u64);
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, pow2_table.int_pow2_mono) == 0u64);
+
+    // Spot-check Pi arity and conclusion classifications.
+    let interval_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, mul_table.int_mul_interval_upper);
+    let interval_stripped: |ico|::PiStripResult = |ico|::peel_pi_binders(@buffers.arena, interval_decl.type_term);
+    require_true(interval_stripped.valid && interval_stripped.binder_count == 15u8);
+    require_true(|ico|::classify_conclusion_term(@buffers.arena, core_table, interval_stripped.conclusion_term) == |ico|::CONCLUSION_INT_LE);
+
+    let split_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, order_table.int_divisor_case_split);
+    let split_stripped: |ico|::PiStripResult = |ico|::peel_pi_binders(@buffers.arena, split_decl.type_term);
+    require_true(split_stripped.valid && split_stripped.binder_count == 1u8);
+    require_true(|ico|::classify_conclusion_term(@buffers.arena, core_table, split_stripped.conclusion_term) == |ico|::CONCLUSION_TAGGED_SUM);
+}
+
+public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+    require_true(|ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory));
+
+    let core_table: |ico|::IntegerCore = buffers.theory.core;
+    let mul_table: |ico|::IntegerMulLaws = buffers.theory.mul_laws;
+    let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
+
+    let int_term: u32 = |ico|::term_constant_zero(@mutable buffers.arena, core_table.int_type);
+    let zero_int: u32 = |ico|::term_constant_zero(@mutable buffers.arena, core_table.int_zero);
+    let var_zero: u32 = |ico|::term_variable(@mutable buffers.arena, 0u32);
+    let var_one: u32 = |ico|::term_variable(@mutable buffers.arena, 1u32);
+    let var_two: u32 = |ico|::term_variable(@mutable buffers.arena, 2u32);
+
+    // Positive twin 1: canonical `Π(z a y : Int). 0 <= z -> a <= y -> (z * a) <= (z * y)`
+    let hyp_zero_le_z: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, zero_int, var_two);
+    let hyp_a_le_y: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, var_one, var_zero);
+    let prod_za: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_mul, var_two, var_one);
+    let prod_zy: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_mul, var_two, var_zero);
+    let good_mul_concl: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, prod_za, prod_zy);
+    let good_mul_inner: u32 = |ico|::term_arrow2(@mutable buffers.arena, hyp_zero_le_z, hyp_a_le_y, good_mul_concl);
+    let good_mul_pi2: u32 = |ico|::term_pi2(@mutable buffers.arena, int_term, int_term, good_mul_inner);
+    let good_mul_type: u32 = |ico|::term_pi(@mutable buffers.arena, int_term, good_mul_pi2);
+    require_true(|ico|::verify_declaration_against_expected_type(@buffers.arena, mul_table.int_mul_le_mono_left, good_mul_type));
+
+    // Negative twin 1: forged reversed multiply order `(z * y) <= (z * a)` must be rejected!
+    let bad_mul_concl: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, prod_zy, prod_za);
+    let bad_mul_inner: u32 = |ico|::term_arrow2(@mutable buffers.arena, hyp_zero_le_z, hyp_a_le_y, bad_mul_concl);
+    let bad_mul_pi2: u32 = |ico|::term_pi2(@mutable buffers.arena, int_term, int_term, bad_mul_inner);
+    let bad_mul_type: u32 = |ico|::term_pi(@mutable buffers.arena, int_term, bad_mul_pi2);
+    require_true(!|ico|::verify_declaration_against_expected_type(@buffers.arena, mul_table.int_mul_le_mono_left, bad_mul_type));
+
+    // Positive twin 2: canonical `Π(a y : Int). 0 <= a -> a <= y -> int_pow2 a <= int_pow2 y`
+    let hyp_zero_le_a: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, zero_int, var_one);
+    let pow2_a: u32 = |ico|::term_apply1(@mutable buffers.arena, pow2_table.int_pow2, var_one);
+    let pow2_y: u32 = |ico|::term_apply1(@mutable buffers.arena, pow2_table.int_pow2, var_zero);
+    let good_pow2_concl: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, pow2_a, pow2_y);
+    let good_pow2_inner: u32 = |ico|::term_arrow2(@mutable buffers.arena, hyp_zero_le_a, hyp_a_le_y, good_pow2_concl);
+    let good_pow2_type: u32 = |ico|::term_pi2(@mutable buffers.arena, int_term, int_term, good_pow2_inner);
+    require_true(|ico|::verify_declaration_against_expected_type(@buffers.arena, pow2_table.int_pow2_mono, good_pow2_type));
+
+    // Negative twin 2: forged reversed pow2 order `int_pow2 y <= int_pow2 a` must be rejected!
+    let bad_pow2_concl: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_le, pow2_y, pow2_a);
+    let bad_pow2_inner: u32 = |ico|::term_arrow2(@mutable buffers.arena, hyp_zero_le_a, hyp_a_le_y, bad_pow2_concl);
+    let bad_pow2_type: u32 = |ico|::term_pi2(@mutable buffers.arena, int_term, int_term, bad_pow2_inner);
+    require_true(!|ico|::verify_declaration_against_expected_type(@buffers.arena, pow2_table.int_pow2_mono, bad_pow2_type));
+
+    // Negative twin 3: unbound de Bruijn variable at depth 0 and forward declaration reference must fail closed.
+    let current_decl_count: u64 = buffers.arena.declaration_count;
+    require_true(current_decl_count <= |ico|::INTEGER_DECL_CAPACITY && current_decl_count <= 256u64);
+    let current_decl_limit: u32 = current_decl_count as u32;
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, var_zero, current_decl_limit) == |ico|::ARITH_STATUS_UNBOUND_REFERENCE);
+    let forward_const: u32 = |ico|::term_constant_zero(@mutable buffers.arena, current_decl_limit);
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, forward_const, current_decl_limit) == |ico|::ARITH_STATUS_INVALID_ORDER);
+
+    // Negative twin 4: injecting an assumption declaration must be caught by both signature check and assumption closure.
+    let empty_type: u32 = |ico|::term_empty(@mutable buffers.arena);
+    let forged_axiom_decl: u32 = |ico|::arena_push_declaration(
+        @mutable buffers.arena,
+        |ico|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: empty_type,
+            has_body: false,
+            body_term: 0u32,
+            kind: |ico|::PROOF_DECL_ASSUMPTION,
+            layer_tag: |ico|::LAYER_INTEGER_ORDER,
+            expected_binder_count: 0u8,
+            conclusion_kind: |ico|::CONCLUSION_EMPTY
+        }
+    );
+    let derived_body: u32 = |ico|::term_constant_zero(@mutable buffers.arena, forged_axiom_decl);
+    let derived_decl: u32 = |ico|::arena_push_declaration(
+        @mutable buffers.arena,
+        |ico|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: empty_type,
+            has_body: true,
+            body_term: derived_body,
+            kind: |ico|::PROOF_DECL_DEFINITION,
+            layer_tag: |ico|::LAYER_INTEGER_ORDER,
+            expected_binder_count: 0u8,
+            conclusion_kind: |ico|::CONCLUSION_EMPTY
+        }
+    );
+    require_true(!|ico|::verify_declaration_against_expected_type(@buffers.arena, forged_axiom_decl, empty_type));
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, derived_decl) == 1u64);
+    let forged_report: |ico|::VerificationReport = |ico|::verify_theorem_signature(@buffers.arena, core_table);
+    require_true(forged_report.status == |ico|::ARITH_STATUS_ASSUMPTION_FOUND);
+    require_true(forged_report.failing_declaration == forged_axiom_decl);
+}
+
+public machine test_proof_combinators_shifting_and_structural_equality(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+    require_true(|ico|::ensure_integer_core(@mutable buffers.arena, @mutable buffers.theory));
+
+    let core_table: |ico|::IntegerCore = buffers.theory.core;
+    let int_term: u32 = |ico|::term_constant_zero(@mutable buffers.arena, core_table.int_type);
+    let zero_int: u32 = |ico|::term_constant_zero(@mutable buffers.arena, core_table.int_zero);
+    let one_int: u32 = |ico|::term_constant_zero(@mutable buffers.arena, core_table.int_one);
+    let var_zero: u32 = |ico|::term_variable(@mutable buffers.arena, 0u32);
+    let var_one: u32 = |ico|::term_variable(@mutable buffers.arena, 1u32);
+    let var_three: u32 = |ico|::term_variable(@mutable buffers.arena, 3u32);
+
+    // Shifting a closed term allocates zero new nodes (structural sharing).
+    let closed_eq: u32 = |ico|::term_id(@mutable buffers.arena, int_term, zero_int, one_int);
+    let count_before_shift: u64 = buffers.arena.term_count;
+    let shifted_closed: u32 = |ico|::term_shift(@mutable buffers.arena, closed_eq, 0u32, 3u32);
+    require_true(shifted_closed == closed_eq);
+    require_true(buffers.arena.term_count == count_before_shift);
+
+    // Shifting an open lambda preserves bound var(0) and shifts free var(1) -> var(3).
+    let open_body: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_add, var_one, var_zero);
+    let open_lambda: u32 = |ico|::term_lambda(@mutable buffers.arena, int_term, open_body);
+    let shifted_lambda: u32 = |ico|::term_shift(@mutable buffers.arena, open_lambda, 0u32, 2u32);
+    let expected_body: u32 = |ico|::term_apply2(@mutable buffers.arena, core_table.int_add, var_three, var_zero);
+    let expected_lambda: u32 = |ico|::term_lambda(@mutable buffers.arena, int_term, expected_body);
+    require_true(|ico|::terms_structurally_equal(@buffers.arena, shifted_lambda, expected_lambda));
+    require_true(!|ico|::terms_structurally_equal(@buffers.arena, open_lambda, shifted_lambda));
+
+    // Verify `proof_sym`, `proof_trans`, `proof_cong`, `proof_transport`, and `proof_two_disc` produce closed terms.
+    let refl_zero: u32 = |ico|::term_refl(@mutable buffers.arena, int_term, zero_int);
+    let sym_proof: u32 = |ico|::proof_sym(@mutable buffers.arena, int_term, zero_int, zero_int, refl_zero);
+    let trans_proof: u32 = |ico|::proof_trans(@mutable buffers.arena, int_term, zero_int, zero_int, zero_int, refl_zero, sym_proof);
+    let succ_const: u32 = |ico|::term_constant_zero(@mutable buffers.arena, core_table.int_succ);
+    let cong_proof: u32 = |ico|::proof_cong(@mutable buffers.arena, int_term, int_term, succ_const, zero_int, zero_int, trans_proof);
+    let pred_body: u32 = |ico|::term_id(@mutable buffers.arena, int_term, zero_int, var_zero);
+    let pred_fn: u32 = |ico|::term_lambda(@mutable buffers.arena, int_term, pred_body);
+    let transport_proof: u32 = |ico|::proof_transport(@mutable buffers.arena, int_term, pred_fn, zero_int, zero_int, refl_zero, refl_zero);
+    let two_type: u32 = |ico|::term_two(@mutable buffers.arena);
+    let two_zero: u32 = |ico|::term_two_zero(@mutable buffers.arena);
+    let two_one: u32 = |ico|::term_two_one(@mutable buffers.arena);
+    let bogus_eq_domain: u32 = |ico|::term_id(@mutable buffers.arena, two_type, two_one, two_zero);
+    let disc_body: u32 = |ico|::proof_two_disc(@mutable buffers.arena, true, int_term, var_zero);
+    let disc_lambda: u32 = |ico|::term_lambda(@mutable buffers.arena, bogus_eq_domain, disc_body);
+
+    let decl_count_u64: u64 = buffers.arena.declaration_count;
+    require_true(decl_count_u64 <= |ico|::INTEGER_DECL_CAPACITY && decl_count_u64 <= 256u64);
+    let decl_limit: u32 = decl_count_u64 as u32;
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, sym_proof, decl_limit) == |ico|::ARITH_STATUS_OK);
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, trans_proof, decl_limit) == |ico|::ARITH_STATUS_OK);
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, cong_proof, decl_limit) == |ico|::ARITH_STATUS_OK);
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, transport_proof, decl_limit) == |ico|::ARITH_STATUS_OK);
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, disc_lambda, decl_limit) == |ico|::ARITH_STATUS_OK);
+}
+
+public machine test_kernel_int_arithmetic_compare_clamp_mul_and_pow2_laws(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    let zero: |ico|::KernelIntValue = |ico|::kernel_int_zero();
+    let one: |ico|::KernelIntValue = |ico|::kernel_int_one();
+    let neg_one: |ico|::KernelIntValue = |ico|::kernel_int_neg_one();
+    let neg_two: |ico|::KernelIntValue = |ico|::kernel_int_neg_two();
+    let pos_3: |ico|::KernelIntValue = |ico|::kernel_int_nonneg(3u64);
+    let pos_5: |ico|::KernelIntValue = |ico|::kernel_int_nonneg(5u64);
+    let pos_10: |ico|::KernelIntValue = |ico|::kernel_int_nonneg(10u64);
+    let neg_5: |ico|::KernelIntValue = |ico|::kernel_int_negsucc(4u64);
+    let neg_7: |ico|::KernelIntValue = |ico|::kernel_int_negsucc(6u64);
+
+    // Succ / Pred / Neg inverse and group laws
+    let succ_neg_one: |ico|::KernelIntResult = |ico|::kernel_int_succ(neg_one);
+    require_true(succ_neg_one.ok && |ico|::kernel_int_equals(succ_neg_one.value, zero));
+    let pred_zero: |ico|::KernelIntResult = |ico|::kernel_int_pred(zero);
+    require_true(pred_zero.ok && |ico|::kernel_int_equals(pred_zero.value, neg_one));
+    let pred_neg_one: |ico|::KernelIntResult = |ico|::kernel_int_pred(neg_one);
+    require_true(pred_neg_one.ok && |ico|::kernel_int_equals(pred_neg_one.value, neg_two));
+    let neg_pos_5: |ico|::KernelIntResult = |ico|::kernel_int_neg(pos_5);
+    require_true(neg_pos_5.ok && |ico|::kernel_int_equals(neg_pos_5.value, neg_5));
+    let neg_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_neg(neg_5);
+    require_true(neg_neg_5.ok && |ico|::kernel_int_equals(neg_neg_5.value, pos_5));
+
+    // Addition, subtraction, cancellation, and double/odd laws
+    let sum_pos_neg: |ico|::KernelIntResult = |ico|::kernel_int_add(pos_5, neg_7);
+    require_true(sum_pos_neg.ok && |ico|::kernel_int_equals(sum_pos_neg.value, neg_two));
+    let sum_comm: |ico|::KernelIntResult = |ico|::kernel_int_add(neg_7, pos_5);
+    require_true(sum_comm.ok && |ico|::kernel_int_equals(sum_pos_neg.value, sum_comm.value));
+    let cancel_self: |ico|::KernelIntResult = |ico|::kernel_int_sub(neg_7, neg_7);
+    require_true(cancel_self.ok && |ico|::kernel_int_equals(cancel_self.value, zero));
+    let double_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_double(neg_5);
+    let add_self_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_add(neg_5, neg_5);
+    require_true(double_neg_5.ok && add_self_neg_5.ok && |ico|::kernel_int_equals(double_neg_5.value, add_self_neg_5.value));
+    let odd_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_odd(neg_5);
+    let double_plus_one: |ico|::KernelIntResult = |ico|::kernel_int_add(double_neg_5.value, one);
+    require_true(odd_neg_5.ok && double_plus_one.ok && |ico|::kernel_int_equals(odd_neg_5.value, double_plus_one.value));
+    require_true(|ico|::kernel_int_lt_bool(double_neg_5.value, odd_neg_5.value));
+
+    // Comparison predicates (`int_is_nonneg`, `int_is_pos`, `int_le_bool`, `int_lt_bool`, `int_eq_bool`)
+    require_true(|ico|::kernel_int_is_nonneg(zero) && !|ico|::kernel_int_is_pos(zero));
+    require_true(|ico|::kernel_int_is_nonneg(one) && |ico|::kernel_int_is_pos(one));
+    require_true(!|ico|::kernel_int_is_nonneg(neg_one) && !|ico|::kernel_int_is_pos(neg_one));
+    require_true(|ico|::kernel_int_lt_bool(neg_7, neg_5));
+    require_true(|ico|::kernel_int_lt_bool(neg_5, zero));
+    require_true(|ico|::kernel_int_lt_bool(zero, pos_3));
+    require_true(|ico|::kernel_int_le_bool(neg_5, neg_5) && !|ico|::kernel_int_lt_bool(neg_5, neg_5));
+    require_true(!|ico|::kernel_int_le_bool(pos_3, neg_5));
+
+    // Clamp laws (`int_clamp_nonneg` & `int_clamp_range`)
+    require_true(|ico|::kernel_int_equals(|ico|::kernel_int_clamp_nonneg(neg_7), zero));
+    require_true(|ico|::kernel_int_equals(|ico|::kernel_int_clamp_nonneg(pos_5), pos_5));
+    let clamped_below: |ico|::KernelIntResult = |ico|::kernel_int_clamp_range(neg_5, pos_10, neg_7);
+    let clamped_inside: |ico|::KernelIntResult = |ico|::kernel_int_clamp_range(neg_5, pos_10, pos_3);
+    let clamped_above: |ico|::KernelIntResult = |ico|::kernel_int_clamp_range(neg_5, pos_10, |ico|::kernel_int_nonneg(25u64));
+    require_true(clamped_below.ok && |ico|::kernel_int_equals(clamped_below.value, neg_5));
+    require_true(clamped_inside.ok && |ico|::kernel_int_equals(clamped_inside.value, pos_3));
+    require_true(clamped_above.ok && |ico|::kernel_int_equals(clamped_above.value, pos_10));
+
+    // Multiplication ring & sign-order laws
+    let mul_neg_pos: |ico|::KernelIntResult = |ico|::kernel_int_mul(neg_5, pos_3);
+    let mul_pos_neg: |ico|::KernelIntResult = |ico|::kernel_int_mul(pos_3, neg_5);
+    require_true(mul_neg_pos.ok && mul_pos_neg.ok && |ico|::kernel_int_equals(mul_neg_pos.value, mul_pos_neg.value));
+    require_true(|ico|::kernel_int_equals(mul_neg_pos.value, |ico|::kernel_int_negsucc(14u64)));
+    let mul_neg_neg: |ico|::KernelIntResult = |ico|::kernel_int_mul(neg_5, neg_two);
+    require_true(mul_neg_neg.ok && |ico|::kernel_int_equals(mul_neg_neg.value, pos_10));
+    let mul_neg7_neg2: |ico|::KernelIntResult = |ico|::kernel_int_mul(neg_7, neg_two);
+    require_true(mul_neg7_neg2.ok && |ico|::kernel_int_le_bool(mul_neg_neg.value, mul_neg7_neg2.value));
+
+    // Power-of-two laws (`nat_pow2`, `int_pow2`, `int_pow2_add`, `int_pow2_double`, `int_pow2_odd`, `int_pow2_mono`)
+    let pow2_0: |ico|::KernelIntResult = |ico|::kernel_int_pow2(zero);
+    let pow2_neg: |ico|::KernelIntResult = |ico|::kernel_int_pow2(neg_5);
+    let pow2_3: |ico|::KernelIntResult = |ico|::kernel_int_pow2(pos_3);
+    let pow2_5: |ico|::KernelIntResult = |ico|::kernel_int_pow2(pos_5);
+    let pow2_8: |ico|::KernelIntResult = |ico|::kernel_int_pow2(|ico|::kernel_int_nonneg(8u64));
+    let pow2_3_mul_5: |ico|::KernelIntResult = |ico|::kernel_int_mul(pow2_3.value, pow2_5.value);
+    require_true(pow2_0.ok && |ico|::kernel_int_equals(pow2_0.value, one));
+    require_true(pow2_neg.ok && |ico|::kernel_int_equals(pow2_neg.value, zero));
+    require_true(pow2_3.ok && |ico|::kernel_int_equals(pow2_3.value, |ico|::kernel_int_nonneg(8u64)));
+    require_true(pow2_5.ok && |ico|::kernel_int_equals(pow2_5.value, |ico|::kernel_int_nonneg(32u64)));
+    require_true(pow2_8.ok && pow2_3_mul_5.ok && |ico|::kernel_int_equals(pow2_8.value, pow2_3_mul_5.value));
+    require_true(|ico|::kernel_int_le_bool(pow2_3.value, pow2_5.value));
+
+    // int_pow2_odd(3) == int_double(pow2(3) * pow2(3)) == 2 * 64 == 128 == 2^7
+    let odd_3: |ico|::KernelIntResult = |ico|::kernel_int_odd(pos_3);
+    let pow2_odd_3: |ico|::KernelIntResult = |ico|::kernel_int_pow2(odd_3.value);
+    let sq_pow2_3: |ico|::KernelIntResult = |ico|::kernel_int_mul(pow2_3.value, pow2_3.value);
+    let dbl_sq_pow2_3: |ico|::KernelIntResult = |ico|::kernel_int_double(sq_pow2_3.value);
+    require_true(odd_3.ok && pow2_odd_3.ok && sq_pow2_3.ok && dbl_sq_pow2_3.ok);
+    require_true(|ico|::kernel_int_equals(pow2_odd_3.value, dbl_sq_pow2_3.value));
+
+    // Overflow guard on nat_pow2(64)
+    let pow2_overflow: |ico|::KernelIntResult = |ico|::kernel_nat_pow2(64u64);
+    require_true(!pow2_overflow.ok);
+
+    // Touch buffers cleanly so parameter is used
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
+}
