@@ -522,12 +522,15 @@ public machine ensure_data_field_qual_types(
         match bty != |psi|::TY_NONE && mask != 0 && cl != |psi|::CLEANUP_CONFLICT {
             true -> {
                 _ = |psi|::intern_qual_type(prog, bty, mask, cl);
-                match b0 == |psi|::TY_NONE && bty != |psi|::TY_ARRAY && (bty as u64) < |arena|::MAX_TYPES && prog.types[bty as u64].kind == |arena|::TYK_ARRAY {
+                // Keep the indexed shape for layout and the corresponding
+                // Psi carrier for field reads, casts and stores.
+                let carrier: u16 = |lcor|::arena_tid_to_ir_tid(prog, bty);
+                match carrier != bty && (carrier == |psi|::TY_ARRAY || carrier == |psi|::TY_SLICE) {
                     true -> {
-                        let acl: u64 = |psi|::resolve_mask_cleanup(prog, |psi|::TY_ARRAY, mask);
-                        match acl != |psi|::CLEANUP_CONFLICT {
+                        let cleanup: u64 = |psi|::resolve_mask_cleanup(prog, carrier, mask);
+                        match cleanup != |psi|::CLEANUP_CONFLICT {
                             true -> {
-                                _ = |psi|::intern_qual_type(prog, |psi|::TY_ARRAY, mask, acl);
+                                _ = |psi|::intern_qual_type(prog, carrier, mask, cleanup);
                             },
                             _ -> {}
                         };
