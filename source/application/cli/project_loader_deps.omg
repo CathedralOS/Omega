@@ -4436,6 +4436,14 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 _ -> {}
             };
+            let rank_start: u64 = prog.term.rank_start[did];
+            let rank_len: u64 = prog.term.rank_len[did];
+            match d.kind == |arena|::DECL_MACHINE && rank_len > 0 && rank_start <= src.length && rank_len <= src.length - rank_start {
+                true -> {
+                    _ = lex_and_scan(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, rank_start, rank_len, bloom, seen_local, seen_qual);
+                },
+                _ -> {}
+            };
             match d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 {
                 true ->
                     scan_decl_contracts(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, d.first_contract, d.contract_count, 0, bloom, seen_local, seen_qual),

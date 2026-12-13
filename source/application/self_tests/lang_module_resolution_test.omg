@@ -1191,8 +1191,15 @@ machine stream_contract_bindings(
         "use bounds.omg as b;",
         "public machine take(x: u64) -> bool requires x < |b|::LIMIT { true }"
     );
-    |fix|::require_true(check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "machine caller() -> bool { |b|::take(3) }"));
-    |fix|::require_true(!check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "machine caller() -> bool { |b|::take(13) }") && ir.ok);
+    |fix|::require_true(check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "use helper.omg as b;", 2, "machine caller() -> bool { |b|::take(3) }"));
+    |fix|::require_true(!check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "use helper.omg as b;", 2, "machine caller() -> bool { |b|::take(13) }")
+        && ir.ok);
+
+    // The constant only occurs in the termination measure.
+    let advances: @[u8] = "machine f(i:u64)->u64 requires i<=8 terminates by |b|::LIMIT-i {transition i<8{true->f(i+1),_->i}}";
+    let stuck: @[u8] = "machine f(i:u64)->u64 requires i<=8 terminates by |b|::LIMIT-i {transition i<8{true->f(i),_->i}}";
+    |fix|::require_true(check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "use bounds.omg as b;", 1, advances));
+    |fix|::require_true(!check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "use bounds.omg as b;", 1, stuck) && ir.ok && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 
     machine index_one(
         pool: @mutable |pl_pool|::ProjectPool,
@@ -1239,25 +1246,28 @@ machine stream_contract_bindings(
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
+        binding: @[u8],
+        imports: u64,
         body: @[u8]
     ) -> bool
-        requires body.length > 0, body.length <= 128
+        requires binding.length == 20, body.length > 0, body.length <= 128
         crashes? Trap
         terminates?
     {
         // The caller and the callee use the same alias for different files.
-        let binding: [u8; 20] = "use helper.omg as b;";
         let base: u64 = |pl_pool|::STREAM_BASE;
         let n: u64 = 20 + body.length;
         |pl_pool|::reset_file_imports(pool);
-        |fix|::require_true(write_pool_at(pool, @binding[..], base) && write_pool_at(pool, body, base + 20));
+        |fix|::require_true(write_pool_at(pool, binding, base) && write_pool_at(pool, body, base + 20));
         let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, 0, 0, n, prog);
         |fix|::require_true(fid > 0 && |pl_stm|::scan_file_item(pool, n, base, base + 20, ts, prog, sidx));
         |fix|::require_true(base + 20 < base + n && |pl_stm|::scan_file_item(pool, n, base + 20, base + n, ts, prog, sidx));
         let src: @[u8] = @pool.buf[0..base + n];
         |fix|::require_true(|index|::finish_indexed_stream_file_batch(src, fid, ts, prog, false, sidx, true));
         |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, true);
-        |fix|::require_true(prog.ok && prog.import_count == 2 && prog.decl_count == 3 && prog.decls[3].const_val == 8);
+        |fix|::require_true(prog.ok && prog.import_count == imports);
+        |fix|::require_true((imports == 2 && prog.decl_count == 3 && prog.decls[3].const_val == 8) || (imports == 1 && prog.decl_count == 2 && prog.decls[2].const_val == 8));
+        |fix|::require_true(|index|::resolve_batch_termination(src, ts, prog));
         |mono|::reset_mono(mono);
         let sub: |mcor|::TypeSubst = |mono|::empty_subst();
         |fix|::require_true(|lower|::lower_machine_mono(src, prog, mono, 1, @sub, 0, ts, ir));

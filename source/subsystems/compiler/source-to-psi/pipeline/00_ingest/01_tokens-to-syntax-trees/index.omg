@@ -1978,6 +1978,18 @@ public machine resolve_batch_layouts(
     |ityp|::bind_unsigned_exports(src, prog, 1) && resolve_layouts_ex(src, prog, true)
 }
 
+// The graph and private measures share the same declaration identities.
+// Indexed projects supply imported declarations before this step.
+public machine resolve_batch_termination(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    |idcl|::resolve_termination(src, ts, prog, false)
+}
+
 public machine finish_stream_file_batch(
     src: @[u8],
     fid: u64,
@@ -2052,7 +2064,7 @@ machine finish_stream_file_batch_scoped(
     transition |ityp|::check_dup_file_imports(src, prog, 0) && index_new_decls(src, prog, 1) && resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(
             src,
             prog
-        ) && resolve_file_semantics(src, prog, !collecting) && (!do_term || |idcl|::resolve_termination(src, ts, prog, false)) && |ilay|::resolve_m16_decls_in_scope(
+        ) && resolve_file_semantics(src, prog, !collecting) && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(
             src,
             prog,
             collecting,
