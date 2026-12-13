@@ -2599,6 +2599,31 @@ public machine copy_cg_witness(
 ) {
     let orig: u64 = cs.cg_cnt as u64;
     walk_cp(src_s, dst_s, orig, 0, cs);
+    // At capacity retain both witnesses. Replacing a row that mentions
+    // neither binding also keeps the in-progress copy scan stable.
+    machine spare_row(
+        src_s: u8,
+        dst_s: u8,
+        end: u64,
+        cs: @|cst|::CheckState
+    ) -> u64
+        requires end <= 32
+        terminates by end
+    {
+        transition end > 0 {
+            true -> {
+                let j: u64 = end - 1;
+                let g: u8 = cs.cg_guard[j];
+                let g2: u8 = cs.cg_guard2[j];
+                let q: u8 = cs.cg_target[j];
+                transition g != src_s && g != dst_s && g2 != src_s && g2 != dst_s && q != src_s && q != dst_s {
+                    true -> j,
+                    _ -> spare_row(src_s, dst_s, j, cs)
+                }
+            },
+            _ -> 32
+        }
+    }
     machine walk_cp(
         src_s: u8,
         dst_s: u8,
@@ -2627,22 +2652,25 @@ public machine copy_cg_witness(
                 };
                 let changed: bool = (g == src_s || g2 == src_s) && q > 0 && q != dst_s;
                 let cnt8: u8 = cs.cg_cnt;
-                match {
-                    changed && cnt8 < 32 -> {
-                        let c: u64 = cnt8 as u64;
+                let c: u64 = match {
+                    !changed -> 32,
+                    cnt8 < 32 -> cnt8 as u64,
+                    _ -> spare_row(src_s, dst_s, 32, cs)
+                };
+                match c < 32 {
+                    true -> {
                         cs.cg_guard[c] = ng;
                         cs.cg_guard2[c] = ng2;
                         cs.cg_target[c] = q;
                         cs.cg_flags[c] = fl;
                         cs.cg_lo[c] = lo;
                         cs.cg_hi[c] = hi;
-                        cs.cg_cnt = cnt8 + 1;
-                    },
-                    // A full table still has room for the binding in place
-                    // of its source. The copy preserves both guard polarities.
-                    changed -> {
-                        cs.cg_guard[k] = ng;
-                        cs.cg_guard2[k] = ng2;
+                        match cnt8 < 32 {
+                            true -> {
+                                cs.cg_cnt = cnt8 + 1;
+                            },
+                            _ -> {}
+                        };
                     },
                     _ -> {}
                 };
