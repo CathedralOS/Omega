@@ -2,6 +2,7 @@
 // plus single-pivot conditioned retry).
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dp_extract/bounded.rs` 1:1.
 
+use cost_model.omg as cm;
 use dp_extract.omg as dp;
 
 public const BOUNDED_LIMIT: u64 = 128u64;
@@ -1870,6 +1871,1157 @@ public machine bounded_extract(
                 }
             },
             _ -> {}
+        }
+    }
+}
+
+public const ROUTE_NONE: u8 = 0u8;
+public const ROUTE_TREE_ONLY: u8 = 1u8;
+public const ROUTE_EXACT: u8 = 2u8;
+public const ROUTE_UNKNOWN_PRICE: u8 = 3u8;
+public const ROUTE_BOUNDED_ERR: u8 = 4u8;
+public const ROUTE_RECONSTRUCTION_ERR: u8 = 5u8;
+
+public data BytesSolveResult [copy] {
+    ok: bool;
+    route_kind: u8;
+    exact_width: u8;
+    exact_error: u8;
+    winner_bytes: u64;
+    winner_cycles: u64;
+}
+
+public data BytesSolveWorkspace {
+    winner: [|dp|::ClassCost; 128];
+    candidate: [|dp|::ClassCost; 128];
+    tree: [|dp|::ClassCost; 128];
+    marks: [|dp|::ForestClass; 128];
+    shared_u64: [u64; 128];
+    reachable_bool: [bool; 128];
+    shared_bool: [bool; 128];
+    last_parent: [u64; 128];
+    avail_u64: [u64; 128];
+    emitted: [bool; 128];
+    stack: [|dp|::StackFrame; 256];
+    sched: [u32; 128];
+    bounded_ws: BoundedWorkspace;
+}
+
+machine copy_class_costs_loop(
+    src: @[|dp|::ClassCost],
+    dst: @mutable [|dp|::ClassCost],
+    count: u64,
+    class_index: u64
+)
+    requires count <= src.length && count <= dst.length && class_index <= count
+    terminates by count - class_index
+{
+    transition class_index < count {
+        true -> {
+            dst[class_index] = src[class_index];
+            copy_class_costs_loop(src, dst, count, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine count_emittable_in_span(
+    span_start: u64,
+    span_len: u64,
+    can_emit: @[bool],
+    offset: u64,
+    acc: u64
+) -> u64
+    requires offset <= span_len
+    terminates by span_len - offset
+{
+    transition offset < span_len {
+        true ->
+            match span_start <= can_emit.length && offset < can_emit.length - span_start {
+                true -> {
+                    let next_acc: u64 = match can_emit[span_start + offset] && acc < 2u64 {
+                        true -> acc + 1u64,
+                        _ -> acc
+                    };
+                    count_emittable_in_span(span_start, span_len, can_emit, offset + 1u64, next_acc)
+                },
+                _ -> acc
+            },
+        _ -> acc
+    }
+}
+
+machine has_competing_class_loop(
+    order: @[u32],
+    class_count: u64,
+    classes: @[|dp|::EClassSpan],
+    can_emit: @[bool],
+    order_index: u64
+) -> bool
+    requires class_count <= classes.length && order_index <= order.length
+    terminates by order.length - order_index
+{
+    transition order_index < order.length {
+        true -> {
+            let class_index: u64 = order[order_index] as u64;
+            match class_index < class_count && class_index < classes.length {
+                true -> {
+                    let span: |dp|::EClassSpan = classes[class_index];
+                    match count_emittable_in_span(span.nodes_start as u64, span.nodes_len as u64, can_emit, 0u64, 0u64) > 1u64 {
+                        true -> true,
+                        _ -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
+                    }
+                },
+                _ -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine span_all_emittable_priced(
+    span_start: u64,
+    span_len: u64,
+    can_emit: @[bool],
+    has_price: @[bool],
+    offset: u64
+) -> bool
+    requires offset <= span_len
+    terminates by span_len - offset
+{
+    transition offset < span_len {
+        true ->
+            match span_start <= can_emit.length && offset < can_emit.length - span_start && span_start <= has_price.length && offset < has_price.length - span_start {
+                true ->
+                    match can_emit[span_start + offset] && !has_price[span_start + offset] {
+                        true -> false,
+                        _ -> span_all_emittable_priced(span_start, span_len, can_emit, has_price, offset + 1u64)
+                    },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine all_emittable_priced_loop(
+    order: @[u32],
+    class_count: u64,
+    classes: @[|dp|::EClassSpan],
+    can_emit: @[bool],
+    has_price: @[bool],
+    order_index: u64
+) -> bool
+    requires class_count <= classes.length && order_index <= order.length
+    terminates by order.length - order_index
+{
+    transition order_index < order.length {
+        true -> {
+            let class_index: u64 = order[order_index] as u64;
+            match class_index < class_count && class_index < classes.length {
+                true -> {
+                    let span: |dp|::EClassSpan = classes[class_index];
+                    match span_all_emittable_priced(span.nodes_start as u64, span.nodes_len as u64, can_emit, has_price, 0u64) {
+                        true -> all_emittable_priced_loop(order, class_count, classes, can_emit, has_price, order_index + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> all_emittable_priced_loop(order, class_count, classes, can_emit, has_price, order_index + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine all_roots_ready_loop(
+    roots: @[u32],
+    class_count: u64,
+    costs: @[|dp|::ClassCost],
+    root_index: u64
+) -> bool
+    requires class_count <= costs.length && root_index <= roots.length
+    terminates by roots.length - root_index
+{
+    transition root_index < roots.length {
+        true -> {
+            let root_class: u64 = roots[root_index] as u64;
+            match root_class < class_count && root_class < costs.length && costs[root_class].ready {
+                true -> all_roots_ready_loop(roots, class_count, costs, root_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine reset_sharing_arrays_loop(
+    reachable_bool: @mutable [bool],
+    shared_bool: @mutable [bool],
+    last_parent: @mutable [u64],
+    class_index: u64
+)
+    requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
+    requires class_index <= 128u64
+    terminates by 128u64 - class_index
+{
+    transition class_index < 128u64 {
+        true -> {
+            reachable_bool[class_index] = false;
+            shared_bool[class_index] = false;
+            last_parent[class_index] = 18446744073709551615u64;
+            reset_sharing_arrays_loop(reachable_bool, shared_bool, last_parent, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine mark_roots_bool_loop(
+    roots: @[u32],
+    class_count: u64,
+    target: @mutable [bool],
+    root_index: u64
+)
+    requires class_count <= 128u64 && target.length == 128u64 && root_index <= roots.length
+    terminates by roots.length - root_index
+{
+    transition root_index < roots.length {
+        true -> {
+            let root_class: u64 = roots[root_index] as u64;
+            match root_class < class_count && root_class < 128u64 {
+                true -> {
+                    target [root_class] = true;
+                },
+                _ -> {}
+            };
+            mark_roots_bool_loop(roots, class_count, target, root_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine node_children_all_ready(
+    node: |dp|::ENodeRecord,
+    class_count: u64,
+    tree: @[|dp|::ClassCost]
+) -> bool
+    requires class_count <= tree.length
+{
+    let ok0: bool = node.arity < 1u8 || ((node.c0 as u64) < class_count && tree[node.c0 as u64].ready);
+    let ok1: bool = node.arity < 2u8 || ((node.c1 as u64) < class_count && tree[node.c1 as u64].ready);
+    let ok2: bool = node.arity < 3u8 || ((node.c2 as u64) < class_count && tree[node.c2 as u64].ready);
+    ok0 && ok1 && ok2
+}
+
+machine mark_child_edge_sharing(
+    child_class: u64,
+    parent_class: u64,
+    class_count: u64,
+    reachable_bool: @mutable [bool],
+    shared_bool: @mutable [bool],
+    last_parent: @mutable [u64]
+)
+    requires class_count <= 128u64 && reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
+{
+    match child_class < class_count {
+        true ->
+            match last_parent[child_class] != parent_class {
+                true -> {
+                    match reachable_bool[child_class] {
+                        true -> {
+                            shared_bool[child_class] = true;
+                        },
+                        _ -> {}
+                    };
+                    reachable_bool[child_class] = true;
+                    last_parent[child_class] = parent_class;
+                },
+                _ -> {}
+            },
+        _ -> {}
+    }
+}
+
+machine mark_realizable_alts_loop(
+    parent_class: u64,
+    span_start: u64,
+    span_len: u64,
+    class_count: u64,
+    nodes: @[|dp|::ENodeRecord],
+    can_emit: @[bool],
+    tree: @[|dp|::ClassCost],
+    reachable_bool: @mutable [bool],
+    shared_bool: @mutable [bool],
+    last_parent: @mutable [u64],
+    offset: u64
+)
+    requires class_count <= 128u64 && class_count <= tree.length
+    requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
+    requires offset <= span_len
+    terminates by span_len - offset
+{
+    transition offset < span_len {
+        true ->
+            match span_start <= nodes.length && offset < nodes.length - span_start && span_start <= can_emit.length && offset < can_emit.length - span_start {
+                true -> {
+                    let nid: u64 = span_start + offset;
+                    let node: |dp|::ENodeRecord = nodes[nid];
+                    match can_emit[nid] && node_children_all_ready(node, class_count, tree) {
+                        true -> {
+                            match node.arity >= 1u8 {
+                                true -> {
+                                    mark_child_edge_sharing(node.c0 as u64, parent_class, class_count, reachable_bool, shared_bool, last_parent);
+                                },
+                                _ -> {}
+                            };
+                            match node.arity >= 2u8 {
+                                true -> {
+                                    mark_child_edge_sharing(node.c1 as u64, parent_class, class_count, reachable_bool, shared_bool, last_parent);
+                                },
+                                _ -> {}
+                            };
+                            match node.arity >= 3u8 {
+                                true -> {
+                                    mark_child_edge_sharing(node.c2 as u64, parent_class, class_count, reachable_bool, shared_bool, last_parent);
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                    mark_realizable_alts_loop(
+                        parent_class,
+                        span_start,
+                        span_len,
+                        class_count,
+                        nodes,
+                        can_emit,
+                        tree,
+                        reachable_bool,
+                        shared_bool,
+                        last_parent,
+                        offset + 1u64
+                    )
+                },
+                _ -> {}
+            },
+        _ -> {}
+    }
+}
+
+machine mark_reachable_shared_reverse(
+    order: @[u32],
+    class_count: u64,
+    classes: @[|dp|::EClassSpan],
+    nodes: @[|dp|::ENodeRecord],
+    can_emit: @[bool],
+    tree: @[|dp|::ClassCost],
+    reachable_bool: @mutable [bool],
+    shared_bool: @mutable [bool],
+    last_parent: @mutable [u64],
+    remaining: u64
+)
+    requires class_count <= 128u64 && class_count <= classes.length && class_count <= tree.length
+    requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
+    requires remaining <= order.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let next_rem: u64 = remaining - 1u64;
+            let parent_class: u64 = order[next_rem] as u64;
+            match parent_class < class_count && parent_class < 128u64 && parent_class < classes.length && reachable_bool[parent_class] {
+                true -> {
+                    let span: |dp|::EClassSpan = classes[parent_class];
+                    mark_realizable_alts_loop(
+                        parent_class,
+                        span.nodes_start as u64,
+                        span.nodes_len as u64,
+                        class_count,
+                        nodes,
+                        can_emit,
+                        tree,
+                        reachable_bool,
+                        shared_bool,
+                        last_parent,
+                        0u64
+                    );
+                },
+                _ -> {}
+            };
+            mark_reachable_shared_reverse(order, class_count, classes, nodes, can_emit, tree, reachable_bool, shared_bool, last_parent, next_rem)
+        },
+        _ -> {}
+    }
+}
+
+machine has_paid_shared_class(
+    class_count: u64,
+    shared_bool: @[bool],
+    tree: @[|dp|::ClassCost],
+    use_prices: bool,
+    class_index: u64
+) -> bool
+    requires class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= tree.length
+    requires class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            let hit: bool = shared_bool[class_index] && tree[class_index].ready && (tree[class_index].cycle_cost > 0u32 || (use_prices && tree[class_index].subtree_bytes != 0u64));
+            match hit {
+                true -> true,
+                _ -> has_paid_shared_class(class_count, shared_bool, tree, use_prices, class_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bool_flags_to_shared_u64(
+    flags: @[bool],
+    out_u64: @mutable [u64],
+    count: u64,
+    class_index: u64
+)
+    requires count <= flags.length && count <= out_u64.length && class_index <= count
+    terminates by count - class_index
+{
+    transition class_index < count {
+        true -> {
+            out_u64[class_index] = match flags[class_index] {
+                true -> 2u64,
+                _ -> 0u64
+            };
+            bool_flags_to_shared_u64(flags, out_u64, count, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine clear_bool_slice(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = false;
+            clear_bool_slice(buf, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine schedule_multi_roots_loop(
+    roots: @[u32],
+    nodes: @[|dp|::ENodeRecord],
+    costs: @[|dp|::ClassCost],
+    emitted: @mutable [bool],
+    stack: @mutable [|dp|::StackFrame],
+    out_sched: @mutable [u32],
+    out_len: u64,
+    root_index: u64
+) -> u64
+    requires root_index <= roots.length && out_len <= out_sched.length
+    ensures result <= out_sched.length
+    terminates by roots.length - root_index
+{
+    transition root_index < roots.length {
+        true -> {
+            let added: u64 = |dp|::schedule_root(nodes, costs, roots[root_index], emitted, stack, @mutable out_sched[out_len..]);
+            let next_len: u64 = match added <= out_sched.length - out_len {
+                true -> out_len + added,
+                _ -> out_sched.length
+            };
+            schedule_multi_roots_loop(roots, nodes, costs, emitted, stack, out_sched, next_len, root_index + 1u64)
+        },
+        _ -> out_len
+    }
+}
+
+machine analyze_winner_schedule_loop(
+    sched: @[u32],
+    sched_len: u64,
+    class_count: u64,
+    nodes: @[|dp|::ENodeRecord],
+    winner: @[|dp|::ClassCost],
+    reachable_bool: @mutable [bool],
+    shared_bool: @mutable [bool],
+    last_parent: @mutable [u64],
+    pos_index: u64
+)
+    requires sched_len <= sched.length && class_count <= 128u64 && class_count <= winner.length
+    requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
+    requires pos_index <= sched_len
+    terminates by sched_len - pos_index
+{
+    transition pos_index < sched_len {
+        true -> {
+            let parent_class: u64 = sched[pos_index] as u64;
+            match parent_class < class_count && parent_class < 128u64 && parent_class < winner.length && winner[parent_class].ready {
+                true -> {
+                    reachable_bool[parent_class] = true;
+                    let nid: u64 = winner[parent_class].best_node as u64;
+                    match nid < nodes.length {
+                        true -> {
+                            let node: |dp|::ENodeRecord = nodes[nid];
+                            match node.arity >= 1u8 {
+                                true -> {
+                                    let c0: u64 = node.c0 as u64;
+                                    match c0 < class_count {
+                                        true -> {
+                                            match last_parent[c0] != 18446744073709551615u64 && last_parent[c0] != parent_class {
+                                                true -> {
+                                                    shared_bool[c0] = true;
+                                                },
+                                                _ -> {}
+                                            };
+                                            last_parent[c0] = parent_class;
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            match node.arity >= 2u8 {
+                                true -> {
+                                    let c1: u64 = node.c1 as u64;
+                                    match c1 < class_count {
+                                        true -> {
+                                            match last_parent[c1] != 18446744073709551615u64 && last_parent[c1] != parent_class {
+                                                true -> {
+                                                    shared_bool[c1] = true;
+                                                },
+                                                _ -> {}
+                                            };
+                                            last_parent[c1] = parent_class;
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            match node.arity >= 3u8 {
+                                true -> {
+                                    let c2: u64 = node.c2 as u64;
+                                    match c2 < class_count {
+                                        true -> {
+                                            match last_parent[c2] != 18446744073709551615u64 && last_parent[c2] != parent_class {
+                                                true -> {
+                                                    shared_bool[c2] = true;
+                                                },
+                                                _ -> {}
+                                            };
+                                            last_parent[c2] = parent_class;
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            analyze_winner_schedule_loop(sched, sched_len, class_count, nodes, winner, reachable_bool, shared_bool, last_parent, pos_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine sched_has_private_work(
+    sched: @[u32],
+    sched_len: u64,
+    class_count: u64,
+    shared_bool: @[bool],
+    winner: @[|dp|::ClassCost],
+    pos_index: u64
+) -> bool
+    requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= winner.length
+    requires pos_index <= sched_len
+    terminates by sched_len - pos_index
+{
+    transition pos_index < sched_len {
+        true -> {
+            let class_idx: u64 = sched[pos_index] as u64;
+            match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && !shared_bool[class_idx] && winner[class_idx].ready
+                    && winner[class_idx].cycle_cost != 0u32 {
+                true -> true,
+                _ -> sched_has_private_work(sched, sched_len, class_count, shared_bool, winner, pos_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine sched_has_nonroot_shared_work(
+    sched: @[u32],
+    sched_len: u64,
+    class_count: u64,
+    shared_bool: @[bool],
+    is_root: @[bool],
+    winner: @[|dp|::ClassCost],
+    pos_index: u64
+) -> bool
+    requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && is_root.length == 128u64 && class_count <= winner.length
+    requires pos_index <= sched_len
+    terminates by sched_len - pos_index
+{
+    transition pos_index < sched_len {
+        true -> {
+            let class_idx: u64 = sched[pos_index] as u64;
+            match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && shared_bool[class_idx] && !is_root[class_idx]
+                    && winner[class_idx].ready && winner[class_idx].cycle_cost != 0u32 {
+                true -> true,
+                _ -> sched_has_nonroot_shared_work(sched, sched_len, class_count, shared_bool, is_root, winner, pos_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine exact_matches_winner_loop(
+    class_count: u64,
+    selected_has: @[bool],
+    selected_node: @[u32],
+    winner: @[|dp|::ClassCost],
+    class_index: u64
+) -> bool
+    requires class_count <= 128u64 && selected_has.length == 128u64 && selected_node.length == 128u64 && class_count <= winner.length
+    requires class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            let matches: bool = !selected_has[class_index] || (winner[class_index].ready && winner[class_index].best_node == selected_node[class_index]);
+            match !matches {
+                true -> false,
+                _ -> exact_matches_winner_loop(class_count, selected_has, selected_node, winner, class_index + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors `dp_extract.rs::solve_roots_for_bytes` 1:1.
+public machine solve_roots_for_bytes(
+    class_count: u64,
+    topo: @[u32],
+    classes: @[|dp|::EClassSpan],
+    nodes: @[|dp|::ENodeRecord],
+    roots: @[u32],
+    can_emit: @[bool],
+    has_price: @[bool],
+    prices: @[u32],
+    has_const_val: @[bool],
+    model: |cm|::TargetCostModel,
+    ws: @mutable BytesSolveWorkspace
+) -> BytesSolveResult {
+    let fail: BytesSolveResult = BytesSolveResult {
+        ok: false,
+        route_kind: ROUTE_NONE,
+        exact_width: 0u8,
+        exact_error: 0u8,
+        winner_bytes: 0u64,
+        winner_cycles: 0u64
+    };
+    match class_count > 128u64 || class_count > classes.length || nodes.length > can_emit.length || nodes.length > has_price.length || nodes.length > prices.length {
+        true -> fail,
+        _ -> {
+            let empty_u64: [u64; 1] = [0u64];
+            let empty_bool: [bool; 1] = [false];
+            let empty_u32: [u32; 1] = [0u32];
+            let competing: bool = has_competing_class_loop(topo, class_count, classes, can_emit, 0u64);
+            let use_prices: bool = competing && all_emittable_priced_loop(topo, class_count, classes, can_emit, has_price, 0u64);
+            let active_prices: @[u32] = match use_prices {
+                true -> prices,
+                _ -> @empty_u32[0u64..0u64]
+            };
+            let tree_ok: bool = |dp|::solve_dp_extraction_priced(
+                topo,
+                classes,
+                nodes,
+                model,
+                @empty_u64[0u64..0u64],
+                can_emit,
+                active_prices,
+                has_const_val,
+                @empty_bool[0u64..0u64],
+                @empty_u32[0u64..0u64],
+                @mutable ws.tree[0u64..class_count]
+            );
+            match !tree_ok || !all_roots_ready_loop(roots, class_count, @ws.tree[0u64..class_count], 0u64) {
+                true -> fail,
+                _ -> {
+                    copy_class_costs_loop(@ws.tree[0u64..class_count], @mutable ws.winner[0u64..class_count], class_count, 0u64);
+                    let tree_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                        topo,
+                        classes,
+                        nodes,
+                        @ws.tree[0u64..class_count],
+                        roots,
+                        active_prices,
+                        model,
+                        @mutable ws.marks[0u64..class_count],
+                        @mutable ws.shared_u64[0u64..class_count]
+                    );
+                    match roots.length == 0u64 || !competing {
+                        true ->
+                            BytesSolveResult {
+                                ok: true,
+                                route_kind: ROUTE_NONE,
+                                exact_width: 0u8,
+                                exact_error: 0u8,
+                                winner_bytes: tree_score.bytes,
+                                winner_cycles: tree_score.cycles
+                            },
+                        _ -> {
+                            reset_sharing_arrays_loop(@mutable ws.reachable_bool[..], @mutable ws.shared_bool[..], @mutable ws.last_parent[..], 0u64);
+                            mark_roots_bool_loop(roots, class_count, @mutable ws.reachable_bool[..], 0u64);
+                            mark_reachable_shared_reverse(
+                                topo,
+                                class_count,
+                                classes,
+                                nodes,
+                                can_emit,
+                                @ws.tree[0u64..class_count],
+                                @mutable ws.reachable_bool[..],
+                                @mutable ws.shared_bool[..],
+                                @mutable ws.last_parent[..],
+                                topo.length
+                            );
+                            match !has_paid_shared_class(class_count, @ws.shared_bool[..], @ws.tree[0u64..class_count], use_prices, 0u64) {
+                                true ->
+                                    BytesSolveResult {
+                                        ok: true,
+                                        route_kind: match use_prices {
+                                            true -> ROUTE_TREE_ONLY,
+                                            _ -> ROUTE_UNKNOWN_PRICE
+                                        },
+                                        exact_width: match use_prices {
+                                            true -> 1u8,
+                                            _ -> 0u8
+                                        },
+                                        exact_error: 0u8,
+                                        winner_bytes: tree_score.bytes,
+                                        winner_cycles: tree_score.cycles
+                                    },
+                                _ -> {
+                                    let exact: BoundedOutcome = match use_prices {
+                                        true ->
+                                            bounded_extract(
+                                                class_count,
+                                                roots,
+                                                topo,
+                                                classes,
+                                                nodes,
+                                                @ws.tree[0u64..class_count],
+                                                @ws.reachable_bool[0u64..class_count],
+                                                can_emit,
+                                                prices,
+                                                @mutable ws.bounded_ws
+                                            ),
+                                        _ -> BoundedOutcome { status: BOUNDED_ERR_NO_COVER, width: 0u8, bytes: 0u64 }
+                                    };
+                                    bool_flags_to_shared_u64(@ws.shared_bool[0u64..class_count], @mutable ws.avail_u64[0u64..class_count], class_count, 0u64);
+                                    mutable score: |dp|::ForestScore = tree_score;
+                                    let prop_ok: bool = |dp|::solve_dp_extraction_priced(
+                                        topo,
+                                        classes,
+                                        nodes,
+                                        model,
+                                        @ws.avail_u64[0u64..class_count],
+                                        can_emit,
+                                        active_prices,
+                                        has_const_val,
+                                        @empty_bool[0u64..0u64],
+                                        @empty_u32[0u64..0u64],
+                                        @mutable ws.candidate[0u64..class_count]
+                                    );
+                                    match prop_ok {
+                                        true -> {
+                                            let prop_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                topo,
+                                                classes,
+                                                nodes,
+                                                @ws.candidate[0u64..class_count],
+                                                roots,
+                                                active_prices,
+                                                model,
+                                                @mutable ws.marks[0u64..class_count],
+                                                @mutable ws.shared_u64[0u64..class_count]
+                                            );
+                                            match prop_score.ok && |dp|::forest_score_lt(prop_score, score) {
+                                                true -> {
+                                                    copy_class_costs_loop(
+                                                        @ws.candidate[0u64..class_count],
+                                                        @mutable ws.winner[0u64..class_count],
+                                                        class_count,
+                                                        0u64
+                                                    );
+                                                    score = prop_score;
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                    match use_prices {
+                                        true -> {
+                                            reset_sharing_arrays_loop(
+                                                @mutable ws.reachable_bool[..],
+                                                @mutable ws.shared_bool[..],
+                                                @mutable ws.last_parent[..],
+                                                0u64
+                                            );
+                                            mark_roots_bool_loop(roots, class_count, @mutable ws.shared_bool[..], 0u64);
+                                            clear_bool_slice(@mutable ws.emitted[0u64..class_count], 0u64);
+                                            let sched_len: u64 = schedule_multi_roots_loop(
+                                                roots,
+                                                nodes,
+                                                @ws.winner[0u64..class_count],
+                                                @mutable ws.emitted[0u64..class_count],
+                                                @mutable ws.stack[..],
+                                                @mutable ws.sched[..],
+                                                0u64,
+                                                0u64
+                                            );
+                                            analyze_winner_schedule_loop(
+                                                @ws.sched[..],
+                                                sched_len,
+                                                class_count,
+                                                nodes,
+                                                @ws.winner[0u64..class_count],
+                                                @mutable ws.reachable_bool[..],
+                                                @mutable ws.shared_bool[..],
+                                                @mutable ws.last_parent[..],
+                                                0u64
+                                            );
+                                            let has_private: bool = sched_has_private_work(
+                                                @ws.sched[..],
+                                                sched_len,
+                                                class_count,
+                                                @ws.shared_bool[..],
+                                                @ws.winner[0u64..class_count],
+                                                0u64
+                                            );
+                                            // Pass A: treat all winner-scheduled classes as free (`reachable_bool`).
+                                            bool_flags_to_shared_u64(
+                                                @ws.reachable_bool[0u64..class_count],
+                                                @mutable ws.avail_u64[0u64..class_count],
+                                                class_count,
+                                                0u64
+                                            );
+                                            let reuse_a_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                topo,
+                                                classes,
+                                                nodes,
+                                                model,
+                                                @ws.avail_u64[0u64..class_count],
+                                                can_emit,
+                                                active_prices,
+                                                has_const_val,
+                                                @empty_bool[0u64..0u64],
+                                                @empty_u32[0u64..0u64],
+                                                @mutable ws.candidate[0u64..class_count]
+                                            );
+                                            match reuse_a_ok {
+                                                true -> {
+                                                    let reuse_a_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                        topo,
+                                                        classes,
+                                                        nodes,
+                                                        @ws.candidate[0u64..class_count],
+                                                        roots,
+                                                        active_prices,
+                                                        model,
+                                                        @mutable ws.marks[0u64..class_count],
+                                                        @mutable ws.shared_u64[0u64..class_count]
+                                                    );
+                                                    match reuse_a_score.ok && |dp|::forest_score_lt(reuse_a_score, score) {
+                                                        true -> {
+                                                            copy_class_costs_loop(
+                                                                @ws.candidate[0u64..class_count],
+                                                                @mutable ws.winner[0u64..class_count],
+                                                                class_count,
+                                                                0u64
+                                                            );
+                                                            score = reuse_a_score;
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                            // Pass B: if private work existed, try treating only `shared_bool` as free.
+                                            match has_private {
+                                                true -> {
+                                                    bool_flags_to_shared_u64(
+                                                        @ws.shared_bool[0u64..class_count],
+                                                        @mutable ws.avail_u64[0u64..class_count],
+                                                        class_count,
+                                                        0u64
+                                                    );
+                                                    let reuse_b_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                        topo,
+                                                        classes,
+                                                        nodes,
+                                                        model,
+                                                        @ws.avail_u64[0u64..class_count],
+                                                        can_emit,
+                                                        active_prices,
+                                                        has_const_val,
+                                                        @empty_bool[0u64..0u64],
+                                                        @empty_u32[0u64..0u64],
+                                                        @mutable ws.candidate[0u64..class_count]
+                                                    );
+                                                    match reuse_b_ok {
+                                                        true -> {
+                                                            let reuse_b_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                                topo,
+                                                                classes,
+                                                                nodes,
+                                                                @ws.candidate[0u64..class_count],
+                                                                roots,
+                                                                active_prices,
+                                                                model,
+                                                                @mutable ws.marks[0u64..class_count],
+                                                                @mutable ws.shared_u64[0u64..class_count]
+                                                            );
+                                                            match reuse_b_score.ok && |dp|::forest_score_lt(reuse_b_score, score) {
+                                                                true -> {
+                                                                    copy_class_costs_loop(
+                                                                        @ws.candidate[0u64..class_count],
+                                                                        @mutable ws.winner[0u64..class_count],
+                                                                        class_count,
+                                                                        0u64
+                                                                    );
+                                                                    score = reuse_b_score;
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                            // Pass C: if roots.length > 1 and a non-root shared class is paid, try only roots free.
+                                            match roots.length > 1u64 {
+                                                true -> {
+                                                    clear_bool_slice(@mutable ws.reachable_bool[..], 0u64);
+                                                    mark_roots_bool_loop(roots, class_count, @mutable ws.reachable_bool[..], 0u64);
+                                                    match sched_has_nonroot_shared_work(
+                                                            @ws.sched[..],
+                                                            sched_len,
+                                                            class_count,
+                                                            @ws.shared_bool[..],
+                                                            @ws.reachable_bool[..],
+                                                            @ws.winner[0u64..class_count],
+                                                            0u64
+                                                        ) {
+                                                        true -> {
+                                                            bool_flags_to_shared_u64(
+                                                                @ws.reachable_bool[0u64..class_count],
+                                                                @mutable ws.avail_u64[0u64..class_count],
+                                                                class_count,
+                                                                0u64
+                                                            );
+                                                            let out_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                                topo,
+                                                                classes,
+                                                                nodes,
+                                                                model,
+                                                                @ws.avail_u64[0u64..class_count],
+                                                                can_emit,
+                                                                active_prices,
+                                                                has_const_val,
+                                                                @empty_bool[0u64..0u64],
+                                                                @empty_u32[0u64..0u64],
+                                                                @mutable ws.candidate[0u64..class_count]
+                                                            );
+                                                            match out_ok {
+                                                                true -> {
+                                                                    let out_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                                        topo,
+                                                                        classes,
+                                                                        nodes,
+                                                                        @ws.candidate[0u64..class_count],
+                                                                        roots,
+                                                                        active_prices,
+                                                                        model,
+                                                                        @mutable ws.marks[0u64..class_count],
+                                                                        @mutable ws.shared_u64[0u64..class_count]
+                                                                    );
+                                                                    match out_score.ok && |dp|::forest_score_lt(out_score, score) {
+                                                                        true -> {
+                                                                            copy_class_costs_loop(
+                                                                                @ws.candidate[0u64..class_count],
+                                                                                @mutable ws.winner[0u64..class_count],
+                                                                                class_count,
+                                                                                0u64
+                                                                            );
+                                                                            score = out_score;
+                                                                        },
+                                                                        _ -> {}
+                                                                    };
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                    // Reconcile exact bounded certificate against heuristic winner.
+                                    match !use_prices {
+                                        true ->
+                                            BytesSolveResult {
+                                                ok: true,
+                                                route_kind: ROUTE_UNKNOWN_PRICE,
+                                                exact_width: 0u8,
+                                                exact_error: 0u8,
+                                                winner_bytes: score.bytes,
+                                                winner_cycles: score.cycles
+                                            },
+                                        _ ->
+                                            match exact.status != BOUNDED_OK {
+                                                true ->
+                                                    BytesSolveResult {
+                                                        ok: true,
+                                                        route_kind: ROUTE_BOUNDED_ERR,
+                                                        exact_width: 0u8,
+                                                        exact_error: exact.status,
+                                                        winner_bytes: score.bytes,
+                                                        winner_cycles: score.cycles
+                                                    },
+                                                _ ->
+                                                    match exact.bytes > score.bytes {
+                                                        true ->
+                                                            BytesSolveResult {
+                                                                ok: true,
+                                                                route_kind: ROUTE_RECONSTRUCTION_ERR,
+                                                                exact_width: 0u8,
+                                                                exact_error: 0u8,
+                                                                winner_bytes: score.bytes,
+                                                                winner_cycles: score.cycles
+                                                            },
+                                                        _ ->
+                                                            match !exact_matches_winner_loop(
+                                                                    class_count,
+                                                                    @ws.bounded_ws.selected_has[..],
+                                                                    @ws.bounded_ws.selected_node[..],
+                                                                    @ws.winner[0u64..class_count],
+                                                                    0u64
+                                                                ) {
+                                                                true -> {
+                                                                    let cand_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                                        topo,
+                                                                        classes,
+                                                                        nodes,
+                                                                        model,
+                                                                        @empty_u64[0u64..0u64],
+                                                                        can_emit,
+                                                                        active_prices,
+                                                                        has_const_val,
+                                                                        @ws.bounded_ws.selected_has[0u64..class_count],
+                                                                        @ws.bounded_ws.selected_node[0u64..class_count],
+                                                                        @mutable ws.candidate[0u64..class_count]
+                                                                    );
+                                                                    let actual: |dp|::ForestScore = match cand_ok {
+                                                                        true ->
+                                                                            |dp|::score_forest_priced(
+                                                                                topo,
+                                                                                classes,
+                                                                                nodes,
+                                                                                @ws.candidate[0u64..class_count],
+                                                                                roots,
+                                                                                active_prices,
+                                                                                model,
+                                                                                @mutable ws.marks[0u64..class_count],
+                                                                                @mutable ws.shared_u64[0u64..class_count]
+                                                                            ),
+                                                                        _ ->
+                                                                            |dp|::ForestScore {
+                                                                                ok: false,
+                                                                                bytes: 0u64,
+                                                                                cycles: 0u64,
+                                                                                throughput: 0u64,
+                                                                                spill: 0u32
+                                                                            }
+                                                                    };
+                                                                    match !actual.ok || actual.bytes != exact.bytes {
+                                                                        true ->
+                                                                            BytesSolveResult {
+                                                                                ok: true,
+                                                                                route_kind: ROUTE_RECONSTRUCTION_ERR,
+                                                                                exact_width: 0u8,
+                                                                                exact_error: 0u8,
+                                                                                winner_bytes: score.bytes,
+                                                                                winner_cycles: score.cycles
+                                                                            },
+                                                                        _ -> {
+                                                                            match |dp|::forest_score_lt(actual, score) {
+                                                                                true -> {
+                                                                                    copy_class_costs_loop(
+                                                                                        @ws.candidate[0u64..class_count],
+                                                                                        @mutable ws.winner[0u64..class_count],
+                                                                                        class_count,
+                                                                                        0u64
+                                                                                    );
+                                                                                    score = actual;
+                                                                                },
+                                                                                _ -> {}
+                                                                            };
+                                                                            BytesSolveResult {
+                                                                                ok: true,
+                                                                                route_kind: ROUTE_EXACT,
+                                                                                exact_width: exact.width,
+                                                                                exact_error: 0u8,
+                                                                                winner_bytes: score.bytes,
+                                                                                winner_cycles: score.cycles
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ ->
+                                                                    match exact.bytes != score.bytes {
+                                                                        true ->
+                                                                            BytesSolveResult {
+                                                                                ok: true,
+                                                                                route_kind: ROUTE_RECONSTRUCTION_ERR,
+                                                                                exact_width: 0u8,
+                                                                                exact_error: 0u8,
+                                                                                winner_bytes: score.bytes,
+                                                                                winner_cycles: score.cycles
+                                                                            },
+                                                                        _ ->
+                                                                            BytesSolveResult {
+                                                                                ok: true,
+                                                                                route_kind: ROUTE_EXACT,
+                                                                                exact_width: exact.width,
+                                                                                exact_error: 0u8,
+                                                                                winner_bytes: score.bytes,
+                                                                                winner_cycles: score.cycles
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

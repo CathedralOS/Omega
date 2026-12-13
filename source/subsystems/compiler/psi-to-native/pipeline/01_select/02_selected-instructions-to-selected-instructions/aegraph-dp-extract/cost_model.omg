@@ -28,6 +28,8 @@ public const OP_VEC_PACK_I32X4_PAIR: u8 = 16u8;
 public const OP_VEC_FP_ALU: u8 = 17u8;
 public const OP_VEC_FP_MUL: u8 = 18u8;
 public const OP_VEC_FP_FMA: u8 = 19u8;
+public const OP_MUL_IMM: u8 = 20u8;
+public const OP_EXTRACT_BITS: u8 = 21u8;
 
 public data OpCost [copy] {
     latency: u32;
@@ -274,6 +276,8 @@ public machine node_cost(
         17u8 -> t.vec_fp_alu,
         18u8 -> t.vec_fp_mul,
         19u8 -> t.vec_fp_fma,
+        20u8 -> t.mul,
+        21u8 -> t.shift_bitwise,
         _ -> t.alu
     }
 }
@@ -317,7 +321,7 @@ public machine sat_add_u16(
 public machine node_reg_class(
     op_tag: u8
 ) -> u8 {
-    transition op_tag == OP_EXTERNAL_VEC || op_tag >= OP_VEC_ZERO {
+    transition op_tag == OP_EXTERNAL_VEC || (op_tag >= OP_VEC_ZERO && op_tag <= OP_VEC_FP_FMA) {
         true -> REG_CLASS_VEC128,
         _ -> REG_CLASS_GPR
     }
@@ -341,6 +345,8 @@ public machine node_tie_rank(
         10u8 -> 3u8,
         15u8 -> 3u8,
         16u8 -> 3u8,
+        20u8 -> 3u8,
+        21u8 -> 3u8,
         _ -> 4u8
     }
 }
