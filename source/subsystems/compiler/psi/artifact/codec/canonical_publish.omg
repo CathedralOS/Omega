@@ -24,7 +24,6 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use envelope.omg;
-use scalar_inspection.omg as inspection;
 
 public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
@@ -829,7 +828,7 @@ machine encode_semantic_module(
                             entry_block: spec.entry_block,
                             ..
                         };
-                        let flow: |inspection|::ControlFlow = |inspection|::classify_blocks(@input.blocks, @body);
+                        let flow: |scalar|::ControlFlow = |scalar|::classify_blocks(@input.blocks, @body);
                         let local_terminates: u8 = match flow.valid && !flow.cyclic {
                             true -> 1u8,
                             _ -> 0u8

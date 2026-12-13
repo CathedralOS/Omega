@@ -725,14 +725,18 @@ public machine csr_reachable_avoiding(
         false -> 0u64,
         true -> {
             match excluded < block_count {
-                true -> { reached[excluded] = true; },
+                true -> {
+                    reached[excluded] = true;
+                },
                 _ -> {}
             };
             reached[entry_index] = true;
             pending_stack[0u64] = entry_index;
             let count: u64 = csr_reach_drain_loop(target_offsets, target_slots, block_count, reached, pending_stack, 1u64, 0u64, block_count);
             match excluded < block_count {
-                true -> { reached[excluded] = false; },
+                true -> {
+                    reached[excluded] = false;
+                },
                 _ -> {}
             };
             count

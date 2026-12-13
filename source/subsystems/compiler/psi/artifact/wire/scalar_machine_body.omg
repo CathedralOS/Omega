@@ -1,6 +1,7 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // effect-free, unranked scalar control-flow graph.
 use {wire}/cursor.omg;
+use {control_graph}/control_graph.omg as graph;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -176,6 +177,7 @@ public data ScalarOperation [copy] {
 
 public data ScalarBodyResult [copy] {
     ok: bool;
+    cyclic: bool;
     termination_guaranteed: bool;
     next_offset: u64;
     parameter_count: u64;
@@ -267,6 +269,7 @@ public const MAX_BLOCK_PARAMS: u64 = 1024;
 
 public data ScalarBlocks {
     count: u64;
+    parents: [u64; 512];
     rows: [ScalarBlock; 512];
     param_count: u64;
     params: [ScalarValue; 1024];
@@ -1163,6 +1166,193 @@ public machine block_index(
     }
 }
 
+public data ControlFlow [copy] {
+    valid: bool;
+    cyclic: bool;
+}
+
+data BlockGraph {
+    root: u64;
+    used: u64;
+    offsets: [u64; 513];
+    targets: [u64; 1024];
+    order: [u64; 512];
+    stack: [u64; 512];
+    reached: [bool; 512];
+}
+
+// Publication and inspection must agree on back edges in the unranked profile.
+public machine classify_blocks(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult
+) -> ControlFlow {
+    mutable walk: BlockGraph;
+    analyze(table, body, @mutable walk)
+}
+
+machine analyze(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    walk: @mutable BlockGraph
+) -> ControlFlow {
+    let root: u64 = block_index(table, body, body.entry_block, body.block_count);
+    let count: u64 = body.block_count;
+    walk.used = 0;
+    walk.offsets[0] = 0;
+    transition {
+        count == 0 || count > MAX_BLOCKS || root >= MAX_BLOCKS || root < body.first_block || table.rows[root].param_count != 0 ->
+            ControlFlow { valid: false, cyclic: false },
+        !rows(table, body, walk, 0) || walk.used > walk.targets.length -> ControlFlow { valid: false, cyclic: false },
+        _ -> {
+            walk.root = root - body.first_block;
+            mutable marks: [u8; 512];
+            mutable cursors: [u64; 512];
+            let order: |graph|::PostorderCycleResult = |graph|::csr_postorder_and_cycle_check(
+                @walk.offsets[..],
+                @walk.targets[..],
+                count,
+                walk.used,
+                walk.root,
+                @mutable marks[..],
+                @mutable walk.stack[..],
+                @mutable cursors[..],
+                @mutable walk.order[..]
+            );
+            ControlFlow {
+                valid: order.finished_count == count,
+                cyclic: order.has_back_edge
+            }
+        }
+    }
+
+    machine rows(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        walk: @mutable BlockGraph,
+        index: u64
+    ) -> bool
+        requires index <= 512
+        terminates by 512 - index
+    {
+        transition {
+            index == body.block_count -> true,
+            index >= 512 || body.first_block >= 512 - index -> false,
+            _ -> {
+                let row: ScalarBlock = table.rows[body.first_block + index];
+                let ok: bool = match row.exit {
+                    ScalarExit::Jump { successor } -> edge(table, body, walk, successor.target),
+                    ScalarExit::Conditional { condition as _, when_true, when_false } ->
+                        edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
+                    _ -> true
+                };
+                transition ok {
+                    true -> {
+                        walk.offsets[index + 1] = walk.used;
+                        rows(table, body, walk, index + 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine edge(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        walk: @mutable BlockGraph,
+        target: u64
+    ) -> bool {
+        let index: u64 = block_index(table, body, target, body.block_count);
+        let position: u64 = walk.used;
+        transition index >= body.first_block && index < MAX_BLOCKS && position < walk.targets.length {
+            true -> {
+                walk.targets[position] = index - body.first_block;
+                walk.used = position + 1;
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+// Strict dominators form a chain. Visit candidates in reverse postorder,
+// so the last one that cuts off a use is its immediate dominator. Each
+// scan costs one traversal of this machine's bounded scalar graph.
+machine prepare_flow(
+    table: @mutable ScalarBlocks,
+    body: @mutable ScalarBodyResult
+) -> bool {
+    mutable walk: BlockGraph;
+    let result: ControlFlow = analyze(table, body, @mutable walk);
+    body.cyclic = result.cyclic;
+    let base: u64 = body.first_block;
+    let count: u64 = body.block_count;
+    transition result.valid && walk.root < count && base < MAX_BLOCKS && count <= MAX_BLOCKS - base {
+        true -> {
+            table.parents[base + walk.root] = MAX_BLOCKS;
+            candidates(@mutable walk, @mutable table.parents[base..base + count], base, count)
+        },
+        _ -> false
+    }
+
+    machine candidates(
+        walk: @mutable BlockGraph,
+        parents: @mutable [u64],
+        base: u64,
+        remaining: u64
+    ) -> bool
+        requires parents.length <= 512, remaining <= parents.length, base <= 512 - parents.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            _ -> {
+                let slot: u64 = walk.order[remaining - 1];
+                _ = |graph|::csr_reachable_avoiding(
+                    @walk.offsets[..],
+                    @walk.targets[..],
+                    parents.length,
+                    walk.root,
+                    slot,
+                    @mutable walk.reached[..],
+                    @mutable walk.stack[..]
+                );
+                transition slot < parents.length {
+                    true -> {
+                        assign(parents, @walk.reached[..], base, slot, 0);
+                        candidates(walk, parents, base, remaining - 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine assign(
+        parents: @mutable [u64],
+        reached: @[bool],
+        base: u64,
+        slot: u64,
+        i: u64
+    )
+        requires i <= parents.length, parents.length <= reached.length, parents.length <= 512, base <= 512 - parents.length, slot < parents.length
+        terminates by parents.length - i
+    {
+        transition i < parents.length {
+            true -> {
+                match i != slot && !reached[i] {
+                    true -> {
+                        parents[i] = base + slot;
+                    },
+                    _ -> {}
+                };
+                assign(parents, reached, base, slot, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine owner(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
@@ -1184,25 +1374,63 @@ machine owner(
     }
 }
 
-// Only machine inputs, the current block's arguments and locally defined
-// values are visible. A join receives different values through its edges.
-machine local_type(
+// Machine parameters are visible everywhere. In the use block, only
+// preceding operations are visible. In a strict dominator the entire block
+// has executed, including its block arguments and final operation.
+machine visible_type(
     table: @ScalarBlocks,
     row: ScalarBlock,
     params: @[ScalarValue],
-    n: u64,
+    body: @ScalarBodyResult,
     ops: @[ScalarOperation],
     at: u64,
     id: u64
 ) -> ScalarType {
+    let input: ScalarType = parameter_type(params, body.parameter_count, id);
     transition {
-        id == 0 || row.first_param > MAX_BLOCK_PARAMS || row.param_count > MAX_BLOCK_PARAMS - row.first_param -> unknown_type(),
-        row.first_op > at || at > ops.length -> unknown_type(),
-        _ -> {
-            let arg: ScalarType = parameter_type(@table.params[row.first_param..MAX_BLOCK_PARAMS], row.param_count, id);
-            transition arg.tag != 0 {
-                true -> arg,
-                _ -> value_type(params, n, @ops[row.first_op..at], at - row.first_op, id)
+        id == 0 -> unknown_type(),
+        input.tag != 0 -> input,
+        _ -> lookup(table, block_index(table, body, row.id, body.block_count), ops, at, id, body.block_count)
+    }
+
+    machine lookup(
+        table: @ScalarBlocks,
+        slot: u64,
+        ops: @[ScalarOperation],
+        at: u64,
+        id: u64,
+        remaining: u64
+    ) -> ScalarType
+        terminates by remaining
+    {
+        transition {
+            slot >= MAX_BLOCKS || remaining == 0 -> unknown_type(),
+            _ -> {
+                let row: ScalarBlock = table.rows[slot];
+                transition {
+                    row.first_param > MAX_BLOCK_PARAMS || row.param_count > MAX_BLOCK_PARAMS - row.first_param -> unknown_type(),
+                    row.first_op > at || at > ops.length || at - row.first_op > row.op_count -> unknown_type(),
+                    _ -> {
+                        let found: ScalarType = value_type(
+                            @table.params[row.first_param..MAX_BLOCK_PARAMS],
+                            row.param_count,
+                            @ops[row.first_op..at],
+                            at - row.first_op,
+                            id
+                        );
+                        let parent: u64 = table.parents[slot];
+                        transition {
+                            found.tag != 0 || parent >= MAX_BLOCKS -> found,
+                            _ -> {
+                                let ancestor: ScalarBlock = table.rows[parent];
+                                transition ancestor.first_op <= ops.length && ancestor.op_count <= ops.length - ancestor.first_op {
+                                    true -> lookup(table, parent, ops, ancestor.first_op + ancestor.op_count, id, remaining - 1),
+                                    _ -> unknown_type()
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1228,7 +1456,7 @@ machine check_transfer(
                 table,
                 row,
                 params,
-                body.parameter_count,
+                body,
                 ops,
                 at,
                 @table.params[target.first_param..MAX_BLOCK_PARAMS],
@@ -1274,11 +1502,10 @@ machine check_values(
                     );
                     let valid: bool = match row.exit {
                         ScalarExit::ReturnUnit { edge as _ } -> body.result.id == 0,
-                        ScalarExit::Return { edge as _, value } ->
-                            same_type(local_type(table, row, params, body.parameter_count, ops, at, value), body.result.scalar_type),
+                        ScalarExit::Return { edge as _, value } -> same_type(visible_type(table, row, params, body, ops, at, value), body.result.scalar_type),
                         ScalarExit::Jump { successor } -> check_transfer(table, body, row, params, ops, arguments, at, successor),
                         ScalarExit::Conditional { condition, when_true, when_false } ->
-                            is_boolean(local_type(table, row, params, body.parameter_count, ops, at, condition)) && check_transfer(
+                            is_boolean(visible_type(table, row, params, body, ops, at, condition)) && check_transfer(
                                 table,
                                 body,
                                 row,
@@ -1348,7 +1575,7 @@ machine valid_ops(
             let op: ScalarOperation = ops[index];
             transition {
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
-                !direct_call(op.kind) && !valid_leaf(@op, local_type(table, row, params, body.parameter_count, ops, index, op.left), local_type(table, row, params, body.parameter_count, ops, index, op.right)) ->
+                !direct_call(op.kind) && !valid_leaf(@op, visible_type(table, row, params, body, ops, index, op.left), visible_type(table, row, params, body, ops, index, op.right)) ->
                     false,
                 _ -> valid_ops(table, body, params, ops, row, index + 1, remaining - 1)
             }
@@ -1404,6 +1631,7 @@ public machine read(
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
+        cyclic: false,
         termination_guaranteed: false,
         next_offset: start,
         parameter_count: 0,
@@ -1424,7 +1652,7 @@ public machine read(
             body,
         !read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
-        !check_values(table, @body, parameters, operations, arguments, 0) -> body,
+        !prepare_flow(table, @mutable body) || !check_values(table, @body, parameters, operations, arguments, 0) -> body,
         _ -> {
             body.ok = true;
             body.next_offset = pos.offset;
@@ -1494,7 +1722,7 @@ public machine call_at(
                 table,
                 table.rows[block],
                 params,
-                caller.parameter_count,
+                @caller,
                 ops,
                 op_index,
                 expected,
@@ -1508,7 +1736,7 @@ machine argument_types(
     table: @ScalarBlocks,
     row: ScalarBlock,
     params: @[ScalarValue],
-    used: u64,
+    body: @ScalarBodyResult,
     ops: @[ScalarOperation],
     at: u64,
     expected: @[ScalarValue],
@@ -1521,8 +1749,8 @@ machine argument_types(
 {
     transition {
         arg_index == count -> true,
-        arg_index >= expected.length || arg_index >= arguments.length || !same_type(local_type(table, row, params, used, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
+        arg_index >= expected.length || arg_index >= arguments.length || !same_type(visible_type(table, row, params, body, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
             false,
-        _ -> argument_types(table, row, params, used, ops, at, expected, arguments, count, arg_index + 1)
+        _ -> argument_types(table, row, params, body, ops, at, expected, arguments, count, arg_index + 1)
     }
 }
