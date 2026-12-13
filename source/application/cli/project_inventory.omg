@@ -1,0 +1,194 @@
+// All root reads resolve against the same sorted tree once an explicit
+// inventory is selected. Dependencies have their own package roots.
+use cli/project_capture.omg as capture;
+use {build_input_trees}/captured_source.omg as sources;
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as obs;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Inventory {
+    active: bool;
+    prefix: [u8; 512];
+    prefix_len: u64;
+    snapshot: |capture|::Capture;
+}
+
+// A new cursor is created for every pass, including streamed replays.
+public data Input [copy] {
+    case Missing;
+    case Host(file: |fs|::File);
+    case Captured(offset: u64, remaining: u64);
+}
+
+public machine lookup(
+    inventory: @Inventory,
+    path: @[u8]
+) -> Input {
+    let base: u64 = inventory.prefix_len;
+    let count: u64 = inventory.snapshot.count;
+    let used: u64 = inventory.snapshot.used;
+    transition base <= 512 && base < path.length && |tree|::cmp_bytes(@inventory.prefix[..base], @path[..base]) == 0 && count <= inventory.snapshot.rows.length
+            && used <= inventory.snapshot.pool.length {
+        true -> {
+            let found: |sources|::SnapshotLookupResult = |sources|::captured_source_lookup(
+                @inventory.snapshot.rows[..count],
+                @inventory.snapshot.pool[..used],
+                @path[base..]
+            );
+            transition found.status == |sources|::SNAP_OK && found.kind == |tree|::ENTRY_FILE {
+                true -> Input::Captured { offset: found.payload_start, remaining: found.payload_len },
+                _ -> Input::Missing
+            }
+        },
+        _ -> Input::Missing
+    }
+}
+
+public machine open_source(
+    inventory: @Inventory,
+    root: bool,
+    path: @[u8]
+) -> Input
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition {
+        root && inventory.active -> lookup(inventory, path),
+        |obs|::no_nul(path) -> blocks? open_host(path),
+        _ -> Input::Missing
+    }
+
+    machine open_host(
+        path: @[u8]
+    ) -> Input
+        requires |obs|::no_nul(path)
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let result: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
+        transition result {
+            |fs|::OpenResult::Ok { file } -> Input::Host { file: file },
+            _ -> Input::Missing
+        }
+    }
+}
+
+public machine available(
+    input: Input
+) -> bool {
+    match input {
+        Input::Missing -> false,
+        _ -> true
+    }
+}
+
+public machine read(
+    inventory: @Inventory,
+    cursor: @mutable Input,
+    buffer: @mutable [u8],
+    requested: u64
+) -> |fs|::IoResult
+    blocks?
+    reaches |auth|::FilesystemContentRead
+    terminates?
+{
+    let current: Input = $cursor;
+    transition current {
+        Input::Host { file } -> blocks? |fs|::Filesystem::read(file, buffer, requested),
+        Input::Captured { offset, remaining } -> {
+            let n: u64 = match requested < remaining {
+                true -> requested,
+                _ -> remaining
+            };
+            transition n <= remaining && offset <= inventory.snapshot.pool.length && n <= inventory.snapshot.pool.length - offset && |bytes|::write_bytes(
+                    buffer,
+                    0,
+                    @inventory.snapshot.pool[offset..offset + n]
+                ).ok {
+                true -> {
+                    $cursor = Input::Captured { offset: offset + n, remaining: remaining - n };
+                    |fs|::IoResult::Ok { count: n }
+                },
+                _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+            }
+        },
+        _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::NotFound }
+    }
+}
+
+public machine close_source(
+    input: Input
+) -> |fs|::UnitResult
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition input {
+        Input::Host { file } -> blocks? |fs|::Filesystem::close(file),
+        _ -> |fs|::UnitResult::Ok
+    }
+}
+
+// Iterate the closed tree in path order. Application entry inference
+// considers immediate children only. Package discovery visits subtrees.
+public machine next_source(
+    inventory: @Inventory,
+    recursive: bool,
+    index: u64
+) -> u64
+    terminates?
+{
+    transition index < inventory.snapshot.count && index < |capture|::MAX_FILES {
+        true -> {
+            let row: |tree|::TreeEntryRef = inventory.snapshot.rows[index];
+            let s: u64 = row.path_start;
+            let n: u64 = row.path_len;
+            transition row.kind == |tree|::ENTRY_FILE && s <= inventory.snapshot.pool.length && n <= inventory.snapshot.pool.length - s && candidate(
+                    @inventory.snapshot.pool[s..s + n],
+                    recursive,
+                    0,
+                    0
+                ) {
+                true -> index,
+                _ -> next_source(inventory, recursive, index + 1)
+            }
+        },
+        _ -> |capture|::MAX_FILES
+    }
+
+    machine candidate(
+        name: @[u8],
+        recursive: bool,
+        start: u64,
+        end: u64
+    ) -> bool
+        requires start <= end, end <= name.length
+        terminates?
+    {
+        transition {
+            end < name.length && name[end] != 47 -> candidate(name, recursive, start, end + 1),
+            end < name.length && recursive && !skip_directory(@name[start..end]) -> candidate(name, recursive, end + 1, end + 1),
+            end < name.length -> false,
+            _ -> source_name(@name[start..end], start == 0)
+        }
+    }
+}
+
+public machine skip_directory(
+    name: @[u8]
+) -> bool {
+    |tree|::cmp_bytes(name, ".") == 0 || |tree|::cmp_bytes(name, "..") == 0 || |tree|::cmp_bytes(name, ".git") == 0 || |tree|::cmp_bytes(name, "target") == 0
+        || |tree|::cmp_bytes(name, "build") == 0
+}
+
+public machine source_name(
+    name: @[u8],
+    root: bool
+) -> bool {
+    name.length > 4 && |tree|::cmp_bytes(@name[name.length - 4..], ".omg") == 0 && (!root || |tree|::cmp_bytes(name, "build.omg") != 0)
+}

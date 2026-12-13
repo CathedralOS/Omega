@@ -1,3 +1,4 @@
+use cli/project_inventory.omg as inv;
 use cli/build_imports.omg;
 use cli/diagnostics.omg as diag;
 use cli/project_capture.omg as capture;
@@ -101,6 +102,7 @@ public data ImportRange [copy] {
 }
 
 public data ProjectPool {
+    inventory: |inv|::Inventory;
     // Both modes preserve names, paths and the entry name below META_CAP.
     // Direct source and streamed windows share one contiguous address space.
     buf: [u8; POOL_CAP];
@@ -353,6 +355,7 @@ public machine project_pool_init(
     pool.pkg_count = 0;
     pool.file_count = 0;
     pool.is_build = false;
+    pool.inventory.active = false;
     pool.sibling_build = |capture|::SiblingBuild::Unsupported;
     pool.publication = PublicationStatus::Unsupported;
     pool.entry_fid = 0;
@@ -660,6 +663,7 @@ public machine read_complete_build_source(
 // byte is verified readable and counted in `out_total_len` / `pool.total_source_bytes`.
 public machine pool_read_file_streaming(
     pool: @mutable ProjectPool,
+    root: bool,
     path: @[u8],
     out_start: @mutable u64,
     out_avail_len: @mutable u64,
@@ -672,31 +676,14 @@ public machine pool_read_file_streaming(
     $out_start = META_CAP;
     $out_avail_len = 0;
     $out_total_len = 0;
-    transition |bytes|::no_nul(path) && path.length > 0 {
-        true -> blocks? do_open(pool, path, out_start, out_avail_len, out_total_len),
+    mutable file: |inv|::Input = blocks? |inv|::open_source(@pool.inventory, root, path);
+    transition |inv|::available(file) {
+        true -> blocks? read_opened(pool, @mutable file, out_start, out_avail_len, out_total_len),
         _ -> false
-    }
-    machine do_open(
-        pool: @mutable ProjectPool,
-        path: @[u8],
-        out_start: @mutable u64,
-        out_avail_len: @mutable u64,
-        out_total_len: @mutable u64
-    ) -> bool
-        requires |bytes|::no_nul(path)
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
-        transition ores {
-            |fs|::OpenResult::Ok { file } -> blocks? read_opened(pool, file, out_start, out_avail_len, out_total_len),
-            _ -> false
-        }
     }
     machine read_opened(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         out_start: @mutable u64,
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
@@ -722,12 +709,12 @@ public machine pool_read_file_streaming(
             true -> blocks? read_stream_chunks(pool, file, 0, 0, out_start, out_avail_len, out_total_len),
             _ -> blocks? read_contig(pool, file, start, 0, out_start, out_avail_len, out_total_len)
         };
-        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        let _cl: |fs|::UnitResult = blocks? |inv|::close_source($file);
         ok
     }
     machine read_contig(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         start: u64,
         acc: u64,
         out_start: @mutable u64,
@@ -754,7 +741,7 @@ public machine pool_read_file_streaming(
     }
     machine step_contig(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         start: u64,
         acc: u64,
         pos: u64,
@@ -775,7 +762,7 @@ public machine pool_read_file_streaming(
     }
     machine do_step_c(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         start: u64,
         acc: u64,
         pos: u64,
@@ -791,7 +778,7 @@ public machine pool_read_file_streaming(
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[pos..end_w], want);
+        let rres: |fs|::IoResult = blocks? |inv|::read(@pool.inventory, file, @mutable pool.buf[pos..end_w], want);
         transition rres {
             |fs|::IoResult::Ok { count } ->
                 match count == 0 {
@@ -834,7 +821,7 @@ public machine pool_read_file_streaming(
     }
     machine spill_to_stream(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         start: u64,
         acc: u64,
         out_start: @mutable u64,
@@ -857,7 +844,7 @@ public machine pool_read_file_streaming(
     }
     machine spill_go(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         start: u64,
         acc: u64,
         keep: u64,
@@ -905,7 +892,7 @@ public machine pool_read_file_streaming(
     }
     machine read_stream_chunks(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         kept: u64,
         total: u64,
         out_start: @mutable u64,
@@ -924,7 +911,7 @@ public machine pool_read_file_streaming(
     }
     machine step_head(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         kept: u64,
         total: u64,
         out_start: @mutable u64,
@@ -937,7 +924,7 @@ public machine pool_read_file_streaming(
         terminates?
     {
         let want: u64 = STREAM_READ_CHUNK - kept;
-        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[META_CAP + kept..META_CAP + STREAM_READ_CHUNK], want);
+        let rres: |fs|::IoResult = blocks? |inv|::read(@pool.inventory, file, @mutable pool.buf[META_CAP + kept..META_CAP + STREAM_READ_CHUNK], want);
         transition rres {
             |fs|::IoResult::Ok { count } ->
                 match count == 0 {
@@ -953,7 +940,7 @@ public machine pool_read_file_streaming(
     }
     machine drain_rest(
         pool: @mutable ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         kept: u64,
         total: u64,
         out_start: @mutable u64,
@@ -965,7 +952,8 @@ public machine pool_read_file_streaming(
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(
+        let rres: |fs|::IoResult = blocks? |inv|::read(
+            @pool.inventory,
             file,
             @mutable pool.buf[META_CAP + STREAM_READ_CHUNK..META_CAP + STREAM_READ_CHUNK + STREAM_READ_CHUNK],
             STREAM_READ_CHUNK

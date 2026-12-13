@@ -1360,10 +1360,12 @@ machine batch_check_one_project(
     let loaded: bool = blocks? |loader|::load_project_from_disk(
         path,
         |loader|::ProjectLoad {
+            inputs: |cli_spec|::BuildInputs { .. },
             target: |cli|::TGT_NONE,
             capture_owner: false,
             include_test_uses: false
         },
+        "",
         @mutable project.pool,
         ts,
         @mutable project.tables.program,

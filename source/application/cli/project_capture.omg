@@ -1,6 +1,7 @@
 // Bind the selected project to the package identity used by publication.
 // Named local products carry their resolver lineage. Anonymous products
 // seal the selected tree and semantic inputs without a host path prefix.
+use {source_acquisition_selection}/selection.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega}/language/core/collections/byte_observation.omg as obs;
@@ -93,11 +94,114 @@ public const MAX_FILES: u64 = 1024;
 const MAX_BYTES: u64 = 2097152;
 const MAX_PATH: u64 = 1024;
 
-data Capture {
+public data Capture {
     pool: [u8; 2097152];
     rows: [|tree|::TreeEntryRef; 1024];
     count: u64;
     used: u64;
+}
+
+// The request entries are canonical, sorted and disjoint. Admit each
+// component without traversing a link. Only an actual absence can satisfy
+// an optional request. Descendants use the same queue as core capture.
+public machine capture_requested(
+    root: @[u8],
+    arguments: @[u8],
+    entries: @[|selection|::CaptureEntry],
+    snapshot: @mutable Capture
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    snapshot.count = 0;
+    snapshot.used = 0;
+    let ready: bool = blocks? select(root, arguments, entries, snapshot, 0) && blocks? capture_entries(root, snapshot, 0);
+    transition ready && snapshot.count <= MAX_FILES {
+        true -> {
+            sort_entries(@snapshot.pool[..], @mutable snapshot.rows[..snapshot.count], 0);
+            true
+        },
+        _ -> false
+    }
+
+    machine select(
+        root: @[u8],
+        arguments: @[u8],
+        entries: @[|selection|::CaptureEntry],
+        snapshot: @mutable Capture,
+        index: u64
+    ) -> bool
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        transition index < entries.length {
+            true -> {
+                let item: |selection|::CaptureEntry = entries[index];
+                let start: u64 = item.path.start;
+                let len: u64 = item.path.len;
+                mutable path: [u8; 1024];
+                let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, root);
+                let written: |bytes|::WriteResult = match base.ok && start <= arguments.length && len <= arguments.length - start {
+                    true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, @arguments[start..start + len]),
+                    _ -> |bytes|::WriteResult { .. }
+                };
+                transition written.ok && base.next_pos < written.next_pos && written.next_pos <= MAX_PATH && blocks? component(
+                        @path[..written.next_pos],
+                        base.next_pos,
+                        base.next_pos,
+                        base.next_pos,
+                        item.obligation == |selection|::OBLIGATION_OPTIONAL,
+                        snapshot
+                    ) {
+                    true -> blocks? select(root, arguments, entries, snapshot, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine component(
+        path: @[u8],
+        base: u64,
+        start: u64,
+        end: u64,
+        optional: bool,
+        snapshot: @mutable Capture
+    ) -> bool
+        requires base <= start, start <= end, end <= path.length
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        transition {
+            end < path.length && path[end] != 47 -> blocks? component(path, base, start, end + 1, optional, snapshot),
+            end == start || |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, start - base, @path[start..end]) -> false,
+            |obs|::no_nul(@path[..end]) -> {
+                let info: |fs|::MetadataResult = blocks? |fs|::Filesystem::symlink_metadata(@path[..end] as + |fshost|::Path);
+                transition info {
+                    |fs|::MetadataResult::Error { kind } ->
+                        match kind {
+                            |fs|::ErrorKind::NotFound -> optional,
+                            _ -> false
+                        },
+                    |fs|::MetadataResult::Ok { meta } ->
+                        match meta.kind {
+                            |fs|::FileKind::Directory ->
+                                match end < path.length {
+                                    true -> blocks? component(path, base, end + 1, end + 1, optional, snapshot),
+                                    _ -> enqueue(snapshot, "", @path[base..end])
+                                },
+                            |fs|::FileKind::File -> end == path.length && enqueue(snapshot, "", @path[base..end]),
+                            _ -> false
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
 }
 
 // Compute both the core revision and the default Build revision from
@@ -255,7 +359,7 @@ machine capture_entry(
     let path_length: u64 = row.path_len;
     mutable path: [u8; 1024];
     let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, root);
-    let separator: |bytes|::WriteResult = match base.ok {
+    let separator: |bytes|::WriteResult = match base.ok && root.length > 0 && root[root.length - 1] != 47 {
         true -> |bytes|::write_byte(@mutable path[..], base.next_pos, 47),
         _ -> base
     };
@@ -358,7 +462,7 @@ machine capture_file(
     }
 }
 
-machine sort_entries(
+public machine sort_entries(
     pool: @[u8],
     rows: @mutable [|tree|::TreeEntryRef],
     index: u64
@@ -371,8 +475,7 @@ machine sort_entries(
             insert(pool, rows, index);
             sort_entries(pool, rows, index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert(
@@ -390,8 +493,7 @@ machine sort_entries(
                 rows[index - 1] = current;
                 insert(pool, rows, index - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -642,7 +744,7 @@ machine retain_contracts(
 }
 
 public machine default_owner(
-    selected: @mutable Selection,
+    entries: @[|tree|::TreeEntryRef],
     source: @[u8],
     library_root: @[u8]
 ) -> |owner|::OwnerDigestResult
@@ -665,23 +767,22 @@ public machine default_owner(
     };
     let retained: bool = system.ok && system.next_pos <= MAX_PATH && blocks? retain_contracts(@mutable inputs, @path[0..system.next_pos]);
     transition retained && inputs.count <= |owner|::MAX_SEMANTIC_INPUTS {
-        true -> selected_owner(selected, source, @inputs.rows[0..inputs.count]),
+        true -> selected_owner(entries, source, @inputs.rows[0..inputs.count]),
         _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_ERR_INVALID_SPAN, .. }
     }
 }
 
 machine selected_owner(
-    selected: @mutable Selection,
+    entries: @[|tree|::TreeEntryRef],
     source: @[u8],
     semantic_inputs: @[[u8; 32]]
 ) -> |owner|::OwnerDigestResult {
-    let count: u64 = selected.count;
+    let count: u64 = entries.length;
     transition count > 0 && count <= MAX_FILES {
         true -> {
-            sort_entries(source, @mutable selected.rows[0..count], 0);
             mutable enc: |digest|::DomainDigestEncoder;
             let edges: [|owner|::ResolvedDependencyEdgeRow; 0] = [];
-            |owner|::derive_anonymous_content_owner(@mutable enc, source, @selected.rows[0..count], @edges[..], semantic_inputs)
+            |owner|::derive_anonymous_content_owner(@mutable enc, source, entries, @edges[..], semantic_inputs)
         },
         _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_ERR_INVALID_SPAN, .. }
     }
