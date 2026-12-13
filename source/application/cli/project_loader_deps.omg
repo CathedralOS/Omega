@@ -4265,6 +4265,18 @@ public machine materialize_stream_stubs_for_file_ex(
         {
             let d: |ptab|::Decl = prog.decls[did];
             scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, d.ret_type_start, d.ret_type_len, false);
+            // Constant initializers are outside machine bodies. The index
+            // pass needs the imported value before saving this declaration.
+            match d.kind == |arena|::DECL_CONST && d.alias_type_len >= 6 {
+                true -> {
+                    let name: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, d.alias_type_start, d.alias_type_len);
+                    match name.is_qual {
+                        true -> ensure_qual_stub(src, prog, sidx, cur_fid, cur_pkg, name.alias_s, name.alias_l, name.name_s, name.name_l, false),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
             transition {
                 _ -> scan_decl_rets(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, did + 1)
             }
