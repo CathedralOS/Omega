@@ -4542,14 +4542,23 @@ public machine parse_explicit_gargs(
     }
 }
 
-// The equality table spells a finite domain only when every alternative
-// binds the same single unrestricted type parameter. Other binders and
-// intersections still need their own admission proofs.
+// Every closed group must bind the same single unrestricted type parameter.
+// Alternatives within a group are disjunctive. Separate groups intersect.
 public machine finite_type_family(
     source: @[u8],
     program: @|pops|::ProgramArena,
     template: u64
 ) -> bool
+    terminates?
+{
+    finite_type_group_count(source, program, template) != 0
+}
+
+machine finite_type_group_count(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    template: u64
+) -> u64
     terminates?
 {
     transition template > 0 && template < |arena|::MAX_DECLS {
@@ -4558,11 +4567,14 @@ public machine finite_type_family(
             let parameter: u64 = declaration.first_gparam;
             let first: u64 = declaration.first_req;
             let count: u64 = declaration.req_count;
-            declaration.gparam_count == 1 && declaration.parent_decl == 0 && parameter > 0 && parameter < |arena|::MAX_GPARAMS && program.gparams[parameter].kind == |arena|::GPARAM_TYPE
-                && program.gparams[parameter].prop_bound == 0 && program.gparams[parameter].trait_decl_id == 0 && count > 0 && first > 0 && first < |arena|::MAX_REQS
-                && count <= |arena|::MAX_REQS - first && equality_group(source, program, template, first, first + count, 0) != 0
+            match declaration.gparam_count == 1 && declaration.parent_decl == 0 && parameter > 0 && parameter < |arena|::MAX_GPARAMS && program.gparams[parameter].kind == |arena|::GPARAM_TYPE
+                    && program.gparams[parameter].prop_bound == 0 && program.gparams[parameter].trait_decl_id == 0 && count > 0 && first > 0 && first < |arena|::MAX_REQS
+                    && count <= |arena|::MAX_REQS - first {
+                true -> equality_group(source, program, template, first, first + count, 0),
+                _ -> 0
+            }
         },
-        _ -> false
+        _ -> 0
     }
 
     machine equality_group(
@@ -4580,15 +4592,20 @@ public machine finite_type_family(
                 let clause: |ptab|::ReqClause = program.reqs[cursor];
                 transition {
                     clause.op != |arena|::REQ_TYPE_EQ -> equality_group(source, program, template, cursor + 1, end, key),
-                    (clause.param_index & 15) != 1 || (clause.param_index >> 4) >= 8 || (key != 0 && key != clause.param_index) -> 0,
+                    (clause.param_index & 15) != 1 || (clause.param_index >> 4) >= 8 -> 0,
                     // In a disjunction a reflexive alternative leaves the domain open.
                     // A lone reflexive equation instead defines the binder cyclically.
-                    (key != 0 || (cursor + 1 < end && cursor + 1 < |arena|::MAX_REQS && program.reqs[cursor + 1].op == |arena|::REQ_TYPE_EQ && program.reqs[cursor + 1].param_index == clause.param_index)) && |mcor|::find_non_lt_gparam(source, program, template, |arena|::GPARAM_TYPE, clause.imm >> 32, clause.imm & 4294967295) != 0 ->
+                    (key == clause.param_index || (cursor + 1 < end && cursor + 1 < |arena|::MAX_REQS && program.reqs[cursor + 1].op == |arena|::REQ_TYPE_EQ && program.reqs[cursor + 1].param_index == clause.param_index)) && |mcor|::find_non_lt_gparam(source, program, template, |arena|::GPARAM_TYPE, clause.imm >> 32, clause.imm & 4294967295) != 0 ->
                         0,
                     _ -> equality_group(source, program, template, cursor + 1, end, clause.param_index)
                 }
             },
-            _ -> key
+            // The contract index numbers equality groups consecutively from zero.
+            _ ->
+                match key == 0 {
+                    true -> 0,
+                    _ -> (key >> 4) + 1
+                }
         }
     }
 }
@@ -4606,20 +4623,22 @@ public machine queue_finite_types(
     let parameter: u64 = declaration.first_gparam;
     let first: u64 = declaration.first_req;
     let count: u64 = declaration.req_count;
+    let groups: u64 = finite_type_group_count(source, program, template);
     transition {
         declaration.gparam_count != 1 || declaration.parent_decl != 0 || count == 0 -> true,
         parameter == 0 || parameter >= |arena|::MAX_GPARAMS || first >= |arena|::MAX_REQS || count > |arena|::MAX_REQS - first ->
             |mcor|::fail_mono(table, |arena|::CHK_GENERIC_ARITY, declaration.name_start),
-        !finite_type_family(source, program, template) -> true,
+        groups == 0 -> true,
         _ -> {
             let saved: u64 = program.mods.active_fid;
             program.mods.active_fid = match declaration.file_id > 0 {
                 true -> declaration.file_id,
                 _ -> saved
             };
-            let checked: bool = queue(source, program, table, template, first, first + count);
+            mutable found: bool = false;
+            let checked: bool = queue(source, program, table, template, first, first + count, groups > 1, @mutable found);
             program.mods.active_fid = saved;
-            checked
+            checked && (found || |mcor|::fail_mono(table, |arena|::CHK_TYPE_EQ_FAILED, declaration.name_start))
         }
     }
 
@@ -4629,17 +4648,20 @@ public machine queue_finite_types(
         table: @mutable |mcor|::MonoTable,
         template: u64,
         cursor: u64,
-        end: u64
+        end: u64,
+        intersect: bool,
+        found: @mutable bool
     ) -> bool
+        requires template < |arena|::MAX_DECLS
         terminates?
     {
         transition {
             cursor == end -> true,
             cursor < end && cursor < |arena|::MAX_REQS -> {
                 let clause: |ptab|::ReqClause = program.reqs[cursor];
-                let admitted: bool = clause.op != |arena|::REQ_TYPE_EQ || admit(source, program, table, template, clause.imm);
-                transition admitted {
-                    true -> queue(source, program, table, template, cursor + 1, end),
+                let checked: bool = clause.op != |arena|::REQ_TYPE_EQ || admit(source, program, table, template, clause.imm, intersect, found);
+                transition checked {
+                    true -> queue(source, program, table, template, cursor + 1, end, intersect, found),
                     _ -> false
                 }
             },
@@ -4652,8 +4674,11 @@ public machine queue_finite_types(
         program: @mutable |pops|::ProgramArena,
         table: @mutable |mcor|::MonoTable,
         template: u64,
-        span: u64
+        span: u64,
+        intersect: bool,
+        found: @mutable bool
     ) -> bool
+        requires template < |arena|::MAX_DECLS
         terminates?
     {
         let start: u64 = span >> 32;
@@ -4672,9 +4697,18 @@ public machine queue_finite_types(
                 @mutable candidate
             ) && candidate.arg_count == 1 && candidate.arg_kinds[0] == |arena|::GPARAM_TYPE && candidate.arg_types[0] != |psi|::TY_NONE {
             true -> {
-                let instance: u64 = instantiate_decl(source, program, table, template, @candidate, 0);
-                instance != 0 && instance <= program.decl_count && instance < |arena|::MAX_DECLS && program.decls[instance].mono_origin_decl == template
-                    && table.ok
+                // Parse every alternative so an unresolved type is never silently
+                // excluded. Only instantiate members of every group. The ordinary
+                // application cache coalesces repeated and already selected rows.
+                transition intersect && !matches_type_eq_reqs(source, program, table, template, @candidate, 0) {
+                    true -> table.ok,
+                    _ -> {
+                        let instance: u64 = instantiate_decl(source, program, table, template, @candidate, 0);
+                        $found = true;
+                        instance != 0 && instance <= program.decl_count && instance < |arena|::MAX_DECLS && program.decls[instance].mono_origin_decl == template
+                            && table.ok
+                    }
+                }
             },
             _ -> |mcor|::fail_mono(table, |arena|::CHK_TYPE_EQ_FAILED, start)
         }
@@ -4693,9 +4727,23 @@ machine check_type_eq_reqs(
 ) -> bool
     requires template_id < |arena|::MAX_DECLS
 {
+    matches_type_eq_reqs(src, prog, mono, template_id, subst, depth) || |mcor|::fail_mono(mono, |arena|::CHK_TYPE_EQ_FAILED, prog.decls[template_id].name_start)
+}
+
+// A mismatch rejects a caller, but only excludes a candidate when computing
+// the intersection. Resolution errors remain on the shared monomorphization table.
+machine matches_type_eq_reqs(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    template_id: u64,
+    subst: @|mcor|::TypeSubst,
+    depth: u64
+) -> bool
+    requires template_id < |arena|::MAX_DECLS
+{
     let fr: u64 = prog.decls[template_id].first_req;
     let rc: u64 = prog.decls[template_id].req_count;
-    let pos: u64 = prog.decls[template_id].name_start;
     let saved_fid: u64 = prog.mods.active_fid;
     let owner_fid: u64 = prog.decls[template_id].file_id;
     prog.mods.active_fid = match owner_fid > 0 {
@@ -4703,7 +4751,7 @@ machine check_type_eq_reqs(
         _ -> saved_fid
     };
     let ok: bool = match rc > 0 && fr <= |arena|::MAX_REQS && rc <= |arena|::MAX_REQS && fr + rc <= |arena|::MAX_REQS {
-        true -> walk_groups(src, prog, mono, fr, rc, subst, depth, 0, pos),
+        true -> walk_groups(src, prog, mono, fr, rc, subst, depth, 0),
         _ -> true
     };
     prog.mods.active_fid = saved_fid;
@@ -4717,8 +4765,7 @@ machine check_type_eq_reqs(
         rc: u64,
         subst: @|mcor|::TypeSubst,
         depth: u64,
-        grp: u64,
-        pos: u64
+        grp: u64
     ) -> bool
         requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, grp <= 8
         terminates by 8u64 - grp
@@ -4727,8 +4774,8 @@ machine check_type_eq_reqs(
             true -> {
                 let res: u8 = scan_group(src, prog, mono, fr, rc, subst, depth, grp, 0, 0, 0);
                 transition {
-                    res == 1 -> |mcor|::fail_mono(mono, |arena|::CHK_TYPE_EQ_FAILED, pos),
-                    _ -> walk_groups(src, prog, mono, fr, rc, subst, depth, grp + 1, pos)
+                    res == 1 -> false,
+                    _ -> walk_groups(src, prog, mono, fr, rc, subst, depth, grp + 1)
                 }
             },
             _ -> true
