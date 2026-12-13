@@ -33,6 +33,11 @@ pub struct PhysicalInternalCallOrigin {
     pub owner: target_vocabulary::CallSiteOwner,
     pub instruction: SelectedInstructionId,
     pub call: target_vocabulary::LegalizedScalarCall,
+    /// The outer owner determines outgoing storage. The innermost operation
+    /// determines the namespace of the arguments, effects and obligations.
+    pub inline_path: selected_instructions::InlineCallPath,
+    pub effect: operation_evidence::provenance::EffectLink,
+    pub ownership: Vec<operation_evidence::provenance::OwnershipEvent>,
     // A retained contract may be unused after optimization. Absence is not a
     // call: a consumer demanding this origin must require one exact instruction.
     pub occurrence: Option<PhysicalCallInstructionOrigin>,

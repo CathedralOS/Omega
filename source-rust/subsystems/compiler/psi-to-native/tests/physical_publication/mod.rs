@@ -18,6 +18,7 @@ use terminal_psi::{
     TerminalMachineResult, TerminalModule, Terminator, ValueDeclaration,
 };
 
+mod call_paths;
 mod callback;
 
 mod code_layout;
