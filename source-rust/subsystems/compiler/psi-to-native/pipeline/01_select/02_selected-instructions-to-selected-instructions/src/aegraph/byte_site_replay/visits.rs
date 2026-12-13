@@ -180,7 +180,7 @@ impl ArmInputs {
     }
 }
 
-fn target(opcode: &str) -> Option<&str> {
+pub(super) fn target(opcode: &str) -> Option<&str> {
     let (kind, target) = opcode.split_once("{target:")?;
     match kind {
         "CallAggregate" | "CallScalar" | "CallUnit" | "TailCall" | "InvokeNoNormal" => {
@@ -196,7 +196,7 @@ fn positive(number: &str) -> u64 {
 
 // Selection drops the indirect callee's ValueId. Only its callable
 // contract can be compared here. The runtime target remains unproved.
-fn selected_target(native: &str) -> String {
+pub(super) fn selected_target(native: &str) -> String {
     if let Some(machine) = native.strip_prefix("Machine(MachineId(") {
         let number = positive(machine.strip_suffix("))").unwrap());
         return format!("Machine(MachineId({number}))");
@@ -229,7 +229,7 @@ fn ids<'text>(list: &'text str, prefix: &'text str) -> impl Iterator<Item = u64>
         })
 }
 
-fn references(provenance: &str) -> (Vec<u64>, String) {
+pub(super) fn references(provenance: &str) -> (Vec<u64>, Vec<u64>, String) {
     let (operations, rest) = provenance
         .strip_prefix("SelectedInstructionProvenanceData { operations: [")
         .unwrap()
@@ -238,7 +238,7 @@ fn references(provenance: &str) -> (Vec<u64>, String) {
     let (values, rest) = rest.split_once("], edges: [").unwrap();
     let (edges, rest) = rest.split_once("], obligations: [").unwrap();
     let (obligations, work) = rest.split_once("], work: [").unwrap();
-    ids(edges, "EdgeId(").for_each(drop);
+    let edges = ids(edges, "EdgeId(").collect();
     assert!(!work.strip_suffix("] }").unwrap().contains([']', '[']));
     let mut result = String::new();
     for value in ids(values, "ValueId(") {
@@ -247,10 +247,10 @@ fn references(provenance: &str) -> (Vec<u64>, String) {
     for obligation in ids(obligations, "ObligationId(") {
         write!(result, "o{obligation},").unwrap();
     }
-    (ids(operations, "OperationId(").collect(), result)
+    (ids(operations, "OperationId(").collect(), edges, result)
 }
 
-fn terminator(opcode: &str, location: &str) -> bool {
+pub(super) fn terminator(opcode: &str, location: &str) -> bool {
     let (kind, _) = opcode.split_once('{').unwrap();
     if location == "body" {
         assert!(matches!(kind, "CallAggregate" | "CallScalar" | "CallUnit"));
@@ -324,7 +324,7 @@ impl Call {
                 }
             }
         }
-        let (operations, references) = references(provenance);
+        let (operations, _, references) = references(provenance);
         Self {
             terminator: terminator(&opcode, location),
             block,
