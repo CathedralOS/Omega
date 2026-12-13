@@ -446,22 +446,15 @@ fn infer_structural(
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let origin = match &origins[usage.receiving.arena_index() as usize] {
+    let origin = match origins[usage.receiving.arena_index() as usize].clone() {
         Some(origin) => StructuralOrigin {
             parameter: origin.parameter,
             arguments: origin
                 .arguments
                 .iter()
                 .map(|(formal, actual)| {
-                    let copied = if let TypeReference::Named { symbol, .. } = actual {
-                        usage
-                            .arguments
-                            .iter()
-                            .find(|(parameter, _)| parameter == symbol)
-                            .map_or_else(|| actual.clone(), |(_, supplied)| supplied.clone())
-                    } else {
-                        actual.clone()
-                    };
+                    let copied =
+                        program.copy_type_reference_with_arguments(actual, &usage.arguments);
                     (*formal, copied)
                 })
                 .collect(),
@@ -1048,10 +1041,19 @@ fn collect_use(
                 ));
             }
             TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
-                return Err(error(
-                    source,
-                    "inferred callable types with value-parameter substitutions are not implemented",
-                ));
+                if actual.symbol.is_valid()
+                    && actual.application.is_none()
+                    && actual.evidence_projection.is_none()
+                    && !actual.type_reference.is_valid()
+                    && actual.const_literal.is_none()
+                {
+                    selections.push((formal.symbol, Some(actual.symbol)));
+                } else {
+                    return Err(error(
+                        source,
+                        "inferred callable types with value-parameter substitutions are not implemented",
+                    ));
+                }
             }
             TypeParameterKind::Machine { .. }
             | TypeParameterKind::Implementation
@@ -1116,13 +1118,21 @@ fn argument_type(
             .declarations
             .child_type_references
             .get(argument.type_reference);
-        if matches!(reference, TypeReference::Named { symbol, .. } if symbol.is_valid()) {
-            return Ok(reference.clone());
+        match reference {
+            TypeReference::Named { symbol, .. } if !symbol.is_valid() => {
+                return Err(error(
+                    source,
+                    "an inferred callable type argument has no exact selected declaration",
+                ));
+            }
+            TypeReference::ConstExpression(_) => {
+                return Err(error(
+                    source,
+                    "substituting a constant expression into an inferred callable contract is not implemented",
+                ));
+            }
+            _ => return Ok(reference.clone()),
         }
-        return Err(error(
-            source,
-            "substituting a compound type into an inferred callable contract is not implemented",
-        ));
     }
     if argument.application.is_none()
         && argument.const_literal.is_none()
@@ -1146,6 +1156,18 @@ fn error(source: SourceSpan, message: impl Into<String>) -> Diagnostic {
     Diagnostic::error(message)
         .with_source_span(source)
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::CallableTypeInvalid)
+}
+
+fn same_lifetime_name(left: &str, right: &str) -> bool {
+    left == right
+}
+
+fn same_optional_lifetime(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left_name), Some(right_name)) => same_lifetime_name(left_name, right_name),
+        _ => false,
+    }
 }
 
 /*
@@ -1276,11 +1298,16 @@ pub(super) fn same_type_refs_in_binders<'a>(
                         "an inferred nominal type application has no exact selected declaration",
                     ));
                 }
-                if !left.lifetime_arguments.is_empty() || !right.lifetime_arguments.is_empty() {
-                    return Err(error(
-                        source,
-                        "comparing invocation lifetimes during callable type inference is not implemented",
-                    ));
+                if left.lifetime_arguments.len() != right.lifetime_arguments.len()
+                    || !left
+                        .lifetime_arguments
+                        .iter()
+                        .zip(right.lifetime_arguments.iter())
+                        .all(|(left_lifetime, right_lifetime)| {
+                            same_lifetime_name(left_lifetime.as_str(), right_lifetime.as_str())
+                        })
+                {
+                    return Ok(false);
                 }
                 if left.base_symbol != right.base_symbol
                     || !span(&mut pending, program, left.arguments, right.arguments)
@@ -1300,10 +1327,10 @@ pub(super) fn same_type_refs_in_binders<'a>(
                     .child_type_references
                     .get(right.element_type),
             )),
-            (TypeReference::Reference(left), TypeReference::Reference(right))
-                if left.lifetime.is_none() && right.lifetime.is_none() =>
-            {
-                if left.access != right.access {
+            (TypeReference::Reference(left), TypeReference::Reference(right)) => {
+                if left.access != right.access
+                    || !same_optional_lifetime(left.lifetime.as_deref(), right.lifetime.as_deref())
+                {
                     return Ok(false);
                 }
                 pending.push((
@@ -1320,18 +1347,69 @@ pub(super) fn same_type_refs_in_binders<'a>(
                 ));
             }
             (TypeReference::FixedArray(left), TypeReference::FixedArray(right)) => {
-                let (
-                    FixedArrayLength::Literal(left_length),
-                    FixedArrayLength::Literal(right_length),
-                ) = (&left.length, &right.length)
-                else {
-                    return Err(error(
-                        source,
-                        "comparing dependent extents during callable type inference is not implemented",
-                    ));
-                };
-                if left_length != right_length {
-                    return Ok(false);
+                match (&left.length, &right.length) {
+                    (
+                        FixedArrayLength::Literal(left_length),
+                        FixedArrayLength::Literal(right_length),
+                    ) => {
+                        if left_length != right_length {
+                            return Ok(false);
+                        }
+                    }
+                    (
+                        FixedArrayLength::ConstParameter {
+                            symbol: left_symbol,
+                            ..
+                        },
+                        FixedArrayLength::ConstParameter {
+                            symbol: right_symbol,
+                            ..
+                        },
+                    ) => {
+                        if !left_symbol.is_valid() || !right_symbol.is_valid() {
+                            return Err(error(
+                                source,
+                                "an inferred array extent parameter has no exact selected declaration",
+                            ));
+                        }
+                        if left_symbol != right_symbol
+                            && !left_binders.iter().zip(right_binders).any(
+                                |(required, supplied)| {
+                                    required.symbol == *left_symbol
+                                        && supplied.symbol == *right_symbol
+                                },
+                            )
+                        {
+                            return Ok(false);
+                        }
+                    }
+                    (
+                        FixedArrayLength::ConstCall {
+                            machine: left_machine,
+                            ..
+                        },
+                        FixedArrayLength::ConstCall {
+                            machine: right_machine,
+                            ..
+                        },
+                    ) => {
+                        if !left_machine.is_valid() || !right_machine.is_valid() {
+                            return Err(error(
+                                source,
+                                "an inferred array extent call has no exact selected declaration",
+                            ));
+                        }
+                        if left_machine != right_machine {
+                            return Ok(false);
+                        }
+                    }
+                    (FixedArrayLength::Expression(_), _) | (_, FixedArrayLength::Expression(_)) => {
+                        return Err(error(
+                            source,
+                            "comparing dependent extents during callable type inference is not implemented",
+                        ));
+                    }
+                    _ => return Ok(false),
                 }
                 pending.push((
                     program
@@ -1346,18 +1424,8 @@ pub(super) fn same_type_refs_in_binders<'a>(
                         .get(right.element_type),
                 ));
             }
-            (
-                TypeReference::Constrained(_)
-                | TypeReference::ConstExpression(_)
-                | TypeReference::Reference(_),
-                _,
-            )
-            | (
-                _,
-                TypeReference::Constrained(_)
-                | TypeReference::ConstExpression(_)
-                | TypeReference::Reference(_),
-            ) => {
+            (TypeReference::Constrained(_) | TypeReference::ConstExpression(_), _)
+            | (_, TypeReference::Constrained(_) | TypeReference::ConstExpression(_)) => {
                 return Err(error(
                     source,
                     "comparing this deferred type operand during callable type inference is not implemented",
@@ -1380,4 +1448,125 @@ fn argument_names(program: &SymbolResolvedTrees, arguments: HandleSpan<TypeRefer
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    fn resolve_source(
+        text: &str,
+    ) -> Result<crate::source_resolved::SymbolResolvedTrees, Vec<diagnostics::Diagnostic>> {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add("callable_inference/test.omg".into(), text.into())
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        crate::resolver::resolve_complete(crate::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+    }
+
+    #[test]
+    fn inferred_callable_accepts_compound_type_substitution_and_rejects_conflict() {
+        let positive = r#"
+trait ReadSlice<Element> {
+    machine read(input: @[Element]) -> u64;
+}
+
+machine consume<Element, const reader: ReadSlice<Element>::read>(input: @[Element]) -> u64 {
+    reader(input)
+}
+
+machine forward_bytes<const reader: machine>(input: @[@[u8]]) -> u64 {
+    let first: u64 = consume::<@[u8], reader>(input);
+    let second: u64 = consume::<@[u8], reader>(input);
+    first
+}
+"#;
+        assert!(
+            resolve_source(positive).is_ok(),
+            "identical compound type arguments should infer cleanly"
+        );
+
+        let negative = r#"
+trait ReadSlice<Element> {
+    machine read(input: @[Element]) -> u64;
+}
+
+machine consume<Element, const reader: ReadSlice<Element>::read>(input: @[Element]) -> u64 {
+    reader(input)
+}
+
+machine forward_conflict<const reader: machine>(bytes: @[@[u8]], words: @[@[u16]]) -> u64 {
+    let first: u64 = consume::<@[u8], reader>(bytes);
+    let second: u64 = consume::<@[u16], reader>(words);
+    first
+}
+"#;
+        let diagnostics =
+            resolve_source(negative).expect_err("conflicting compound types must fail");
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("conflicting substituted nominal arguments")
+            }),
+            "expected conflicting substituted nominal arguments, got: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn inferred_callable_accepts_forwarded_const_extent_and_rejects_conflict() {
+        let positive = r#"
+data ArrayHandler<const COUNT: u64> = machine(items: @[u8; COUNT]) -> u64;
+
+machine consume_array<const COUNT: u64, const handler: ArrayHandler<COUNT>>(items: @[u8; COUNT]) -> u64 {
+    handler(items)
+}
+
+machine forward_array<const SIZE: u64, const handler: machine>(items: @[u8; SIZE]) -> u64 {
+    let first: u64 = consume_array::<SIZE, handler>(items);
+    let second: u64 = consume_array::<SIZE, handler>(items);
+    first
+}
+"#;
+        assert!(
+            resolve_source(positive).is_ok(),
+            "matching forwarded const extent should infer cleanly"
+        );
+
+        let negative = r#"
+data ArrayHandler<const COUNT: u64> = machine(items: @[u8; COUNT]) -> u64;
+
+machine consume_array<const COUNT: u64, const handler: ArrayHandler<COUNT>>(items: @[u8; COUNT]) -> u64 {
+    handler(items)
+}
+
+machine forward_array_conflict<const FIRST: u64, const SECOND: u64, const handler: machine>(
+    left: @[u8; FIRST],
+    right: @[u8; SECOND]
+) -> u64 {
+    let first: u64 = consume_array::<FIRST, handler>(left);
+    let second: u64 = consume_array::<SECOND, handler>(right);
+    first
+}
+"#;
+        let diagnostics =
+            resolve_source(negative).expect_err("conflicting const extents must fail");
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("incompatible structural callable shapes")
+            }),
+            "expected incompatible structural callable shapes, got: {diagnostics:?}"
+        );
+    }
 }
