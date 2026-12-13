@@ -8,13 +8,13 @@ EEREQ packet. [Construction input format](../../../source/application/constructi
 
 ## Hosted CLI input and construction fixed point
 
-The accelerated macOS ARM64 route [reproduced the seven-unit construction
-application](../../../wiki/development/bootstrap/macos-arm64.md) from its full
-authored deployment. The second and third tapes were identical, and both
-generations compiled fresh controls. The source root for that result was
-`source/application/construction/`. That run recorded a deterministic tape
-fixed point. The [final optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
-also needs recorded rule selections and corresponding product behavior checks.
+The [macOS ARM64 compiled route](../../../wiki/development/bootstrap/macos-arm64.md#368-unit-construction-fixed-point)
+built the 368-unit construction application with the Epsilon bootstrap compiler.
+The two Omega generations each compiled the same 3,945,642-byte deployment
+and produced identical 319,074-byte tapes. The application root was
+`source/application/construction/`. The ordinary hosted CLI starts at
+`source/application/build.omg`. Its [optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
+still needs pinned rule selections, platform providers and behavior checks.
 
 On Linux x86-64, the current three-package construction deployment at
 `a675929dc4bc` contains 357 Product and three Build sources (3,730,624 bytes,

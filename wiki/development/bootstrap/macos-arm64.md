@@ -78,6 +78,83 @@ test "$status" = 3
 test ! -s "$work/overflow"
 ```
 
+## 368-unit construction fixed point
+
+The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
+built the Omega construction application from deployment
+`c559b1858e1b2963423227df1f1beb922598dc01`. Both Omega generations then
+compiled the same complete input on the macOS ARM64 Alpha seed. The second
+and third tapes matched byte for byte. These are individual elapsed times.
+
+| Producer | Alpha tape | Bytes | Seconds | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| Compiled Epsilon bootstrap compiler | `omega-1` | 350,073 | 775.54 | `915a10046d457bba1b417254b42584714f6375b5b6e84bcbe695b7d492654786` |
+| `omega-1` | `omega-2` | 319,074 | 1.86 | `5506d04a5f4427c872d1db8a1c370672e0c4acb0e7916d3d3428f0db08edf6a2` |
+| `omega-2` | `omega-3` | 319,074 | 1.97 | `5506d04a5f4427c872d1db8a1c370672e0c4acb0e7916d3d3428f0db08edf6a2` |
+
+The version 2 packet contained 368 Product and three authored Build files
+from the construction application, system and core. Its 3,945,642 bytes
+hashed to `baaf625c8eb7c0c641ae4dc85b622c8ed60c4e1f718ed3f014f7eb5b647f1939`.
+The independent source-row reader and Git blob comparison verified the
+paths and contents. The native bootstrap compiler rejected a truncated
+packet with guest status 3 and no tape.
+
+Both generations compiled fresh programs that exited 42 and 43. Each
+rejected a trailing byte with exit 253 and a boolean result for a byte
+entry with exit 249, with no output on either failure. Each passed all 16
+authored Build cases against Psi and six provider and process cases against
+Psi, the Alpha reference and the host seed. A separate Rust-built native
+construction application reached the same 319,074-byte fixed point.
+
+### Replaying the compiled route
+
+Use the compiler revision above and a fresh output path. The host runs
+Python 3.13 for framing, uses the repository source packer, and signs
+native Mach-O copies with ad hoc `codesign`. The Rust-built comparison
+executable and source reader do not produce any compiler in the seed chain.
+
+```sh
+revision=c559b1858e1b2963423227df1f1beb922598dc01
+work=$(mktemp -d)/construction
+python3.13 tests/bootstrap/independent/source_test.py --seconds 110
+python3.13 tests/bootstrap/independent/whole_request.py "$work" --deployment-revision "$revision"
+```
+
+1. Use the reconstructed `build/independent-native-reference/compiler2` to
+   compile `gamma_backend_source("macos-live")` from [compiled.py](../../../tests/bootstrap/compiled.py).
+   Recompile the same source with its output. The live-pair compiler's
+   unsigned image hashes to `9aa9dd1c34a94a49ba780d240fd0ad25bc77f6e78829205b2d2c4e559c4a2237`.
+   Use `gamma_program` for each native compilation and signing step.
+2. Compile the ordinary Delta compiler from `pack_delta_compiler`. Give
+   it `compiler.dcreq` and compile the resulting Gamma into the Epsilon
+   compiler. Run that compiler on `whole.epsilon` (7,569,062 bytes, SHA-256
+   `df1d8c69a6cf189f5a5257642bd1944ba32005c03eacaf3bcb34bb2b077ab520`).
+3. Link the output with [linked_program](../../../tests/bootstrap/independent/epsilon/composition.py).
+   For this 37,646,325-byte Delta program use the packed literal variant.
+   [select_source](../../../tests/bootstrap/independent/delta_literal_compiler.py)
+   takes the ordinary Delta compiler source and `support.bin`. Compile the
+   selected compiler and pass it `delta_request` with the linked program,
+   selected support and profile 2. Compile the resulting 59,920,111-byte
+   Gamma program to `$work/omega.macho` (50,233,344 unsigned bytes, SHA-256
+   `cdf6da99b908e6ab3003b6e7b9510c44e45b4031a3d35aca3fda6ffa5794c9ef`).
+4. Give the signed executable the original packet and run the comparisons.
+   Here `oracle` points to a Rust-built Omega executable for the Psi tests.
+
+```sh
+python3.13 tests/bootstrap/independent/whole_rebuild.py "$work/product.bin" \
+  "$work/omega" "$work/rebuild" --deployment-revision "$revision"
+cmp "$work/rebuild/omega-2.tape" "$work/rebuild/omega-3.tape"
+for generation in omega-1 omega-2; do
+  python3.13 source/application/construction/tests/authored_build_sources.py \
+    --omega "$oracle" --binary "$work/rebuild/$generation"
+  python3.13 source/application/construction/tests/alpha_self_rebuild.py \
+    --omega "$oracle" --binary "$work/rebuild/$generation"
+done
+```
+
+This run verifies the Alpha construction profile. The hosted CLI still
+needs its ordinary Build, platform providers and selected optimizations.
+
 ## Cold construction and successor observations
 
 Measured on macOS ARM64 (`Darwin` `arm64`, base `f62818a5664`, audited macOS ARM64 Alpha seed `alpha_arm64_macos` `a8a198082d00...`):
