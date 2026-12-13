@@ -4,6 +4,9 @@
 
 use super::{Check, Failure::Unsupported};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Value(Vec<(Vec<usize>, u64)>);
 
@@ -87,22 +90,18 @@ impl Algebra {
     // Only use a smaller logical shift dividend when the entire carrier
     // is known nonnegative. A narrow declared type alone is insufficient.
     fn unsigned_limit(&self, value: &Value) -> u64 {
-        if let [(symbols, 1)] = value.0.as_slice()
-            && let [index] = symbols.as_slice()
+        // Bound the normalized polynomial, including constant offsets.
+        // Restrict its symbols to leaves and masks so symbol_bounds cannot
+        // recursively ask for another shift limit inside this calculation.
+        if value.0.iter().all(|(symbols, _)| {
+            symbols
+                .iter()
+                .all(|&index| matches!(self.0[index], Symbol::Input(_) | Symbol::Unary("mask", ..)))
+        }) && let Some((minimum, maximum)) = self.bounds(value)
+            && minimum >= 0
+            && let Ok(limit) = u64::try_from(maximum)
         {
-            match self.0[*index] {
-                Symbol::Unary("mask", width, _) => return (1u64 << width) - 1,
-                Symbol::Input(register) => {
-                    if let Some(&(_, minimum, maximum)) =
-                        self.1.iter().find(|entry| entry.0 == register)
-                        && minimum >= 0
-                        && let Ok(limit) = u64::try_from(maximum)
-                    {
-                        return limit;
-                    }
-                }
-                Symbol::Select(..) | Symbol::Unary(..) | Symbol::Binary(..) => {}
-            }
+            return limit;
         }
         u64::MAX
     }
@@ -404,6 +403,13 @@ impl Algebra {
                         _ => second.clone(),
                     });
                 }
+                if operation == "xor" {
+                    for (mask, operand) in [(first, second), (second, first)] {
+                        if mask.constant() == Some(u64::MAX) {
+                            return self.unary("not", 0, operand);
+                        }
+                    }
+                }
                 if operation == "and"
                     && let Some(mask) = first.constant()
                 {
@@ -497,6 +503,11 @@ impl Algebra {
     }
 
     fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        // For unsigned division by 2^amount, a zero upper bound proves
+        // the exact quotient. Normalize it before comparing proof subjects.
+        if operation == "logical" && self.unsigned_limit(value) >> amount == 0 {
+            return Ok(Value::literal(0));
+        }
         // The sign fill of an arithmetic shift affects only the high
         // count bits. A low field ending before them reads identical bits.
         if operation == "mask"
