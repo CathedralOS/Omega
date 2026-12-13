@@ -1,0 +1,8 @@
+data Cell { value: u8; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    let copy: u64 = cell.value;
+    42
+}

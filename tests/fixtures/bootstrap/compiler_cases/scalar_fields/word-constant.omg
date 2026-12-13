@@ -1,0 +1,9 @@
+const B: u8 = 42;
+
+data Cell { value: u64; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = B;
+    42
+}
