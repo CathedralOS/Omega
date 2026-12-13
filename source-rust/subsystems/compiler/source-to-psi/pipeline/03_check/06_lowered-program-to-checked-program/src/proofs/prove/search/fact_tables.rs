@@ -610,7 +610,54 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
         arm_upper: bool,
     }
 
+    const INLINE_CANDIDATE_LIMIT: usize = 16;
+
+    fn hash_value_id(value: ValueId) -> usize {
+        let mixed = value.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9) as usize
+    }
+
+    fn rebuild_candidate_slots(candidates: &[CandidateBounds], slots: &mut Vec<Option<usize>>) {
+        if candidates.len() <= INLINE_CANDIDATE_LIMIT {
+            slots.clear();
+            return;
+        }
+        let slot_capacity = ((candidates.len() * 10) / 7 + 1)
+            .next_power_of_two()
+            .max(32);
+        slots.clear();
+        slots.resize(slot_capacity, None);
+        let slot_mask = slot_capacity - 1;
+        for (candidate_index, entry) in candidates.iter().enumerate() {
+            let mut slot_index = hash_value_id(entry.value) & slot_mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            slots[slot_index] = Some(candidate_index);
+        }
+    }
+
+    fn find_candidate_index(
+        candidates: &[CandidateBounds],
+        slots: &[Option<usize>],
+        value: ValueId,
+    ) -> Option<usize> {
+        if slots.is_empty() {
+            return candidates.iter().position(|entry| entry.value == value);
+        }
+        let slot_mask = slots.len() - 1;
+        let mut slot_index = hash_value_id(value) & slot_mask;
+        while let Some(candidate_index) = slots[slot_index] {
+            if candidates[candidate_index].value == value {
+                return Some(candidate_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+        None
+    }
+
     let mut candidates: Vec<CandidateBounds> = Vec::new();
+    let mut candidate_slots: Vec<Option<usize>> = Vec::new();
     let mut stack = vec![&arms[0]];
     while let Some(current) = stack.pop() {
         if let Proposition::Conjunction(parts) = current {
@@ -618,10 +665,14 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
             continue;
         }
         for (value, lower, upper) in direct_scalar_bound_values(current) {
-            if let Some(entry) = candidates.iter_mut().find(|entry| entry.value == value) {
+            if let Some(candidate_index) =
+                find_candidate_index(&candidates, &candidate_slots, value)
+            {
+                let entry = &mut candidates[candidate_index];
                 entry.all_lower |= lower;
                 entry.all_upper |= upper;
             } else {
+                let candidate_index = candidates.len();
                 candidates.push(CandidateBounds {
                     value,
                     all_lower: lower,
@@ -629,6 +680,20 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
                     arm_lower: false,
                     arm_upper: false,
                 });
+                if candidate_slots.is_empty() {
+                    if candidates.len() > INLINE_CANDIDATE_LIMIT {
+                        rebuild_candidate_slots(&candidates, &mut candidate_slots);
+                    }
+                } else if candidates.len() * 10 >= candidate_slots.len() * 7 {
+                    rebuild_candidate_slots(&candidates, &mut candidate_slots);
+                } else {
+                    let slot_mask = candidate_slots.len() - 1;
+                    let mut slot_index = hash_value_id(value) & slot_mask;
+                    while candidate_slots[slot_index].is_some() {
+                        slot_index = (slot_index + 1) & slot_mask;
+                    }
+                    candidate_slots[slot_index] = Some(candidate_index);
+                }
             }
         }
     }
@@ -648,12 +713,16 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
                 continue;
             }
             for (value, lower, upper) in direct_scalar_bound_values(current) {
-                if let Some(entry) = candidates.iter_mut().find(|entry| entry.value == value) {
+                if let Some(candidate_index) =
+                    find_candidate_index(&candidates, &candidate_slots, value)
+                {
+                    let entry = &mut candidates[candidate_index];
                     entry.arm_lower |= lower;
                     entry.arm_upper |= upper;
                 }
             }
         }
+        let prior_len = candidates.len();
         candidates.retain_mut(|entry| {
             entry.all_lower &= entry.arm_lower;
             entry.all_upper &= entry.arm_upper;
@@ -661,6 +730,9 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
         });
         if candidates.is_empty() {
             return Vec::new();
+        }
+        if candidates.len() != prior_len && !candidate_slots.is_empty() {
+            rebuild_candidate_slots(&candidates, &mut candidate_slots);
         }
     }
     candidates.into_iter().map(|entry| entry.value).collect()
@@ -950,12 +1022,51 @@ mod csr_tests {
             ]),
             Proposition::Conjunction(vec![
                 Proposition::LessThan(t1, c10.clone()),
-                Proposition::LessOrEqual(c0, t2),
+                Proposition::LessOrEqual(c0.clone(), t2),
                 Proposition::LessOrEqual(t3, c10),
             ]),
         ];
         // Stack traversal pops conjunction parts from right to left (v3, v2, v1); v3 drops out.
         assert_eq!(super::unanimous_disjunction_bound_values(&arms), &[v2, v1]);
+
+        // Exercise the open-addressed candidate table (> 16 distinct values) and shrinking rebuilds.
+        let many_values: Vec<ValueId> = (1u64..=30u64)
+            .map(|raw| ValueId::new(raw).unwrap())
+            .collect();
+        let arm0_parts: Vec<Proposition> = many_values
+            .iter()
+            .map(|&value_id| {
+                Proposition::LessOrEqual(c0.clone(), ScalarTerm::value(value_id, u64_ty))
+            })
+            .collect();
+        let arm1_parts: Vec<Proposition> = many_values
+            .iter()
+            .filter(|value_id| value_id.get() % 2 == 0)
+            .map(|&value_id| {
+                Proposition::LessOrEqual(c0.clone(), ScalarTerm::value(value_id, u64_ty))
+            })
+            .collect();
+        let arm2_parts: Vec<Proposition> = many_values
+            .iter()
+            .filter(|value_id| value_id.get() % 6 == 0)
+            .map(|&value_id| {
+                Proposition::LessOrEqual(c0.clone(), ScalarTerm::value(value_id, u64_ty))
+            })
+            .collect();
+        let large_arms = [
+            Proposition::Conjunction(arm0_parts),
+            Proposition::Conjunction(arm1_parts),
+            Proposition::Conjunction(arm2_parts),
+        ];
+        let expected: Vec<ValueId> = many_values
+            .into_iter()
+            .rev()
+            .filter(|value_id| value_id.get() % 6 == 0)
+            .collect();
+        assert_eq!(
+            super::unanimous_disjunction_bound_values(&large_arms),
+            expected
+        );
     }
 
     #[test]

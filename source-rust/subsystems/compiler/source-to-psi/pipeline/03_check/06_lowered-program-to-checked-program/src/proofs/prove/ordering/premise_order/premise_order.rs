@@ -1129,39 +1129,89 @@ fn backward_path(steps: &[Step], mut index: usize) -> Vec<Step> {
     selected
 }
 
-fn cycle(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
-    let selected = path(steps, index);
-    let mut positions: Vec<(Subject, usize)> = Vec::with_capacity(selected.len() + 1);
+fn hash_subject(subject: Subject) -> usize {
+    let key = match subject {
+        Subject::Zero => 0x9e37_79b9_7f4a_7c15u64,
+        Subject::Value(value_id, integer_type) => {
+            let width_bits = u64::from(integer_type.bits().unwrap_or(0));
+            let sign_bit = u64::from(matches!(
+                integer_type.sign(),
+                semantic_vocabulary::IntegerSign::Signed
+            ));
+            value_id.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ ((width_bits << 1) | sign_bit)
+        }
+    };
+    (key ^ (key >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9) as usize
+}
+
+fn extract_first_cycle(
+    selected: &[Step],
+    end: Subject,
+    unreachable_msg: &'static str,
+) -> Vec<Step> {
+    const INLINE_WALK_LIMIT: usize = 16;
+    let total_subjects = selected.len() + 1;
+    let mut positions: Vec<(Subject, usize)> = Vec::with_capacity(total_subjects);
+    if total_subjects <= INLINE_WALK_LIMIT {
+        for (position, value) in selected
+            .iter()
+            .map(|step| step.from)
+            .chain([end])
+            .enumerate()
+        {
+            if let Some(&(_, begin)) = positions.iter().find(|&&(subject, _)| subject == value) {
+                return selected[begin..position].to_vec();
+            }
+            positions.push((value, position));
+        }
+        unreachable!("{unreachable_msg}")
+    }
+    let slot_capacity = ((total_subjects * 10) / 7 + 1).next_power_of_two().max(32);
+    let mut slots: Vec<Option<usize>> = vec![None; slot_capacity];
+    let slot_mask = slot_capacity - 1;
     for (position, value) in selected
         .iter()
         .map(|step| step.from)
         .chain([end])
         .enumerate()
     {
-        if let Some(&(_, begin)) = positions.iter().find(|&&(subject, _)| subject == value) {
-            return selected[begin..position].to_vec();
+        let mut slot_index = hash_subject(value) & slot_mask;
+        loop {
+            match slots[slot_index] {
+                Some(entry_index) => {
+                    let (existing_subject, begin) = positions[entry_index];
+                    if existing_subject == value {
+                        return selected[begin..position].to_vec();
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = positions.len();
+                    positions.push((value, position));
+                    slots[slot_index] = Some(entry_index);
+                    break;
+                }
+            }
         }
-        positions.push((value, position));
     }
-    unreachable!("a walk with at least as many edges as reached subjects repeats a subject")
+    unreachable!("{unreachable_msg}")
+}
+
+fn cycle(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
+    let selected = path(steps, index);
+    extract_first_cycle(
+        &selected,
+        end,
+        "a walk with at least as many edges as reached subjects repeats a subject",
+    )
 }
 
 fn cycle_backward(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
     let selected = backward_path(steps, index);
-    let mut positions: Vec<(Subject, usize)> = Vec::with_capacity(selected.len() + 1);
-    for (position, value) in selected
-        .iter()
-        .map(|step| step.from)
-        .chain([end])
-        .enumerate()
-    {
-        if let Some(&(_, begin)) = positions.iter().find(|&&(subject, _)| subject == value) {
-            return selected[begin..position].to_vec();
-        }
-        positions.push((value, position));
-    }
-    unreachable!(
-        "a backward walk with at least as many edges as reached subjects repeats a subject"
+    extract_first_cycle(
+        &selected,
+        end,
+        "a backward walk with at least as many edges as reached subjects repeats a subject",
     )
 }
 
@@ -1288,6 +1338,46 @@ mod csr_tests {
         let earlier = Subject::Value(ValueId::new(120).unwrap(), i64_type);
         assert_eq!(distances.relax(earlier, &Weight::Small(15)), (false, false));
         assert_eq!(distances.relax(earlier, &Weight::Small(16)), (false, true));
+    }
+
+    #[test]
+    fn extract_first_cycle_matches_inline_and_indexed_walks() {
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        let make_subject = |raw: u64| Subject::Value(ValueId::new(raw).unwrap(), i64_type);
+
+        // Short walk (<= 16 subjects): repeats subject 2 at end.
+        let short_steps: Vec<super::Step> = (1u64..=5u64)
+            .map(|step_index| super::Step {
+                premise: super::Premise::Fact(step_index as usize),
+                reverse: false,
+                from: make_subject(step_index),
+                parent: None,
+            })
+            .collect();
+        let short_cycle = super::extract_first_cycle(&short_steps, make_subject(2), "short");
+        assert_eq!(short_cycle.len(), 4);
+        assert!(short_cycle[0].from == make_subject(2));
+        assert!(short_cycle[3].from == make_subject(5));
+
+        // Long walk (> 16 subjects): repeats subject 10 mid-walk before end.
+        let mut long_steps: Vec<super::Step> = (1u64..=24u64)
+            .map(|step_index| super::Step {
+                premise: super::Premise::Fact(step_index as usize),
+                reverse: false,
+                from: make_subject(step_index),
+                parent: None,
+            })
+            .collect();
+        long_steps.push(super::Step {
+            premise: super::Premise::Fact(25),
+            reverse: false,
+            from: make_subject(10),
+            parent: None,
+        });
+        let long_cycle = super::extract_first_cycle(&long_steps, Subject::Zero, "long");
+        assert_eq!(long_cycle.len(), 15);
+        assert!(long_cycle[0].from == make_subject(10));
+        assert!(long_cycle[14].from == make_subject(24));
     }
 }
 

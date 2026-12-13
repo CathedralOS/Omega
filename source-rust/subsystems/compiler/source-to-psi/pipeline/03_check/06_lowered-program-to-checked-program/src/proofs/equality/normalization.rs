@@ -161,6 +161,13 @@ impl Definitions {
         self.3
     }
 
+    pub(super) fn data_shape(&self, data: u32) -> Option<&PlainData> {
+        self.1
+            .binary_search_by_key(&data, |&(entry, _)| entry)
+            .ok()
+            .map(|position| &self.1[position].1)
+    }
+
     /// The case and fields of a term that is a case of `data` applied to
     /// all of its fields.
     pub(super) fn constructed(
@@ -496,7 +503,7 @@ pub(crate) fn normal(
         // The branch takes the recursion at each field that holds the data
         // itself, after all of the case's fields: at a field holding a
         // function to the data, the recursion at every child, `λx. rec (f x)`.
-        let Some((_, shape)) = definitions.1.iter().find(|(entry, _)| *entry == cases.data) else {
+        let Some(shape) = definitions.data_shape(cases.data) else {
             return Ok(arena.apply_arguments(function, &operands));
         };
         let recursive: Vec<(TermHandle, proof_admission::PlainField)> = fields
