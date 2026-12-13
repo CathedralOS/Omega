@@ -23,23 +23,21 @@ public machine optimize_target_operations(
     summary: |tp|::TargetOpSummary,
     disable_opt: bool
 ) -> |tp|::TargetOpSummary {
-    transition !summary.ok || disable_opt {
-        true -> summary,
-        _ ->
-            |tp|::TargetOpSummary {
-                ok: summary.ok,
-                err_code: summary.err_code,
-                target_id: summary.target_id,
-                arch: summary.arch,
-                decl_id: summary.decl_id,
-                total_ops: summary.total_ops,
-                call_ops: summary.call_ops,
-                branch_ops: summary.branch_ops,
-                simd_ops: summary.simd_ops,
-                erased_ops: summary.erased_ops,
-                corresp_ok: summary.corresp_ok,
-                opt_applied: true
-            }
+    // Summary-only helper never transforms TerminalMachine; never claim `opt_applied = true`.
+    let _unused_disable: bool = disable_opt;
+    |tp|::TargetOpSummary {
+        ok: summary.ok,
+        err_code: summary.err_code,
+        target_id: summary.target_id,
+        arch: summary.arch,
+        decl_id: summary.decl_id,
+        total_ops: summary.total_ops,
+        call_ops: summary.call_ops,
+        branch_ops: summary.branch_ops,
+        simd_ops: summary.simd_ops,
+        erased_ops: summary.erased_ops,
+        corresp_ok: summary.corresp_ok,
+        opt_applied: false
     }
 }
 
@@ -118,8 +116,7 @@ public machine if_convert_diamonds(
                 preds[i] = 0;
                 clear_preds(preds, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine inc_pred(
@@ -128,8 +125,7 @@ public machine if_convert_diamonds(
     ) {
         transition tgt > 0 && tgt < 512 {
             true -> do_ip(preds, tgt),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_ip(
@@ -162,8 +158,7 @@ public machine if_convert_diamonds(
                 };
                 count_all_preds(ir, bi + 1, preds)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine rec_term_preds(

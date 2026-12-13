@@ -1348,13 +1348,14 @@ public machine run_backend_validators(
     image_bytes: @[u8],
     mask: u64
 ) -> u8 {
-    let unknown_bits: u64 = mask & (~VAL_ALL_BACKEND);
-    let obj_bits: u64 = mask & (VAL_PUBLISHED_OBJECT | VAL_STAGE_ROSTER_ALL);
+    // Only `VAL_PUBLISHED_OBJECT` can be verified from raw image bytes alone.
+    // Fail closed on unimplemented correspondence bits (bits 4..=5) and on
+    // admission/correspondence bits (bits 1..=3) when called without their tables.
+    let unknown_or_unprovided: u64 = mask & (~VAL_PUBLISHED_OBJECT);
     transition {
         mask == 0 -> |chk|::CHK_OK,
-        unknown_bits != 0 -> |chk|::CHK_OBJ_HEADER,
-        obj_bits != 0 -> verify_object_for_target(target, image_bytes, image_bytes.length).err_code,
-        _ -> |chk|::CHK_OK
+        unknown_or_unprovided != 0 -> |chk|::CHK_OBJ_HEADER,
+        _ -> verify_object_for_target(target, image_bytes, image_bytes.length).err_code
     }
 }
 
@@ -1416,8 +1417,7 @@ public machine run_backend_validators_full(
                     }
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         match (mask & VAL_INSTALLATION_ADMISSION) != 0 {
@@ -1442,8 +1442,7 @@ public machine run_backend_validators_full(
                         inapp = inapp | VAL_INSTALLATION_ADMISSION;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
 
         match (mask & VAL_PROVIDER_ADMISSION) != 0 {
@@ -1468,8 +1467,7 @@ public machine run_backend_validators_full(
                         inapp = inapp | VAL_PROVIDER_ADMISSION;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
 
         match (mask & VAL_PROVIDER_CORRESPONDENCE) != 0 {
@@ -1494,8 +1492,7 @@ public machine run_backend_validators_full(
                         inapp = inapp | VAL_PROVIDER_CORRESPONDENCE;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
 
         BackendValidateReport {

@@ -2,7 +2,28 @@
 // Keep the global mask through scope checks. Only the stage receives Psi bits.
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
+use {compiler_build_settings}/optimization_requests.omg as optreq;
 use cli/target_names.omg as targets;
+
+public machine settle_rollback(
+    authored: u64,
+    disabled: u64
+) -> |optreq|::OptimizationRollbackSettlement {
+    let build_selected: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: authored };
+    let rollback: |optreq|::OptimizationRollback = |optreq|::OptimizationRollback {
+        requested_disabled: |selections|::OptimizationSelections { mask: disabled }
+    };
+    |optreq|::rollback_settle(rollback, build_selected)
+}
+
+public machine format_rollback_receipt(
+    authored: u64,
+    disabled: u64,
+    output: @mutable [u8]
+) -> |optreq|::DisplayFormatResult {
+    let settled: |optreq|::OptimizationRollbackSettlement = settle_rollback(authored, disabled);
+    |optreq|::rollback_receipt_format_display(settled.receipt, output)
+}
 
 public machine named_rule(
     buf: @[u8],
@@ -33,23 +54,24 @@ public machine remainder_mask(
     authored: u64,
     disabled: u64
 ) -> bool {
-    (authored & ~disabled & |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK)) != 0
+    let settled: |optreq|::OptimizationRollbackSettlement = settle_rollback(authored, disabled);
+    |selections|::opt_selections_contains(settled.effective, |catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK)
 }
 
 public machine thread_direct_branches(
     authored: u64,
     disabled: u64
 ) -> bool {
-    let selected: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: authored & ~disabled };
-    |selections|::opt_selections_contains(selected, |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES)
+    let settled: |optreq|::OptimizationRollbackSettlement = settle_rollback(authored, disabled);
+    |selections|::opt_selections_contains(settled.effective, |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES)
 }
 
 public machine elide_fallthrough_jumps(
     authored: u64,
     disabled: u64
 ) -> bool {
-    let selected: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: authored & ~disabled };
-    |selections|::opt_selections_contains(selected, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)
+    let settled: |optreq|::OptimizationRollbackSettlement = settle_rollback(authored, disabled);
+    |selections|::opt_selections_contains(settled.effective, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)
 }
 
 // Check the complete native target set before publishing any of its images.

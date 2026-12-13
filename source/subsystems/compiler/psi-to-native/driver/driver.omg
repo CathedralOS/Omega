@@ -41,9 +41,11 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/target_program.omg as tp;
+use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/00_admit/00_published-psi-to-target-program/admit.omg as admit00;
 use pipeline/01_select/01_target-program-to-target-operations/select.omg as sel00;
 use pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel01;
+use pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
 use representations/regalloc_plan.omg as ra;
 use pipeline/02_allocate/03_target-operations-to-machine-program/frame.omg as alloc00;
 use pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc01;
@@ -84,8 +86,7 @@ public machine emit_body_with_plan_stats(
     };
     match ok {
         true -> |pir|::pipeline_stats_record_emit(stats, delta),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -126,8 +127,7 @@ public machine emit_body_with_ready_plan_stats(
     };
     match ok {
         true -> |pir|::pipeline_stats_record_emit(stats, delta),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -196,6 +196,44 @@ machine prepare_hosted_body(
     }
 }
 
+// Experimental Phase 0 integrated target-IR optimization pipeline:
+//   00_admit (header + proved ranges) -> 01_select/02 (optimize_target_ir BEFORE selection)
+//   -> 01_select/01 (select_target_operations on optimized IR) -> 02_allocate/03 -> 03_emit/05.
+public machine emit_body_pipeline_opt_with_stats(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    disable_opt: bool,
+    plan: @mutable |ra|::RegAllocPlan,
+    ranges: @mutable |vr|::MachineValueRanges,
+    ae: @mutable |aedp|::AeGraph,
+    opt_stats: @mutable |tp|::SelectOptStats,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool {
+    let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
+    transition hdr.ok && !|tp|::target_is_wasm(target) {
+        true -> {
+            let _vr_ok: bool = |admit00|::admit_value_ranges(hdr, ir, cs, ranges);
+            let sel_stats: |tp|::SelectOptStats = |sel01|::optimize_target_ir(hdr, ir, ranges, ae, disable_opt);
+            $opt_stats = sel_stats;
+            let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, prog, ir, @mutable plan.selected);
+            let allocated: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
+            selected.ok && selected.corresp_ok && allocated.ok && allocated.fixed_frame_ok && emit_body_with_ready_plan_stats(
+                target,
+                prog,
+                ir,
+                cs,
+                plan,
+                out,
+                stats
+            )
+        },
+        _ -> false
+    }
+}
+
 public machine emit_body(
     target: u8,
     prog: @|pops|::ProgramArena,
@@ -223,8 +261,7 @@ public machine emit_body_with_stats(
     };
     match ok {
         true -> |pir|::pipeline_stats_record_emit(stats, delta),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -270,8 +307,7 @@ public machine copy_output_to_slab_view(
             let ok: bool = |slab|::out_view_append_slice(view, bytes, @out.bytes[..], out.len);
             match ok {
                 true -> |pir|::pipeline_stats_record_alloc(stats, out.len, view.len),
-                _ -> {
-                }
+                _ -> {}
             };
             ok
         }

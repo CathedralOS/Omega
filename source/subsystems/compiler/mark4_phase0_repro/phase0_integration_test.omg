@@ -1,0 +1,314 @@
+/*
+Mark IV Phase 0 — Hands-On Integration Experiment Verification Suite
+
+Verifies the three Checkpoint 2 integration experiments on `work/docs-mark4-rfc`
+on both the Psi interpreter and native Windows x86-64:
+  - Experiment A: `build/settings/optimization_requests.omg` subtractive rollback
+    settlement & receipt formatting (`requested=[...]; applied=[...]; effective=[...]`).
+  - Experiment B: `psi-to-native/driver/driver.omg::emit_body_pipeline_opt_with_stats`
+    running `admit_value_ranges` + `optimize_target_ir` BEFORE `select_target_operations`
+    and emitting measurably different native x86-64 code vs `disable_opt = true`, plus
+    eliminating the `opt_applied = true` lie on summary-only helpers.
+  - Experiment C: `obj_verify.omg::run_backend_validators` failing closed on
+    unimplemented correspondence bits (4..=5) and unprovided admission bits (1..=3).
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_foundation}/optimization-selections/catalog.omg as optcat;
+use {compiler_foundation}/optimization-selections/selections.omg as optsel;
+use {compiler_build_settings}/optimization_requests.omg as optreq;
+use {compiler_psi}/psi.omg;
+use {compiler_psi_to_native}/driver/driver.omg as nat_drv;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel02;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
+use {compiler_psi_to_native}/pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc04;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+
+public trait Mark4Phase0IntegrationTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Mark4Phase0IntTestFn = machine() crashes? Trap;
+
+public machine with_phase0_int_runner<const Test: Mark4Phase0IntTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine build_mul8_body(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> u64 {
+    |arena|::reset_program(prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let param_place: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let read_val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: read_val, arg0: param_place, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let const_val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: const_val, arg0: 0, arg1: 0, imm: 8, src_tok: 0 }, 0);
+    let mul_val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let mul_idx: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_MUL_TRAP,
+            type_id: |psi|::TY_U64,
+            dst: mul_val,
+            arg0: read_val,
+            arg1: const_val,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: mul_val, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    mul_idx
+}
+
+machine buffers_differ(
+    left: @[u8],
+    left_len: u64,
+    right: @[u8],
+    right_len: u64
+) -> bool {
+    transition left_len != right_len {
+        true -> true,
+        _ -> scan_diff(left, right, left_len, 0)
+    }
+    machine scan_diff(
+        left: @[u8],
+        right: @[u8],
+        limit: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= limit
+        terminates by limit - offset
+    {
+        transition offset < limit && offset < left.length && offset < right.length {
+            true ->
+                match left[offset] != right[offset] {
+                    true -> true,
+                    _ -> scan_diff(left, right, limit, offset + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Experiment A: `build/settings/optimization_requests.omg` subtractive rollback & receipt
+machine int1_build_settings_rollback_and_receipt()
+    satisfies Mark4Phase0IntegrationTests::run
+    crashes? Trap
+{
+    let authored_mask: u64 = |optcat|::opt_bit(|optcat|::OPT_CONTROL_FLOW_CLEANUP) | |optcat|::opt_bit(|optcat|::OPT_GLOBAL_VALUE_NUMBERING) | |optcat|::opt_bit(|optcat|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK);
+    let disabled_mask: u64 = |optcat|::opt_bit(|optcat|::OPT_GLOBAL_VALUE_NUMBERING) | |optcat|::opt_bit(|optcat|::OPT_LOOP_INVARIANT_SCALAR_MOTION);
+    let expected_effective: u64 = |optcat|::opt_bit(|optcat|::OPT_CONTROL_FLOW_CLEANUP) | |optcat|::opt_bit(|optcat|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK);
+    let expected_applied: u64 = |optcat|::opt_bit(|optcat|::OPT_GLOBAL_VALUE_NUMBERING);
+
+    let rollback: |optreq|::OptimizationRollback = |optreq|::OptimizationRollback {
+        requested_disabled: |optsel|::OptimizationSelections { mask: disabled_mask }
+    };
+    let settled: |optreq|::OptimizationRollbackSettlement = |optreq|::rollback_settle(rollback, |optsel|::OptimizationSelections { mask: authored_mask });
+    require_ok(settled.has_receipt);
+    require_ok(settled.effective.mask == expected_effective);
+    require_ok(settled.receipt.actually_disabled.mask == expected_applied);
+    require_ok(|optreq|::rollback_receipt_is_consistent(settled.receipt));
+
+    mutable receipt_buf: [u8; 512];
+    let formatted: |optreq|::DisplayFormatResult = |optreq|::rollback_receipt_format_display(settled.receipt, @mutable receipt_buf[..]);
+    require_ok(formatted.ok && formatted.len > 32);
+    // Verify `"requested=["` prefix.
+    require_ok(receipt_buf[0] == 114u8 && receipt_buf[1] == 101u8 && receipt_buf[10] == 91u8);
+}
+
+// Experiment B: live `psi-to-native/driver/driver.omg` runs `optimize_target_ir` end-to-end
+// and summary-only helpers no longer report fake `opt_applied = true`.
+machine int2_driver_optimize_target_ir_end_to_end()
+    satisfies Mark4Phase0IntegrationTests::run
+    crashes? Trap
+{
+    // 1. Summary-only helpers must NOT claim `opt_applied = true`.
+    let sum_in: |tp|::TargetOpSummary = |tp|::TargetOpSummary {
+        ok: true,
+        err_code: 0u8,
+        target_id: 1u8,
+        arch: |tp|::ARCH_X86_64,
+        decl_id: 1u32,
+        total_ops: 4u32,
+        call_ops: 0u32,
+        branch_ops: 0u32,
+        simd_ops: 0u32,
+        erased_ops: 0u32,
+        corresp_ok: true,
+        opt_applied: false
+    };
+    let sum_out: |tp|::TargetOpSummary = |sel02|::optimize_target_operations(sum_in, false);
+    require_ok(!sum_out.opt_applied);
+
+    let mb_in: |tp|::MachineBodySummary = |tp|::MachineBodySummary {
+        ok: true,
+        err_code: 0u8,
+        target_id: 1u8,
+        arch: |tp|::ARCH_X86_64,
+        decl_id: 1u32,
+        frame_bytes: 16u32,
+        callee_saved_count: 0u8,
+        is_leaf_frameless: true,
+        has_call: false,
+        fixed_frame_ok: true,
+        opt_applied: false
+    };
+    let mb_out: |tp|::MachineBodySummary = |alloc04|::optimize_machine_body(mb_in, false);
+    require_ok(!mb_out.opt_applied);
+
+    // 2. End-to-end driver run: unoptimized (`disable_opt = true`) vs optimized (`disable_opt = false`).
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    mutable stats_unopt: |tp|::SelectOptStats;
+    mutable stats_opt: |tp|::SelectOptStats;
+    mutable out_unopt: |obuf|::OutputBuffer;
+    mutable out_opt: |obuf|::OutputBuffer;
+    mutable pipe_stats: |pir|::PipelineStats;
+
+    let mul_idx1: u64 = build_mul8_body(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_unopt);
+    let ok_unopt: bool = |nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_LINUX_X86_64,
+        @prog,
+        @mutable ir,
+        @cs,
+        true,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable stats_unopt,
+        @mutable out_unopt,
+        @mutable pipe_stats
+    );
+    require_ok(ok_unopt && out_unopt.len > 0);
+    require_ok(stats_unopt.aegraph_rewrites == 0u32);
+    require_ok(mul_idx1 < |psi|::MAX_INSTS && ir.insts[mul_idx1].op == |psi|::OP_MUL_TRAP);
+
+    let mul_idx2: u64 = build_mul8_body(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_opt);
+    let ok_opt: bool = |nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_LINUX_X86_64,
+        @prog,
+        @mutable ir,
+        @cs,
+        false,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable stats_opt,
+        @mutable out_opt,
+        @mutable pipe_stats
+    );
+    require_ok(ok_opt && out_opt.len > 0);
+    require_ok(stats_opt.aegraph_rewrites >= 1u32);
+    require_ok(mul_idx2 < |psi|::MAX_INSTS && ir.insts[mul_idx2].op == |psi|::OP_SHL);
+    // Verify emitted native x86-64 machine code genuinely changed (imul vs shl)!
+    require_ok(buffers_differ(@out_unopt.bytes[..], out_unopt.len, @out_opt.bytes[..], out_opt.len));
+}
+
+// Experiment C: `obj_verify.omg::run_backend_validators` fails closed on unprovided/unimplemented bits
+machine int3_backend_validators_fail_closed()
+    satisfies Mark4Phase0IntegrationTests::run
+    crashes? Trap
+{
+    let empty_image: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    // Positive control: empty image fails PublishedObject.
+    require_ok(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK);
+
+    // Fixed Defect 1A: Bits 1..=3 MUST fail closed instead of returning CHK_OK!
+    require_ok(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], |ov|::VAL_INSTALLATION_ADMISSION) != |cst|::CHK_OK);
+    require_ok(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], |ov|::VAL_PROVIDER_ADMISSION) != |cst|::CHK_OK);
+    require_ok(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], |ov|::VAL_PROVIDER_CORRESPONDENCE) != |cst|::CHK_OK);
+
+    // Build valid minimal ELF64 container.
+    mutable out_buf: |obuf|::OutputBuffer;
+    |obuf|::reset_output(@mutable out_buf);
+    out_buf.ok = true;
+    out_buf.bytes[0] = 195u8;
+    out_buf.len = 1;
+    out_buf.decl_emitted[1] = 1;
+    out_buf.decl_offsets[1] = 0;
+    mutable elf_img: |elf64|::Elf64Image;
+    require_ok(|elf64|::emit_elf64(@out_buf, 1, @mutable elf_img));
+    let elf_len: u64 = elf_img.len;
+    let pub_ok: bool = match elf_len > 0 && elf_len <= elf_img.bytes.length {
+        true -> |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @elf_img.bytes[0..elf_len], |ov|::VAL_PUBLISHED_OBJECT) == |cst|::CHK_OK,
+        _ -> false
+    };
+    let corresp_rejected: bool = match elf_len > 0 && elf_len <= elf_img.bytes.length {
+        true ->
+            |ov|::run_backend_validators(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elf_len],
+                |ov|::VAL_TARGET_OP_CORRESPONDENCE | |ov|::VAL_FIXED_FRAME_CORRESPONDENCE
+            ) != |cst|::CHK_OK,
+        _ -> false
+    };
+    // Positive control: PublishedObject passes on valid ELF64.
+    require_ok(pub_ok);
+    // Fixed Defect 1B: Correspondence validators fail closed on raw ELF64!
+    require_ok(corresp_rejected);
+}
