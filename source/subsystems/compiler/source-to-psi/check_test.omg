@@ -6019,6 +6019,49 @@ machine check_m6_type_eq_nested_shr_and_depth_cap(
     require_true(test_check_m6_type_eq_nested_shr_and_depth_cap(ts, prog, mono, ir, cs));
 }
 
+machine check_scalar_types_in_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let mixed: @[u8] = "machine use_value<Kind>(count: u64) -> u64 requires count > 0u64 && (Kind == u8 || Kind == i64) { 70 } machine main() -> u64 { use_value::<i64>(1) }";
+    require_true(compile_and_check_mono(mixed, ts, prog, mono, ir, cs));
+    let zero: @[u8] = "machine use_value<Kind>(count: u64) -> u64 requires count > 0u64 && (Kind == u8 || Kind == i64) { 70 } machine main() -> u64 { use_value::<i64>(0) }";
+    require_true(!compile_and_check_mono(zero, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let nested_value: @[u8] = "machine outer<Kind>(value: @Kind, count:u64)->u64 requires Kind == u8 || Kind == i64, count > 0u64 { child(value, count) machine child(value: @Kind, count:u64)->u64 requires count > 0u64 && (Kind == u8 || Kind == i64) { 70 } } machine main(){ let item:i64 = 1i64; _ = outer::<i64>(@item, 1); }";
+    require_true(compile_and_check_mono(nested_value, ts, prog, mono, ir, cs));
+    let two_types: @[u8] = "machine outer<Kind>(value:@Kind) -> u64 requires Kind == u8 || Kind == i64 { child(value) machine child(value:@Kind) -> u64 requires Kind == u8 || Kind == i64 { 70 } } machine main() { let first:i64=1i64; let second:u8=2u8; _ = outer::<i64>(@first); _ = outer::<u8>(@second); }";
+    require_true(compile_and_check_mono(two_types, ts, prog, mono, ir, cs));
+    let second_fails: @[u8] = "machine outer<Kind>(value:@Kind) -> u64 requires Kind == u8 || Kind == i64 { child(value) machine child(value:@Kind) -> u64 requires Kind == i64 { 70 } } machine main() { let first:i64=1i64; let second:u8=2u8; _ = outer::<i64>(@first); _ = outer::<u8>(@second); }";
+    require_true(!compile_and_check_mono(second_fails, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let first_fails: @[u8] = "machine outer<Kind>(value:@Kind) -> u64 requires Kind == u8 || Kind == i64 { child(value) machine child(value:@Kind) -> u64 requires Kind == i64 { 70 } } machine main() { let first:i64=1i64; let second:u8=2u8; _ = outer::<u8>(@second); _ = outer::<i64>(@first); }";
+    require_true(!compile_and_check_mono(first_fails, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let same_name: @[u8] = "machine outer<Kind>() -> u64 { child(1) machine child(Kind: u64) -> u64 requires Kind == 1u64 { 70 } } machine main() { _ = outer::<i64>(); }";
+    require_true(compile_and_check_mono(same_name, ts, prog, mono, ir, cs));
+    let wrong_value: @[u8] = "machine outer<Kind>() -> u64 { child(2) machine child(Kind: u64) -> u64 requires Kind == 1u64 { 70 } } machine main() { _ = outer::<i64>(); }";
+    require_true(!compile_and_check_mono(wrong_value, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let right_shadow: @[u8] = "machine outer<Kind>() -> u64 { child(1) machine child(u8: u64) -> u64 requires Kind == u8 { 70 } } machine main() { _ = outer::<u8>(); }";
+    require_true(!compile_and_check_mono(right_shadow, ts, prog, mono, ir, cs));
+    let applied: @[u8] = "data Buffer<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>() -> u64 requires Kind == Buffer<Item, Count> && (Item == u8 || Item == i64) { 70 } machine main() { _ = pack::<Buffer<u8, 4>, u8, 4>(); }";
+    require_true(compile_and_check_mono(applied, ts, prog, mono, ir, cs));
+    let wrong_count: @[u8] = "data Buffer<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>() -> u64 requires Kind == Buffer<Item, Count> && (Item == u8 || Item == i64) { 70 } machine main() { _ = pack::<Buffer<u8, 4>, u8, 5>(); }";
+    require_true(!compile_and_check_mono(wrong_count, ts, prog, mono, ir, cs));
+    let checked_count: @[u8] = "machine outer<Kind>(count:u64)->u64 requires Kind == u8 && count > 0u64 { 70 } machine main() { _ = outer::<u8>(1); }";
+    require_true(compile_and_check_mono(checked_count, ts, prog, mono, ir, cs));
+    let zero_count: @[u8] = "machine outer<Kind>(count:u64)->u64 requires Kind == u8 && count > 0u64 { 70 } machine main() { _ = outer::<u8>(0); }";
+    require_true(!compile_and_check_mono(zero_count, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let unknown: @[u8] = "machine outer<Kind>() -> u64 { child() machine child() -> u64 requires Kind == u8 || Kind == Missing { 70 } } machine main() -> u64 { outer::<u8>() }";
+    require_true(!compile_and_check_mono(unknown, ts, prog, mono, ir, cs));
+    let shadowed: @[u8] = "machine outer<Kind>() -> u64 { child(1) machine child(Kind: u64) -> u64 requires Kind == u8 || Kind == i64 { 70 } } machine main() -> u64 { outer::<i64>() }";
+    require_true(!compile_and_check_mono(shadowed, ts, prog, mono, ir, cs));
+}
+
 machine check_m7_traits_satisfies_and_dispatch(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

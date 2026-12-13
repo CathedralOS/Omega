@@ -1037,6 +1037,7 @@ public machine find_clause_end(
                 let is_clause_kw: bool = is_header_clause_kw(k) && !is_selection_segment;
                 let is_ev_brace: bool = k == |lex|::TOK_LBRACE && previous_kind == |lex|::TOK_ARROW;
                 transition {
+                    type_equality && depth == 0 && angles == 0 && k == |lex|::TOK_AMP2 -> walk(ts, cur + 1, depth, allow_semi, false, 0),
                     type_equality && depth == 0 && k == |lex|::TOK_LT && angles < 8 -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles + 1),
                     depth == 0 && k == |lex|::TOK_GT && angles > 0 -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles - 1),
                     depth == 0 && k == |lex|::TOK_SHR && angles >= 2 -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles - 2),

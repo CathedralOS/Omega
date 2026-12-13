@@ -218,9 +218,59 @@ public machine scan_one_contract_clause(
     ) == |lex|::TOK_EQ2 && |icor|::find_type_gparam_idx(src, prog, fgp, gpc, ts.tokens[i].start, ts.tokens[i].len) > 0;
     let end_i: u64 = |icor|::find_clause_end(ts, i, allow_semi, type_equality);
     transition end_i > i && end_i < |lex|::TOK_LAST {
-        true -> push_clause(src, ts, i, end_i, kind, first_p, p_cnt, fgp, gpc, grp_id, prog),
+        true -> {
+            let prefix: u64 = match type_equality {
+                true -> type_prefix(ts, i, end_i, 0, 0, false),
+                _ -> end_i
+            };
+            transition {
+                prefix == 0 -> push_runtime(src, ts, i, end_i, kind, first_p, p_cnt, prog),
+                prefix == end_i -> push_clause(src, ts, i, end_i, kind, first_p, p_cnt, fgp, gpc, grp_id, prog),
+                prefix > i && prefix < end_i && prefix + 1 < end_i -> {
+                    let equations: u64 = |ityp|::try_record_type_eq_req(src, ts, i, prefix, fgp, gpc, grp_id, prog);
+                    transition equations == 1 {
+                        true -> |icor|::OneClauseRes { next_tok: prefix + 1, added_req: 1, added_contract: 0 },
+                        _ -> err_oc(prog, |icor|::tok_start(ts, i))
+                    }
+                },
+                _ -> err_oc(prog, |icor|::tok_start(ts, i))
+            }
+        },
         _ -> err_oc(prog, |icor|::tok_start(ts, i))
     }
+
+    // Distribute a mandatory leading equation only across a conjunction.
+    // Keep both sides of a top-level disjunction in one Boolean expression.
+    machine type_prefix(
+        ts: @|lex|::TokenStream,
+        cursor: u64,
+        end: u64,
+        depth: u64,
+        first_and: u64,
+        has_top_level_or: bool
+    ) -> u64
+        requires cursor <= end, end < |lex|::TOK_LAST, depth <= |lex|::TOK_LAST
+        terminates by end - cursor
+    {
+        transition cursor < end && cursor < |lex|::TOK_LAST {
+            true -> {
+                let token: u16 = |icor|::tok_kind(ts, cursor);
+                transition {
+                    depth == 0 && first_and == 0 && token == |lex|::TOK_AMP2 -> type_prefix(ts, cursor + 1, end, depth, cursor, has_top_level_or),
+                    depth == 0 && token == |lex|::TOK_PIPE2 -> type_prefix(ts, cursor + 1, end, depth, first_and, true),
+                    depth < |lex|::TOK_LAST && (token == |lex|::TOK_LPAREN || token == |lex|::TOK_LBRACKET || token == |lex|::TOK_LBRACE) ->
+                        type_prefix(ts, cursor + 1, end, depth + 1, first_and, has_top_level_or),
+                    depth > 0 && (token == |lex|::TOK_RPAREN || token == |lex|::TOK_RBRACKET || token == |lex|::TOK_RBRACE) ->
+                        type_prefix(ts, cursor + 1, end, depth - 1, first_and, has_top_level_or),
+                    _ -> type_prefix(ts, cursor + 1, end, depth, first_and, has_top_level_or)
+                }
+            },
+            first_and == 0 -> end,
+            has_top_level_or == true -> 0,
+            _ -> first_and
+        }
+    }
+
     machine err_oc(
         prog: @mutable |pops|::ProgramArena,
         pos: u64
