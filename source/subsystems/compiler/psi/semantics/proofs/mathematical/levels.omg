@@ -185,8 +185,7 @@ public machine level_parameter_arity(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -300,15 +299,13 @@ machine normal_record_param(
         true -> {
             form.constant = offset;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match offset > form.max_param_offset {
         true -> {
             form.max_param_offset = offset;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let n: u64 = form.count;
     match n == 0u64 {
@@ -341,10 +338,9 @@ machine normal_record_param(
                                         true -> {
                                             form.offsets[last_index] = offset;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     },
-                                _ -> insert_sorted(form, param, offset, 0u64, n)
+                                _ -> insert_sorted(form, param, offset, n)
                             }
                     }
                 },
@@ -354,51 +350,52 @@ machine normal_record_param(
             }
     }
 
+    machine lower_bound_param(
+        form: @NormalLevel,
+        target: u32,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= MAX_NORMAL_PARAMS
+        ensures result <= high_index
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match form.params[mid_index] < target {
+                    true -> lower_bound_param(form, target, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                    _ -> lower_bound_param(form, target, low_index, mid_index, steps_remaining - 1u64)
+                }
+            },
+            _ -> low_index
+        }
+    }
+
     machine insert_sorted(
         form: @mutable NormalLevel,
         param: u32,
         offset: u64,
-        param_index: u64,
         n: u64
     )
-        requires param_index <= n && n <= MAX_NORMAL_PARAMS
-        terminates by n - param_index
+        requires n <= MAX_NORMAL_PARAMS
     {
-        transition param_index < n {
-            true -> {
-                let p: u32 = form.params[param_index];
-                match p == param {
-                    true ->
-                        match offset > form.offsets[param_index] {
-                            true -> {
-                                form.offsets[param_index] = offset;
-                            },
-                            _ -> {
-                            }
-                        },
-                    _ ->
-                        match p > param {
-                            true ->
-                                match n < MAX_NORMAL_PARAMS {
-                                    true -> {
-                                        shift_right(form, n, param_index);
-                                        form.params[param_index] = param;
-                                        form.offsets[param_index] = offset;
-                                        form.count = n + 1u64;
-                                    },
-                                    _ -> {
-                                        form.ok = false;
-                                    }
-                                },
-                            _ -> insert_sorted(form, param, offset, param_index + 1u64, n)
-                        }
-                }
-            },
+        let insert_at: u64 = lower_bound_param(form, param, 0u64, n, 64u64);
+        match insert_at < n && form.params[insert_at] == param {
+            true ->
+                match offset > form.offsets[insert_at] {
+                    true -> {
+                        form.offsets[insert_at] = offset;
+                    },
+                    _ -> {}
+                },
             _ ->
                 match n < MAX_NORMAL_PARAMS {
                     true -> {
-                        form.params[n] = param;
-                        form.offsets[n] = offset;
+                        shift_right(form, n, insert_at);
+                        form.params[insert_at] = param;
+                        form.offsets[insert_at] = offset;
                         form.count = n + 1u64;
                     },
                     _ -> {
@@ -423,8 +420,7 @@ machine normal_record_param(
                 form.offsets[pos] = form.offsets[prev];
                 shift_right(form, prev, stop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -446,8 +442,7 @@ public machine level_normalize(
         true -> {
             form.constant = 0u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     form
 
@@ -463,8 +458,7 @@ public machine level_normalize(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -480,8 +474,7 @@ public machine level_normalize(
                 buf[slot_index] = 0u64;
                 zero_u64(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -518,8 +511,7 @@ public machine level_normalize(
                                             true -> {
                                                 form.constant = v;
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                         walk(nodes, len, pend_h, pend_off, next_sp, form, remaining_steps - 1u64)
                                     },
@@ -562,8 +554,7 @@ public machine level_normalize(
                         }
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -739,8 +730,7 @@ public machine level_instantiate(
                 buf[slot_index] = 0u8;
                 zero_u8(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -756,8 +746,7 @@ public machine level_instantiate(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
