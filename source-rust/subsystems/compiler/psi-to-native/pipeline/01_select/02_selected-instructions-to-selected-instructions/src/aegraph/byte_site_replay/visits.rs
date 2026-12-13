@@ -34,9 +34,55 @@ struct Call {
     input_views: Vec<InputView>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScalarOrigin {
+    Matching,
+    Different { expected: u64, actual: u64 },
+    Transport { expected: u64 },
+    Scratch { expected: u64 },
+}
+
+impl ScalarOrigin {
+    // A reused writer may be a transport or scratch register.
+    // Neither can supply an authored source ID.
+    fn read(origin: &str, expected: u64) -> (u32, Self) {
+        let (instruction, identity) = if let Some(result) =
+            origin.strip_prefix("InstructionResult{instruction:SelectedInstructionId(")
+        {
+            let (instruction, value) = result.split_once("),source_value:ValueId(").unwrap();
+            let actual = positive(value.strip_suffix(")}").unwrap());
+            (
+                instruction,
+                if actual == expected {
+                    Self::Matching
+                } else {
+                    Self::Different { expected, actual }
+                },
+            )
+        } else if let Some(transport) =
+            origin.strip_prefix("AbiTransport{instruction:SelectedInstructionId(")
+        {
+            let (instruction, place) = transport.split_once("),place:PlaceId(").unwrap();
+            let (place, offset) = place.split_once("),byte_offset:").unwrap();
+            positive(place);
+            offset.strip_suffix('}').unwrap().parse::<u64>().unwrap();
+            (instruction, Self::Transport { expected })
+        } else {
+            let scratch = origin
+                .strip_prefix("InstructionScratch{instruction:SelectedInstructionId(")
+                .expect("unknown scalar register origin");
+            let (instruction, operand) = scratch.split_once("),operand:").unwrap();
+            operand.strip_suffix('}').unwrap().parse::<u16>().unwrap();
+            (instruction, Self::Scratch { expected })
+        };
+        (instruction.parse().unwrap(), identity)
+    }
+}
+
 pub(super) struct ScalarInput {
     pub(super) register: usize,
     pub(super) producer: u32,
+    pub(super) origin: ScalarOrigin,
     pub(super) call: usize,
 }
 
@@ -54,6 +100,7 @@ struct Contract {
 
 #[derive(Default)]
 struct ArmInputs {
+    final_snapshot: bool,
     calls: usize,
     checked: usize,
     scalar_registers: usize,
@@ -184,14 +231,6 @@ impl ArmInputs {
             self.check_scalar(source, input, registers, position, scalars);
             self.checked += 1;
         }
-        if inputs
-            .as_slice()
-            .first()
-            .is_some_and(|input| input.fixed == Some((0, 16)))
-        {
-            inputs.next();
-            self.private += 1;
-        }
         // Each vector lane has Q, D and S views. Check the lane and class
         // without assuming the argument's floating-point precision.
         for (number, source) in vectors {
@@ -203,6 +242,16 @@ impl ArmInputs {
             );
             self.check_scalar(source, input, registers, position, scalars);
             self.vectors += 1;
+        }
+        // Selection appends the private X8 result pointer after both
+        // argument banks. It is not part of the ordinary X register list.
+        if inputs
+            .as_slice()
+            .first()
+            .is_some_and(|input| input.fixed == Some((0, 16)))
+        {
+            inputs.next();
+            self.private += 1;
         }
         // The optional suspension owner is appended after ordinary inputs.
         match inputs.as_slice() {
@@ -239,19 +288,17 @@ impl ArmInputs {
             field(source, "scalar_type: ").replace(' ', ""),
             "wrong ARM64 scalar type"
         );
-        let result = declaration
-            .next()
-            .unwrap()
-            .strip_prefix("InstructionResult{instruction:SelectedInstructionId(")
-            .expect("missing ARM64 scalar result");
-        let (instruction, value) = result.split_once("),source_value:ValueId(").unwrap();
-        let producer = instruction.parse::<u32>().unwrap();
-        assert_eq!(
-            positive(value.strip_suffix(")}").unwrap()),
-            expected,
-            "wrong ARM64 scalar identity"
-        );
+        let origin = declaration.next().unwrap();
+        let (producer, origin) = ScalarOrigin::read(origin, expected);
+        if !self.final_snapshot {
+            assert_eq!(
+                origin,
+                ScalarOrigin::Matching,
+                "wrong ARM64 scalar identity"
+            );
+        }
         scalars.push(ScalarInput {
+            origin,
             register: input.register,
             producer,
             call: position,
@@ -445,6 +492,12 @@ impl Call {
 }
 
 impl Visits {
+    pub(super) fn output() -> Self {
+        let mut result = Self::default();
+        result.arm_inputs.final_snapshot = true;
+        result
+    }
+
     pub(super) fn record(&mut self, line: &str) {
         let mut fields = line.split('\t');
         let mut header = fields.next().unwrap().split(' ');
@@ -577,7 +630,10 @@ impl Visits {
             let call = calls.next_if(|call| call.instruction == instruction);
             if let Some(call) = call {
                 assert_eq!(call.terminator, kind == b't', "wrong terminator");
-                assert!(matches!(kind, b't' | b'b' | b's' | b'u' | b'n'));
+                assert!(
+                    matches!(kind, b't' | b'b' | b's' | b'u' | b'n')
+                        || (self.arm_inputs.final_snapshot && kind == b'i')
+                );
                 assert!(
                     parts.map(positive).eq(call.operations.iter().copied()),
                     "wrong call operations"
@@ -666,6 +722,7 @@ impl Visits {
                 calls,
                 checked,
                 scalar_registers,
+                final_snapshot: _,
                 vectors,
                 private,
             } = self.arm_inputs;
@@ -722,6 +779,7 @@ mod tests {
             bindings.check_scalar_inputs(&[super::ScalarInput {
                 register: 0,
                 producer: 47,
+                origin: super::ScalarOrigin::Matching,
                 call,
             }]);
         };
@@ -810,9 +868,16 @@ mod tests {
         let vector = "Register { register: Aarch64V(1) }";
         let pair = format!("{vector}, {integer}");
         assert_eq!(
-            check(&pair, &[(0, 2), (0, 16), (3, 70), (0, 38)]),
+            check(&pair, &[(0, 2), (3, 70), (0, 16), (0, 38)]),
             (1, 1, 2)
         );
+        for inputs in [
+            [(0, 2), (0, 16), (3, 70), (0, 38)],
+            [(0, 2), (3, 70), (0, 38), (0, 16)],
+            [(0, 2), (3, 70), (0, 16), (0, 16)],
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&pair, &inputs)).is_err());
+        }
         for (locations, inputs) in [
             (pair.clone(), [(0, 2), (3, 67)]),
             (pair, [(3, 70), (0, 2)]),

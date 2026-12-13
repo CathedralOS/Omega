@@ -1,0 +1,407 @@
+//! Compare final call operands with the last visit of each selected function.
+//! Origin replay independently checks retained paths, order and payloads.
+//! Preserve changed labels even when both writers produce the same word.
+use super::{
+    FinalGaps, Plan, TARGETS,
+    bindings::Input,
+    visits::{ScalarInput, ScalarOrigin, Visits},
+};
+
+#[derive(Default)]
+pub(super) struct Audit {
+    pending: Vec<Frame>,
+    visits: Vec<Observation>,
+    outputs: Vec<Observation>,
+}
+
+struct Frame {
+    serial: usize,
+    machine: u64,
+    sites: String,
+    operands: Option<String>,
+    calls: Visits,
+}
+
+struct Observation {
+    serial: usize,
+    machine: u64,
+    target: usize,
+    values: Vec<Value>,
+}
+
+struct Value {
+    origin: ScalarOrigin,
+    literal: Option<u64>,
+}
+
+fn values(input: &Input, scalars: &[ScalarInput]) -> Vec<Value> {
+    scalars
+        .iter()
+        .map(|scalar| Value {
+            origin: scalar.origin,
+            literal: input.call_literal(scalar),
+        })
+        .collect()
+}
+
+fn plan(plans: &[Plan], serial: usize) -> &Plan {
+    plans
+        .iter()
+        .rev()
+        .find(|plan| plan.serial == serial)
+        .expect("missing output stage")
+}
+
+impl Audit {
+    pub(super) fn start(&mut self, serial: usize, machine: u64, sites: &str, plans: &[Plan]) {
+        if plan(plans, serial).owner != serial {
+            self.pending.push(Frame {
+                serial,
+                machine,
+                sites: sites.to_owned(),
+                operands: None,
+                calls: Visits::output(),
+            });
+        }
+    }
+
+    pub(super) fn record(&mut self, line: &str, plans: &[Plan]) {
+        let mut fields = line.splitn(4, ' ');
+        let kind = fields.next().unwrap();
+        let serial = fields.next().unwrap().parse().unwrap();
+        let machine = fields.next().unwrap().parse().unwrap();
+        let stage = plan(plans, serial);
+        if stage.owner == serial {
+            assert!(!kind.starts_with("DAGFINAL"), "final evidence on input");
+            return;
+        }
+        let index = self
+            .pending
+            .iter()
+            .position(|frame| (frame.serial, frame.machine) == (serial, machine))
+            .expect("no active output function");
+        let frame = &mut self.pending[index];
+        let tail = fields.next().unwrap();
+        match kind {
+            "DAGFINAL1" => {
+                assert!(frame.operands.is_none(), "duplicate final operands");
+                assert!(
+                    !tail.contains(' ') && tail != "!!",
+                    "invalid final operands"
+                );
+                frame.operands = Some(tail.to_owned());
+            }
+            "DAGCALL1" | "DAGCONTRACT1" => {
+                assert!(frame.operands.is_some(), "missing final operands");
+                frame.calls.record(&line.replacen("DAG", "DAGVISIT", 1));
+            }
+            "DAGABI1" => {
+                let mut frame = self.pending.swap_remove(index);
+                let operands = frame.operands.expect("missing final operands");
+                let (counts, _) = tail.split_once('\t').unwrap();
+                frame
+                    .calls
+                    .record(&format!("DAGVISIT1 {serial} {machine} {counts}"));
+                let scalars = frame.calls.bind(
+                    serial,
+                    machine,
+                    TARGETS[stage.target],
+                    &frame.sites,
+                    &operands,
+                );
+                let input = Input::new(serial, 0, &frame.sites, &operands);
+                input.check_scalar_inputs(&scalars);
+                self.outputs.push(Observation {
+                    serial,
+                    machine,
+                    target: stage.target,
+                    values: values(&input, &scalars),
+                });
+            }
+            _ => panic!("unsupported final record"),
+        }
+    }
+
+    pub(super) fn visit(&mut self, serial: usize, machine: u64, target: usize) {
+        self.visits.push(Observation {
+            serial,
+            machine,
+            target,
+            values: Vec::new(),
+        });
+    }
+
+    pub(super) fn inputs(&mut self, input: &Input, scalars: &[ScalarInput]) {
+        let visit = self.visits.last_mut().unwrap();
+        assert_eq!(visit.serial, input.serial);
+        visit.values = values(input, scalars);
+    }
+
+    pub(super) fn finish(mut self, plans: &[Plan]) -> FinalGaps {
+        assert!(self.pending.is_empty(), "unclosed output function");
+        let mut totals = Totals::default();
+        self.outputs
+            .sort_unstable_by_key(|row| (row.serial, row.machine));
+        let mut outputs = self.outputs.as_slice();
+        let mut functions = 0;
+        // Different targets may finish in reverse order. The main
+        // inventory groups plans by owner, outputs by completion serial.
+        let mut stages = plans
+            .iter()
+            .filter(|stage| stage.owner != stage.serial)
+            .collect::<Vec<_>>();
+        stages.sort_unstable_by_key(|stage| stage.serial);
+        for output in stages {
+            let count = output.functions;
+            let (group, rest) = outputs.split_at(count);
+            outputs = rest;
+            let mut visits = self
+                .visits
+                .iter()
+                .filter(|visit| {
+                    visit.target == output.target
+                        && output.owner < visit.serial
+                        && visit.serial < output.serial
+                })
+                .collect::<Vec<_>>();
+            visits.sort_unstable_by_key(|visit| (visit.machine, visit.serial));
+            for row in group {
+                assert_eq!(row.serial, output.serial);
+                let end = visits.partition_point(|visit| visit.machine <= row.machine);
+                let prior = visits[..end]
+                    .last()
+                    .filter(|visit| visit.machine == row.machine);
+                let before = prior.map_or(&[][..], |visit| visit.values.as_slice());
+                assert_eq!(before.len(), row.values.len(), "changed scalar input count");
+                for (slot, (original, retained)) in before.iter().zip(&row.values).enumerate() {
+                    if original.literal.is_some() && retained.literal.is_none() {
+                        eprintln!(
+                            "DAG final lost literal stage={} machine={} scalar={slot} visit_word={:?}",
+                            output.serial, row.machine, original.literal
+                        );
+                    }
+                    if retained.origin != ScalarOrigin::Matching {
+                        eprintln!(
+                            "DAG final changed origin stage={} machine={} scalar={slot} origin={:?} visit_word={:?} final_word={:?}",
+                            output.serial,
+                            row.machine,
+                            retained.origin,
+                            original.literal,
+                            retained.literal
+                        );
+                    }
+                    totals.compare(original, retained);
+                }
+                functions += 1;
+            }
+        }
+        assert!(outputs.is_empty(), "extra final observations");
+        eprintln!(
+            "DAG final operands functions={functions} scalar_registers={} literal_pairs={} missing_literals={} changed_origins={} different_ids={} transports={} scratch={} changed_equal_literals={} changed_unresolved={}",
+            totals.checked,
+            totals.literals,
+            totals.missing,
+            totals.changed,
+            totals.changed - totals.transports - totals.scratch,
+            totals.transports,
+            totals.scratch,
+            totals.shared,
+            totals.changed - totals.shared
+        );
+        // Equal words never authorize a change of origin. Defer the
+        // separate strict identity assertion until after the cost reports.
+        FinalGaps {
+            changed_origins: totals.changed,
+            missing_literals: totals.missing,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Totals {
+    checked: usize,
+    literals: usize,
+    missing: usize,
+    changed: usize,
+    transports: usize,
+    scratch: usize,
+    shared: usize,
+}
+
+impl Totals {
+    fn compare(&mut self, original: &Value, retained: &Value) {
+        self.checked += 1;
+        let changed = retained.origin != ScalarOrigin::Matching;
+        self.changed += usize::from(changed);
+        self.transports += usize::from(matches!(retained.origin, ScalarOrigin::Transport { .. }));
+        self.scratch += usize::from(matches!(retained.origin, ScalarOrigin::Scratch { .. }));
+        if let Some(before) = original.literal {
+            let Some(after) = retained.literal else {
+                self.missing += 1;
+                return;
+            };
+            assert_eq!(before, after, "changed final scalar constant");
+            self.literals += 1;
+            self.shared += usize::from(changed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stage(serial: usize, owner: usize, target: usize) -> Plan {
+        Plan {
+            serial,
+            owner,
+            target,
+            functions: 1,
+            instructions: 2,
+            arguments: None,
+        }
+    }
+
+    #[test]
+    fn different_architectures_can_finish_in_reverse_order() {
+        let plans = [
+            stage(0, 0, 1),
+            stage(5, 0, 1),
+            stage(1, 1, 0),
+            stage(4, 1, 0),
+        ];
+        let mut audit = Audit::default();
+        audit.visit(2, 7, 1);
+        audit.visit(3, 9, 0);
+        for (serial, machine) in [(4, 9), (5, 7)] {
+            audit.start(serial, machine, "i0,t1,", &plans);
+            audit.record(&format!("DAGFINAL1 {serial} {machine} !~~~;~~~;!"), &plans);
+            audit.record(
+                &format!("DAGABI1 {serial} {machine} 0 0\tSome([])\tSome([])"),
+                &plans,
+            );
+        }
+        assert_eq!(audit.finish(&plans), FinalGaps::default());
+    }
+
+    #[test]
+    fn known_constants_require_word_and_origin_checks() {
+        let check = |word, origin| {
+            let plans = [stage(0, 0, 1), stage(2, 0, 1)];
+            let mut audit = Audit::default();
+            audit.visit(1, 7, 1);
+            audit.visits[0].values.push(Value {
+                origin: ScalarOrigin::Matching,
+                literal: Some(3),
+            });
+            audit.outputs.push(Observation {
+                serial: 2,
+                machine: 7,
+                target: 1,
+                values: vec![Value {
+                    origin,
+                    literal: word,
+                }],
+            });
+            audit.finish(&plans)
+        };
+        let origins = [
+            ScalarOrigin::Matching,
+            ScalarOrigin::Different {
+                expected: 1,
+                actual: 2,
+            },
+            ScalarOrigin::Transport { expected: 1 },
+            ScalarOrigin::Scratch { expected: 1 },
+        ];
+        for origin in origins {
+            let changed_origins = usize::from(origin != ScalarOrigin::Matching);
+            assert_eq!(
+                check(Some(3), origin),
+                FinalGaps {
+                    changed_origins,
+                    missing_literals: 0
+                }
+            );
+            assert_eq!(
+                check(None, origin),
+                FinalGaps {
+                    changed_origins,
+                    missing_literals: 1
+                }
+            );
+            assert!(std::panic::catch_unwind(|| check(Some(4), origin)).is_err());
+        }
+    }
+
+    #[test]
+    fn an_empty_or_duplicate_snapshot_cannot_fill_a_gap() {
+        let plans = [stage(0, 0, 1), stage(1, 0, 1)];
+        for lines in [
+            ["DAGFINAL1 1 7 !!", ""],
+            ["DAGFINAL1 1 7 !~~~;~~~;!", "DAGFINAL1 1 7 !~~~;~~~;!"],
+            ["DAGABI1 1 7 0 0\tSome([])\tSome([])", ""],
+            ["DAGFINAL1 0 7 !~~~;~~~;!", ""],
+            ["DAGFINAL1 1 8 !~~~;~~~;!", ""],
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| {
+                    let mut audit = Audit::default();
+                    audit.start(1, 7, "i0,t1,", &plans);
+                    for line in lines.into_iter().filter(|line| !line.is_empty()) {
+                        audit.record(line, &plans);
+                    }
+                })
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn final_call_uses_its_own_writer_even_when_ids_change() {
+        // At the visit, register 23 copies 3 from register 22. The
+        // final writer materializes it directly into another register.
+        let read = |word, value, writer| {
+            let plans = [stage(0, 0, 1), stage(2, 0, 1)];
+            let mut audit = Audit::default();
+            let origin = match value {
+                0 => format!(
+                    "InstructionScratch {{ instruction: SelectedInstructionId({writer}), operand: 0 }}"
+                ),
+                3 => format!(
+                    "AbiTransport {{ instruction: SelectedInstructionId({writer}), place: PlaceId(7), byte_offset: 0 }}"
+                ),
+                _ => format!(
+                    "InstructionResult {{ instruction: SelectedInstructionId({writer}), source_value: ValueId({value}) }}"
+                ),
+            };
+            let placement = "ValuePlacement { locations: [Register { register: Aarch64X(0) }] }";
+            let target = "Machine(MachineId(23))";
+            audit.visit(1, 7, 1);
+            audit.visits[0].values.push(Value {
+                origin: ScalarOrigin::Matching,
+                literal: Some(3),
+            });
+            audit.start(2, 7, "i19.6,i21.6,t22,", &plans);
+            audit.record(&format!("DAGFINAL1 2 7 0~0~u64~{}~None~None~;!MaterializeI64{{value:Unsigned({word})}}~~0,~v1,;CallUnit{{target:{target}}}~0,~~v1,;~~~;!",origin.replace(' ',"")), &plans);
+            audit.record(&format!("DAGCALL1 2 7 0 21 body\tCallUnit {{ target: {target} }}\t[SelectedOperand {{ operand: 0, virtual_register: VirtualRegisterId(0), access: Use, class: RegisterClassId(0), fixed_view: Some(RegisterViewId(0)), tied_to: None, early_clobber: false }}]\t[]\t[]\t[]\tSelectedInstructionProvenanceData {{ operations: [OperationId(6)], values: [ValueId(1)], edges: [], obligations: [], work: [] }}\t[Some(VirtualRegister {{ id: VirtualRegisterId(0), scalar_type: u64, class: RegisterClassId(0), origin: {origin}, definition_site: None, entry_fixed_view: None }})]"),&plans);
+            audit.record(&format!("DAGCONTRACT1 2 7 0 21\tOperation(OperationId(6))\t[]\tauthored\t{target}\t[Scalar {{ source: AbstractResult {{ value: ValueId(1), scalar_type: u64 }}, placement: {placement} }}]\t[{placement}]\t[]\tNone"), &plans);
+            audit.record("DAGABI1 2 7 1 1\tSome([])\tSome([])", &plans);
+            audit.finish(&plans)
+        };
+        assert_eq!(read(3, 1, 19), FinalGaps::default());
+        for value in [0, 2, 3] {
+            assert_eq!(
+                read(3, value, 19),
+                FinalGaps {
+                    changed_origins: 1,
+                    missing_literals: 0
+                }
+            );
+            assert!(std::panic::catch_unwind(|| read(3, value, 18)).is_err());
+        }
+        for (word, writer) in [(4, 19), (3, 18)] {
+            assert!(std::panic::catch_unwind(|| read(word, 1, writer)).is_err());
+        }
+    }
+}

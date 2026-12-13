@@ -2,6 +2,7 @@
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
 mod origins;
+mod outputs;
 mod sealed;
 mod visits;
 
@@ -56,6 +57,7 @@ impl std::fmt::Display for Evidence {
 #[derive(Default)]
 pub(super) struct Coverage {
     calls: Option<visits::Visits>,
+    outputs: Option<outputs::Audit>,
     origins: Option<origins::Audit>,
     sealed: sealed::Audit,
     pub(super) shift_catalog: Option<ShiftCatalog>,
@@ -73,6 +75,12 @@ pub(super) struct Coverage {
     observed: Vec<Span>,
     emptied: Vec<Span>,
     totals: [Totals; 2],
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct FinalGaps {
+    pub(super) changed_origins: usize,
+    pub(super) missing_literals: usize,
 }
 
 #[derive(Default)]
@@ -238,6 +246,13 @@ impl Coverage {
         self.calls = Some(Default::default());
         self.origins = Some(Default::default());
     }
+    pub(super) fn require_final_operands(&mut self) {
+        assert!(
+            self.calls.is_some(),
+            "final operands require visit evidence"
+        );
+        self.outputs = Some(Default::default());
+    }
     fn visit(&mut self, visit: usize, target: usize, machine: u64, sites: &str) {
         self.serials.push(visit);
         let totals = &mut self.totals[target];
@@ -323,6 +338,13 @@ impl Coverage {
         {
             self.sealed.record(line);
             return None;
+        }
+        if let Some(outputs) = &mut self.outputs
+            && ["DAGCALL", "DAGCONTRACT", "DAGFINAL", "DAGABI"]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        {
+            outputs.record(line, &self.plans);
         }
         if let Some(origins) = &mut self.origins
             && [
@@ -450,6 +472,9 @@ impl Coverage {
             let sites = fields.next().unwrap();
             if let Some(origins) = &mut self.origins {
                 origins.snapshot(serial, machine, sites);
+                if let Some(outputs) = &mut self.outputs {
+                    outputs.start(serial, machine, sites, &self.plans);
+                }
             }
             for (kind, operations) in instructions(sites) {
                 assert!(matches!(kind, b'i' | b't'));
@@ -485,9 +510,15 @@ impl Coverage {
                 .and_then(|plan| plan.arguments.as_mut().map(|table| (plan.serial, table)));
             self.passes.last_mut().unwrap().1.argument_owner =
                 arguments.as_ref().map(|(owner, _)| *owner);
+            if let Some(outputs) = &mut self.outputs {
+                outputs.visit(serial, machine, architecture);
+            }
             if remaining != 0 || !scalars.is_empty() || (arguments.is_some() && operands != "!!") {
                 let input = bindings::Input::new(serial, remaining, sites, operands);
                 input.check_scalar_inputs(&scalars);
+                if let Some(outputs) = &mut self.outputs {
+                    outputs.inputs(&input, &scalars);
+                }
                 if let Some((_, arguments)) = arguments {
                     arguments.observe(machine, &input, operands);
                 }
@@ -634,7 +665,7 @@ impl Coverage {
         assert_eq!(assigned, self.passes.len(), "visit outside selected stage");
     }
 
-    pub(super) fn finish(mut self) {
+    pub(super) fn finish(mut self) -> FinalGaps {
         if let Some(calls) = self.calls.take() {
             calls.finish();
         }
@@ -649,6 +680,10 @@ impl Coverage {
         if let Some(origins) = self.origins.take() {
             origins.finish(&self.plans, &self.functions, &self.passes);
         }
+        let final_gaps = self
+            .outputs
+            .take()
+            .map_or_else(FinalGaps::default, |outputs| outputs.finish(&self.plans));
         self.expected.sort_unstable();
         self.observed.sort_unstable();
         assert_eq!(self.expected.len(), self.observed.len(), "missing region");
@@ -711,6 +746,7 @@ impl Coverage {
                 );
             }
         }
+        final_gaps
     }
 }
 

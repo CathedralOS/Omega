@@ -291,6 +291,38 @@ impl Input {
         }
     }
 
+    // This is word evidence only. A copy of an equal literal is not a
+    // substitute for the source identity or for an accepted proof.
+    pub(super) fn call_literal(&self, input: &super::visits::ScalarInput) -> Option<u64> {
+        let mut before = input.call;
+        let block = self.blocks.partition_point(|&start| start <= before) - 1;
+        let start = self.blocks[block];
+        let mut current = input.register;
+        for _ in 0..64 {
+            let register = &self.registers[current];
+            let writer = register.producer?;
+            if register.class != 0
+                || register.definitions != 1
+                || !(start..before).contains(&writer)
+            {
+                return None;
+            }
+            let row = &self.rows[writer];
+            if row.reads.is_empty() {
+                return register.literal;
+            }
+            let [parent] = row.reads.as_slice() else {
+                return None;
+            };
+            if row.kind != "CopyI64" {
+                return None;
+            }
+            current = *parent;
+            before = writer;
+        }
+        None
+    }
+
     // Prove zero through a single chain, never by following both sides of
     // a computation. Each step must be earlier, uniquely defined and in
     // the same bank. The AND remains the producer of its own result.
