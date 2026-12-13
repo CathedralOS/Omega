@@ -1,0 +1,514 @@
+// Unit tests for `source/subsystems/compiler/foundation/semantic-records/fact_transport.omg`.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport.rs` tests.
+
+use semantic-records/fact_transport.omg as ft;
+
+public data FactTransportTestBufs {
+    facts: [|ft|::TrackedSemanticFact; 8];
+    members: [|ft|::FactSubjectIdentity; 8];
+    steps: [|ft|::FactTransformStep; 8];
+    uses: [|ft|::FactConsumerUse; 8];
+    rule_spans: [|ft|::SliceSpan; 4];
+    errors: [|ft|::FactTransportValidationError; 32];
+    line_buf: [u8; 1024];
+    line_buf_b: [u8; 1024];
+}
+
+public trait FactTransportTests {
+    machine run(
+        bufs: @mutable FactTransportTestBufs
+    )
+        crashes? Trap;
+}
+
+public data FactTransportTestFn = machine(bufs: @mutable FactTransportTestBufs) crashes? Trap;
+
+public machine with_fact_transport_bufs<const Test: FactTransportTestFn>()
+    crashes? Trap
+{
+    mutable bufs: FactTransportTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ]
+}
+
+machine errors_contain_kind(
+    errors: @[|ft|::FactTransportValidationError],
+    count: u64,
+    target_kind: u8
+) -> bool {
+    let limit: u64 = match count <= errors.length {
+        true -> count,
+        _ -> errors.length
+    };
+    scan_loop(errors, 0u64, limit, target_kind)
+
+    machine scan_loop(
+        items: @[|ft|::FactTransportValidationError],
+        err_index: u64,
+        bound: u64,
+        kind: u8
+    ) -> bool
+        requires err_index <= bound && bound <= items.length
+        terminates by bound - err_index
+    {
+        transition err_index < bound {
+            true ->
+                match items[err_index].kind == kind {
+                    true -> true,
+                    _ -> scan_loop(items, err_index + 1u64, bound, kind)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine test_clean_multi_disposition_and_canonical_roundtrip(
+    bufs: @mutable FactTransportTestBufs
+)
+    satisfies FactTransportTests::run
+    crashes? Trap
+{
+    let boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_NATIVE_TARGET_LOWER_04, |ft|::STAGE_NATIVE_SELECT_05);
+    let rule_bytes: [u8; 37] = "value_id_to_vregcse_many_to_one_merge";
+    bufs.rule_spans[0u64] = |ft|::SliceSpan { offset: 0u32, count: 16u32 };
+    bufs.rule_spans[1u64] = |ft|::SliceSpan { offset: 16u32, count: 21u32 };
+
+    // Multi-subject leaf members [SsaValue(201), SsaValue(202)]
+    bufs.members[0u64] = |ft|::subject_ssa_value(201u64);
+    bufs.members[1u64] = |ft|::subject_ssa_value(202u64);
+    let merged_set: |ft|::MultiSubjectSet = |ft|::MultiSubjectSet { offset: 0u32, count: 2u32 };
+
+    let preserved_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_contract_clause(0u32);
+    let remap_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(sample_digest(3u8));
+    let merge_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(sample_digest(9u8));
+    let inv_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_storage_version(44u64);
+    let dis_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_branch_guard(77u64);
+    let ret_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_contract_clause(5u32);
+
+    // Steps for fact 1 and fact 2
+    bufs.steps[0u64] = |ft|::FactTransformStep {
+        boundary: boundary,
+        translation_basis: |ft|::BASIS_IDENTITY_REMAP,
+        rule_identifier: 0u32,
+        prior_subject: |ft|::subject_operation_site(2u64, 11u64),
+        prior_scope: |ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 2u64),
+        prior_evidence: remap_ev
+    };
+    bufs.steps[1u64] = |ft|::FactTransformStep {
+        boundary: boundary,
+        translation_basis: |ft|::BASIS_MANY_TO_ONE_CARRIER_MERGE,
+        rule_identifier: 1u32,
+        prior_subject: |ft|::subject_ssa_value(201u64),
+        prior_scope: |ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 3u64),
+        prior_evidence: merge_ev
+    };
+
+    // Fact 0: Preserved
+    bufs.facts[0u64] = |ft|::TrackedSemanticFact {
+        fact_id: 0u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_ARITHMETIC_RANGE,
+        subject: |ft|::subject_ssa_value(101u64),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: preserved_ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_preserved()
+    };
+    // Fact 1: Translated (1:1 remap)
+    bufs.facts[1u64] = |ft|::TrackedSemanticFact {
+        fact_id: 1u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+        subject: |ft|::subject_operation_site(2u64, 11u64),
+        validity_scope: |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, 11u64),
+        evidence_kind: remap_ev,
+        transform_history: |ft|::SliceSpan { offset: 0u32, count: 1u32 },
+        disposition: |ft|::disposition_translated(|ft|::subject_operation_site(2u64, 911u64), |ft|::BASIS_IDENTITY_REMAP)
+    };
+    // Fact 2: Translated (many-to-one merge)
+    bufs.facts[2u64] = |ft|::TrackedSemanticFact {
+        fact_id: 2u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
+        subject: |ft|::subject_ssa_value(201u64),
+        validity_scope: |ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 3u64),
+        evidence_kind: merge_ev,
+        transform_history: |ft|::SliceSpan { offset: 1u32, count: 1u32 },
+        disposition: |ft|::disposition_translated(|ft|::subject_multi(merged_set), |ft|::BASIS_MANY_TO_ONE_CARRIER_MERGE)
+    };
+    // Fact 3: LegitimatelyInvalidated at barrier 500
+    bufs.facts[3u64] = |ft|::TrackedSemanticFact {
+        fact_id: 3u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_FIELD_PATH_STORAGE_VERSION,
+        subject: |ft|::subject_exact_storage_version(7u64, 1u64),
+        validity_scope: |ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 4u64),
+        evidence_kind: inv_ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_legitimately_invalidated(|ft|::INVALIDATION_ALIASING_WRITE, 500u64)
+    };
+    // Fact 4: Discharged
+    bufs.facts[4u64] = |ft|::TrackedSemanticFact {
+        fact_id: 4u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_CONTROL_FLOW_REACHABILITY_RANKING,
+        subject: |ft|::subject_edge_site(88u64),
+        validity_scope: |ft|::scope_at(|ft|::SCOPE_BRANCH_EDGE, 88u64),
+        evidence_kind: dis_ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_discharged(|ft|::DISCHARGE_CHECKED_CONSUMER_SATISFIED, 89u64)
+    };
+    // Fact 5: RetainedAsProvenance
+    bufs.facts[5u64] = |ft|::TrackedSemanticFact {
+        fact_id: 5u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_OWNERSHIP_CLEANUP,
+        subject: |ft|::subject_terminator_site(99u64),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: ret_ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_retained_as_provenance(12u32)
+    };
+
+    // Valid consumer uses (including leaf observation of merged multi-subject & pre-barrier use)
+    bufs.uses[0u64] = |ft|::FactConsumerUse {
+        fact_id: 0u32,
+        use_site: 500u64,
+        use_scope: |ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 7u64),
+        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+        observed_subject: |ft|::subject_ssa_value(101u64),
+        observed_evidence: preserved_ev
+    };
+    bufs.uses[1u64] = |ft|::FactConsumerUse {
+        fact_id: 1u32,
+        use_site: 911u64,
+        use_scope: |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, 11u64),
+        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+        observed_subject: |ft|::subject_operation_site(2u64, 911u64),
+        observed_evidence: remap_ev
+    };
+    bufs.uses[2u64] = |ft|::FactConsumerUse {
+        fact_id: 2u32,
+        use_site: 610u64,
+        use_scope: |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, 610u64),
+        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+        observed_subject: |ft|::subject_ssa_value(201u64),
+        observed_evidence: merge_ev
+    };
+    bufs.uses[3u64] = |ft|::FactConsumerUse {
+        fact_id: 3u32,
+        use_site: 499u64,
+        use_scope: |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, 499u64),
+        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+        observed_subject: |ft|::subject_exact_storage_version(7u64, 1u64),
+        observed_evidence: inv_ev
+    };
+
+    let denoms: |ft|::AccountingDenominators = |ft|::AccountingDenominators {
+        supported_cases: 6u64,
+        unsupported_cases: 1u64,
+        unresolved_cases: 2u64,
+        inapplicable_cases: 3u64
+    };
+    let telem: |ft|::AccountingTelemetry = |ft|::AccountingTelemetry {
+        wall_ms: 17u64,
+        peak_rss_kib: 4096u64,
+        artifact_bytes: 2048u64,
+        proof_searches: 9u64,
+        proof_verifications: 11u64
+    };
+
+    let res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+        |ft|::COMPILER_OMEGA,
+        boundary,
+        42u64,
+        |ft|::FACT_FAMILY_ALL_MASK,
+        @bufs.facts[0u64..6u64],
+        @bufs.members[0u64..2u64],
+        @bufs.steps[0u64..2u64],
+        @rule_bytes[..],
+        @bufs.rule_spans[0u64..2u64],
+        @bufs.uses[0u64..4u64],
+        0u64,
+        denoms,
+        telem,
+        @mutable bufs.errors[..]
+    );
+    require_true(res.error_count == 0u64);
+    require_true(!res.overflowed);
+    require_true(|ft|::report_is_accounting_clean(res.report));
+    require_true(res.report.facts_in == 6u64);
+    require_true(res.report.preserved == 1u64);
+    require_true(res.report.translated == 2u64);
+    require_true(res.report.legitimately_invalidated == 1u64);
+    require_true(res.report.discharged == 1u64);
+    require_true(res.report.retained_as_provenance == 1u64);
+    require_true(res.report.unexplained_loss == 0u64);
+    require_true(res.report.inventoried_families_total == 9u64);
+    require_true(res.report.inventoried_families_accounted == 6u64);
+    require_true(|ft|::accounting_denominators_total_cases(res.report.denominators) == 12u64);
+
+    // Canonical line render + parse round-trip
+    let rendered: |ft|::ReportRenderResult = |ft|::render_canonical_report_line(res.report, @mutable bufs.line_buf[..]);
+    require_true(rendered.ok && rendered.written > 0u64 && rendered.written <= 1024u64);
+    match rendered.written <= 1024u64 {
+        true -> {
+            let parsed: |ft|::ReportParseResult = |ft|::parse_canonical_report_line(@bufs.line_buf[0u64..rendered.written]);
+            require_true(parsed.ok && parsed.error_kind == |ft|::PARSE_OK);
+            require_true(parsed.report.compiler_implementation == |ft|::COMPILER_OMEGA);
+            require_true(parsed.report.machine_id == 42u64);
+            require_true(parsed.report.facts_in == 6u64);
+            require_true(parsed.report.translated == 2u64);
+            require_true(parsed.report.inventoried_families_mask == |ft|::FACT_FAMILY_ALL_MASK);
+            require_true(parsed.report.inventoried_families_accounted == 6u64);
+            require_true(parsed.report.denominators.inapplicable_cases == 3u64);
+            require_true(parsed.report.telemetry.peak_rss_kib == 4096u64);
+
+            // Merge two clean reports on the same boundary
+            let merged: |ft|::ReportMergeResult = |ft|::report_merge_same_boundary(res.report, parsed.report);
+            require_true(merged.ok && merged.error_kind == |ft|::PARSE_OK);
+            require_true(merged.report.facts_in == 12u64);
+            require_true(merged.report.translated == 4u64);
+            require_true(merged.report.telemetry.wall_ms == 34u64);
+            require_true(merged.report.telemetry.peak_rss_kib == 4096u64);
+        },
+        _ -> require_true(false)
+    }
+}
+
+machine test_escape_hatch_and_firewall_rejections(
+    bufs: @mutable FactTransportTestBufs
+)
+    satisfies FactTransportTests::run
+    crashes? Trap
+{
+    // Firewall A violation + backward boundary + invalid mask + unexplained loss + missing barriers/carriers
+    let bad_boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_PSI_OPTIMIZE, |ft|::STAGE_SOURCE_CHECK_06);
+    let ev: |ft|::SupportingEvidenceKind = |ft|::evidence_contract_clause(1u32);
+    bufs.facts[0u64] = |ft|::TrackedSemanticFact {
+        fact_id: 9u32,
+        origin_stage: |ft|::STAGE_PSI_OPTIMIZE,
+        fact_family: |ft|::FAMILY_ARITHMETIC_RANGE,
+        subject: |ft|::subject_ssa_value(1u64),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_unexplained_loss()
+    };
+    bufs.facts[1u64] = |ft|::TrackedSemanticFact {
+        fact_id: 1u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_OWNERSHIP_CLEANUP,
+        subject: |ft|::subject_ssa_value(2u64),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: |ft|::evidence_target_specific(7u32),
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_legitimately_invalidated(|ft|::INVALIDATION_ALIASING_WRITE, |ft|::UNASSIGNED_SITE_ID)
+    };
+    bufs.facts[2u64] = |ft|::TrackedSemanticFact {
+        fact_id: 2u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_SYNCHRONIZATION_EFFECT,
+        subject: |ft|::subject_ssa_value(3u64),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_discharged(|ft|::DISCHARGE_PROVEN_DEAD_SITE_ELIMINATED, |ft|::UNASSIGNED_SITE_ID)
+    };
+    bufs.facts[3u64] = |ft|::TrackedSemanticFact {
+        fact_id: 3u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_BORROW_LOAN_DISJOINTNESS,
+        subject: |ft|::subject_ssa_value(4u64),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: ev,
+        transform_history: |ft|::empty_slice_span(),
+        disposition: |ft|::disposition_retained_as_provenance(|ft|::UNASSIGNED_CARRIER_ID)
+    };
+    bufs.uses[0u64] = |ft|::FactConsumerUse {
+        fact_id: 1u32,
+        use_site: 100u64,
+        use_scope: |ft|::scope_machine_entry(),
+        crossed_barrier_site: 50u64,
+        observed_subject: |ft|::subject_ssa_value(999u64),
+        observed_evidence: ev
+    };
+    bufs.uses[1u64] = |ft|::FactConsumerUse {
+        fact_id: 2u32,
+        use_site: 101u64,
+        use_scope: |ft|::scope_machine_entry(),
+        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+        observed_subject: |ft|::subject_ssa_value(3u64),
+        observed_evidence: ev
+    };
+
+    let empty_bytes: [u8; 1] = "x";
+    let res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+        |ft|::COMPILER_RUST,
+        bad_boundary,
+        7u64,
+        1024u16,
+        @bufs.facts[0u64..4u64],
+        @bufs.members[0u64..0u64],
+        @bufs.steps[0u64..0u64],
+        @empty_bytes[0u64..0u64],
+        @bufs.rule_spans[0u64..0u64],
+        @bufs.uses[0u64..2u64],
+        0u64,
+        |ft|::empty_denominators(),
+        |ft|::empty_telemetry(),
+        @mutable bufs.errors[..]
+    );
+    require_true(res.error_count > 0u64);
+    require_true(!|ft|::report_is_accounting_clean(res.report));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_FIREWALL_A_VIOLATION));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_BACKWARD_STAGE_BOUNDARY));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_INVALID_FAMILY_MASK));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISALIGNED_FACT_ID));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_UNEXPLAINED_FACT_LOSS));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_TARGET_SPECIFIC_EVIDENCE_LEAK));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISSING_INVALIDATION_BARRIER));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISSING_DISCHARGE_WITNESS));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISSING_PHYSICAL_CARRIER));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_STALE_FACT_REUSED_ACROSS_BARRIER));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_DEAD_DISCHARGED_FACT_REUSED));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION));
+}
+
+machine test_multi_subject_blank_rule_and_parser_rejections(
+    bufs: @mutable FactTransportTestBufs
+)
+    satisfies FactTransportTests::run
+    crashes? Trap
+{
+    let boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_NATIVE_TARGET_LOWER_04, |ft|::STAGE_NATIVE_SELECT_05);
+    let blank_bytes: [u8; 3] = "   ";
+    bufs.rule_spans[0u64] = |ft|::SliceSpan { offset: 0u32, count: 3u32 };
+
+    // Duplicate + nested multi-subject members
+    bufs.members[0u64] = |ft|::subject_ssa_value(10u64);
+    bufs.members[1u64] = |ft|::subject_ssa_value(10u64);
+    bufs.members[2u64] = |ft|::subject_multi(|ft|::MultiSubjectSet { offset: 0u32, count: 1u32 });
+    let bad_set: |ft|::MultiSubjectSet = |ft|::MultiSubjectSet { offset: 0u32, count: 3u32 };
+    let ev: |ft|::SupportingEvidenceKind = |ft|::evidence_contract_clause(0u32);
+
+    bufs.steps[0u64] = |ft|::FactTransformStep {
+        boundary: boundary,
+        translation_basis: |ft|::BASIS_IDENTITY_REMAP,
+        rule_identifier: 0u32,
+        prior_subject: |ft|::subject_multi(bad_set),
+        prior_scope: |ft|::scope_at(|ft|::SCOPE_BRANCH_EDGE, 5u64),
+        prior_evidence: ev
+    };
+    bufs.facts[0u64] = |ft|::TrackedSemanticFact {
+        fact_id: 0u32,
+        origin_stage: |ft|::STAGE_SOURCE_CHECK_06,
+        fact_family: |ft|::FAMILY_ARITHMETIC_RANGE,
+        subject: |ft|::subject_multi(bad_set),
+        validity_scope: |ft|::scope_machine_entry(),
+        evidence_kind: ev,
+        transform_history: |ft|::SliceSpan { offset: 0u32, count: 1u32 },
+        disposition: |ft|::disposition_translated(|ft|::subject_ssa_value(55u64), |ft|::BASIS_IDENTITY_REMAP)
+    };
+
+    let res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+        |ft|::COMPILER_OMEGA,
+        boundary,
+        12u64,
+        |ft|::fact_family_bit_mask(|ft|::FAMILY_ARITHMETIC_RANGE),
+        @bufs.facts[0u64..1u64],
+        @bufs.members[0u64..3u64],
+        @bufs.steps[0u64..1u64],
+        @blank_bytes[..],
+        @bufs.rule_spans[0u64..1u64],
+        @bufs.uses[0u64..0u64],
+        0u64,
+        |ft|::empty_denominators(),
+        |ft|::empty_telemetry(),
+        @mutable bufs.errors[..]
+    );
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_DUPLICATE_MULTI_SUBJECT_MEMBER));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_NESTED_MULTI_SUBJECT_SET));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_EMPTY_RULE_NAME));
+    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_INVALID_SCOPE_WIDENING));
+
+    // Parser rejections
+    let empty_parse: |ft|::ReportParseResult = |ft|::parse_canonical_report_line("");
+    require_true(!empty_parse.ok && empty_parse.error_kind == |ft|::PARSE_ERR_INVALID_PREFIX);
+
+    let double_space: |ft|::ReportParseResult = |ft|::parse_canonical_report_line("fact_accounting_v1  compiler=omega");
+    require_true(!double_space.ok && double_space.error_kind == |ft|::PARSE_ERR_MALFORMED_FIELD);
+
+    let short_line: |ft|::ReportParseResult = |ft|::parse_canonical_report_line("fact_accounting_v1 compiler=omega");
+    require_true(!short_line.ok && short_line.error_kind == |ft|::PARSE_ERR_UNEXPECTED_TOKEN_COUNT);
+
+    // Scope widening truth table checks
+    require_true(!|ft|::scope_widens_to(|ft|::scope_machine_entry(), |ft|::scope_at(|ft|::SCOPE_BRANCH_EDGE, 1u64)));
+    require_true(|ft|::scope_widens_to(|ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 1u64), |ft|::scope_machine_entry()));
+    require_true(|ft|::scope_widens_to(|ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 1u64), |ft|::scope_at(|ft|::SCOPE_LOOP_INVARIANT, 2u64)));
+    require_true(!|ft|::scope_widens_to(|ft|::scope_at(|ft|::SCOPE_BLOCK_DOMINATED, 1u64), |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, 9u64)));
+    require_true(|ft|::scope_widens_to(|ft|::scope_at(|ft|::SCOPE_BRANCH_EDGE, 1u64), |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, 2u64)));
+
+    // Name parser round-trip sanity
+    require_true(|ft|::compiler_from_canonical_name("rust") == |ft|::COMPILER_RUST);
+    require_true(|ft|::compiler_from_canonical_name("omega") == |ft|::COMPILER_OMEGA);
+    require_true(|ft|::stage_from_canonical_name("native_emit_11") == |ft|::STAGE_NATIVE_EMIT_11);
+    require_true(|ft|::family_from_canonical_name("operation_safety_obligation") == |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION);
+}
