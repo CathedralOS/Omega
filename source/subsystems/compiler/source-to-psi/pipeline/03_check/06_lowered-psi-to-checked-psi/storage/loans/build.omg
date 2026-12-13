@@ -4,6 +4,7 @@
 
 use loans_test.omg as test_mod;
 use sources_and_formation_test.omg as sources_and_formation_test_mod;
+use loans_verification_test.omg as loans_verification_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
@@ -11,4 +12,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_storage_loans" };
     _ = builder.tests.group::<|test_mod|::StorageLoansTests::run>();
     _ = builder.tests.group::<|sources_and_formation_test_mod|::SourcesAndFormationTests::run>();
+    _ = builder.tests.group::<|loans_verification_test_mod|::LoansVerificationTests::run>();
 }
