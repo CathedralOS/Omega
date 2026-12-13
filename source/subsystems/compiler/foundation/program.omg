@@ -534,7 +534,14 @@ machine reset_program_ex(
         },
         _ -> {}
     };
-    prog.index_expansion_terms = 64;
+    // The grant belongs to the project. File windows share it, while
+    // new projects and zero-initialized arenas start at the default.
+    match !keep_deps || prog.index_expansion_terms == 0 {
+        true -> {
+            prog.index_expansion_terms = 64;
+        },
+        _ -> {}
+    };
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_files: u64 = prog.file_count;
     let prev_imps: u64 = prog.import_count;

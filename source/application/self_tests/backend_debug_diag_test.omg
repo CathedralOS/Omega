@@ -752,7 +752,8 @@ machine proof_expansion_diagnostic(
         expected
     ));
     let saved: |diag|::CheckEvidence = |diag|::check_evidence(prog, ir, cs);
-    prog.index_expansion_terms = 64;
+    |arena|::reset_program(prog);
+    |fix|::require_true(prog.index_expansion_terms == 64);
     cs.err_kind = 0;
     cs.err_inst = 0;
     cs.expansion_required = 0;
