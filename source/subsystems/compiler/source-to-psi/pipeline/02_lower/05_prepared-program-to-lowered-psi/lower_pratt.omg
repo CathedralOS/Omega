@@ -2544,7 +2544,7 @@ public machine lower_qualified_atom(
                 true -> |psi|::OP_REBORROW,
                 _ -> |psi|::OP_BORROW_FIELD
             };
-            let fv_br: u64 = match is_subj && ctx_v > 0 && byte_off <= 4194304 {
+            let fv_br: u64 = match is_subj && ctx_v > 0 && byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET {
                 true -> |lcor|::emit_val_inst_local(fb_op, fb_ty, subj_pid, leaf_slot, (acc << 32) | byte_off, pos, ir),
                 _ -> 0
             };

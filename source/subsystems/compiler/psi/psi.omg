@@ -1759,8 +1759,8 @@ public const ASSERT_DATA_INV_CONDITIONAL: u64 = 5;
 public const ASSERT_SELECTED_CASE: u64 = 6;
 public const OP_ASSERT_ENS: u8 = 50; // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
 public const OP_MOVE: u8 = 51; // dst = ValId, arg0 = src PlaceId, imm = field_idx (FIELD_WHOLE = whole place)
-public const OP_BORROW_FIELD: u8 = 52; // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = access (1=sh, 2=mut, 3=write)
-public const OP_REBORROW: u8 = 53; // dst = ValId, arg0 = parent borrow PlaceId, arg1 = field_idx (or FIELD_WHOLE), imm = access (1/2/3)
+public const OP_BORROW_FIELD: u8 = 52; // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = (access << 32) | byte_offset
+public const OP_REBORROW: u8 = 53; // dst = ValId, arg0 = parent borrow PlaceId, arg1 = field_idx (or FIELD_WHOLE), imm = (access << 32) | byte_offset
 public const OP_DEREF_READ: u8 = 54; // dst = ValId, arg0 = borrow PlaceId (`$r`)
 public const OP_DEREF_WRITE: u8 = 55; // dst = borrow PlaceId, arg0 = ValId (`$r = v`)
 public const OP_DEREF_MOVE_FIELD: u8 = 56; // dst = ValId, arg0 = @mutable borrow PlaceId, imm = field_idx (opens restoration window)
@@ -2528,6 +2528,7 @@ public data ProofArena {
 }
 
 public const FIELD_WHOLE: u64 = 18446744073709551615;
+public const MAX_BORROW_FIELD_OFFSET: u64 = 4294967295u64;
 public const ACCESS_SHARED: u64 = 1;
 public const ACCESS_MUT: u64 = 2;
 public const ACCESS_WRITE: u64 = 3;
