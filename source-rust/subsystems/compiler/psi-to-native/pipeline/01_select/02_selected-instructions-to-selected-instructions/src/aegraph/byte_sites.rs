@@ -13,8 +13,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Preserve the defining opcode even at an excluded site. This is only
 // evidence for a later input. The roster still decides region admission.
-fn record_opcode(site: u8, kind: &SelectedInstructionKind) -> bool {
+fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool {
     matches!(site, b'p' | b'c' | b'd' | b'r')
+        || calls
+            && (kind.call_target().is_some()
+                || kind.indexed_load_bytes().is_some()
+                || matches!(
+                    kind,
+                    SelectedInstructionKind::LoadIndexed { .. }
+                        | SelectedInstructionKind::Load8 { .. }
+                        | SelectedInstructionKind::Load16 { .. }
+                        | SelectedInstructionKind::Load32 { .. }
+                        | SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load8Frame { .. }
+                        | SelectedInstructionKind::Load16Frame { .. }
+                        | SelectedInstructionKind::Load32Frame { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                ))
         || matches!(
             kind,
             SelectedInstructionKind::MaterializeI64 { .. }
@@ -32,6 +47,7 @@ fn bindings(
     function: &SelectedFunction,
     sites: &str,
     ranges: Option<&super::MachineValueRanges>,
+    calls: bool,
 ) -> String {
     use super::{EdgeRegister, successor_registers, terminator_successors};
     let control = std::env::var_os("OMEGA_DAG_CONTROL_FLOW").is_some()
@@ -68,7 +84,7 @@ fn bindings(
             .chain([terminator_instruction(&block.terminator)])
         {
             let site = roster.next().unwrap();
-            if record_opcode(site.as_bytes()[0], &instruction.kind)
+            if record_opcode(site.as_bytes()[0], &instruction.kind, calls)
                 || matches!(
                     instruction.kind,
                     super::SelectedInstructionKind::CompareI64Zero
@@ -253,7 +269,7 @@ fn excluded_producers_supply_evidence_without_joining_the_region() {
             SelectedInstructionKind::ZeroExtendU16,
             SelectedInstructionKind::ZeroExtendU32,
         ] {
-            assert!(record_opcode(site, &kind));
+            assert!(record_opcode(site, &kind, false));
         }
         let site = char::from(site);
         read(site, "CopyI64", 0);
@@ -310,7 +326,7 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
     let instructions = plan.instruction_count();
     let functions = plan.functions.len();
     eprintln!("DAGSTAGE1 {serial} {owner} {architecture:?} {instructions} {functions}");
-    let calls = std::env::var_os("OMEGA_DAG_INVOCATIONS").is_some_and(|value| value == "1");
+    let calls = invocations::enabled();
     if input.is_none() && calls {
         invocations::input(plan, serial);
     }
@@ -332,6 +348,9 @@ pub(super) fn bypass(arch: Architecture, function: &SelectedFunction, reason: ch
     let serial = next();
     let machine = function.machine.get();
     let sites = roster(function, |_, _| reason);
+    if invocations::enabled() {
+        invocations::visit(serial, function);
+    }
     eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} !!");
 }
 
@@ -358,7 +377,11 @@ pub(super) fn inventory(
     });
     let serial = next();
     let machine = function.machine.get();
-    let operands = bindings(function, &sites, ranges);
+    let calls = invocations::enabled();
+    if calls {
+        invocations::visit(serial, function);
+    }
+    let operands = bindings(function, &sites, ranges, calls);
     eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} {operands}");
     serial
 }
@@ -474,4 +497,31 @@ fn entry_use(function: &SelectedFunction, formal: u64) -> Option<String> {
             && matches!(row.provenance.values.as_slice(), [value] if value.get() == formal)
     })?;
     Some(format!("{count}:{ordinal}:{:?}", compare.kind))
+}
+
+#[test]
+fn invocation_evidence_retains_call_and_load_width_at_excluded_sites() {
+    use selected_instructions::SelectedCallTarget;
+    use semantic_vocabulary::MachineId;
+    for site in *b"bst" {
+        for kind in [
+            SelectedInstructionKind::Load8Indexed,
+            SelectedInstructionKind::Load16Indexed,
+            SelectedInstructionKind::Load32Indexed,
+            SelectedInstructionKind::Load64Indexed,
+            SelectedInstructionKind::LoadIndexed {
+                byte_offset: 4,
+                byte_size: 4,
+                scale: 2,
+                signed: true,
+            },
+            SelectedInstructionKind::Load32 { byte_offset: 4 },
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+            },
+        ] {
+            assert!(!record_opcode(site, &kind, false));
+            assert!(record_opcode(site, &kind, true));
+        }
+    }
 }

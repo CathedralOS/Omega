@@ -84,7 +84,32 @@ fn invocation_row(
     )
 }
 
+pub(super) fn enabled() -> bool {
+    std::env::var_os("OMEGA_DAG_INVOCATIONS").is_some_and(|value| value == "1")
+}
+
+pub(super) fn visit(serial: usize, function: &SelectedFunction) {
+    let instructions = calls("DAGVISIT", serial, function);
+    eprintln!(
+        "DAGVISIT1 {serial} {} {instructions} {}",
+        function.machine.get(),
+        function.calls.len()
+    );
+}
+
 pub(super) fn selected(plan: &SelectedInstructionPlan, serial: usize, function: &SelectedFunction) {
+    let machine = function.machine.get();
+    let instructions = calls("DAG", serial, function);
+    let formals = plan.contracts.function_abi(function.machine);
+    eprintln!(
+        "DAGABI1 {serial} {machine} {instructions} {}\t{:?}\t{:?}",
+        function.calls.len(),
+        formals.map(|abi| &abi.scalar_parameters),
+        formals.map(|abi| &abi.call_plan.parameters),
+    );
+}
+
+fn calls(prefix: &str, serial: usize, function: &SelectedFunction) -> usize {
     let machine = function.machine.get();
     let mut instructions = 0;
     for block in &function.blocks {
@@ -118,7 +143,7 @@ pub(super) fn selected(plan: &SelectedInstructionPlan, serial: usize, function: 
                 .map(|operand| function.virtual_register(operand.virtual_register))
                 .collect();
             eprintln!(
-                "DAGCALL1 {serial} {machine} {} {} {location}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
+                "{prefix}CALL1 {serial} {machine} {} {} {location}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
                 block.id.0,
                 instruction.id.0,
                 instruction.kind,
@@ -151,7 +176,7 @@ pub(super) fn selected(plan: &SelectedInstructionPlan, serial: usize, function: 
             }
         };
         eprintln!(
-            "DAGCONTRACT1 {serial} {machine} {index} {}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
+            "{prefix}CONTRACT1 {serial} {machine} {index} {}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
             contract.instruction.0,
             contract.owner,
             contract.inline_path,
@@ -163,13 +188,7 @@ pub(super) fn selected(plan: &SelectedInstructionPlan, serial: usize, function: 
             contract.effect,
         );
     }
-    let formals = plan.contracts.function_abi(function.machine);
-    eprintln!(
-        "DAGABI1 {serial} {machine} {instructions} {}\t{:?}\t{:?}",
-        function.calls.len(),
-        formals.map(|abi| &abi.scalar_parameters),
-        formals.map(|abi| &abi.call_plan.parameters),
-    );
+    instructions
 }
 
 #[cfg(test)]
