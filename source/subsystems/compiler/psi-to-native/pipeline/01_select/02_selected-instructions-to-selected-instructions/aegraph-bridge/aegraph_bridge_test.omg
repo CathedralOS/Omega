@@ -10,6 +10,7 @@ use shift_catalog_and_call_literal.omg as sc;
 use replay_audit.omg as ra;
 use shared_literal_group.omg as slg;
 use copy_transfer_replay.omg as ctr;
+use algebra_values.omg as av;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -18,6 +19,7 @@ public data TestBufs {
     replay_ws: |ra|::ReplayAuditWorkspace;
     group_ws: |slg|::GroupWorkspace;
     xfer_ws: |ctr|::TransferWorkspace;
+    alg_ws: |av|::AlgebraWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -2331,4 +2333,164 @@ public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
     mutable id_ret_bad_scratch: [|ctr|::TransferInstRow; 2] = id_ret_ok;
     id_ret_bad_scratch[0u64].instruction_id = 4u32;
     require_true(|ctr|::verify_transfer_identities(@cp_orig[..], @id_ret_bad_scratch[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_REUSED_SCRATCH_IDENTITY);
+}
+
+machine check_logical_shift_threshold_loop(
+    ws: @mutable |av|::AlgebraWorkspace,
+    count: u8
+)
+    requires count <= 64u8
+    terminates by 64u8 - count
+    crashes? Trap
+{
+    transition count < 64u8 {
+        true -> {
+            |av|::algebra_reset(ws);
+            let limit: |av|::Signed128 = |av|::s128_pow2(count);
+            let limit_m1: |av|::Signed128Result = |av|::s128_checked_sub(limit, |av|::s128_from_u64(1u64));
+            require_true(limit_m1.ok);
+            let in7: |av|::AlgebraValueResult = |av|::algebra_input(ws, 7u32);
+            require_true(in7.status == |av|::ALG_STATUS_OK);
+            require_true(|av|::algebra_add_range(ws, 7u32, |av|::s128_zero(), limit_m1.value));
+            let s7: |av|::AlgebraValueResult = |av|::algebra_unary(ws, |av|::UNARY_OP_LOGICAL, count, in7.value_id);
+            require_true(s7.status == |av|::ALG_STATUS_OK);
+            let c7: |av|::AlgebraConstResult = |av|::algebra_value_constant(ws, s7.value_id);
+            require_true(c7.is_const && c7.bits == 0u64);
+
+            let in8: |av|::AlgebraValueResult = |av|::algebra_input(ws, 8u32);
+            require_true(in8.status == |av|::ALG_STATUS_OK);
+            require_true(|av|::algebra_add_range(ws, 8u32, |av|::s128_zero(), limit));
+            let s8: |av|::AlgebraValueResult = |av|::algebra_unary(ws, |av|::UNARY_OP_LOGICAL, count, in8.value_id);
+            require_true(s8.status == |av|::ALG_STATUS_OK);
+            let c8: |av|::AlgebraConstResult = |av|::algebra_value_constant(ws, s8.value_id);
+            require_true(!c8.is_const);
+            check_logical_shift_threshold_loop(ws, count + 1u8)
+        },
+        false -> {}
+    }
+}
+
+public machine test_algebra_values_polynomials_bounds_and_rewrites(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Exact logical-shift-to-zero threshold for all legal shifts 1..64 (`values/tests.rs`).
+    check_logical_shift_threshold_loop(@mutable bufs.alg_ws, 1u8);
+
+    // 2. XOR complements only with all bits set (including offset `x + 1 ^ !0 == ~(x + 1)`).
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let inp3: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 3u32);
+    let comp3: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_NOT, 0u8, inp3.value_id);
+    let ones: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 0xFFFFFFFFFFFFFFFFu64);
+    let off3: |av|::AlgebraValueResult = |av|::algebra_apply_add_imm(@mutable bufs.alg_ws, inp3.value_id, 1u64);
+    let inv_off3: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_NOT, 0u8, off3.value_id);
+    let xor_off: |av|::AlgebraValueResult = |av|::algebra_apply_bitwise(@mutable bufs.alg_ws, |av|::BINARY_OP_XOR, off3.value_id, ones.value_id);
+    require_true(xor_off.status == |av|::ALG_STATUS_OK && |av|::algebra_values_equal(@bufs.alg_ws, xor_off.value_id, inv_off3.value_id));
+    let xor_a: |av|::AlgebraValueResult = |av|::algebra_apply_bitwise(@mutable bufs.alg_ws, |av|::BINARY_OP_XOR, inp3.value_id, ones.value_id);
+    let xor_b: |av|::AlgebraValueResult = |av|::algebra_apply_bitwise(@mutable bufs.alg_ws, |av|::BINARY_OP_XOR, ones.value_id, inp3.value_id);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, xor_a.value_id, comp3.value_id));
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, xor_b.value_id, comp3.value_id));
+    let near_ones: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 0xFFFFFFFFFFFFFFFEu64);
+    let xor_not_comp: |av|::AlgebraValueResult = |av|::algebra_apply_bitwise(@mutable bufs.alg_ws, |av|::BINARY_OP_XOR, near_ones.value_id, inp3.value_id);
+    require_true(!|av|::algebra_values_equal(@bufs.alg_ws, xor_not_comp.value_id, comp3.value_id));
+
+    // 3. Bounded shift with an offset proves only redundant masks:
+    //    `((input + 12) >> 2)` fits in 26 bits iff `input in [0, 2^28 - 13]`.
+    let lim28: u64 = 1u64 <<% 28u64;
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let r7_ok: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 7u32);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 7u32, |av|::s128_zero(), |av|::s128_from_u64(lim28 - 13u64)));
+    let sum_ok: |av|::AlgebraValueResult = |av|::algebra_apply_add_imm(@mutable bufs.alg_ws, r7_ok.value_id, 12u64);
+    let sh_ok: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_LOGICAL, 2u8, sum_ok.value_id);
+    let mk_ok: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 26u8, sh_ok.value_id);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, sh_ok.value_id, mk_ok.value_id));
+
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let r7_hi: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 7u32);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 7u32, |av|::s128_zero(), |av|::s128_from_u64(lim28 - 12u64)));
+    let sum_hi: |av|::AlgebraValueResult = |av|::algebra_apply_add_imm(@mutable bufs.alg_ws, r7_hi.value_id, 12u64);
+    let sh_hi: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_LOGICAL, 2u8, sum_hi.value_id);
+    let mk_hi: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 26u8, sh_hi.value_id);
+    require_true(!|av|::algebra_values_equal(@bufs.alg_ws, sh_hi.value_id, mk_hi.value_id));
+
+    // Negative lower bound `[-13, 2^28 - 13]` must NOT prove redundant mask.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let r7_neg: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 7u32);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 7u32, |av|::s128_from_i64_bits(0u64 -% 13u64), |av|::s128_from_u64(lim28 - 13u64)));
+    let sum_neg: |av|::AlgebraValueResult = |av|::algebra_apply_add_imm(@mutable bufs.alg_ws, r7_neg.value_id, 12u64);
+    let sh_neg: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_LOGICAL, 2u8, sum_neg.value_id);
+    let mk_neg: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 26u8, sh_neg.value_id);
+    require_true(!|av|::algebra_values_equal(@bufs.alg_ws, sh_neg.value_id, mk_neg.value_id));
+
+    // 4. Select bounds, condition canonicalization, and CSINC/CSNEG transforms.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let s_in: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1u32);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 1u32, |av|::s128_zero(), |av|::s128_from_u64(255u64)));
+    let lit1: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 1u64);
+    let sel_eq: |av|::AlgebraValueResult = |av|::algebra_apply_select(
+        @mutable bufs.alg_ws,
+        |av|::ALG_COND_EQUAL,
+        |av|::ALG_XFORM_NONE,
+        s_in.value_id,
+        lit1.value_id
+    );
+    let sel_ne: |av|::AlgebraValueResult = |av|::algebra_apply_select(
+        @mutable bufs.alg_ws,
+        |av|::ALG_COND_NOT_EQUAL,
+        |av|::ALG_XFORM_NONE,
+        lit1.value_id,
+        s_in.value_id
+    );
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, sel_eq.value_id, sel_ne.value_id));
+    // Mask(8, sel_eq) is redundant because both arms are in [0, 255]!
+    let sel_m8: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 8u8, sel_eq.value_id);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, sel_eq.value_id, sel_m8.value_id));
+    // CSINC(r1 + 1, r1) collapses to r1 + 1 when both arms are equal after transform.
+    let s_inc: |av|::AlgebraValueResult = |av|::algebra_apply_add_imm(@mutable bufs.alg_ws, s_in.value_id, 1u64);
+    let sel_id: |av|::AlgebraValueResult = |av|::algebra_apply_select(
+        @mutable bufs.alg_ws,
+        |av|::ALG_COND_U64_LT,
+        |av|::ALG_XFORM_INCREMENT,
+        s_inc.value_id,
+        s_in.value_id
+    );
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, sel_id.value_id, s_inc.value_id));
+
+    // 5. Common-symbol factoring in `bounds`: `255*a - a*b = a*(255 - b)` with a,b in [0, 255]
+    //    stays in [0, 255*255] = [0, 65025] (fits in u16 -> Mask(16) is redundant!).
+    //    Without factoring, `255*a - a*b` would bound to `[-65025, 65025]` and fail Mask(16)!
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let va: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 10u32);
+    let vb: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 11u32);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 10u32, |av|::s128_zero(), |av|::s128_from_u64(255u64)));
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 11u32, |av|::s128_zero(), |av|::s128_from_u64(255u64)));
+    let a255: |av|::AlgebraValueResult = |av|::algebra_apply_mul_imm(@mutable bufs.alg_ws, va.value_id, 255u64);
+    let ab: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, va.value_id, vb.value_id);
+    let diff: |av|::AlgebraValueResult = |av|::algebra_apply_sub(@mutable bufs.alg_ws, a255.value_id, ab.value_id);
+    let diff_m16: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 16u8, diff.value_id);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, diff.value_id, diff_m16.value_id));
+
+    // 6. Disjoint-support `or`/`xor` -> `sum`, `mask(arith(4, x))` -> `mask(logical(4, x))`,
+    //    and `ExtractBits` rejecting `offset + width > 64`.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let vx: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1u32);
+    let vy: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 2u32);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 1u32, |av|::s128_zero(), |av|::s128_from_u64(255u64)));
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 2u32, |av|::s128_zero(), |av|::s128_from_u64(255u64)));
+    let vy_hi: |av|::AlgebraValueResult = |av|::algebra_apply_shl_imm(@mutable bufs.alg_ws, vy.value_id, 8u8);
+    let or_disjoint: |av|::AlgebraValueResult = |av|::algebra_apply_bitwise(@mutable bufs.alg_ws, |av|::BINARY_OP_OR, vx.value_id, vy_hi.value_id);
+    let sum_disjoint: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, vx.value_id, vy_hi.value_id);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, or_disjoint.value_id, sum_disjoint.value_id));
+
+    let arith4: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_ARITHMETIC, 4u8, vx.value_id);
+    let mask_arith: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 16u8, arith4.value_id);
+    let ext_bits: |av|::AlgebraValueResult = |av|::algebra_apply_extract_bits(@mutable bufs.alg_ws, vx.value_id, 4u8, 16u8);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, mask_arith.value_id, ext_bits.value_id));
+    require_true(|av|::algebra_apply_extract_bits(@mutable bufs.alg_ws, vx.value_id, 40u8, 25u8).status == |av|::ALG_STATUS_INVALID_FIELD);
+
+    // 7. `sum_support` carry propagation check.
+    require_true(|av|::sum_support(0x00FFu64, 0xFF00u64) == 0xFFFFu64);
+    require_true(|av|::sum_support(0x0004u64, 0x0004u64) == 0xFFFFFFFFFFFFFFFCu64);
 }
