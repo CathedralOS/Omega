@@ -1,0 +1,5 @@
+use {pkg0}/math.omg;
+
+machine main() {
+    _ = |math|::f(3u32);
+}

@@ -511,6 +511,30 @@ fn published_source_declarations_survive_target_selection() {
 }
 
 #[test]
+fn published_source_declarations_keep_their_declaring_package() {
+    let publish =
+        |compiler: &Path, case: &str| publish_fixture(compiler, "linux_x86_64", case, "build.omg");
+    let rust = Path::new(env!("CARGO_BIN_EXE_omega"));
+    let child = publish(rust, "package_child");
+    let sibling = publish(rust, "package_sibling");
+    // Both applications have the same declared name and main body. Their
+    // directories differ and they import the very same dependency directory.
+    assert!(!same_source_declaration(&child, &sibling, "main.omg::main"));
+    assert!(same_source_declaration(&child, &sibling, "math.omg::f"));
+    if let Some(cli) = hosted_compiler() {
+        for (case, expected) in [("package_child", &child), ("package_sibling", &sibling)] {
+            let actual = publish(&cli, case);
+            for path in ["main.omg::main", "math.omg::f"] {
+                assert!(
+                    same_source_declaration(expected, &actual, path),
+                    "changed owner or signature for {path} in {case}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn named_inspection_publishes_the_requested_reference_machine() {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/ownership/run/incoming_record_reference_return");
