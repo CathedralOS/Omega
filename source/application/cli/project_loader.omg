@@ -1722,7 +1722,7 @@ public machine load_project_from_disk(
         requires pool.len <= |pl_pool|::POOL_CAP, index <= pool.pkg_count, pool.pkg_count <= |pl_pool|::MAX_PKG_ROOTS, pool.pkg_count <= modules.package_keys.length
         blocks?
         reaches |fsauth|::FilesystemMetadataQuery
-        terminates by pool.pkg_count - index
+        terminates?
     {
         transition {
             index == pool.pkg_count -> {
