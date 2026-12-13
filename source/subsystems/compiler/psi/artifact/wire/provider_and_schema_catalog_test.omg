@@ -2,6 +2,9 @@
 // 9 sections of `module_wire.rs` lines 208-216.
 
 use provider_and_schema_catalog.omg as catalog;
+use declaration_foundations/entry_contracts.omg as contracts;
+use semantic_prefix.omg as prefix;
+use module_catalog.omg as module;
 use service_schema_wire/service_schema_wire.omg as schema_wire;
 use external_provider_wire/external_provider_wire.omg as external_wire;
 use {psi_declaration_encoding}/wire.omg;
@@ -1334,4 +1337,85 @@ public machine test_combined_provider_and_schema_catalogs_sequence(
     );
     require_true(small_export_combined.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_export_combined.next == 2u64);
     require_true(small_export_combined.counts.service_schema_count == 0u64 && small_export_combined.counts.provider_export_count == 0u64);
+}
+
+machine write_entry(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    target: @[u8]
+)
+    crashes? Trap
+{
+    put_string(writer, bytes, target);
+    put_id(writer, bytes, 7);
+    put_u32(writer, bytes, 10);
+    put_u32(writer, bytes, 11);
+    put_repeated_byte(writer, bytes, 0, 31);
+    put_u8(writer, bytes, 1);
+}
+
+public machine test_entry_contract_references(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_raw_bytes(@mutable writer, @mutable buffers.encoded[..], "Serviceapplied(Service)");
+    let start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1);
+    write_sample_service_schema_row(@mutable writer, @mutable buffers.encoded[..]);
+    let schemas: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[..],
+        start,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..]
+    );
+    require_true(schemas.status == |codec|::CODEC_OK && schemas.count == 1 && schemas.next == writer.offset);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 2);
+    write_entry(@mutable writer, @mutable buffers.encoded[..], "linux_x86_64");
+    write_entry(@mutable writer, @mutable buffers.encoded[..], "linux_aarch64");
+    let entries: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @buffers.encoded[..],
+        schemas.next,
+        @mutable buffers.program_entry_contracts[..]
+    );
+    require_true(entries.status == |codec|::CODEC_OK && entries.count == 2 && entries.next == writer.offset);
+
+    mutable names: [|prefix|::IdentitySlot; 12];
+    names[10] = |prefix|::IdentitySlot { start: 0, end: 7 };
+    names[11] = |prefix|::IdentitySlot { start: 7, end: start };
+    mutable machines: [|module|::MachineEntryRow; 1];
+    machines[0] = |module|::zero_machine_entry_row();
+    machines[0].body.machine_id = 7;
+    machines[0].contract.has_declaration = true;
+    require_true(valid(buffers, @names[..], @machines[..]));
+    machines[0].contract.has_declaration = false;
+    require_true(!valid(buffers, @names[..], @machines[..]));
+    machines[0].contract.has_declaration = true;
+    buffers.program_entry_contracts[1].entry = 8;
+    require_true(!valid(buffers, @names[..], @machines[..]));
+    buffers.program_entry_contracts[1].entry = 7;
+    buffers.program_entry_contracts[1].physical_source_digest[31] = 0;
+    require_true(!valid(buffers, @names[..], @machines[..]));
+    buffers.program_entry_contracts[1].physical_source_digest[31] = 1;
+    buffers.program_entry_contracts[1].schema_application = 10;
+    require_true(!valid(buffers, @names[..], @machines[..]));
+    buffers.program_entry_contracts[1].schema_application = 11;
+    buffers.encoded[8] = 0;
+    require_true(!valid(buffers, @names[..], @machines[..]));
+    buffers.encoded[8] = 112;
+    require_true(valid(buffers, @names[..], @machines[..]));
+    buffers.program_entry_contracts[1].target_length = 0;
+    require_true(!valid(buffers, @names[..], @machines[..]));
+    buffers.program_entry_contracts[1] = buffers.program_entry_contracts[0];
+    require_true(!valid(buffers, @names[..], @machines[..]));
+
+    machine valid(
+        b: @ProviderAndSchemaCatalogTestBuffers,
+        ids: @[|prefix|::IdentitySlot],
+        declarations: @[|module|::MachineEntryRow]
+    ) -> bool {
+        |contracts|::validate_references(@b.encoded[..], ids, @b.service_schemas[..1], @b.program_entry_contracts[..2], declarations)
+    }
 }

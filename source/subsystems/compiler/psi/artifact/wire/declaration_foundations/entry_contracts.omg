@@ -1,0 +1,136 @@
+// Resolve references from the decoded service and program entry tables.
+// A valid reference is only one part of validating a service surface.
+use module_catalog.omg as catalog;
+use semantic_prefix.omg as prefix;
+use provider_and_schema_catalog.omg as providers;
+use service_schema_wire/service_schema_wire.omg as wire;
+
+public machine validate_references(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    schemas: @[|providers|::ServiceSchemaRow],
+    entries: @[|providers|::ProgramEntryContractRow],
+    machines: @[|catalog|::MachineEntryRow]
+) -> bool {
+    valid_schemas(bytes, names, schemas, 0) && valid_entries(bytes, schemas, entries, machines, 0)
+}
+
+// Each declaration/application pair must resolve exactly once, including
+// schemas that no entry uses.
+machine contains_schema(
+    schemas: @[|providers|::ServiceSchemaRow],
+    declaration: u32,
+    application: u32,
+    i: u64
+) -> bool
+    requires i <= schemas.length
+    terminates by schemas.length - i
+{
+    transition {
+        i == schemas.length -> false,
+        schemas[i].declaration == declaration && schemas[i].application == application -> true,
+        _ -> contains_schema(schemas, declaration, application, i + 1)
+    }
+}
+
+machine valid_schemas(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    schemas: @[|providers|::ServiceSchemaRow],
+    i: u64
+) -> bool
+    requires i <= schemas.length
+    terminates by schemas.length - i
+{
+    transition i < schemas.length {
+        true -> {
+            let row: |providers|::ServiceSchemaRow = schemas[i];
+            let d: u64 = row.declaration as u64;
+            let a: u64 = row.application as u64;
+            transition {
+                d >= names.length || a >= names.length -> false,
+                names[d].start >= names[d].end || names[d].end > bytes.length -> false,
+                names[a].start >= names[a].end || names[a].end > bytes.length -> false,
+                row.receiver_count == 0 || names[a].end - names[a].start != row.root_application.len -> false,
+                !|wire|::spans_equal_loop(bytes, names[a].start, row.root_application.start, row.root_application.len) -> false,
+                contains_schema(schemas, row.declaration, row.application, i + 1) -> false,
+                _ -> valid_schemas(bytes, names, schemas, i + 1)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine declared(
+    machines: @[|catalog|::MachineEntryRow],
+    entry: u64,
+    i: u64
+) -> bool
+    requires i <= machines.length
+    terminates by machines.length - i
+{
+    transition {
+        i == machines.length -> false,
+        machines[i].body.machine_id == entry -> machines[i].contract.has_declaration,
+        _ -> declared(machines, entry, i + 1)
+    }
+}
+
+machine committed(
+    digest: @[u8],
+    i: u64
+) -> bool
+    requires i <= digest.length
+    terminates by digest.length - i
+{
+    transition {
+        i == digest.length -> false,
+        digest[i] != 0 -> true,
+        _ -> committed(digest, i + 1)
+    }
+}
+
+machine unique_target(
+    bytes: @[u8],
+    entries: @[|providers|::ProgramEntryContractRow],
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires i <= entries.length
+    terminates by entries.length - i
+{
+    transition {
+        i == entries.length -> true,
+        entries[i].target_length == len && |wire|::spans_equal_loop(bytes, start, entries[i].target_start, len) -> false,
+        _ -> unique_target(bytes, entries, start, len, i + 1)
+    }
+}
+
+machine valid_entries(
+    bytes: @[u8],
+    schemas: @[|providers|::ServiceSchemaRow],
+    entries: @[|providers|::ProgramEntryContractRow],
+    machines: @[|catalog|::MachineEntryRow],
+    i: u64
+) -> bool
+    requires i <= entries.length
+    terminates by entries.length - i
+{
+    transition i < entries.length {
+        true -> {
+            let entry: |providers|::ProgramEntryContractRow = entries[i];
+            let start: u64 = entry.target_start;
+            let len: u64 = entry.target_length;
+            transition {
+                len == 0 || start > bytes.length || len > bytes.length - start -> false,
+                !unique_target(bytes, entries, start, len, i + 1) -> false,
+                !committed(@entry.physical_source_digest[..], 0) -> false,
+                !declared(machines, entry.entry, 0) -> false,
+                !contains_schema(schemas, entry.schema_declaration, entry.schema_application, 0) -> false,
+                _ -> valid_entries(bytes, schemas, entries, machines, i + 1)
+            }
+        },
+        _ -> true
+    }
+}

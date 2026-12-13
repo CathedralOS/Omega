@@ -1,5 +1,6 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/declaration_foundations/declaration_foundations.omg as declarations;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -102,7 +103,8 @@ machine close_scalar(
     mutable known: [u64; 128];
     transition {
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
-        !root_services(@module.counts, @tables) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        !declaration_references(bytes, identities, @module.counts, @tables) ->
+            Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
         !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, module.counts.machine_count, @mutable graph) ->
@@ -123,7 +125,9 @@ machine close_scalar(
     }
 }
 
-machine root_services(
+machine declaration_references(
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
@@ -131,14 +135,24 @@ machine root_services(
     let services: u64 = counts.service_count;
     let parents: u64 = counts.service_parent_count;
     let roots: u64 = counts.concrete_reach_count;
-    transition services <= tables.services.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
+    let schemas: u64 = counts.service_schema_count;
+    let entries: u64 = counts.program_entry_contract_count;
+    let machines: u64 = counts.machine_count;
+    transition schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length && machines <= tables.machines.length
+            && services <= tables.services.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
         true ->
             |declarations|::validate_root_services(
                 @tables.services[..services],
                 @tables.service_parents[..parents],
                 @mutable visits[..],
                 @tables.concrete_reach[..roots]
-            ) == |declarations|::OK,
+            ) == |declarations|::OK && |contracts|::validate_references(
+                bytes,
+                identities,
+                @tables.service_schemas[..schemas],
+                @tables.program_entry_contracts[..entries],
+                @tables.machines[..machines]
+            ),
         _ -> false
     }
 }
