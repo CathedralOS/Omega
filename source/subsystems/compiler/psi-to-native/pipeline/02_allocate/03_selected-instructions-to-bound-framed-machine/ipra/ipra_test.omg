@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -191,4 +190,124 @@ public machine test_csr_call_graph_construction()
     // Node 0: [0..2) -> 1, 3; Node 1: [2..2); Node 2: [2..2); Node 3: [2..3) -> 4; Node 4: [3..4) -> 3.
     require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 2u64 && offsets[3u64] == 2u64 && offsets[4u64] == 3u64 && offsets[5u64] == 4u64);
     require_ok(targets[0u64] == 1u32 && targets[1u64] == 3u32 && targets[2u64] == 4u32 && targets[3u64] == 3u32);
+}
+
+machine fill_wide_chain_edges(
+    edges: @mutable [|ipra|::CallEdge],
+    idx: u64
+)
+    requires idx <= 64u64 && 64u64 <= edges.length
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            edges[idx] = |ipra|::CallEdge {
+                caller: idx as u32,
+                callee: (idx + 1u64) as u32,
+                is_tail: false
+            };
+            fill_wide_chain_edges(edges, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_wide_chain_facts(
+    functions: @mutable [|ipra|::FunctionCallFacts],
+    idx: u64
+)
+    requires idx <= 64u64 && 64u64 <= functions.length
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            functions[idx] = |ipra|::FunctionCallFacts {
+                is_hw_entry: false,
+                has_any_call: true,
+                virtual_register_count: 8u64
+            };
+            fill_wide_chain_facts(functions, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_wide_chain_order(
+    out: @[|ipra|::CallGraphOrderEntry],
+    idx: u64
+) -> bool
+    requires idx <= 65u64 && 65u64 <= out.length
+    terminates by 65u64 - idx
+{
+    transition idx < 65u64 {
+        true -> {
+            let expected_node: u32 = (64u64 - idx) as u32;
+            let expect_preserve: bool = idx == 0u64;
+            let entry: |ipra|::CallGraphOrderEntry = out[idx];
+            match entry.index == expected_node && entry.ipra_eligible && entry.preserve_arg_regs == expect_preserve {
+                true -> check_wide_chain_order(out, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_call_graph_widened_capacity_and_mutable_next_index()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    // 70-node graph (>16 and >64) verifying widened 128-node capacity and `@mutable u32 next_index`:
+    // - Positive DAG: 65-node chain 0 -> 1 -> ... -> 64 (leaf 64 preserves arg regs; 0..63 do not).
+    // - Negative twin: 3-node mutual cycle 65 -> 66 -> 67 -> 65 with cross-edge 67 -> 64,
+    //   self-loop 68 -> 68, and hardware entry 69 -> 64 (all ineligible, cycle sorted 65, 66, 67).
+    mutable edges: [|ipra|::CallEdge; 70];
+    fill_wide_chain_edges(@mutable edges[..], 0u64);
+    edges[64u64] = |ipra|::CallEdge { caller: 65u32, callee: 66u32, is_tail: false };
+    edges[65u64] = |ipra|::CallEdge { caller: 66u32, callee: 67u32, is_tail: false };
+    edges[66u64] = |ipra|::CallEdge { caller: 67u32, callee: 65u32, is_tail: false };
+    edges[67u64] = |ipra|::CallEdge { caller: 67u32, callee: 64u32, is_tail: false };
+    edges[68u64] = |ipra|::CallEdge { caller: 68u32, callee: 68u32, is_tail: false };
+    edges[69u64] = |ipra|::CallEdge { caller: 69u32, callee: 64u32, is_tail: false };
+
+    mutable functions: [|ipra|::FunctionCallFacts; 70];
+    fill_wide_chain_facts(@mutable functions[..], 0u64);
+    functions[64u64] = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: false,
+        virtual_register_count: 16u64
+    };
+    functions[65u64] = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: true,
+        virtual_register_count: 4u64
+    };
+    functions[66u64] = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: true,
+        virtual_register_count: 4u64
+    };
+    functions[67u64] = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: true,
+        virtual_register_count: 4u64
+    };
+    functions[68u64] = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: true,
+        virtual_register_count: 4u64
+    };
+    functions[69u64] = |ipra|::FunctionCallFacts {
+        is_hw_entry: true,
+        has_any_call: true,
+        virtual_register_count: 4u64
+    };
+
+    mutable out: [|ipra|::CallGraphOrderEntry; 70];
+    let n: u64 = |ipra|::compute_call_graph_order(70u64, @edges[..], @functions[..], @mutable out[..]);
+    let dag_ok: bool = n == 70u64 && check_wide_chain_order(@out[..], 0u64);
+    let neg_ok: bool = out[65u64].index == 65u32 && !out[65u64].ipra_eligible && !out[65u64].preserve_arg_regs && out[66u64].index == 66u32 && !out[66u64].ipra_eligible
+        && !out[66u64].preserve_arg_regs && out[67u64].index == 67u32 && !out[67u64].ipra_eligible && !out[67u64].preserve_arg_regs && out[68u64].index == 68u32
+        && !out[68u64].ipra_eligible && !out[68u64].preserve_arg_regs && out[69u64].index == 69u32 && !out[69u64].ipra_eligible && !out[69u64].preserve_arg_regs;
+    require_ok(dag_ok && neg_ok);
 }

@@ -1604,6 +1604,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "backend_isa_aarch64",
             "selected_instruction_operations",
             "selected_aegraph_dp_extract",
+            "allocate_ipra",
             "backend_target_layout",
             "native_intrinsics",
             "optimization_core",
@@ -1782,6 +1783,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/targets/layout",
         "backend_target_layout",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra",
+        "allocate_ipra",
     ),
     (
         "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",

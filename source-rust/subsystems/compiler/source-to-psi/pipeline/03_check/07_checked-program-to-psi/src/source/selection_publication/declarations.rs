@@ -907,9 +907,15 @@ impl<'source> Declarations<'source> {
                     .is_ok_and(|application| application.is_some())
                 && sees_binding(true)?)
             || (kind == SelectionBindingKind::Type
-                && contracts
-                    .get(&lexical_owner)
-                    .is_some_and(|row| row.package_bindings.contains(&(scope_owner, symbol))));
+                && contracts.get(&lexical_owner).is_some_and(|row| {
+                    let target_key =
+                        super::package_callables::package_binding_sort_key((scope_owner, symbol));
+                    row.package_bindings
+                        .binary_search_by_key(&target_key, |&existing| {
+                            super::package_callables::package_binding_sort_key(existing)
+                        })
+                        .is_ok()
+                }));
         if !visible {
             let description = |symbol: SymbolHandle| {
                 (

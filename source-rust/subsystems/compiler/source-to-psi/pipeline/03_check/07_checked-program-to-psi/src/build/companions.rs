@@ -25,9 +25,79 @@ use language_core::build_protocol::SELECTION_PROTOCOL;
 use language_core::build_protocol::SelectionProtocolOperation;
 use language_core::bundled_files::BuildCompanionFile;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, StructuralTypeId};
+use std::collections::HashMap;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use terminal_psi::{StructuralFieldType, StructuralTypeShape, TerminalModule};
+
+#[derive(Default)]
+struct CompanionRetentionIndex {
+    declarations_by_span: HashMap<source_text::SourceSpan, Vec<usize>>,
+    formations_by_span: HashMap<source_text::SourceSpan, Vec<usize>>,
+}
+
+impl CompanionRetentionIndex {
+    fn retain_unique_declaration(
+        &mut self,
+        declarations: &mut Vec<Arc<ProductDeclarationRequest>>,
+        request: &Arc<ProductDeclarationRequest>,
+    ) {
+        let bucket = self
+            .declarations_by_span
+            .entry(request.source_span)
+            .or_default();
+        if bucket.iter().any(|&existing_index| {
+            let existing = &declarations[existing_index];
+            Arc::ptr_eq(existing, request) || existing == request
+        }) {
+            return;
+        }
+        bucket.push(declarations.len());
+        declarations.push(Arc::clone(request));
+    }
+
+    fn retain_unique_native_formation(
+        &mut self,
+        formations: &mut Vec<NativeBindingFormation>,
+        formation: NativeBindingFormation,
+    ) {
+        let bucket = self
+            .formations_by_span
+            .entry(formation.request.source_span)
+            .or_default();
+        if bucket
+            .iter()
+            .any(|&existing_index| formations[existing_index] == formation)
+        {
+            return;
+        }
+        bucket.push(formations.len());
+        formations.push(formation);
+    }
+
+    fn insert_checked_native_formation(
+        &mut self,
+        formations: &mut Vec<NativeBindingFormation>,
+        formation: NativeBindingFormation,
+    ) -> Result<(), Diagnostic> {
+        let bucket = self
+            .formations_by_span
+            .entry(formation.request.source_span)
+            .or_default();
+        for &existing_index in bucket.iter() {
+            let prior = &formations[existing_index];
+            if prior.request == formation.request {
+                if *prior != formation {
+                    return Err(refused("native formation has ambiguous source ownership"));
+                }
+                return Ok(());
+            }
+        }
+        bucket.push(formations.len());
+        formations.push(formation);
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct BuildCompanions {
@@ -95,8 +165,15 @@ pub(crate) fn produce(
     let elaboration = &accepted.closure().elaboration();
     let correspondence = accepted.correspondence();
     let mut companions = BuildCompanions::default();
+    let mut retention = CompanionRetentionIndex::default();
     let mut formations = crate::source_state::product_operand::NativeBindingFormations::new(source);
-    capture_declared_inputs(accepted, module, &mut companions, &mut formations)?;
+    capture_declared_inputs(
+        accepted,
+        module,
+        &mut companions,
+        &mut retention,
+        &mut formations,
+    )?;
     if elaboration.boundaries.is_empty() {
         if correspondence
             .designated
@@ -259,12 +336,13 @@ pub(crate) fn produce(
                         let formation = formations
                             .form(author, Some(root), Arc::clone(request))
                             .map_err(refused)?;
-                        if !companions.native_formations.contains(&formation) {
-                            companions.native_formations.push(formation);
-                        }
+                        retention.retain_unique_native_formation(
+                            &mut companions.native_formations,
+                            formation,
+                        );
                     }
                     if let BuildSelectionRequest::Declaration(request) = &row.request {
-                        retain_unique_declaration(&mut companions.declarations, request);
+                        retention.retain_unique_declaration(&mut companions.declarations, request);
                     }
                     companions.bindings.push(row);
                 }
@@ -658,22 +736,11 @@ fn query_operation(name: &str) -> Result<TerminalBuildQueryOperation, &str> {
     })
 }
 
-fn retain_unique_declaration(
-    declarations: &mut Vec<Arc<ProductDeclarationRequest>>,
-    request: &Arc<ProductDeclarationRequest>,
-) {
-    if !declarations
-        .iter()
-        .any(|existing| Arc::ptr_eq(existing, request) || existing == request)
-    {
-        declarations.push(Arc::clone(request));
-    }
-}
-
 fn capture_declared_inputs(
     accepted: &AcceptedTerminalSource,
     module: &TerminalModule,
     companions: &mut BuildCompanions,
+    retention: &mut CompanionRetentionIndex,
     formations: &mut crate::source_state::product_operand::NativeBindingFormations<'_>,
 ) -> Result<(), Diagnostic> {
     let source = accepted.source().as_ref();
@@ -695,24 +762,14 @@ fn capture_declared_inputs(
     for occurrence in crate::source_state::product_operand::selections_in_machines(source, machines)
     {
         let declaration = occurrence.request;
-        retain_unique_declaration(&mut companions.declarations, &declaration);
+        retention.retain_unique_declaration(&mut companions.declarations, &declaration);
         if declaration.operation != BuildOperation::NativeBinding {
             continue;
         }
         let formation = formations
             .form(occurrence.machine, root, declaration)
             .map_err(refused)?;
-        match companions
-            .native_formations
-            .iter()
-            .find(|prior| prior.request == formation.request)
-        {
-            Some(prior) if *prior != formation => {
-                return Err(refused("native formation has ambiguous source ownership"));
-            }
-            Some(_) => {}
-            None => companions.native_formations.push(formation),
-        }
+        retention.insert_checked_native_formation(&mut companions.native_formations, formation)?;
     }
     Ok(())
 }
