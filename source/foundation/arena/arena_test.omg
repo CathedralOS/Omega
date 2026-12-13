@@ -240,8 +240,7 @@ public machine test_handle_set_inline_spill_and_unique_order(
                 require_true(inserted.ok && inserted.inserted);
                 insert_range(set, current_index + 1u32, end, generation)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -259,8 +258,7 @@ public machine test_handle_set_inline_spill_and_unique_order(
                 require_true(inserted.ok && inserted.inserted);
                 insert_range_rev(set, rem - 1u32, generation)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -978,6 +976,10 @@ public machine test_paged_arena_and_text_interner(
     require_true(tp256.page == 1u64 && tp256.offset == 0u64);
     require_true(tp767.page == 1u64 && tp767.offset == 511u64);
     require_true(tp768.page == 2u64 && tp768.offset == 0u64);
+    let tp_max: |itxt|::TextPosition = |itxt|::text_position(0xFFFF_FFFFu64);
+    require_true(tp_max.page == 24u64 && tp_max.offset == 255u64);
+    let tp_p23: |itxt|::TextPosition = |itxt|::text_position(0x7FFF_FF00u64);
+    require_true(tp_p23.page == 23u64 && tp_p23.offset == 0u64);
 
     // O(1) sequential TextCursor transitions across geometric page boundaries.
     let tc0: |itxt|::TextCursor = |itxt|::text_cursor_start();
@@ -987,7 +989,12 @@ public machine test_paged_arena_and_text_interner(
     let tc_page1: |itxt|::TextCursor = |itxt|::text_cursor_next(tc_end0);
     require_true(tc_page1.page == 1u64 && tc_page1.offset == 0u64 && tc_page1.page_len == 512u64);
 
-    // Text hashing, open-addressing probe/insert, fork prefix routing, and shared-prefix skip.
+    // Text hashing (empty, exact 8-byte, multi-word + tail), open-addressing probe/insert, fork prefix routing, and shared-prefix skip.
+    let empty_text: [u8; 0] = [];
+    let eight_bytes: [u8; 8] = "abcdefgh";
+    let long_bytes: [u8; 19] = "0123456789abcdefXYZ";
+    require_true(|itxt|::text_tag(@empty_text[..]) != |itxt|::text_tag(@eight_bytes[..]));
+    require_true(|itxt|::text_tag(@eight_bytes[..]) != |itxt|::text_tag(@long_bytes[..]));
     let alpha_bytes: [u8; 5] = [97u8, 108u8, 112u8, 104u8, 97u8];
     let beta_bytes: [u8; 4] = [98u8, 101u8, 116u8, 97u8];
     let tag_a: u32 = |itxt|::text_tag(@alpha_bytes[..]);
@@ -999,9 +1006,28 @@ public machine test_paged_arena_and_text_interner(
     let p_a: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_a, 0u64);
     let p_b: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_b, 1u64);
     let p_miss: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_a, 9u64);
+    let p_max_miss: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_a, 0xFFFF_FFFFu64);
     require_true(p_a.found && p_a.slot == 0u64);
     require_true(p_b.found && p_b.slot == 1u64);
-    require_true(!p_miss.found);
+    require_true(!p_miss.found && !p_max_miss.found);
+
+    // IdSet binary-halving CTZ across bit 0, 31, 32, 63, 64, and 1023 boundaries.
+    |idt|::idset_clear(@mutable bufs.idset_a);
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 31u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 32u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 63u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 64u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 1023u64));
+    require_true(|idt|::idset_len(@bufs.idset_a) == 6u64);
+    let n0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
+    let n1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 1u64);
+    let n2: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 32u64);
+    let n3: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 33u64);
+    let n4: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 64u64);
+    let n5: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 65u64);
+    require_true(n0.some && n0.value == 0u64 && n1.some && n1.value == 31u64 && n2.some && n2.value == 32u64);
+    require_true(n3.some && n3.value == 63u64 && n4.some && n4.value == 64u64 && n5.some && n5.value == 1023u64);
 
     let pfx_parent: [|itxt|::TextPrefixMeta; 1] = [|itxt|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 }];
     let pfx_child: [|itxt|::TextPrefixMeta; 2] = [

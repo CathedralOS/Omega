@@ -42,46 +42,69 @@ public data IndexProbeResult [copy] {
     position: u64;
 }
 
-machine text_position_loop(
-    biased: u64,
-    page_index: u64,
-    page_span: u64
-) -> TextPosition
-    requires page_index <= 24u64
-    terminates by 24u64 - page_index
+machine floor_log2_biased(
+    value: u64
+) -> u64
+    requires value >= 512u64 && value <= 0x1_0000_00FFu64
+    ensures result >= 9u64 && result <= 32u64
 {
-    match page_index < 24u64 {
-        true ->
-            match page_span <= 0x7FFF_FFFF_FFFF_FFFFu64 {
-                true -> {
-                    let next_span: u64 = page_span << 1u64;
-                    match biased >= next_span {
-                        true -> text_position_loop(biased, page_index + 1u64, next_span),
-                        false ->
-                            match biased >= page_span {
-                                true -> TextPosition { page: page_index, offset: biased - page_span },
-                                false -> TextPosition { page: 0u64, offset: 0u64 }
-                            }
-                    }
-                },
-                false -> TextPosition { page: page_index, offset: 0u64 }
-            },
-        false ->
-            match biased >= page_span {
-                true -> TextPosition { page: page_index, offset: biased - page_span },
-                false -> TextPosition { page: page_index, offset: 0u64 }
-            }
+    let b32: u64 = match value >= 0x1_0000_0000u64 {
+        true -> 32u64,
+        _ -> 0u64
+    };
+    let v0: u64 = value >> b32;
+    let b16: u64 = match v0 >= 0x1_0000u64 {
+        true -> 16u64,
+        _ -> 0u64
+    };
+    let v1: u64 = v0 >> b16;
+    let b8: u64 = match v1 >= 0x100u64 {
+        true -> 8u64,
+        _ -> 0u64
+    };
+    let v2: u64 = v1 >> b8;
+    let b4: u64 = match v2 >= 0x10u64 {
+        true -> 4u64,
+        _ -> 0u64
+    };
+    let v3: u64 = v2 >> b4;
+    let b2: u64 = match v3 >= 0x4u64 {
+        true -> 2u64,
+        _ -> 0u64
+    };
+    let v4: u64 = v3 >> b2;
+    let b1: u64 = match v4 >= 0x2u64 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let msb: u64 = b32 + b16 + b8 + b4 + b2 + b1;
+    match msb >= 9u64 && msb <= 32u64 {
+        true -> msb,
+        _ -> 9u64
     }
 }
 
 // Mirrors `text_position(slot)`: maps a dense slot to `(page, offset)` across
-// geometric page sizes `256, 512, 1024, ...`.
+// geometric page sizes `256, 512, 1024, ...` in O(1) via binary-halving MSB.
 public machine text_position(
     slot: u64
 ) -> TextPosition {
-    match slot <= 0xFFFF_FFFFu64 {
-        true -> text_position_loop(slot + FIRST_TEXT_PAGE, 0u64, FIRST_TEXT_PAGE),
-        false -> TextPosition { page: 0u64, offset: 0u64 }
+    match slot < FIRST_TEXT_PAGE {
+        true -> TextPosition { page: 0u64, offset: slot },
+        false ->
+            match slot <= 0xFFFF_FFFFu64 {
+                true -> {
+                    let biased: u64 = slot + FIRST_TEXT_PAGE;
+                    let msb: u64 = floor_log2_biased(biased);
+                    let page_span: u64 = 1u64 << msb;
+                    let offset: u64 = match biased >= page_span {
+                        true -> biased - page_span,
+                        false -> 0u64
+                    };
+                    TextPosition { page: msb - 8u64, offset: offset }
+                },
+                false -> TextPosition { page: 0u64, offset: 0u64 }
+            }
     }
 }
 
@@ -134,27 +157,21 @@ machine rotl5(
     (low59 << 5u64) | (value >> 59u64)
 }
 
-machine copy_tail_bytes(
+machine read_tail_word(
     bytes: @[u8],
     byte_position: u64,
-    tail: @mutable [u8; 8],
-    tail_index: u64
-)
-    requires byte_position <= bytes.length && tail_index <= 8u64
-    terminates by 8u64 - tail_index
+    shift_bits: u64,
+    accumulated: u64
+) -> u64
+    requires byte_position <= bytes.length && shift_bits <= 64u64
+    terminates by bytes.length - byte_position
 {
-    match byte_position < bytes.length {
-        true ->
-            match tail_index < 8u64 {
-                true -> {
-                    tail[tail_index] = bytes[byte_position];
-                    copy_tail_bytes(bytes, byte_position + 1u64, tail, tail_index + 1u64)
-                },
-                false -> {
-                }
-            },
-        false -> {
-        }
+    transition byte_position < bytes.length && shift_bits <= 56u64 {
+        true -> {
+            let next_word: u64 = accumulated | ((bytes[byte_position] as u64) << shift_bits);
+            read_tail_word(bytes, byte_position + 1u64, shift_bits + 8u64, next_word)
+        },
+        _ -> accumulated
     }
 }
 
@@ -166,17 +183,27 @@ machine hash_bytes_loop(
     requires byte_position <= bytes.length
     terminates by bytes.length - byte_position
 {
-    let word_option: |cb|::OptU64 = |cb|::u64_at(bytes, byte_position);
-    match word_option.some && bytes.length - byte_position >= 8u64 {
+    match bytes.length >= 8u64 && byte_position <= bytes.length - 8u64 {
         true -> {
-            let mixed: u64 = wrapping_mul_u64(rotl5(hash) ^ word_option.value, TEXT_HASH_SEED);
+            let word: u64 = |cb|::u64_from_le_bytes(
+                bytes[byte_position],
+                bytes[byte_position + 1u64],
+                bytes[byte_position + 2u64],
+                bytes[byte_position + 3u64],
+                bytes[byte_position + 4u64],
+                bytes[byte_position + 5u64],
+                bytes[byte_position + 6u64],
+                bytes[byte_position + 7u64]
+            );
+            let mixed: u64 = wrapping_mul_u64(rotl5(hash) ^ word, TEXT_HASH_SEED);
             hash_bytes_loop(bytes, byte_position + 8u64, mixed)
         },
         false -> {
-            mutable tail: [u8; 8];
-            copy_tail_bytes(bytes, byte_position, @mutable tail, 0u64);
-            let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
-            wrapping_mul_u64(rotl5(hash) ^ word, TEXT_HASH_SEED)
+            let tail_word: u64 = match byte_position < bytes.length {
+                true -> read_tail_word(bytes, byte_position, 0u64, 0u64),
+                false -> 0u64
+            };
+            wrapping_mul_u64(rotl5(hash) ^ tail_word, TEXT_HASH_SEED)
         }
     }
 }
@@ -250,7 +277,7 @@ public machine text_index_insert(
 machine probe_tag_loop(
     words: @[u64],
     mask: u64,
-    tag: u32,
+    expected_word: u64,
     expected_slot: u64,
     bucket_position: u64,
     probe_steps: u64
@@ -269,20 +296,11 @@ machine probe_tag_loop(
             let word: u64 = words[current_bucket];
             match word == 0u64 {
                 true -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: current_bucket },
-                false -> {
-                    let word_tag: u32 = ((word >> 32u64) & 0xFFFF_FFFFu64) as u32;
-                    let raw_slot: u64 = word & 0xFFFF_FFFFu64;
-                    match raw_slot > 0u64 {
-                        true -> {
-                            let slot: u64 = raw_slot - 1u64;
-                            match word_tag == tag && slot == expected_slot {
-                                true -> IndexProbeResult { found: true, slot: slot, position: current_bucket },
-                                false -> probe_tag_loop(words, mask, tag, expected_slot, (current_bucket + 1u64) & mask, probe_steps + 1u64)
-                            }
-                        },
-                        false -> probe_tag_loop(words, mask, tag, expected_slot, (current_bucket + 1u64) & mask, probe_steps + 1u64)
+                false ->
+                    match word == expected_word {
+                        true -> IndexProbeResult { found: true, slot: expected_slot, position: current_bucket },
+                        false -> probe_tag_loop(words, mask, expected_word, expected_slot, (current_bucket + 1u64) & mask, probe_steps + 1u64)
                     }
-                }
             }
         }
     }
@@ -299,7 +317,11 @@ public machine text_index_probe(
         true -> {
             let mask: u64 = words.length - 1u64;
             let start: u64 = index_start(tag, mask);
-            probe_tag_loop(words, mask, tag, expected_slot, start, 0u64)
+            let expected_word: u64 = match expected_slot < 0xFFFF_FFFFu64 {
+                true -> index_word(tag, expected_slot),
+                false -> 0u64
+            };
+            probe_tag_loop(words, mask, expected_word, expected_slot, start, 0u64)
         }
     }
 }
@@ -493,8 +515,7 @@ machine zero_seen_loop(
             seen[entry_index] = false;
             zero_seen_loop(seen, count, entry_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
