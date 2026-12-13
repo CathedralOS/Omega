@@ -607,7 +607,7 @@ fn reentry_forgets_prior_allocations_but_transfers_actual_arguments() {
         });
     block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(terminal_psi::StructuralOperationResult {
+        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
             place: fresh,
             structural_type: ty,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -616,7 +616,7 @@ fn reentry_forgets_prior_allocations_but_transfers_actual_arguments() {
             additional_input_qualifications: vec![],
             qualification_establishments: vec![],
             claims: vec![],
-        }),
+        })),
         OperationKind::EstablishZeroedStructural {},
     ));
     let mut shared = SharedPlaces::default();

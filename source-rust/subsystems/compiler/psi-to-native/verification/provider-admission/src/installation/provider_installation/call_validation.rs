@@ -248,7 +248,7 @@ pub(super) fn validate_installed_provider_calls(
                 (
                     abstract_operations::AbstractBoundaryResult::Structural(actual),
                     terminal_psi::OperationResult::Structural(expected),
-                ) => actual == expected,
+                ) => actual == expected.as_ref(),
                 _ => false,
             };
             if !exact_result

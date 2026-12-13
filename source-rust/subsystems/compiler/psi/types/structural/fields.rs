@@ -8,9 +8,9 @@ use semantic_vocabulary::{IeeeFloatFormat, ScalarType, StructuralTypeId};
 pub enum StructuralFieldType {
     Scalar(ScalarType),
     Atomic(ScalarType),
-    AtomicBoundedInteger(semantic_vocabulary::BoundedIntegerType),
-    BoundedInteger(semantic_vocabulary::BoundedIntegerType),
-    RefinedScalar(semantic_vocabulary::ScalarRefinement),
+    AtomicBoundedInteger(Box<semantic_vocabulary::BoundedIntegerType>),
+    BoundedInteger(Box<semantic_vocabulary::BoundedIntegerType>),
+    RefinedScalar(Box<semantic_vocabulary::ScalarRefinement>),
     IeeeFloat(IeeeFloatFormat),
     ByteSequence(ByteSequenceCarrier),
     PredicateByteSequence {
@@ -28,7 +28,7 @@ impl From<semantic_vocabulary::AtomicCellType> for StructuralFieldType {
     fn from(cell: semantic_vocabulary::AtomicCellType) -> Self {
         match cell {
             semantic_vocabulary::AtomicCellType::BoundedInteger(bounds) => {
-                Self::AtomicBoundedInteger(bounds)
+                Self::AtomicBoundedInteger(Box::new(bounds))
             }
             cell => Self::Atomic(cell.scalar_type()),
         }
@@ -40,7 +40,7 @@ impl StructuralFieldType {
         use semantic_vocabulary::AtomicCellType;
         let cell = match self {
             Self::Atomic(scalar) => AtomicCellType::from_scalar(*scalar)?,
-            Self::AtomicBoundedInteger(bounds) => AtomicCellType::BoundedInteger(*bounds),
+            Self::AtomicBoundedInteger(bounds) => AtomicCellType::BoundedInteger(**bounds),
             _ => return None,
         };
         cell.is_supported().then_some(cell)
@@ -291,5 +291,19 @@ impl ByteSequenceCarrier {
                     access: None | Some(crate::StructuralAccess::SharedBorrow),
                 }
         )
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::StructuralFieldType;
+
+    #[test]
+    fn structural_field_type_stays_compact() {
+        assert!(
+            std::mem::size_of::<StructuralFieldType>() <= 40,
+            "StructuralFieldType grew unexpectedly to {} bytes",
+            std::mem::size_of::<StructuralFieldType>(),
+        );
     }
 }

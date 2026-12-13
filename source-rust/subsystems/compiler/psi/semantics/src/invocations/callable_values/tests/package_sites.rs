@@ -555,7 +555,7 @@ fn add_two_constructions(program: &mut TerminalModule) {
         let operation = operation_id(3 + i as u64);
         m.blocks[0].operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: place(5 + i as u64),
                 structural_type: ty(7),
                 multiplicity: StructuralMultiplicity::Affine,
@@ -564,7 +564,7 @@ fn add_two_constructions(program: &mut TerminalModule) {
                 additional_input_qualifications: vec![],
                 qualification_establishments: vec![],
                 claims: vec![],
-            }),
+            })),
             O::EstablishRecord {
                 fields: vec![
                     RecordFieldInitializer {
@@ -723,7 +723,7 @@ fn shared_pair_projections() -> TerminalModule {
 
 fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
     use terminal_psi::StructuralOperationResult;
-    OperationResult::Structural(StructuralOperationResult {
+    OperationResult::Structural(Box::new(StructuralOperationResult {
         place: place(slot),
         structural_type: ty,
         multiplicity: StructuralMultiplicity::Unrestricted,
@@ -732,7 +732,7 @@ fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
         additional_input_qualifications: vec![],
         qualification_establishments: vec![],
         claims: vec![],
-    })
+    }))
 }
 
 #[test]

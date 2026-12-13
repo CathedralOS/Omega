@@ -745,7 +745,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     );
     block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: ref_boot_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -754,7 +754,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }),
+        })),
         OperationKind::EstablishAccessReference {
             source: StructuralArgument::whole(
                 PlaceId::new(1).unwrap(),
@@ -1101,7 +1101,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     );
     wrapper_block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: PlaceId::new(10).unwrap(),
             structural_type: ref_view_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1110,7 +1110,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }),
+        })),
         OperationKind::BoundaryCall {
             boundary: view_boundary_id,
             arguments: Vec::new(),
@@ -1586,7 +1586,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .operations
         .push(Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: PlaceId::new(11).unwrap(),
                 structural_type: extent_id,
                 multiplicity: StructuralMultiplicity::Linear,
@@ -1595,7 +1595,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::BoundaryCall {
                 boundary: forge_extent_boundary_id,
                 arguments: Vec::new(),

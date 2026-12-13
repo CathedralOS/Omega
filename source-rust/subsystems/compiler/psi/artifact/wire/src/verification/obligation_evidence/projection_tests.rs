@@ -299,7 +299,7 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
         ),
         Operation::unsuspended(
             operation(2),
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: PlaceId::new(2).unwrap(),
                 structural_type: StructuralTypeId::new(1).unwrap(),
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -308,7 +308,7 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
                 additional_input_qualifications: vec![],
                 qualification_establishments: vec![],
                 claims: vec![],
-            }),
+            })),
             OperationKind::ByteSequenceSubslice {
                 source: StructuralArgument {
                     place: PlaceId::new(1).unwrap(),
@@ -842,7 +842,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         descriptor_cleanup: false,
         has_erased_lifetimes: false,
         nominal_cleanup: None,
-        scalar_restriction: Some(StructuralFieldType::BoundedInteger(bounds)),
+        scalar_restriction: Some(StructuralFieldType::BoundedInteger(Box::new(bounds))),
         id: bounded,
         identity: terminal_psi::TerminalIdentityIndex(1),
         shape: StructuralTypeShape::PrimitiveScalar(scalar),
@@ -865,7 +865,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         ),
         Operation::unsuspended(
             operation(2),
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place,
                 structural_type: bounded,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -874,7 +874,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
                 additional_input_qualifications: vec![],
                 qualification_establishments: vec![],
                 claims: vec![],
-            }),
+            })),
             OperationKind::EstablishPrimitiveLocal {
                 value: value(1),
                 range_obligation: None,
@@ -895,7 +895,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
     let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
     // The checker states the same goal from the same declaration.
     let expected = terminal_semantics::scalar_field_requirement(
-        &StructuralFieldType::BoundedInteger(bounds),
+        &StructuralFieldType::BoundedInteger(Box::new(bounds)),
         value(1),
     )
     .unwrap();

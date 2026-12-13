@@ -143,7 +143,7 @@ pub(super) fn scalar_field_geometry(
         offset = placement.byte_offset;
         if candidate.id == field {
             let mut length_word = 0;
-            let matches_type = match candidate.field_type {
+            let matches_type = match &candidate.field_type {
                 StructuralFieldType::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
                 )
@@ -175,7 +175,7 @@ pub(super) fn scalar_field_geometry(
                             semantic_vocabulary::IntegerSign::Unsigned, 64))
                 }
                 StructuralFieldType::Structural(child) => {
-                    match find_structural_type(declarations, child).map(|decl| &decl.shape) {
+                    match find_structural_type(declarations, *child).map(|decl| &decl.shape) {
                         Some(view @ StructuralTypeShape::ElementView { .. }) => {
                             length_word =
                                 calling_conventions::terminal_layout::element_view_length_offset(
@@ -201,16 +201,16 @@ pub(super) fn scalar_field_geometry(
                     }
                 }
                 StructuralFieldType::Scalar(actual) | StructuralFieldType::Atomic(actual) => {
-                    !observes_byte_length && actual == scalar
+                    !observes_byte_length && *actual == scalar
                 }
                 StructuralFieldType::IeeeFloat(format) => {
-                    !observes_byte_length && ScalarType::IeeeFloat(format) == scalar
+                    !observes_byte_length && ScalarType::IeeeFloat(*format) == scalar
                 }
                 StructuralFieldType::BoundedInteger(bounds)
                 | StructuralFieldType::AtomicBoundedInteger(bounds) => {
                     !observes_byte_length && ScalarType::Integer(bounds.integer_type()) == scalar
                 }
-                StructuralFieldType::RefinedScalar(ref refinement) => {
+                StructuralFieldType::RefinedScalar(refinement) => {
                     !observes_byte_length && refinement.carrier() == scalar
                 }
                 _ => false,

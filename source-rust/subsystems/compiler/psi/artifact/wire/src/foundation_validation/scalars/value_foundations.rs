@@ -1031,7 +1031,7 @@ mod packed_integer_tests {
                 left: left.clone(),
                 right: right.clone(),
             },
-            result: OperationResult::Structural(StructuralOperationResult {
+            result: OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: places[2],
                 structural_type: array,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1040,7 +1040,7 @@ mod packed_integer_tests {
                 additional_input_qualifications: vec![],
                 qualification_establishments: vec![],
                 claims: vec![],
-            }),
+            })),
         };
         let check = validate_packed_integer;
         check(&module, &machine, &operation).unwrap();
@@ -1165,7 +1165,7 @@ mod packed_integer_tests {
                 result_case: active_case,
                 fields: Vec::new(),
             },
-            result: OperationResult::Structural(StructuralOperationResult {
+            result: OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: result_place,
                 structural_type: sum_id,
                 multiplicity,
@@ -1174,7 +1174,7 @@ mod packed_integer_tests {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
         };
 
         // Positive: projected qualification beneath an inactive sibling case is admitted.

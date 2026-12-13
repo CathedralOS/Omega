@@ -561,7 +561,7 @@ mod tests {
             .operations
             .push(terminal_psi::Operation::unsuspended(
                 operation,
-                terminal_psi::OperationResult::Structural(
+                terminal_psi::OperationResult::Structural(Box::new(
                     terminal_psi::StructuralOperationResult {
                         place: fresh,
                         structural_type: id(3),
@@ -572,7 +572,7 @@ mod tests {
                         qualification_establishments: Vec::new(),
                         claims: Vec::new(),
                     },
-                ),
+                )),
                 terminal_psi::OperationKind::EstablishReference {
                     source: terminal_psi::StructuralArgument::whole(
                         input,

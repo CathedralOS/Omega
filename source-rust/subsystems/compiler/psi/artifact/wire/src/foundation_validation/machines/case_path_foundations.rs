@@ -293,16 +293,18 @@ mod tests {
     }
 
     fn result(place: PlaceId) -> terminal_psi::OperationResult {
-        terminal_psi::OperationResult::Structural(terminal_psi::StructuralOperationResult {
-            place,
-            structural_type: StructuralTypeId::new(1).unwrap(),
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
-        })
+        terminal_psi::OperationResult::Structural(Box::new(
+            terminal_psi::StructuralOperationResult {
+                place,
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            },
+        ))
     }
 
     #[test]

@@ -62,14 +62,14 @@ fn copy(
     qualifications: Vec<StructuralDomainId>,
     configure: impl FnOnce(&mut terminal_psi::TerminalModule),
 ) -> Result<(ScalarCell, ScalarCell), TerminalInterpretError> {
-    let digit = StructuralFieldType::BoundedInteger(
+    let digit = StructuralFieldType::BoundedInteger(Box::new(
         BoundedIntegerType::new(
             byte_type(),
             IntegerValue::Unsigned(0),
             IntegerValue::Unsigned(9),
         )
         .unwrap(),
-    );
+    ));
     let mut program = empty_program();
     let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
     module.types.structural_types = vec![
@@ -143,7 +143,7 @@ fn copy(
     let destination = result.place;
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(result),
+        terminal_psi::OperationResult::Structural(Box::new(result)),
         OperationKind::StructuralLeafCopy {
             source,
             path: vec![StructuralPathSegment::FixedIndex(start)],

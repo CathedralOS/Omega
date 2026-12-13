@@ -709,7 +709,7 @@ pub(crate) mod tests {
                 let mut boundary =
                     crate::boundary::effects::boundary_predicates::tests::idle_boundary();
                 boundary.result = expected.clone();
-                let operation_result = OperationResult::Structural(declaration.clone());
+                let operation_result = OperationResult::Structural(Box::new(declaration.clone()));
                 assert!(
                     execution
                         .preflight_boundary_result(&boundary, &operation_result)
@@ -807,7 +807,7 @@ pub(crate) mod tests {
                 })
             };
             let accepted = execution.commit_boundary_result(
-                &OperationResult::Structural(declaration.clone()),
+                &OperationResult::Structural(Box::new(declaration.clone())),
                 &expected,
                 response,
             );
@@ -916,7 +916,7 @@ pub(crate) mod tests {
                     )
                 };
                 let accepted = execution.commit_boundary_result(
-                    &OperationResult::Structural(declaration.clone()),
+                    &OperationResult::Structural(Box::new(declaration.clone())),
                     &expected,
                     response,
                 );
@@ -950,7 +950,7 @@ pub(crate) mod tests {
                     assert!(
                         execution
                             .commit_boundary_result(
-                                &OperationResult::Structural(declaration.clone()),
+                                &OperationResult::Structural(Box::new(declaration.clone())),
                                 &expected,
                                 repeated
                             )

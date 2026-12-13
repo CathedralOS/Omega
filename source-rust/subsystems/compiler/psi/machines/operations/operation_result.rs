@@ -7,11 +7,11 @@ use semantic_vocabulary::{ClaimId, PlaceId, StructuralDomainId, StructuralTypeId
 pub enum OperationResult {
     Unit,
     Scalar(ValueDeclaration),
-    Structural(StructuralOperationResult),
+    Structural(Box<StructuralOperationResult>),
 }
 
 impl OperationResult {
-    pub const fn as_structural(&self) -> Option<&StructuralOperationResult> {
+    pub fn as_structural(&self) -> Option<&StructuralOperationResult> {
         let OperationResult::Structural(structural) = self else {
             return None;
         };
@@ -75,12 +75,31 @@ impl OperationResult {
         }
     }
 
-    record_storage::enum_variant_accessor!(structural, Structural; StructuralOperationResult; Self::Unit | Self::Scalar(_));
+    pub fn structural(&self) -> Option<&StructuralOperationResult> {
+        match self {
+            Self::Unit | Self::Scalar(_) => None,
+            Self::Structural(value) => Some(value),
+        }
+    }
 
     pub const fn expect_scalar(&self) -> ValueDeclaration {
         match self {
             Self::Scalar(value) => *value,
             Self::Unit | Self::Structural(_) => panic!("operation has no scalar result"),
         }
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::OperationResult;
+
+    #[test]
+    fn operation_result_stays_compact() {
+        assert!(
+            std::mem::size_of::<OperationResult>() <= 48,
+            "OperationResult grew unexpectedly to {} bytes",
+            std::mem::size_of::<OperationResult>(),
+        );
     }
 }

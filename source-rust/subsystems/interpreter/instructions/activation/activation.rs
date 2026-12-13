@@ -431,7 +431,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 let active = self.active_claims_in_value(&value.value, &dest.claims)?;
                 if !active.is_empty() || !reply.completed.returned_claims.is_empty() {
                     let source = reply.source_claims.take().ok_or(malformed())?;
-                    let mut destination = dest.clone();
+                    let mut destination = (**dest).clone();
                     destination.claims = active;
                     // The sender has to transfer the real claims at the original
                     // paths, exactly as on return from a checked machine.
@@ -447,7 +447,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                             &reply.completed.returned_claims,
                         )?);
                 }
-                reply.completed.destination = Some(dest.clone());
+                reply.completed.destination = Some((**dest).clone());
                 ReturnDestination::Structural {
                     result: dest,
                     profile_completion: None,
@@ -458,7 +458,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 if value.value.structural_type == dest.structural_type
                     && dest.claims.is_empty() =>
             {
-                reply.completed.destination = Some(dest.clone());
+                reply.completed.destination = Some((**dest).clone());
                 ReturnDestination::Structural {
                     result: dest,
                     profile_completion: None,

@@ -78,7 +78,7 @@ pub(super) fn lower(
                     }
                     terminal_psi::OperationResult::Structural(result) => {
                         AbstractStructuralCallResult::Structural {
-                            result: result.clone(),
+                            result: (**result).clone(),
                             selected_evidence: Vec::new(),
                         }
                     }
@@ -237,7 +237,7 @@ pub(super) fn lower(
                         abstract_operations::AbstractBoundaryResult::Scalar((*result).into())
                     }
                     terminal_psi::OperationResult::Structural(result) => {
-                        abstract_operations::AbstractBoundaryResult::Structural(result.clone())
+                        abstract_operations::AbstractBoundaryResult::Structural((**result).clone())
                     }
                 },
                 boundary: *boundary,

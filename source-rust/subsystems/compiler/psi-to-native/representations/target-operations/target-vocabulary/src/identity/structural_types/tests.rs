@@ -260,9 +260,9 @@ fn refined_field_identity_retains_carrier_predicate_operator_and_literal() {
             id: StructuralFieldId::new(1).unwrap(),
             identity: terminal_psi::TerminalIdentityIndex(1),
             relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::RefinedScalar(
+            field_type: StructuralFieldType::RefinedScalar(Box::new(
                 ScalarRefinement::new(carrier, predicate).unwrap(),
-            ),
+            )),
         };
         let mut bytes = Vec::new();
         encode_structural_fields(&mut bytes, &[field]);

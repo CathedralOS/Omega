@@ -107,7 +107,7 @@ fn query_artifact(selected: MachineId) -> Arc<CanonicalTerminalArtifact> {
         0,
         Operation::unsuspended(
             producer,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place,
                 structural_type: layout,
                 multiplicity: StructuralMultiplicity::Affine,
@@ -116,7 +116,7 @@ fn query_artifact(selected: MachineId) -> Arc<CanonicalTerminalArtifact> {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::EstablishNativeCodeLayout { machine: selected },
         ),
     );

@@ -531,7 +531,7 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
         });
         machine.blocks[0].operations.push(Operation::unsuspended(
             producer,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place,
                 structural_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -540,7 +540,7 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::EstablishZeroedStructural {},
         ));
         guest.machines.push(machine);

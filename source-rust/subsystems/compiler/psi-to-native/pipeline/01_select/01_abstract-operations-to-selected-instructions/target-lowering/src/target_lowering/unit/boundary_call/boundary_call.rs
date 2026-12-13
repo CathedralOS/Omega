@@ -359,7 +359,7 @@ pub(crate) fn lower_boundary_call(
                     };
                     let valid_payload = empty.fields.is_empty()
                         && !field.relevance.is_erased()
-                        && match field.field_type {
+                        && match &field.field_type {
                             StructuralFieldType::Scalar(ScalarType::Integer(integer)) => {
                                 !integer.is_address()
                                     && integer.sign() == IntegerSign::Signed

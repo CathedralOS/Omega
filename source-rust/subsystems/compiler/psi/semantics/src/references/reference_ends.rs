@@ -3538,7 +3538,7 @@ mod tests {
         let reborrow = |id: OperationId, src: PlaceId, dst: PlaceId| {
             Operation::unsuspended(
                 id,
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place: dst,
                     structural_type: ref_ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -3547,7 +3547,7 @@ mod tests {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 OperationKind::EstablishReference {
                     source: StructuralArgument {
                         place: src,
@@ -3933,7 +3933,7 @@ mod tests {
         // dead only at ordinal 1 (the terminator).
         entry_block.operations = vec![Operation::unsuspended(
             op_read_3,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: p_copy,
                 structural_type: ref_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -3942,7 +3942,7 @@ mod tests {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::EstablishReference {
                 source: StructuralArgument {
                     place: p_arr,

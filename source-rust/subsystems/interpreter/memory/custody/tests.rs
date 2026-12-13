@@ -157,7 +157,7 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
     let moved = |qualifications, projected_qualifications| {
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: destination,
                 structural_type: input.structural_type,
                 multiplicity: input.multiplicity,
@@ -166,7 +166,7 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::MoveStructuralValue {
                 source: StructuralArgument::whole(input.place, StructuralAccess::Owned),
             },

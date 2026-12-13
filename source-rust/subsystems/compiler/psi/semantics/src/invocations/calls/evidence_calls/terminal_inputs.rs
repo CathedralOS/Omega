@@ -109,7 +109,7 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
                             scalar_type: value.scalar_type,
                         },
                         OperationResult::Structural(result) => {
-                            RuntimeEvidenceResult::Structural(result.clone())
+                            RuntimeEvidenceResult::Structural((**result).clone())
                         }
                     },
                     selected_evidence: selected_evidence.to_vec(),

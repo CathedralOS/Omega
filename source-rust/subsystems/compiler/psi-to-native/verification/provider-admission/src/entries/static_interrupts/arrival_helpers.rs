@@ -1394,7 +1394,7 @@ mod tests {
             });
             ops.push(Operation::unsuspended(
                 forged_op_id,
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place: local_place,
                     structural_type: ack_ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1403,7 +1403,7 @@ mod tests {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 OperationKind::EstablishRecord { fields: Vec::new() },
             ));
         }
@@ -1416,7 +1416,7 @@ mod tests {
         });
         ops.push(Operation::unsuspended(
             op_id,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: res_place,
                 structural_type: result_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1425,7 +1425,7 @@ mod tests {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::BoundaryCall {
                 boundary: arrival_boundary,
                 arguments: Vec::new(),

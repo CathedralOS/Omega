@@ -753,7 +753,7 @@ impl<'artifact> TerminalProgram<'artifact> {
                     (
                         SuspendedCallResult::Structural { result, .. },
                         terminal_psi::OperationResult::Structural(expected),
-                    ) => result == expected,
+                    ) => result == expected.as_ref(),
                     _ => false,
                 };
                 if !matches_destination {

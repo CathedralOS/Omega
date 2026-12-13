@@ -112,7 +112,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         required_contract: None,
         static_reach_binding: None,
         suspension_crossing: None,
-        result: OperationResult::Structural(StructuralOperationResult {
+        result: OperationResult::Structural(Box::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: result_ty,
             multiplicity,
@@ -121,7 +121,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
             additional_input_qualifications: vec![],
             qualification_establishments: vec![],
             claims: vec![],
-        }),
+        })),
         kind,
     };
     let affine = StructuralMultiplicity::Affine;
@@ -324,7 +324,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         static_reach_binding: None,
         required_contract: None,
         suspension_crossing: None,
-        result: OperationResult::Structural(StructuralOperationResult {
+        result: OperationResult::Structural(Box::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: ty(5),
             multiplicity: StructuralMultiplicity::Affine,
@@ -333,7 +333,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }),
+        })),
         kind: OperationKind::EstablishReference {
             source: StructuralArgument {
                 place: source,

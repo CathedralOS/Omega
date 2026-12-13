@@ -272,7 +272,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
     };
     let empty = Operation::unsuspended(
         id(2),
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: id(3),
             structural_type: types[1].id,
             multiplicity: types[1].multiplicity,
@@ -281,7 +281,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             additional_input_qualifications: vec![],
             qualification_establishments: vec![],
             claims: vec![],
-        }),
+        })),
         Op::EstablishStructuralCase {
             result_case: id(2),
             fields: vec![],
@@ -291,7 +291,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
         let mut result = empty.result.structural().unwrap().clone();
         result.place = place;
         result.claims = claims;
-        OperationResult::Structural(result)
+        OperationResult::Structural(Box::new(result))
     };
     let call = |ordinal, result, replacement: bool| {
         let mut structural_arguments = vec![StructuralArgument::whole(
@@ -700,7 +700,7 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
     let moved = |op, field, output| {
         Operation::unsuspended(
             id(op),
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: id(output),
                 structural_type: id(2),
                 multiplicity: StructuralMultiplicity::Affine,
@@ -709,7 +709,7 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::MoveStructuralValue {
                 source: field_argument(field),
             },
@@ -970,7 +970,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     });
     let aggregate = Operation::unsuspended(
         id(1),
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: id(4),
             structural_type: id(1),
             multiplicity: StructuralMultiplicity::Affine,
@@ -979,7 +979,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
             additional_input_qualifications: vec![],
             qualification_establishments: vec![],
             claims: vec![],
-        }),
+        })),
         OperationKind::EstablishRecord {
             fields: vec![
                 RecordFieldInitializer {
@@ -3234,7 +3234,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             });
             block1.operations.push(Operation::unsuspended(
                 id(1),
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place: id(4),
                     structural_type: id(2),
                     multiplicity: StructuralMultiplicity::Affine,
@@ -3243,7 +3243,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 OperationKind::MoveStructuralValue {
                     source: StructuralArgument::whole(id(2), StructuralAccess::Owned),
                 },
@@ -3746,7 +3746,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     ];
     machine.blocks[1].operations.push(Operation::unsuspended(
         id(1),
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place,
             structural_type: ty,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -3755,7 +3755,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
             additional_input_qualifications: vec![],
             qualification_establishments: vec![],
             claims: vec![],
-        }),
+        })),
         OperationKind::EstablishRecord { fields: vec![] },
     ));
 
@@ -4435,16 +4435,17 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         length: terminal_psi::ArrayExtent::Literal(2),
     };
     let mut take_op = boundary_op;
-    take_op.result = OperationResult::Structural(terminal_psi::StructuralOperationResult {
-        place: id(2),
-        structural_type: id(3),
-        multiplicity: terminal_psi::StructuralMultiplicity::Linear,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
-    });
+    take_op.result =
+        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
+            place: id(2),
+            structural_type: id(3),
+            multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }));
     let mut array_machine = transferring(&[id(1)], &[id(3)], Vec::new());
     array_machine.blocks[0].operations.push(take_op.clone());
     let (mut array_flow, mut array_state) =

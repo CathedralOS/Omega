@@ -71,7 +71,12 @@ impl<'a> Lowering<'a> {
         .unwrap_or(type_multiplicity);
         self.draft()?.operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(owned_result(place, record, multiplicity, memberships)),
+            OperationResult::Structural(Box::new(owned_result(
+                place,
+                record,
+                multiplicity,
+                memberships,
+            ))),
             kind,
         ));
         self.point = Some(ProgramPoint::AfterOperation(operation));
@@ -553,12 +558,12 @@ impl<'a> Lowering<'a> {
                 let memberships = self.memberships(record, value_type.qualification())?;
                 self.draft()?.operations.push(Operation::unsuspended(
                     operation,
-                    OperationResult::Structural(owned_result(
+                    OperationResult::Structural(Box::new(owned_result(
                         root,
                         record,
                         multiplicity,
                         memberships,
-                    )),
+                    ))),
                     kind,
                 ));
                 self.point = Some(ProgramPoint::AfterOperation(operation));

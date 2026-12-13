@@ -150,7 +150,7 @@ fn setup_with_access(
             .operations
             .push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(declared),
+                OperationResult::Structural(Box::new(declared)),
                 kind,
             ));
     }
@@ -178,7 +178,7 @@ fn canonical_provider_reference_preflights_the_actual_result() {
         .is_ok()
     );
     execution
-        .preflight_boundary_result(&boundary, &OperationResult::Structural(result))
+        .preflight_boundary_result(&boundary, &OperationResult::Structural(Box::new(result)))
         .unwrap();
 }
 
@@ -247,10 +247,13 @@ fn commit(
     result: &StructuralOperationResult,
     supply: TerminalReferenceResult,
 ) -> Result<(), crate::TerminalInterpretError> {
-    execution.preflight_boundary_result(boundary, &OperationResult::Structural(result.clone()))?;
+    execution.preflight_boundary_result(
+        boundary,
+        &OperationResult::Structural(Box::new(result.clone())),
+    )?;
     execution.commit_host_boundary_result(
         boundary,
-        &OperationResult::Structural(result.clone()),
+        &OperationResult::Structural(Box::new(result.clone())),
         TerminalEffectResult::Reference(supply),
     )
 }
@@ -363,14 +366,14 @@ fn mutable_provider_reference_writes_only_valid_values_to_its_backing() {
 }
 
 fn bounded() -> StructuralFieldType {
-    StructuralFieldType::BoundedInteger(
+    StructuralFieldType::BoundedInteger(Box::new(
         semantic_vocabulary::BoundedIntegerType::new(
             scalar().as_integer().unwrap(),
             IntegerValue::Unsigned(0),
             IntegerValue::Unsigned(127),
         )
         .unwrap(),
-    )
+    ))
 }
 #[test]
 fn resident_primitive_and_packed_array_recheck_restrictions_on_every_read() {
@@ -630,7 +633,10 @@ fn unknown_or_malformed_provider_frontiers_still_refuse() {
         }
         assert!(
             execution
-                .preflight_boundary_result(&boundary, &OperationResult::Structural(result))
+                .preflight_boundary_result(
+                    &boundary,
+                    &OperationResult::Structural(Box::new(result))
+                )
                 .is_err(),
             "invalid {invalid}"
         );
@@ -801,7 +807,10 @@ fn nested_resident_backing_cannot_bypass_the_outer_completion_contract() {
     materialized.references[0].1.referent = TerminalReferencePayload::Aggregate(aggregate.clone());
     // The root reference's existing materialized route itself is supported.
     execution
-        .preflight_boundary_result(&boundary, &OperationResult::Structural(result.clone()))
+        .preflight_boundary_result(
+            &boundary,
+            &OperationResult::Structural(Box::new(result.clone())),
+        )
         .unwrap();
     let accepted = commit(&mut execution, &boundary, &result, supplied);
     if accepted.is_ok() {
@@ -1742,7 +1751,7 @@ fn live_reference_owner_preserves_guest_allocation_authority_and_competing_error
             .operations
             .push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(declared),
+                OperationResult::Structural(Box::new(declared)),
                 OperationKind::EstablishZeroedStructural {},
             ));
     }
@@ -2328,7 +2337,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
     };
     let operation = Operation::unsuspended(
         OperationId::new(2).unwrap(),
-        OperationResult::Structural(result.clone()),
+        OperationResult::Structural(Box::new(result.clone())),
         OperationKind::EstablishReference {
             source: source.clone(),
             storage,
@@ -2498,7 +2507,7 @@ fn component_borrows_empty_field_of_zeroed_array_element_at_its_original_address
     caller
         .execute_establish_zeroed_structural(&Operation::unsuspended(
             semantic_vocabulary::OperationId::new(3).unwrap(),
-            OperationResult::Structural(result),
+            OperationResult::Structural(Box::new(result)),
             OperationKind::EstablishZeroedStructural {},
         ))
         .unwrap();
@@ -2626,7 +2635,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
     result.structural_type = array;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(result.clone()),
+        OperationResult::Structural(Box::new(result.clone())),
         OperationKind::EstablishZeroedStructural {},
     );
     execution
@@ -2771,7 +2780,7 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
     let keep = result.place;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(result),
+        OperationResult::Structural(Box::new(result)),
         OperationKind::EstablishZeroedStructural {},
     );
     for _ in 0..4096 {
@@ -2820,7 +2829,7 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
         result.structural_type = array;
         let operation = Operation::unsuspended(
             semantic_vocabulary::OperationId::new(3).unwrap(),
-            OperationResult::Structural(result.clone()),
+            OperationResult::Structural(Box::new(result.clone())),
             OperationKind::EstablishZeroedStructural {},
         );
         execution
@@ -3111,7 +3120,7 @@ fn linear_record_releases_only_its_live_shared_byte_field_once() {
     });
     machine.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: source,
             structural_type: root,
             multiplicity: StructuralMultiplicity::Linear,
@@ -3120,7 +3129,7 @@ fn linear_record_releases_only_its_live_shared_byte_field_once() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }),
+        })),
         OperationKind::EstablishStructuralLocal {},
     ));
     let mut execution = TerminalExecution::start_with_program(

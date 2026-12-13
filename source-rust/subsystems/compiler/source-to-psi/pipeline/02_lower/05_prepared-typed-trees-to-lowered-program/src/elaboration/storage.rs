@@ -744,7 +744,7 @@ fn expand_displaced_stores(
                     debug_assert_eq!(pushed_root, next_place);
                     operations.push(Operation::unsuspended(
                         move_op_id,
-                        OperationResult::Structural(StructuralOperationResult {
+                        OperationResult::Structural(Box::new(StructuralOperationResult {
                             place: next_place,
                             structural_type,
                             multiplicity,
@@ -753,7 +753,7 @@ fn expand_displaced_stores(
                             additional_input_qualifications: Vec::new(),
                             qualification_establishments: Vec::new(),
                             claims: Vec::new(),
-                        }),
+                        })),
                         OperationKind::MoveStructuralField {
                             source: destination,
                             path: path.clone(),
