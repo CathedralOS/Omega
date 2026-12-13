@@ -288,14 +288,14 @@ fn structural_boundary_settlement_identity_binds_the_complete_result_declaration
                             id: StructuralFieldId::new(1).unwrap(),
                             identity: terminal_psi::TerminalIdentityIndex(5),
                             relevance: BindingRelevance::Relevant,
-                            field_type: StructuralFieldType::BoundedInteger(
+                            field_type: StructuralFieldType::BoundedInteger(Box::new(
                                 BoundedIntegerType::new(
                                     integer,
                                     IntegerValue::Signed(0),
                                     IntegerValue::Signed(255),
                                 )
                                 .unwrap(),
-                            ),
+                            )),
                         }],
                     },
                 ],
@@ -337,14 +337,14 @@ fn structural_boundary_settlement_identity_binds_the_complete_result_declaration
             3 => cases[1].fields[0].identity = terminal_psi::TerminalIdentityIndex(993),
             4 => cases[1].fields[0].id = StructuralFieldId::new(2).unwrap(),
             5 => {
-                cases[1].fields[0].field_type = StructuralFieldType::BoundedInteger(
+                cases[1].fields[0].field_type = StructuralFieldType::BoundedInteger(Box::new(
                     BoundedIntegerType::new(
                         integer,
                         IntegerValue::Signed(-1),
                         IntegerValue::Signed(256),
                     )
                     .unwrap(),
-                )
+                ))
             }
             _ => {
                 cases[1].fields[0].field_type =

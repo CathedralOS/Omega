@@ -235,7 +235,7 @@ mod tests {
             .push(BoundaryParameterKind::Structural);
         machine.blocks[0].operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: moved,
                 structural_type: carrier,
                 multiplicity: StructuralMultiplicity::Affine,
@@ -244,7 +244,7 @@ mod tests {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::MoveStructuralValue {
                 source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
             },

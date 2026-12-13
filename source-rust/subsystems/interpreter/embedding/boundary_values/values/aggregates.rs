@@ -721,7 +721,7 @@ pub(crate) mod tests {
         );
         let mut boundary = crate::boundary::effects::boundary_predicates::tests::idle_boundary();
         boundary.result = expected.clone();
-        let operation_result = terminal_psi::OperationResult::Structural(result);
+        let operation_result = terminal_psi::OperationResult::Structural(Box::new(result));
         execution
             .preflight_boundary_result(&boundary, &operation_result)
             .unwrap();
@@ -919,14 +919,15 @@ pub(crate) mod tests {
     #[test]
     fn primitive_declaration_restriction_is_enforced_on_every_array_element() {
         let mut fixture = Fixture::mixed_arrays();
-        fixture.declarations[4].scalar_restriction = Some(StructuralFieldType::BoundedInteger(
-            BoundedIntegerType::new(
-                integer(8, IntegerSign::Unsigned),
-                IntegerValue::Unsigned(0),
-                IntegerValue::Unsigned(127),
-            )
-            .unwrap(),
-        ));
+        fixture.declarations[4].scalar_restriction =
+            Some(StructuralFieldType::BoundedInteger(Box::new(
+                BoundedIntegerType::new(
+                    integer(8, IntegerSign::Unsigned),
+                    IntegerValue::Unsigned(0),
+                    IntegerValue::Unsigned(127),
+                )
+                .unwrap(),
+            )));
         assert!(fixture.validate().is_ok());
         fixture.payload.fields[9].contents =
             crate::boundary::values::scalar_contents(byte_value(128));

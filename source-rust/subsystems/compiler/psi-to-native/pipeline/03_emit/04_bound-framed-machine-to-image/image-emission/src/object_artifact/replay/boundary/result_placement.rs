@@ -22,7 +22,7 @@ pub(crate) fn hosted_read_byte_declaration_is_valid(
         && empty.id < byte.id
         && empty.identity != byte.identity
         && !field.relevance.is_erased()
-        && match field.field_type {
+        && match &field.field_type {
             terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(integer)) => {
                 !integer.is_address()
                     && integer.sign() == IntegerSign::Signed
@@ -66,7 +66,7 @@ pub(crate) fn test_byte_read_declaration(
                         id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
                         identity: terminal_psi::TerminalIdentityIndex(4),
                         relevance: terminal_psi::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::BoundedInteger(
+                        field_type: terminal_psi::StructuralFieldType::BoundedInteger(Box::new(
                             semantic_vocabulary::BoundedIntegerType::new(
                                 semantic_vocabulary::IntegerType::new(IntegerSign::Signed, 32)
                                     .unwrap(),
@@ -74,7 +74,7 @@ pub(crate) fn test_byte_read_declaration(
                                 semantic_vocabulary::IntegerValue::Signed(255),
                             )
                             .unwrap(),
-                        ),
+                        )),
                     }],
                 },
             ],

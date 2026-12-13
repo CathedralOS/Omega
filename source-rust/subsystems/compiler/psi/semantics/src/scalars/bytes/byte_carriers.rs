@@ -22,10 +22,10 @@ impl ByteCarrierLayout {
 }
 
 fn leaf_scalar_carriers(field: &StructuralFieldDeclaration) -> Option<(u64, ScalarType)> {
-    match field.field_type {
+    match &field.field_type {
         StructuralFieldType::Scalar(ScalarType::Integer(integer)) => {
             let bits = integer.bits()?;
-            (bits % 8 == 0).then(|| (u64::from(bits / 8), ScalarType::Integer(integer)))
+            (bits % 8 == 0).then(|| (u64::from(bits / 8), ScalarType::Integer(*integer)))
         }
         StructuralFieldType::Scalar(ScalarType::Boolean) => Some((1, ScalarType::Boolean)),
         StructuralFieldType::BoundedInteger(bounds) => {

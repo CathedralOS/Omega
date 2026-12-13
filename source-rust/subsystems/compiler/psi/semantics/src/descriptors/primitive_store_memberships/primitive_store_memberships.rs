@@ -97,7 +97,7 @@ impl IntrinsicMemberships {
                 continue;
             };
             let carrier = required.carrier();
-            let required = StructuralFieldType::RefinedScalar(required);
+            let required = StructuralFieldType::RefinedScalar(Box::new(required));
             let start = restrictions.partition_point(|&(c, _)| c < carrier);
             let entailed_by = restrictions[start..]
                 .iter()
@@ -209,14 +209,14 @@ pub fn primitive_store_restriction<'types, 'domain>(
     if scalar.is_some() {
         return None;
     }
-    Some(Some(StructuralFieldType::BoundedInteger(
+    Some(Some(StructuralFieldType::BoundedInteger(Box::new(
         BoundedIntegerType::new(
             IntegerType::new(IntegerSign::Unsigned, 8).ok()?,
             IntegerValue::Unsigned(if nonzero { 1 } else { 0 }),
             IntegerValue::Unsigned(if ascii { 127 } else { 255 }),
         )
         .ok()?,
-    )))
+    ))))
 }
 
 fn enclosing_byte_predicates<'types, 'domain>(

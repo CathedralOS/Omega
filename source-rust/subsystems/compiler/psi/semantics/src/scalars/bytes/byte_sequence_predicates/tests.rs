@@ -54,7 +54,7 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Structural(terminal_psi::StructuralOperationResult {
+            OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
                 place: PlaceId::new(2).unwrap(),
                 structural_type: StructuralTypeId::new(1).unwrap(),
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -63,7 +63,7 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::ByteSequenceSubslice {
                 source,
                 start: ValueId::new(1).unwrap(),

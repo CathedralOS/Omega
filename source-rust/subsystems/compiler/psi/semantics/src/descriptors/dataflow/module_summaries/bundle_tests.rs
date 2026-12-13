@@ -283,7 +283,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
         );
         caller_entry.operations = vec![Operation::unsuspended(
             op_call,
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: p_res,
                 structural_type: view_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -292,7 +292,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::CallStructural {
                 callee: callee_target,
                 structural_arguments: vec![StructuralArgument {

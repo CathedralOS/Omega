@@ -24,7 +24,7 @@ pub fn scalar_field_requirement(
     let StructuralFieldType::BoundedInteger(bounds) = field_type else {
         return None;
     };
-    Some(integer_range_requirement(*bounds, value))
+    Some(integer_range_requirement(**bounds, value))
 }
 
 pub(crate) fn atomic_resident_requirement(
@@ -34,7 +34,7 @@ pub(crate) fn atomic_resident_requirement(
     let StructuralFieldType::AtomicBoundedInteger(bounds) = field else {
         return None;
     };
-    Some(integer_range_requirement(*bounds, value))
+    Some(integer_range_requirement(**bounds, value))
 }
 
 fn integer_range_requirement(

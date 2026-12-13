@@ -448,7 +448,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
             required_contract: None,
             suspension_crossing: None,
             kind: OperationKind::EstablishScalarArray { elements: vec![] },
-            result: OperationResult::Structural(StructuralOperationResult {
+            result: OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: array_place,
                 structural_type: array_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -457,7 +457,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
                 additional_input_qualifications: vec![],
                 qualification_establishments: vec![],
                 claims: vec![],
-            }),
+            })),
         }],
         terminator: Terminator::Jump {
             edge: EdgeId::new(2).unwrap(),

@@ -838,12 +838,12 @@ impl<'a> Lowering<'a> {
             )?;
             self.draft()?.operations.push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(owned_result(
+                OperationResult::Structural(Box::new(owned_result(
                     root,
                     before_record,
                     StructuralMultiplicity::Affine,
                     (held.clone(), before_projected.clone()),
-                )),
+                ))),
                 OperationKind::EstablishMutableElementView {
                     destination: root,
                     source,

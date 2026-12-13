@@ -1114,7 +1114,7 @@ mod tests {
             ),
             Operation::unsuspended(
                 OperationId::new(3).unwrap(),
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place: p_array,
                     structural_type: StructuralTypeId::new(2).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1123,14 +1123,14 @@ mod tests {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 O::EstablishScalarArray {
                     elements: vec![v_f1, v_f2],
                 },
             ),
             Operation::unsuspended(
                 OperationId::new(4).unwrap(),
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place: p_view,
                     structural_type: StructuralTypeId::new(3).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1139,7 +1139,7 @@ mod tests {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 O::EstablishElementView {
                     destination: p_view,
                     source: StructuralArgument {

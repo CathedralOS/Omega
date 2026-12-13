@@ -152,7 +152,7 @@ pub(crate) fn decode_structural_field_type(
         },
         4 => StructuralFieldType::IeeeFloat(FloatFormatField::read(reader)?),
         5 => StructuralFieldType::ByteSequence(Carrier::read(reader)?),
-        6 => StructuralFieldType::BoundedInteger(BoundedInt::read(reader)?),
+        6 => StructuralFieldType::BoundedInteger(Box::new(BoundedInt::read(reader)?)),
         7 => {
             let carrier = Carrier::read(reader)?;
             let bits = reader.u8()?;
@@ -165,7 +165,7 @@ pub(crate) fn decode_structural_field_type(
             }
         }
         8 => StructuralFieldType::Atomic(Scalar::read(reader)?),
-        9 => StructuralFieldType::RefinedScalar(
+        9 => StructuralFieldType::RefinedScalar(Box::new(
             ScalarRefinement::new(Scalar::read(reader)?, Proposition::read(reader)?).map_err(
                 |_| {
                     CodecError::MalformedStructuralFoundation(
@@ -173,8 +173,8 @@ pub(crate) fn decode_structural_field_type(
                     )
                 },
             )?,
-        ),
-        10 => StructuralFieldType::AtomicBoundedInteger(BoundedInt::read(reader)?),
+        )),
+        10 => StructuralFieldType::AtomicBoundedInteger(Box::new(BoundedInt::read(reader)?)),
         11 => StructuralFieldType::Erased {
             type_identity: TerminalIdentityIndex(reader.u32()?),
             scalar: Some(Scalar::read(reader)?),

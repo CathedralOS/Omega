@@ -422,7 +422,7 @@ fn byte_record(field: terminal_psi::StructuralFieldType) -> TerminalModule {
     ];
     entry.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: copied,
             structural_type: record,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -431,7 +431,7 @@ fn byte_record(field: terminal_psi::StructuralFieldType) -> TerminalModule {
             additional_input_qualifications: vec![],
             qualification_establishments: vec![],
             claims: vec![],
-        }),
+        })),
         OperationKind::StructuralLeafCopy {
             source,
             path: vec![StructuralPathSegment::FixedIndex(1)],
@@ -467,7 +467,7 @@ fn byte_record_requires_every_field_to_accept_arbitrary_bytes() {
     let digit = BoundedIntegerType::new(byte, IntegerValue::Unsigned(0), IntegerValue::Unsigned(9))
         .unwrap();
     for module in [
-        byte_record(StructuralFieldType::BoundedInteger(digit)),
+        byte_record(StructuralFieldType::BoundedInteger(Box::new(digit))),
         byte_record(StructuralFieldType::Scalar(ScalarType::Boolean)),
         constrained_record,
     ] {

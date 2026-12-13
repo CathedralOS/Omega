@@ -116,7 +116,7 @@ pub(crate) fn element_representation_layout<'a>(
                         StructuralFieldType::BoundedInteger(bounds)
                         | StructuralFieldType::AtomicBoundedInteger(bounds) => scalar_layout(
                             ScalarType::Integer(bounds.integer_type()),
-                            Some(*bounds),
+                            Some(**bounds),
                         )?,
                         StructuralFieldType::IeeeFloat(format) => {
                             scalar_layout(ScalarType::IeeeFloat(*format), None)?

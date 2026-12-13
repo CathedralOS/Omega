@@ -33,7 +33,7 @@ pub(crate) fn element_view_leaf(
                 None => Some(plain(scalar)),
                 Some(StructuralFieldType::BoundedInteger(bounds)) => Some(ElementViewLeaf {
                     scalar_type: scalar,
-                    restriction: Some(StructuralFieldType::BoundedInteger(*bounds)),
+                    restriction: Some(StructuralFieldType::BoundedInteger(bounds.clone())),
                 }),
                 Some(restriction @ StructuralFieldType::RefinedScalar(_))
                     if restriction.scalar_type() == Some(scalar) =>
@@ -60,19 +60,19 @@ pub(crate) fn element_view_leaf(
     match (last, &parent.shape) {
         (StructuralPathSegment::Field(identity), StructuralTypeShape::Record { fields, .. }) => {
             let field = terminal_psi::live_field_by_identity(fields, *identity)?;
-            match field.field_type {
-                StructuralFieldType::Structural(child) => primitive(child),
+            match &field.field_type {
+                StructuralFieldType::Structural(child) => primitive(*child),
                 StructuralFieldType::BoundedInteger(bounds) => Some(ElementViewLeaf {
                     scalar_type: ScalarType::Integer(bounds.integer_type()),
-                    restriction: Some(StructuralFieldType::BoundedInteger(bounds)),
+                    restriction: Some(StructuralFieldType::BoundedInteger(bounds.clone())),
                 }),
-                StructuralFieldType::RefinedScalar(ref restriction) => Some(ElementViewLeaf {
+                StructuralFieldType::RefinedScalar(restriction) => Some(ElementViewLeaf {
                     scalar_type: restriction.carrier(),
                     restriction: Some(StructuralFieldType::RefinedScalar(restriction.clone())),
                 }),
-                StructuralFieldType::Scalar(scalar) => Some(plain(scalar)),
+                StructuralFieldType::Scalar(scalar) => Some(plain(*scalar)),
                 StructuralFieldType::IeeeFloat(format) => {
-                    Some(plain(ScalarType::IeeeFloat(format)))
+                    Some(plain(ScalarType::IeeeFloat(*format)))
                 }
                 _ => None,
             }

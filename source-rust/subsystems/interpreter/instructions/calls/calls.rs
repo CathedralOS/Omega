@@ -248,7 +248,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             terminal_psi::OperationResult::Structural(result) => self
                 .begin_structural_result_call(
                     callee,
-                    result.clone(),
+                    (**result).clone(),
                     &scalar_arguments,
                     structural_arguments,
                     prepared_arguments,
@@ -593,7 +593,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     )?;
                     self.begin_structural_result_call(
                         callee_id,
-                        result.clone(),
+                        (**result).clone(),
                         &scalar_arguments,
                         structural_arguments,
                         prepared_arguments,

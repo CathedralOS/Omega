@@ -101,11 +101,26 @@ fn encode_operation_kind(writer: &mut Writer, kind: OperationKind) -> Result<(),
     encode_operation_kind_ref(writer, &kind)
 }
 
+struct BoxedStructuralResultField;
+impl Field<Box<terminal_psi::StructuralOperationResult>> for BoxedStructuralResultField {
+    fn write(
+        writer: &mut Writer,
+        value: &Box<terminal_psi::StructuralOperationResult>,
+    ) -> Result<(), CodecError> {
+        StructuralResultField::write(writer, value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<Box<terminal_psi::StructuralOperationResult>, CodecError> {
+        StructuralResultField::read(reader).map(Box::new)
+    }
+}
+
 wire_enum! {
     OperationResultField: OperationResult, "OperationResult" {
         0 => Unit,
         1 => Scalar(value: ValueDeclarationField),
-        2 => Structural(value: StructuralResultField),
+        2 => Structural(value: BoxedStructuralResultField),
     }
 }
 

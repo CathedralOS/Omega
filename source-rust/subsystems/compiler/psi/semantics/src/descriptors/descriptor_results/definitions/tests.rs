@@ -31,7 +31,7 @@ fn body(count: u64) -> TerminalMachine {
         body.blocks[0].operations.extend([
             Operation::unsuspended(
                 producer,
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place,
                     structural_type: ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -40,7 +40,7 @@ fn body(count: u64) -> TerminalMachine {
                     additional_input_qualifications: vec![],
                     qualification_establishments: vec![],
                     claims: vec![],
-                }),
+                })),
                 OperationKind::EstablishRecord { fields: vec![] },
             ),
             Operation::unsuspended(

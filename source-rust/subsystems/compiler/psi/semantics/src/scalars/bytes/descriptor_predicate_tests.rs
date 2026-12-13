@@ -170,7 +170,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Structural(StructuralOperationResult {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
                 place: place(4),
                 structural_type: byte_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -179,7 +179,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
                 additional_input_qualifications: Vec::new(),
                 qualification_establishments: Vec::new(),
                 claims: Vec::new(),
-            }),
+            })),
             OperationKind::ByteSequenceSubslice {
                 source: argument(3),
                 start: ValueId::new(3).unwrap(),

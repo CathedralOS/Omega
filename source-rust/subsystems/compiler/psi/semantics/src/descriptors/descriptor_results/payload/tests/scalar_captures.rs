@@ -172,7 +172,7 @@ fn sequence_capture_module() -> TerminalModule {
 fn sequence_result(id: u64, place: u64, ty: StructuralTypeId, kind: OperationKind) -> Operation {
     Operation::unsuspended(
         OperationId::new(id).unwrap(),
-        OperationResult::Structural(terminal_psi::StructuralOperationResult {
+        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
             place: PlaceId::new(place).unwrap(),
             structural_type: ty,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -181,7 +181,7 @@ fn sequence_result(id: u64, place: u64, ty: StructuralTypeId, kind: OperationKin
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }),
+        })),
         kind,
     )
 }
@@ -2232,7 +2232,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
         ] {
             body.blocks[0].operations = vec![Operation::unsuspended(
                 operation,
-                OperationResult::Structural(terminal_psi::StructuralOperationResult {
+                OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
                     place: destination,
                     structural_type: sequence,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -2241,7 +2241,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 kind,
             )];
             module.machines = vec![body.clone()];

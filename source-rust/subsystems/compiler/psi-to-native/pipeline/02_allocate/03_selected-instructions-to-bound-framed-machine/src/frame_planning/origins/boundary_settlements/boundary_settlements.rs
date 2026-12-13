@@ -162,7 +162,7 @@ fn hosted_read_byte_declaration_is_valid(
         && empty.id < byte.id
         && empty.identity != byte.identity
         && !field.relevance.is_erased()
-        && match field.field_type {
+        && match &field.field_type {
             terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(integer)) => {
                 !integer.is_address()
                     && integer.sign() == IntegerSign::Signed

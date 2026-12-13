@@ -863,7 +863,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
     let zero_place = PlaceId::new(3).unwrap();
     let zero_op = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(StructuralOperationResult {
+        OperationResult::Structural(Box::new(StructuralOperationResult {
             place: zero_place,
             structural_type: array_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -879,7 +879,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }),
+        })),
         OperationKind::EstablishZeroedStructural {},
     );
     let mut machine = machine();
@@ -1233,7 +1233,7 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
             ),
             Operation::unsuspended(
                 borrow_op,
-                OperationResult::Structural(StructuralOperationResult {
+                OperationResult::Structural(Box::new(StructuralOperationResult {
                     place: weak_ref_place,
                     structural_type: ref_id,
                     multiplicity: StructuralMultiplicity::Affine,
@@ -1242,7 +1242,7 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
                     claims: Vec::new(),
-                }),
+                })),
                 OperationKind::EstablishReference {
                     source: StructuralArgument {
                         place: lender_place,

@@ -356,7 +356,8 @@ pub(super) fn derive_normalized_foreign_child(
                         && placement.shape.byte_size == shape.byte_size
                         && placement.shape.alignment == shape.alignment
                 };
-            if home.operation_result() != source_operation.map(|operation| (operation, result))
+            if home.operation_result()
+                != source_operation.map(|operation| (operation, result.as_ref()))
                 || result.structural_type != declared.structural_type
                 || result.multiplicity != declared.multiplicity
                 || result.qualifications != declared.qualifications

@@ -164,7 +164,7 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
     };
     machine.blocks[0].operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(terminal_psi::StructuralOperationResult {
+        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
             place: binding(3).subject.root,
             structural_type: formal.structural_type,
             multiplicity: formal.multiplicity,
@@ -173,7 +173,7 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: vec![returned(3)],
-        }),
+        })),
         OperationKind::CallStructural {
             callee: callee.id,
             structural_arguments: vec![StructuralArgument::whole(
