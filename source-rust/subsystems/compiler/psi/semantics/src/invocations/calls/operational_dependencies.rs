@@ -378,21 +378,33 @@ pub(super) fn validate_body(
     Ok(())
 }
 
-fn is_sorted_subset(required: &[u32], published: &[u32]) -> bool {
-    if required.len() > published.len() {
-        return false;
-    }
-    let mut pub_index = 0;
-    for &parameter in required {
-        while pub_index < published.len() && published[pub_index] < parameter {
-            pub_index += 1;
+fn is_sorted_subset(mut required: &[u32], mut published: &[u32]) -> bool {
+    while let Some((&binder, remaining)) = required.split_first() {
+        // With no room to skip a published binder, the suffixes must match.
+        if required.len() >= published.len() {
+            return required == published;
         }
-        if pub_index == published.len() || published[pub_index] != parameter {
+        if published[0] > binder {
             return false;
         }
-        pub_index += 1;
+        if published[0] == binder {
+            required = remaining;
+        }
+        published = &published[1..];
     }
     true
+}
+
+#[test]
+fn operational_subset_uses_only_the_published_window() {
+    let packed = [9, 0, 1, 3, 5, 7];
+    assert!(is_sorted_subset(&[], &packed[6..]));
+    assert!(is_sorted_subset(&[0], &packed[1..2]));
+    assert!(is_sorted_subset(&[1, 5], &packed[1..5]));
+    assert!(!is_sorted_subset(&[1, 5], &packed[1..4]));
+    assert!(!is_sorted_subset(&[1, 5], &packed[3..]));
+    assert!(!is_sorted_subset(&[1, 5], &packed[2..4]));
+    assert!(!is_sorted_subset(&[1, 5], &packed[2..3]));
 }
 
 #[test]
