@@ -3587,6 +3587,85 @@ public machine alloc_named_local_place(
     }
 }
 
+public machine fixed_array_shape(
+    element: u16,
+    count: u64
+) -> u64 {
+    match element != |psi|::TY_NONE && count <= 1048576 {
+        true -> (count << 16) | (element as u64),
+        _ -> 0
+    }
+}
+
+public machine array_source_shape(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    def: u64,
+    for_inference: bool
+) -> u64
+    terminates?
+{
+    let value: u64 = match def > 0 && def < |psi|::MAX_INSTS {
+        true -> ir.insts[def].dst,
+        _ -> 0
+    };
+    transition def > 0 && def < |psi|::MAX_INSTS && value > 0 && value < |psi|::MAX_VALS {
+        true -> {
+            let instruction: |psi|::Inst = ir.insts[def];
+            match instruction.op == |psi|::OP_BORROW_FIELD || (instruction.op == |psi|::OP_REBORROW && instruction.arg1 != |psi|::FIELD_WHOLE) {
+                true -> resolved_array_shape(prog, |psi|::strip_domains(prog, ir.val_elem_types[value]) as u64),
+                _ -> array_place_shape(prog, ir, instruction, for_inference)
+            }
+        },
+        _ -> 0
+    }
+    machine array_place_shape(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        inst: |psi|::Inst,
+        for_inference: bool
+    ) -> u64
+        terminates?
+    {
+        let pid: u64 = inst.arg0;
+        transition (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE || inst.op == |psi|::OP_BORROW || (inst.op == |psi|::OP_REBORROW && inst.arg1 == |psi|::FIELD_WHOLE))
+                && pid > 0 && pid < |psi|::MAX_PLACES {
+            true -> {
+                let p: |psi|::Place = ir.places[pid];
+                let direct: bool = |psi|::strip_domains(prog, p.type_id) == |psi|::TY_ARRAY;
+                // One can be a placeholder during inference. Once the callee is
+                // specialized, even a one-element argument must match its parameter.
+                let forwarded: bool = ir.borrowed_array_params[pid] && (!for_inference || p.field_count != 1) && (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_REBORROW
+                    || (!for_inference && inst.op == |psi|::OP_MOVE));
+                match direct || forwarded {
+                    true -> fixed_array_shape(p.elem_type, p.field_count),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+public machine resolved_array_shape(
+    prog: @|pops|::ProgramArena,
+    tid: u64
+) -> u64
+    terminates?
+{
+    transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
+        true -> {
+            let array: |ptab|::TypeEntry = prog.types[tid];
+            let element: u64 = array.elem_ty as u64;
+            transition array.kind == |arena|::TYK_ARRAY && element > 0 && element < |arena|::MAX_TYPES {
+                true -> fixed_array_shape(|lcor|::resolve_type_entry_to_psi(prog, element), array.array_len),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine stamp_call_arg_expectations(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -3713,16 +3792,28 @@ public machine stamp_call_arg_expectations(
             _ -> |ptab|::Param { .. }
         };
         let mismatched_slice: bool = |psi|::strip_domains(prog, pti.type_id) == |psi|::TY_SLICE && subslice_argument_mismatch(ir, ir.call_args[slot], pti, ciid);
-        let mismatch: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id)) && |psi|::strip_domains(prog, pti.elem_type) == |psi|::TY_ARRAY
-            && fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp && !forwarded_array_matches(src, prog, mono, @c_sub, parameter, ir.call_args[slot], ir);
+        let mismatched_array: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id)) && |psi|::strip_domains(prog, pti.elem_type) == |psi|::TY_ARRAY
+            && fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp && !borrowed_array_matches(
+            src,
+            prog,
+            mono,
+            @c_sub,
+            parameter,
+            empty_element,
+            ir.call_args[slot],
+            ir
+        );
         prog.mods.active_fid = saved_fid;
         ir.call_arg_expected_ty[first_ca + k] = pti.type_id;
         ir.call_arg_expected_elem[first_ca + k] = pti.elem_type;
         transition {
-            mismatch || mismatched_slice -> {
+            mismatched_array || mismatched_slice -> {
                 let position: u64 = ir.insts[ciid].src_tok;
-                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, position);
-                false
+                let reason: u8 = match mismatched_array {
+                    true -> |arena|::CHK_TYPE_EQ_FAILED,
+                    _ -> |arena|::CHK_DOMAIN_MISMATCH
+                };
+                |psi|::fail_machine_kind(ir, reason, position)
             },
             _ -> walk(src, prog, mono, callee_id, ciid, first_ca, p_cnt, k + 1, ir)
         }
@@ -3746,25 +3837,28 @@ public machine stamp_call_arg_expectations(
         }
     }
 
-    // A cast changes domain membership. It cannot widen a fixed array
-    // or change its element carrier. Resolve the callee's exact referent
-    // in its substitution before recording this call's expectations.
-    machine forwarded_array_matches(
+    // The parameter's TY_ARRAY tag loses both the element and the length.
+    // Compare the storage behind the borrow with the specialized referent.
+    // Adding or stripping a domain must preserve that same shape.
+    machine borrowed_array_matches(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         substitution: @|mcor|::TypeSubst,
         parameter: |ptab|::Param,
+        empty_element: u16,
         value: u64,
         ir: @|psi|::TerminalMachine
     ) -> bool
         terminates?
     {
         let origin: u64 = |psi|::domain_source_inst(prog, ir, value, |psi|::MAX_INSTS);
-        transition value > 0 && value < |psi|::MAX_VALS && origin > 0 && origin < |psi|::MAX_INSTS && origin != ir.vals[value].def_inst && (ir.insts[origin].op == |psi|::OP_READ
-                || ir.insts[origin].op == |psi|::OP_REBORROW) {
+        transition value > 0 && value < |psi|::MAX_VALS && origin > 0 && origin < |psi|::MAX_INSTS {
             true -> {
-                let place: u64 = ir.insts[origin].arg0;
+                let instruction: |psi|::Inst = ir.insts[origin];
+                let from_place: bool = instruction.op == |psi|::OP_READ || instruction.op == |psi|::OP_MOVE || instruction.op == |psi|::OP_REBORROW
+                    || instruction.op == |psi|::OP_BORROW || instruction.op == |psi|::OP_BORROW_FIELD;
+                let actual: u64 = array_source_shape(prog, ir, origin, false);
                 let start: u64 = parameter.type_start;
                 let length: u64 = parameter.type_len;
                 let end: u64 = match start <= src.length && length <= src.length - start {
@@ -3772,18 +3866,25 @@ public machine stamp_call_arg_expectations(
                     _ -> 0
                 };
                 let array: u64 = |lcor|::skip_borrow_prefix(src, start, end);
-                transition place > 0 && place < |psi|::MAX_PLACES && ir.borrowed_array_params[place] && array > start && array < end {
-                    true -> {
+                transition {
+                    !from_place -> true,
+                    actual == 0 -> false,
+                    empty_element != |psi|::TY_NONE -> (actual == fixed_array_shape(empty_element, 0)),
+                    array > start && array < end -> {
                         let depth: u64 = mono.cur_depth;
                         let referent: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, array, end - array, substitution, depth);
                         let element: u16 = |psi|::strip_domains(prog, referent.elem_type);
-                        referent.ok && |psi|::strip_domains(prog, referent.type_id) == |psi|::TY_ARRAY && referent.elem_type == ir.places[place].elem_type
-                            && (|psi|::int_bit_width(element) > 0 || element == |psi|::TY_BOOL || |psi|::is_float_type(element)) && referent.array_len == ir.places[place].field_count
+                        let cast: bool = origin != ir.vals[value].def_inst;
+                        referent.ok && |psi|::strip_domains(prog, referent.type_id) == |psi|::TY_ARRAY && (!cast || |psi|::int_bit_width(element) > 0
+                            || element == |psi|::TY_BOOL || |psi|::is_float_type(element)) && actual == fixed_array_shape(
+                            referent.elem_type,
+                            referent.array_len
+                        )
                     },
                     _ -> false
                 }
             },
-            _ -> true
+            _ -> false
         }
     }
 }

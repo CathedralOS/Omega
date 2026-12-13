@@ -5411,6 +5411,51 @@ machine check_indexed_invariant_cells(
     require_true(!compile_and_check_mono(overwritten_zero, tokens, program, mono, ir, state));
 }
 
+machine check_borrowed_array_shape(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let local_ok: @[u8] = "machine send() { let bytes: [u8; 4] = [0u8, 1u8, 2u8, 3u8]; take(@bytes); } machine take(input: @[u8; 4]) {}";
+    require_true(compile_and_check_mono(local_ok, tokens, program, mono, ir, state) && state.ok);
+    let local_long: @[u8] = "machine send() { let bytes: [u8; 4] = [0u8, 1u8, 2u8, 3u8]; take(@bytes); } machine take(input: @[u8; 5]) {}";
+    require_true(!compile_and_check_mono(local_long, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let local_sign: @[u8] = "machine send() { let bytes: [u8; 4] = [0u8, 1u8, 2u8, 3u8]; take(@bytes); } machine take(input: @[i8; 4]) {}";
+    require_true(!compile_and_check_mono(local_sign, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let forward_ok: @[u8] = "machine send(bytes: @[u8; 4]) { take(bytes); } machine take(input: @[u8; 4]) {}";
+    require_true(compile_and_check_mono(forward_ok, tokens, program, mono, ir, state) && state.ok);
+    let forward_short: @[u8] = "machine send(bytes: @[u8; 4]) { take(bytes); } machine take(input: @[u8; 3]) {}";
+    require_true(!compile_and_check_mono(forward_short, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let mutable_ok: @[u8] = "machine send() { mutable bytes: [u8; 4]; take(@mutable bytes); } machine take(input: @mutable [u8; 4]) {}";
+    require_true(compile_and_check_mono(mutable_ok, tokens, program, mono, ir, state) && state.ok);
+    let mutable_long: @[u8] = "machine send() { mutable bytes: [u8; 4]; take(@mutable bytes); } machine take(input: @mutable [u8; 5]) {}";
+    require_true(!compile_and_check_mono(mutable_long, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let one_ok: @[u8] = "machine send(bytes: @[u8; 1]) { take(bytes); } machine take(input: @[u8; 1]) {}";
+    require_true(compile_and_check_mono(one_ok, tokens, program, mono, ir, state) && state.ok);
+    let one_long: @[u8] = "machine send(bytes: @[u8; 1]) { take(bytes); } machine take(input: @[u8; 5]) {}";
+    require_true(!compile_and_check_mono(one_long, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let empty_ok: @[u8] = "machine send(bytes: @[u8; 0]) { take(bytes); } machine take(input: @[u8; 0]) {}";
+    require_true(compile_and_check_mono(empty_ok, tokens, program, mono, ir, state) && state.ok);
+    let empty_long: @[u8] = "machine send(bytes: @[u8; 0]) { take(bytes); } machine take(input: @[u8; 5]) {}";
+    require_true(!compile_and_check_mono(empty_long, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let generic_ok: @[u8] = "machine send(bytes: @[u8; 4]) { take::<4>(bytes); } machine take<const N: u64>(input: @[u8; N]) {}";
+    require_true(compile_and_check_mono(generic_ok, tokens, program, mono, ir, state) && state.ok);
+    let generic_short: @[u8] = "machine send(bytes: @[u8; 4]) { take::<3>(bytes); } machine take<const N: u64>(input: @[u8; N]) {}";
+    require_true(!compile_and_check_mono(generic_short, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let field_ok: @[u8] = "data Frame { bytes: [u8; 4]; } machine send(frame: Frame) { take(@frame.bytes); } machine take(input: @[u8; 4]) {}";
+    require_true(compile_and_check_mono(field_ok, tokens, program, mono, ir, state) && state.ok);
+    let field_short: @[u8] = "data Frame { bytes: [u8; 4]; } machine send(frame: Frame) { take(@frame.bytes); } machine take(input: @[u8; 3]) {}";
+    require_true(!compile_and_check_mono(field_short, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let field_sign: @[u8] = "data Frame { bytes: [u8; 4]; } machine send(frame: Frame) { take(@frame.bytes); } machine take(input: @[i8; 4]) {}";
+    require_true(!compile_and_check_mono(field_sign, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+}
+
 machine check_stripped_parameter_shape(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

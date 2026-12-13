@@ -807,16 +807,6 @@ public machine inst_tf_data_at_lt(
     }
 }
 
-machine fixed_array_shape(
-    element: u16,
-    count: u64
-) -> u64 {
-    match element != |psi|::TY_NONE && count <= 1048576 {
-        true -> (count << 16) | (element as u64),
-        _ -> 0
-    }
-}
-
 machine infer_array_shape(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -825,39 +815,7 @@ machine infer_array_shape(
     terminates?
 {
     let def: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
-    transition def > 0 && def < |psi|::MAX_INSTS && value > 0 && value < |psi|::MAX_VALS {
-        true -> {
-            let instruction: |psi|::Inst = ir.insts[def];
-            match instruction.op == |psi|::OP_BORROW_FIELD || (instruction.op == |psi|::OP_REBORROW && instruction.arg1 != |psi|::FIELD_WHOLE) {
-                true -> resolved_array_shape(prog, |psi|::strip_domains(prog, ir.val_elem_types[value]) as u64),
-                _ -> array_place_shape(prog, ir, instruction)
-            }
-        },
-        _ -> 0
-    }
-    machine array_place_shape(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        inst: |psi|::Inst
-    ) -> u64
-        terminates?
-    {
-        let pid: u64 = inst.arg0;
-        transition (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE || inst.op == |psi|::OP_BORROW || (inst.op == |psi|::OP_REBORROW && inst.arg1 == |psi|::FIELD_WHOLE))
-                && pid > 0 && pid < |psi|::MAX_PLACES {
-            true -> {
-                let p: |psi|::Place = ir.places[pid];
-                let direct: bool = |psi|::strip_domains(prog, p.type_id) == |psi|::TY_ARRAY;
-                // One is also the placeholder count used by lowering for an unresolved borrowed array.
-                let forwarded: bool = ir.borrowed_array_params[pid] && p.field_count != 1 && (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_REBORROW);
-                match direct || forwarded {
-                    true -> fixed_array_shape(p.elem_type, p.field_count),
-                    _ -> 0
-                }
-            },
-            _ -> 0
-        }
-    }
+    |llfp|::array_source_shape(prog, ir, def, true)
 }
 
 machine indexed_field_array_shape(
@@ -870,26 +828,7 @@ machine indexed_field_array_shape(
         true -> prog.members[member].type_id as u64,
         _ -> 0
     };
-    resolved_array_shape(prog, tid)
-}
-
-machine resolved_array_shape(
-    prog: @|pops|::ProgramArena,
-    tid: u64
-) -> u64
-    terminates?
-{
-    transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
-        true -> {
-            let array: |ptab|::TypeEntry = prog.types[tid];
-            let element: u64 = array.elem_ty as u64;
-            transition array.kind == |arena|::TYK_ARRAY && element > 0 && element < |arena|::MAX_TYPES {
-                true -> fixed_array_shape(|lcor|::resolve_type_entry_to_psi(prog, element), array.array_len),
-                _ -> 0
-            }
-        },
-        _ -> 0
-    }
+    |llfp|::resolved_array_shape(prog, tid)
 }
 
 machine emit_record_field_value(
@@ -5535,7 +5474,7 @@ machine lower_one_call_arg(
         prog,
         ir,
         res2.val_id
-    ) == fixed_array_shape(empty_element, 0));
+    ) == |llfp|::fixed_array_shape(empty_element, 0));
     transition {
         !empty_extent_ok -> |lcor|::err_expr_d(ir, 141, pos),
         first_p > 0 && res2.val_id > 0 && !arr_len_ok -> |lcor|::err_expr_d(ir, 141, pos),
