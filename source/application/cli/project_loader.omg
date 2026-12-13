@@ -2413,8 +2413,7 @@ public machine load_project_from_disk(
                 pool.pkg_name_start[0] = start;
                 pool.pkg_name_len[0] = info.app_name_l;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         pool.bound_targets = info.bound_targets;
         record_select_providers(pool, info);
