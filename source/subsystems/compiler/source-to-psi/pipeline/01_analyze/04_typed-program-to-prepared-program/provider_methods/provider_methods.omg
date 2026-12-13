@@ -25,14 +25,23 @@ public data ProviderRange [copy] {
     row_count: u64;
 }
 
+public const INLINE_PREPARED_PAIR_LIMIT: u64 = 16u64;
+
 public data PreparedPair [copy] {
     member: SymbolKey;
     signature_symbol: SymbolKey;
 }
 
-public data PreparedSlotProbe [copy] {
-    already_prepared: bool;
-    insert_index: u64;
+public data PreparedPairSlot [copy] {
+    occupied: bool;
+    pair: PreparedPair;
+}
+
+public data PreparedPairSet [copy] {
+    inline_entries: [PreparedPair; 16];
+    inline_count: u64;
+    spilled: bool;
+    occupied_count: u64;
 }
 
 machine symbol_less(
@@ -72,22 +81,22 @@ machine provider_row_equal(
     )
 }
 
-machine prepared_pair_less(
-    left_pair: PreparedPair,
-    right_pair: PreparedPair
-) -> bool {
-    match {
-        symbol_less(left_pair.member, right_pair.member) -> true,
-        !symbol_equal(left_pair.member, right_pair.member) -> false,
-        _ -> symbol_less(left_pair.signature_symbol, right_pair.signature_symbol)
-    }
-}
-
 machine prepared_pair_equal(
     left_pair: PreparedPair,
     right_pair: PreparedPair
 ) -> bool {
     symbol_equal(left_pair.member, right_pair.member) && symbol_equal(left_pair.signature_symbol, right_pair.signature_symbol)
+}
+
+public machine prepared_pair_hash(
+    pair: PreparedPair
+) -> u64 {
+    let member_bits: u64 = (pair.member.arena_index as u64) ^ ((pair.member.generation as u64) << 17u64);
+    let sig_bits: u64 = (pair.signature_symbol.arena_index as u64) ^ ((pair.signature_symbol.generation as u64) << 17u64);
+    let low_sig: u64 = sig_bits & 4294967295u64;
+    let step_0: u64 = member_bits ^ (low_sig << 13u64) ^ (sig_bits >> 11u64);
+    let step_1: u64 = step_0 ^ (step_0 >> 33u64);
+    step_1 ^ (step_1 >> 16u64)
 }
 
 machine is_providers_strictly_sorted_loop(
@@ -144,8 +153,7 @@ machine sort_providers_loop(
     terminates by row_count - sort_index
 {
     transition sort_index < row_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let current_row: ProviderRow = rows[sort_index];
             insert_provider_into_sorted_prefix_loop(rows, sort_index, current_row);
@@ -294,55 +302,237 @@ public machine find_provider_rows_for_requirement(
     }
 }
 
-machine binary_search_prepared_loop(
-    prepared: @[PreparedPair],
-    low_index: u64,
-    remaining_span: u64,
-    pair: PreparedPair
-) -> PreparedSlotProbe
-    requires low_index <= prepared.length, remaining_span <= prepared.length - low_index
-    ensures result.insert_index <= prepared.length
-    terminates by remaining_span
+/*
+    1:1 mirror of `PreparedPairSet` in `provider_methods.rs`:
+    16-entry inline fast path that spills into an open-addressed table keyed by
+    `(member, signature_symbol)` without O(N^2) sorted-vector shifts.
+*/
+public machine prepared_pair_set_new(
+) -> PreparedPairSet {
+    let empty_sym: SymbolKey = SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
+    let empty_pair: PreparedPair = PreparedPair { member: empty_sym, signature_symbol: empty_sym };
+    PreparedPairSet {
+        inline_entries: [
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair,
+            empty_pair
+        ],
+        inline_count: 0u64,
+        spilled: false,
+        occupied_count: 0u64
+    }
+}
+
+machine find_inline_prepared_pair_loop(
+    entries: @[PreparedPair],
+    count: u64,
+    pair: PreparedPair,
+    entry_index: u64
+) -> bool
+    requires count <= entries.length && entry_index <= count
+    terminates by count - entry_index
 {
-    transition remaining_span > 0u64 {
-        false -> PreparedSlotProbe { already_prepared: false, insert_index: low_index },
-        true -> {
-            let remaining_minus_one: u64 = remaining_span - 1u64;
-            let half_span: u64 = remaining_span / 2u64;
-            match half_span <= remaining_minus_one && half_span < prepared.length - low_index {
-                false -> PreparedSlotProbe { already_prepared: false, insert_index: low_index },
-                true -> {
-                    let mid_index: u64 = low_index + half_span;
-                    let mid_pair: PreparedPair = prepared[mid_index];
-                    match {
-                        prepared_pair_equal(mid_pair, pair) -> PreparedSlotProbe { already_prepared: true, insert_index: mid_index },
-                        prepared_pair_less(mid_pair, pair) -> binary_search_prepared_loop(prepared, mid_index + 1u64, remaining_minus_one - half_span, pair),
-                        _ -> binary_search_prepared_loop(prepared, low_index, half_span, pair)
+    match entry_index < count {
+        false -> false,
+        true ->
+            match prepared_pair_equal(entries[entry_index], pair) {
+                true -> true,
+                false -> find_inline_prepared_pair_loop(entries, count, pair, entry_index + 1u64)
+            }
+    }
+}
+
+machine lookup_open_prepared_pair_loop(
+    slots: @[PreparedPairSlot],
+    pair: PreparedPair,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false -> {
+            let current: PreparedPairSlot = slots[slot_index];
+            match current.occupied {
+                false -> false,
+                true ->
+                    match prepared_pair_equal(current.pair, pair) {
+                        true -> true,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            lookup_open_prepared_pair_loop(slots, pair, next_slot, remaining_probes - 1u64)
+                        }
                     }
-                }
             }
         }
     }
 }
 
-// Mirrors the fast-tail check + binary search on `SelectedMethods::prepared`.
-public machine probe_prepared_pair(
-    prepared: @[PreparedPair],
-    prepared_count: u64,
+public machine prepared_pair_set_contains(
+    set: @PreparedPairSet,
+    overflow_slots: @[PreparedPairSlot],
     pair: PreparedPair
-) -> PreparedSlotProbe
-    requires prepared_count <= prepared.length
-    ensures result.insert_index <= prepared.length
+) -> bool
+    requires overflow_slots.length > 0u64
 {
-    match prepared_count == 0u64 {
-        true -> PreparedSlotProbe { already_prepared: false, insert_index: 0u64 },
+    match set.spilled {
         false -> {
-            let last_pair: PreparedPair = prepared[prepared_count - 1u64];
-            match {
-                prepared_pair_equal(last_pair, pair) -> PreparedSlotProbe { already_prepared: true, insert_index: prepared_count - 1u64 },
-                prepared_pair_less(last_pair, pair) -> PreparedSlotProbe { already_prepared: false, insert_index: prepared_count },
-                _ -> binary_search_prepared_loop(prepared, 0u64, prepared_count, pair)
+            let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
+                true -> set.inline_count,
+                false -> INLINE_PREPARED_PAIR_LIMIT
+            };
+            find_inline_prepared_pair_loop(@set.inline_entries[..], current_inline, pair, 0u64)
+        },
+        true -> {
+            let slot_count: u64 = overflow_slots.length;
+            let start_slot: u64 = prepared_pair_hash(pair) % slot_count;
+            lookup_open_prepared_pair_loop(overflow_slots, pair, start_slot, slot_count)
+        }
+    }
+}
+
+machine insert_open_prepared_pair_loop(
+    slots: @mutable [PreparedPairSlot],
+    pair: PreparedPair,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false -> {
+            let current: PreparedPairSlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = PreparedPairSlot { occupied: true, pair: pair };
+                    true
+                },
+                true ->
+                    match prepared_pair_equal(current.pair, pair) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            insert_open_prepared_pair_loop(slots, pair, next_slot, remaining_probes - 1u64)
+                        }
+                    }
             }
+        }
+    }
+}
+
+machine insert_open_prepared_pair(
+    slots: @mutable [PreparedPairSlot],
+    pair: PreparedPair
+) -> bool
+    requires slots.length > 0u64
+{
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = prepared_pair_hash(pair) % slot_count;
+    insert_open_prepared_pair_loop(slots, pair, start_slot, slot_count)
+}
+
+machine spill_inline_prepared_pairs_loop(
+    entries: @[PreparedPair],
+    count: u64,
+    slots: @mutable [PreparedPairSlot],
+    entry_index: u64
+)
+    requires slots.length > 0u64 && count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
+        true -> {
+            let ignored: bool = insert_open_prepared_pair(slots, entries[entry_index]);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_prepared_pairs_loop(entries, count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine prepared_pair_set_insert(
+    set: @mutable PreparedPairSet,
+    overflow_slots: @mutable [PreparedPairSlot],
+    pair: PreparedPair
+) -> bool
+    requires overflow_slots.length > 0u64
+{
+    match set.spilled {
+        false -> {
+            let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
+                true -> set.inline_count,
+                false -> INLINE_PREPARED_PAIR_LIMIT
+            };
+            match find_inline_prepared_pair_loop(@set.inline_entries[..], current_inline, pair, 0u64) {
+                true -> false,
+                false ->
+                    match current_inline < INLINE_PREPARED_PAIR_LIMIT {
+                        true -> {
+                            set.inline_entries[current_inline] = pair;
+                            set.inline_count = current_inline + 1u64;
+                            set.occupied_count = set.inline_count;
+                            true
+                        },
+                        false -> {
+                            spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            set.spilled = true;
+                            let inserted: bool = insert_open_prepared_pair(overflow_slots, pair);
+                            match inserted {
+                                true -> {
+                                    match set.occupied_count < 18446744073709551615u64 {
+                                        true -> {
+                                            set.occupied_count = set.occupied_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            inserted
+                        }
+                    }
+            }
+        },
+        true -> {
+            let inserted: bool = insert_open_prepared_pair(overflow_slots, pair);
+            match inserted {
+                true -> {
+                    match set.occupied_count < 18446744073709551615u64 {
+                        true -> {
+                            set.occupied_count = set.occupied_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            inserted
         }
     }
 }

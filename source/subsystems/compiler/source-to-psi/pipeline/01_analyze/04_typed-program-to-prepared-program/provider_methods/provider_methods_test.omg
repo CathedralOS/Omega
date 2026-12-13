@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -79,72 +78,139 @@ public machine test_prepare_and_query_provider_rows_with_requirement_envelope()
     assert_true(|pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, invalid_req).row_count == 0u64);
 }
 
-public machine test_probe_prepared_pair_fast_tail_and_binary_search()
+machine insert_prepared_pairs_batch_loop(
+    set: @mutable |pm|::PreparedPairSet,
+    overflow_slots: @mutable [|pm|::PreparedPairSlot],
+    generation: u32,
+    remaining: u32
+)
+    requires overflow_slots.length > 0u64 && remaining <= 100u32
+    crashes? Trap
+    terminates by remaining as u64
+{
+    match remaining == 0u32 {
+        true -> {},
+        false -> {
+            let item_index: u32 = remaining - 1u32;
+            let pair: |pm|::PreparedPair = |pm|::PreparedPair {
+                member: make_symbol(item_index, generation),
+                signature_symbol: make_symbol(item_index + 500u32, 1u32)
+            };
+            assert_true(!|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
+            assert_true(|pm|::prepared_pair_set_insert(set, overflow_slots, pair));
+            assert_true(|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
+            assert_true(!|pm|::prepared_pair_set_insert(set, overflow_slots, pair));
+            insert_prepared_pairs_batch_loop(set, overflow_slots, generation, item_index)
+        }
+    }
+}
+
+public machine test_prepared_pair_set_inline_and_spill()
     satisfies Stage04ProviderMethodsTests::run
     crashes? Trap
 {
-    let prepared: [|pm|::PreparedPair; 3] = [
-        |pm|::PreparedPair {
-            member: make_symbol(10u32, 1u32),
-            signature_symbol: make_symbol(100u32, 1u32)
-        },
-        |pm|::PreparedPair {
-            member: make_symbol(10u32, 1u32),
-            signature_symbol: make_symbol(200u32, 1u32)
-        },
-        |pm|::PreparedPair {
-            member: make_symbol(30u32, 1u32),
-            signature_symbol: make_symbol(50u32, 1u32)
-        }
+    mutable prepared: |pm|::PreparedPairSet = |pm|::prepared_pair_set_new();
+    let empty_sym: |pm|::SymbolKey = |pm|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
+    let empty_slot: |pm|::PreparedPairSlot = |pm|::PreparedPairSlot {
+        occupied: false,
+        pair: |pm|::PreparedPair { member: empty_sym, signature_symbol: empty_sym }
+    };
+    mutable overflow_slots: [|pm|::PreparedPairSlot; 64] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
     ];
 
-    // Fast-path tail equal.
-    let tail_hit: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
-        @prepared[0u64..3u64],
-        3u64,
-        |pm|::PreparedPair {
-            member: make_symbol(30u32, 1u32),
-            signature_symbol: make_symbol(50u32, 1u32)
-        }
-    );
-    assert_true(tail_hit.already_prepared);
-    assert_true(tail_hit.insert_index == 2u64);
+    // First 16 pairs stay inline with zero spill.
+    insert_prepared_pairs_batch_loop(@mutable prepared, @mutable overflow_slots[..], 1u32, 16u32);
+    assert_true(!prepared.spilled && prepared.inline_count == 16u64 && prepared.occupied_count == 16u64);
 
-    // Fast-path append after tail.
-    let tail_append: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
-        @prepared[0u64..3u64],
-        3u64,
-        |pm|::PreparedPair {
-            member: make_symbol(40u32, 1u32),
-            signature_symbol: make_symbol(1u32, 1u32)
-        }
-    );
-    assert_true(!tail_append.already_prepared);
-    assert_true(tail_append.insert_index == 3u64);
+    // 17th pair spills into open-addressed slots while preserving prior inline entries.
+    let spill_pair: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(16u32, 1u32),
+        signature_symbol: make_symbol(516u32, 1u32)
+    };
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], spill_pair));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], spill_pair));
+    assert_true(prepared.spilled && prepared.occupied_count == 17u64);
+    assert_true(|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], spill_pair));
 
-    // Binary search interior hit.
-    let mid_hit: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
-        @prepared[0u64..3u64],
-        3u64,
-        |pm|::PreparedPair {
-            member: make_symbol(10u32, 1u32),
-            signature_symbol: make_symbol(200u32, 1u32)
-        }
-    );
-    assert_true(mid_hit.already_prepared);
-    assert_true(mid_hit.insert_index == 1u64);
+    // Earlier inline pair is still found after spill.
+    let earlier_pair: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(5u32, 1u32),
+        signature_symbol: make_symbol(505u32, 1u32)
+    };
+    assert_true(|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], earlier_pair));
 
-    // Binary search interior insertion slot.
-    let mid_insert: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
-        @prepared[0u64..3u64],
-        3u64,
-        |pm|::PreparedPair {
-            member: make_symbol(20u32, 1u32),
-            signature_symbol: make_symbol(1u32, 1u32)
-        }
-    );
-    assert_true(!mid_insert.already_prepared);
-    assert_true(mid_insert.insert_index == 2u64);
+    // Generation-distinct pair with same arena indices is distinct.
+    let gen2_pair: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(5u32, 2u32),
+        signature_symbol: make_symbol(505u32, 1u32)
+    };
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], gen2_pair));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], gen2_pair));
+    assert_true(prepared.occupied_count == 18u64);
 }
 
 public machine test_revision_gated_rescan_and_requirement_group_chunking()
