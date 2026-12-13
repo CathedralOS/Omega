@@ -262,6 +262,38 @@ public machine test_erased_field_type_identity()
     check_status(@bytes[..], |codec|::CODEC_OK);
 }
 
+public machine test_sum_requires_a_case_even_when_the_payload_is_empty()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 52];
+    single_header(@mutable bytes[..], 3); // sum
+    check_status(@bytes[0..31], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check_status(@bytes[0..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[28] = 1;
+    bytes[36] = 1; // case ID
+    bytes[44] = 3; // case name, no fields
+    check_status(@bytes[..], |codec|::CODEC_OK);
+
+    // A trailing Truth requirement cannot stand in for a case.
+    bytes[27] = 18;
+    bytes[28] = 0;
+    bytes[32] = 1; // clause count
+    bytes[36] = 1; // term count
+    bytes[40] = 1; // Truth
+    check_status(@bytes[0..41], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Target sums put a layout index and direct fields before cases.
+    bytes[27] = 22;
+    bytes[32] = 0;
+    bytes[36] = 0;
+    check_status(@bytes[0..40], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 23;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    check_status(@bytes[0..49], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
 public machine test_structural_shape_payload_boundaries()
     satisfies StructuralCatalogTests::run
     crashes? Trap
@@ -299,7 +331,7 @@ public machine test_structural_shape_payload_boundaries()
     bytes[27] = 19;
     check_status(@bytes[0..28], |codec|::CODEC_OK);
     bytes[27] = 5;
-    check_status(@bytes[0..36], |codec|::CODEC_OK);
+    check_status(@bytes[0..36], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[27] = 13;
     check_status(@bytes[0..36], |codec|::CODEC_OK);
     bytes[27] = 16;
