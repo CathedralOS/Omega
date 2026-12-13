@@ -5287,6 +5287,7 @@ public machine emit_decl_contracts_imm_sub(
         let own_ok: bool = match d.contract_count > 0 && d.first_contract < |arena|::MAX_CONTRACTS && d.contract_count <= 32 {
             true -> {
                 let first_conj: u64 = ir.contract_conjunct_count as u64;
+                let saved_sequential: bool = ir.sequential_contract;
                 let ic0: u64 = ir.inst_count;
                 let start_inst: u64 = match ic0 < |psi|::MAX_INSTS {
                     true -> ic0 + 1,
@@ -5298,6 +5299,7 @@ public machine emit_decl_contracts_imm_sub(
                     prog,
                     d.first_contract,
                     d.contract_count,
+                    first_conj,
                     0,
                     want_kind,
                     eff_op,
@@ -5314,6 +5316,7 @@ public machine emit_decl_contracts_imm_sub(
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
                     _ -> {}
                 };
+                ir.sequential_contract = saved_sequential;
                 ok
             },
             _ -> true
@@ -5348,6 +5351,7 @@ public machine emit_decl_contracts_imm_sub(
         transition sd.contract_count > 0 && sd.first_contract < |arena|::MAX_CONTRACTS && sd.contract_count <= 32 {
             true -> {
                 let first_conj: u64 = ir.contract_conjunct_count as u64;
+                let saved_sequential: bool = ir.sequential_contract;
                 let ic0: u64 = ir.inst_count;
                 let start_inst: u64 = match ic0 < |psi|::MAX_INSTS {
                     true -> ic0 + 1,
@@ -5359,6 +5363,7 @@ public machine emit_decl_contracts_imm_sub(
                     prog,
                     sd.first_contract,
                     sd.contract_count,
+                    first_conj,
                     0,
                     want_kind,
                     eff_op,
@@ -5375,6 +5380,7 @@ public machine emit_decl_contracts_imm_sub(
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
                     _ -> {}
                 };
+                ir.sequential_contract = saved_sequential;
                 ok
             },
             _ -> true
@@ -5385,6 +5391,7 @@ public machine emit_decl_contracts_imm_sub(
         prog: @|pops|::ProgramArena,
         fc: u64,
         cc: u64,
+        first_conj: u64,
         k: u64,
         want_kind: u8,
         emit_op: u8,
@@ -5401,7 +5408,7 @@ public machine emit_decl_contracts_imm_sub(
         terminates?
     {
         transition k < cc && fc + k < |arena|::MAX_CONTRACTS {
-            true -> step(src, prog, fc, cc, k, fc + k, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
+            true -> step(src, prog, fc, cc, first_conj, k, fc + k, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
             _ -> true
         }
     }
@@ -5410,6 +5417,7 @@ public machine emit_decl_contracts_imm_sub(
         prog: @|pops|::ProgramArena,
         fc: u64,
         cc: u64,
+        first_conj: u64,
         k: u64,
         slot: u64,
         want_kind: u8,
@@ -5426,6 +5434,21 @@ public machine emit_decl_contracts_imm_sub(
         requires fc < |arena|::MAX_CONTRACTS, cc <= 32, k < 32, slot < |arena|::MAX_CONTRACTS
         terminates?
     {
+        // Each selected span emits at least one conjunct. A split in an earlier
+        // span can make a group too large even before the next span is lowered.
+        // A sequential group keeps every instruction and its source attribution.
+        let recorded: u64 = ir.contract_conjunct_count as u64;
+        let remaining: u64 = match k < cc {
+            true -> cc - k,
+            _ -> 0
+        };
+        match !ir.sequential_contract && first_conj == |psi|::first_open_conjunct(ir) && recorded >= first_conj && (recorded - first_conj + remaining > 32
+                || recorded + remaining > 128) && all_selected(prog, slot, remaining, want_kind) {
+            true -> {
+                ir.sequential_contract = true;
+            },
+            _ -> {}
+        };
         let before: u64 = ir.inst_count;
         let c: |ptab|::ContractSpan = prog.contracts[slot];
         let ok: bool = match c.kind == want_kind {
@@ -5438,7 +5461,22 @@ public machine emit_decl_contracts_imm_sub(
             _ -> {}
         };
         transition ok {
-            true -> walk(src, prog, fc, cc, k + 1, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
+            true -> walk(src, prog, fc, cc, first_conj, k + 1, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
+            _ -> false
+        }
+    }
+
+    machine all_selected(
+        program: @|pops|::ProgramArena,
+        index: u64,
+        remaining: u64,
+        kind: u8
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index < |arena|::MAX_CONTRACTS && program.contracts[index].kind == kind -> all_selected(program, index + 1, remaining - 1, kind),
             _ -> false
         }
     }

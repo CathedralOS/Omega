@@ -4561,6 +4561,49 @@ machine check_byte_obs_clauses_mutations(
     require_true(test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs));
 }
 
+machine check_large_contract_groups(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The first sixteen spans fill the 32-conjunct group. The last span
+    // must still check the final write. The five-write capacity witnesses
+    // in tests/fixtures/oversized_contracts run through the product checker.
+    mutable source: [u8; 855] = "data Grid [copy] requires self.board[0] >= 0 && self.board[0] <= 1, self.board[1] >= 0 && self.board[1] <= 1, self.board[2] >= 0 && self.board[2] <= 1, self.board[3] >= 0 && self.board[3] <= 1, self.board[4] >= 0 && self.board[4] <= 1, self.board[5] >= 0 && self.board[5] <= 1, self.board[6] >= 0 && self.board[6] <= 1, self.board[7] >= 0 && self.board[7] <= 1, self.board[8] >= 0 && self.board[8] <= 1, self.board[9] >= 0 && self.board[9] <= 1, self.board[10] >= 0 && self.board[10] <= 1, self.board[11] >= 0 && self.board[11] <= 1, self.board[12] >= 0 && self.board[12] <= 1, self.board[13] >= 0 && self.board[13] <= 1, self.board[14] >= 0 && self.board[14] <= 1, self.board[15] >= 0 && self.board[15] <= 1, self.next[15] <= 1 { board: [i32; 16]; next: [i32; 16];  } data Main { g: Grid; } machine fill(context: @mutable Main) {context.g.next[15] = 1; }";
+    require_true(compile_and_check_mono(@source[..], tokens, program, mono, body, state) && state.ok && !body.sequential_contract);
+    require_true(source[851] == 49);
+    source[851] = 50;
+    require_true(!compile_and_check_mono(@source[..], tokens, program, mono, body, state) && body.ok && !state.ok && state.err_kind == |cst|::CHK_CALL_PRECOND
+        && !body.sequential_contract);
+    // Exactly 32 conjuncts still admit independent checking. A preceding
+    // sequential group must not leak its emission scope.
+    let exact: @[u8] = "data Grid [copy] requires self.board[0] >= 0 && self.board[0] <= 1, self.board[1] >= 0 && self.board[1] <= 1, self.board[2] >= 0 && self.board[2] <= 1, self.board[3] >= 0 && self.board[3] <= 1, self.board[4] >= 0 && self.board[4] <= 1, self.board[5] >= 0 && self.board[5] <= 1, self.board[6] >= 0 && self.board[6] <= 1, self.board[7] >= 0 && self.board[7] <= 1, self.board[8] >= 0 && self.board[8] <= 1, self.board[9] >= 0 && self.board[9] <= 1, self.board[10] >= 0 && self.board[10] <= 1, self.board[11] >= 0 && self.board[11] <= 1, self.board[12] >= 0 && self.board[12] <= 1, self.board[13] >= 0 && self.board[13] <= 1, self.board[14] >= 0 && self.board[14] <= 1, self.board[15] >= 0 && self.board[15] <= 1 { board: [i32; 16]; next: [i32; 16];  } data Main { g: Grid; } machine fill(context: @mutable Main) {context.g.board[5] = 1; }";
+    require_true(compile_and_check_mono(exact, tokens, program, mono, body, state) && state.ok && body.contract_group_count > 0 && body.contract_groups[0].conj_count == 32
+        && !body.sequential_contract);
+
+    // At the table limit only two clauses fit. A third unrecorded assertion
+    // must keep the whole instruction sequence on the ordinary checker path.
+    body.contract_conjunct_count = 126;
+    body.contract_group_count = 0;
+    body.inst_count = 3;
+    require_true(|psi|::push_contract_conjunct(body, 1, 2));
+    require_true(|psi|::push_contract_conjunct(body, 2, 3));
+    require_true(!|psi|::push_contract_conjunct(body, 3, 4));
+    |psi|::finalize_contract_group(body, 126, 1, true);
+    require_true(body.contract_group_count == 0 && body.contract_conjunct_count == 126);
+    body.inst_count = 2;
+    require_true(|psi|::push_contract_conjunct(body, 1, 2));
+    require_true(|psi|::push_contract_conjunct(body, 2, 3));
+    |psi|::finalize_contract_group(body, 126, 1, true);
+    require_true(body.contract_group_count == 1 && body.contract_conjunct_count == 128);
+}
+
 machine check_independent_contract_guards_pos(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
