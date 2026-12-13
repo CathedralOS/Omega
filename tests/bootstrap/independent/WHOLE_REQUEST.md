@@ -280,8 +280,11 @@ python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/i
 ```
 
 The observer keeps every original package, dependency edge and Build file. Its
-nine Product files supply the entry, fixture namespace and service declarations
-used by the requesting Builds. It executes the root's preparing stage through
+13 Product files supply the entry, fixture namespace, services, native
+provider and POSIX loader declarations used by the requesting Builds.
+The loader lives under `source/library/system/` but has its own package
+root. Each scoped file must match its Product owner, path and bytes in the
+ordinary plan. It executes the root's preparing stage through
 the ordinary constructor sequence and runs the original successor and the
 ordinary package Build bodies. For each issuing package the comparison matches
 its reached path or bundled-source registration to the supplier's captured root
@@ -302,6 +305,26 @@ reports matched byte for byte (SHA-256
 `dda2fd0b282da3bbb9ed4bc2a58dd905158c4594df93ab505f6135a7f42cfbb6`).
 The system package's platform provider installation and the final Product declaration join remain
 separate checks.
+
+To compile the same observer before an Omega binary exists, prepare its
+Epsilon source and support bytes from the verified replay. Use the
+[constructor publication steps](#publish-a-constructor-for-the-selected-hosted-product)
+with `observer.epsilon` as the source and the prepared directory for
+`whole_request.py --frame-result`. Run the compiled observer against the
+same replay from the same checkout.
+
+```sh
+python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/prepared" --prepare
+# Compile "$work/prepared/observer.epsilon" through Epsilon, Delta and Gamma.
+python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/issued-native" \
+  --constructor "$observer" --seconds 900
+cmp "$work/prepared/observer.epsilon" "$work/issued-native/observer.epsilon"
+cmp "$work/prepared/scoped.bin" "$work/issued-native/scoped.bin"
+```
+
+The compiled route requires a refusal on a truncated deployment before
+checking the complete observation against the ordinary plan. Keep the
+compiler inputs and intermediate outputs to establish the executable's origin.
 
 The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,
