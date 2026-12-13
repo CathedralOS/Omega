@@ -6318,6 +6318,30 @@ machine check_m6_type_eq_nested_shr_and_depth_cap(
     require_true(test_check_m6_type_eq_nested_shr_and_depth_cap(ts, prog, mono, ir, cs));
 }
 
+machine check_open_type_contracts(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // A single valid caller cannot discharge a generic body obligation.
+    let open_child: @[u8] = "machine outer<Kind>(value:@Kind, n:u64) requires n == 3 { child(value,n) machine child(value:@Kind, n:u64) requires n == 3 && (Kind == u8 || Kind == u16) {} } machine main() { mutable v:u16; outer::<u16>(@v,3); }";
+    require_true(!compile_and_check_mono(open_child, tokens, program, mono, ir, state));
+    let open_post: @[u8] = "machine choose<Kind>(value:@Kind) ensures Kind == u16 {} machine main() { mutable v:u16; choose::<u16>(@v); }";
+    require_true(!compile_and_check_mono(open_post, tokens, program, mono, ir, state));
+    let closed_post: @[u8] = "machine choose<Kind>(value:@Kind) requires Kind == u16 || Kind == u8 ensures Kind == u16 || Kind == u8 {} machine main() { mutable v:u16; choose::<u16>(@v); }";
+    require_true(compile_and_check_mono(closed_post, tokens, program, mono, ir, state));
+    let open_group_post: @[u8] = "machine choose<Kind>(value:@Kind) requires Kind == u16 || Kind == Kind ensures Kind == u16 {} machine main() { mutable v:u16; choose::<u16>(@v); }";
+    require_true(!compile_and_check_mono(open_group_post, tokens, program, mono, ir, state));
+    let closed_child: @[u8] = "machine outer<Kind>(value:@Kind, n:u64) requires Kind == u8 || Kind == u16 requires n == 3 { child(value,n) machine child(value:@Kind, n:u64) requires n == 3 && (Kind == u8 || Kind == u16) {} } machine main() { mutable v:u16; outer::<u16>(@v,3); }";
+    require_true(compile_and_check_mono(closed_child, tokens, program, mono, ir, state));
+}
+
 machine check_scalar_types_in_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

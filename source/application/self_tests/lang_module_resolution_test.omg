@@ -1178,11 +1178,14 @@ machine stream_compilation_resumes_line_comments(
     let middle: @[u8] = "machine hidden() {}";
     let last: @[u8] = "tail\n  machine visible() {}";
     |fix|::require_true(write_pool_at(@mutable pool, first, base));
-    |fix|::require_true(|stream_project|::next_item_start(@mutable pool, base, base + first.length) == base + first.length && pool.stream_line_comment);
+    let after_first: u64 = |stream_project|::next_item_start(@mutable pool, base, base + first.length);
+    |fix|::require_true(after_first == base + first.length && pool.stream_line_comment);
     |fix|::require_true(write_pool_at(@mutable pool, middle, base));
-    |fix|::require_true(|stream_project|::next_item_start(@mutable pool, base, base + middle.length) == base + middle.length && pool.stream_line_comment);
+    let after_middle: u64 = |stream_project|::next_item_start(@mutable pool, base, base + middle.length);
+    |fix|::require_true(after_middle == base + middle.length && pool.stream_line_comment);
     |fix|::require_true(write_pool_at(@mutable pool, last, base));
-    |fix|::require_true(|stream_project|::next_item_start(@mutable pool, base, base + last.length) == base + 7 && !pool.stream_line_comment);
+    let after_last: u64 = |stream_project|::next_item_start(@mutable pool, base, base + last.length);
+    |fix|::require_true(after_last == base + 7 && !pool.stream_line_comment);
 }
 
 machine stream_constants_survive_file_reset(

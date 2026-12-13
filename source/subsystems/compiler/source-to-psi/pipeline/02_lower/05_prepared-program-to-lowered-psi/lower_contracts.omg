@@ -993,8 +993,12 @@ machine scalar_type_equation(
                 ) == 0 {
                 true -> {
                     let selected: u16 = substitution.arg_types[slot - 1];
-                    let floats: bool = scope.kind == |arena|::DECL_MACHINE && (expected == |psi|::TY_F32 || expected == |psi|::TY_F64 || selected == |psi|::TY_F32
-                        || selected == |psi|::TY_F64) && in_requirement(prog, scope.first_contract, scope.contract_count, name);
+                    let requirement: bool = scope.kind == |arena|::DECL_MACHINE && in_requirement(prog, scope.first_contract, scope.contract_count, name);
+                    // An application's own precondition may restrict the type.
+                    // A child requirement or a postcondition is a body obligation
+                    // for every admitted type, including those no caller selected.
+                    let admission: bool = requirement && scope.mono_origin_decl == template;
+                    let floats: bool = requirement && (expected == |psi|::TY_F32 || expected == |psi|::TY_F64 || selected == |psi|::TY_F32 || selected == |psi|::TY_F64);
                     let valid_right: bool = expected == |psi|::TY_BOOL || |psi|::int_bit_width(expected) > 0 || (floats && (expected == |psi|::TY_F32
                         || expected == |psi|::TY_F64));
                     let valid_left: bool = selected == |psi|::TY_BOOL || |psi|::int_bit_width(selected) > 0 || (floats && (selected == |psi|::TY_F32
@@ -1003,6 +1007,7 @@ machine scalar_type_equation(
                         selected == |psi|::TY_NONE -> 0,
                         slot == right_slot -> 2,
                         right_slot != 0 || !valid_right || !valid_left || |psi|::type_domain_mask(prog, selected) != 0 -> 0,
+                        scope.kind == |arena|::DECL_MACHINE && !admission && !|mono|::finite_type_family(src, prog, template) -> 0,
                         selected == expected -> 2,
                         _ -> 1
                     }
