@@ -327,7 +327,12 @@ every queued unit passes, the parser reads those same immutable ranges in
 source order within the same call. If any unit fails, the parser repeats the
 lexical checks in source order to report the same first error as an ordinary
 parse. Directory probes, retries and separate parser calls validate their own
-views. No result survives into a later request. The
+views. Within a single deployment graph walk, successive Builds reuse each
+Product file's successful lexical check and the position of its last `use`
+keyword. They resolve the imports again and build independent demand queues.
+The temporary Build slot always gets a fresh check. Returning from graph
+replay on either success or failure disables reuse before Product compilation.
+No result survives into a later request. The
 [preflight test](../../../tests/bootstrap/independent/build_preflight.epsilon)
 reverses import order and changes bytes without changing any file bounds.
 

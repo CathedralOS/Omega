@@ -111,6 +111,9 @@ data OmegaConstructionDirectory {
     demand_queue: [i32; 1024];
     demand_head: i32;
     demand_tail: i32;
+    // Only the frozen Product prefix is stable across Build activations.
+    preflight_units: i32;
+    validated_import_ends: [i32; 1024];
     // One bucket and one link per unit in the validated demand inventory.
     file_heads: [i32; 1024];
     file_links: [i32; 1024];

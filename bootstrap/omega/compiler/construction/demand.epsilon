@@ -61,21 +61,61 @@ machine OmegaScalarCompiler::enqueue_demanded_span(@mutable self, span: OmegaRel
     }
 }
 
+// A deployment owns one immutable source arena across all its Builds. A
+// negative end means unchecked. Zero imports still records a successful
+// whole-file lexical check, with the end at the unit's first byte.
+machine OmegaScalarCompiler::begin_build_preflight(@mutable self) {
+    self.construction.preflight_units = 0;
+    transition true { true -> clear(0) }
+    machine clear(unit: i32) {
+        transition unit < self.parser.sources.unit_count {
+            true -> empty(unit)
+            _ -> ready(unit)
+        }
+    }
+    machine empty(unit: i32) {
+        self.construction.validated_import_ends[unit] = -1;
+        transition true { true -> clear(unit + 1) }
+    }
+    machine ready(count: i32) { self.construction.preflight_units = count; }
+}
+
 // Scan top-level `use` statements in one already-demanded unit and enqueue
 // every resolved target unit. Lexical or import syntax errors stop scanning
 // here and are reported when the full parser reads this demanded unit.
 machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], unit: i32, limit: i32) -> i32 {
-    let start: i32 = self.parser.sources.units[unit].start;
-    let end: i32 = self.parser.sources.units[unit].end;
-    let lexer: OmegaLexScan = self.parser.scan;
-    let extent: i32 = lexer.validated_import_extent(source[start..end]);
-    self.parser.scan = lexer;
-    transition self.parser.scan.accepted {
-        1 -> imports(start, start + extent, end)
-        _ -> return 0
+    transition unit < self.construction.preflight_units {
+        true -> product(self.construction.validated_import_ends[unit])
+        _ -> validate()
     }
-    machine imports(start: i32, search_end: i32, end: i32) {
-        self.scan_unit_imports(source, unit, limit, start, search_end, end);
+    machine product(known: i32) {
+        transition known >= 0 { true -> imports(known) _ -> validate() }
+    }
+    machine validate() {
+        let start: i32 = self.parser.sources.units[unit].start;
+        let end: i32 = self.parser.sources.units[unit].end;
+        let lexer: OmegaLexScan = self.parser.scan;
+        let extent: i32 = lexer.validated_import_extent(source[start..end]);
+        self.parser.scan = lexer;
+        transition self.parser.scan.accepted {
+            1 -> accepted(start + extent)
+            _ -> return 0
+        }
+    }
+    machine accepted(search_end: i32) {
+        transition unit < self.construction.preflight_units {
+            true -> retain(search_end)
+            _ -> imports(search_end)
+        }
+    }
+    machine retain(search_end: i32) {
+        self.construction.validated_import_ends[unit] = search_end;
+        transition true { true -> imports(search_end) }
+    }
+    // Resolve each import again against this activation's scope and queue.
+    machine imports(search_end: i32) {
+        self.scan_unit_imports(source, unit, limit, self.parser.sources.units[unit].start,
+            search_end, self.parser.sources.units[unit].end);
         return 1;
     }
 }
