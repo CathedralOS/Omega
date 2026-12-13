@@ -1119,6 +1119,20 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
+    /// A dynamic selector can end the static alias prefix before the
+    /// field that actually holds the window. Recover that inline field
+    /// for both loan ancestry and subslice access checks.
+    pub(in crate::storage::places) fn indexed_window_backing(
+        &self,
+        projection: &terminal_semantics::borrowed_storage::Projection,
+    ) -> Option<terminal_semantics::borrowed_storage::Projection> {
+        projection.captured_indexed_window_backing(|(block, position)| {
+            // Calls can capture an argument at the block terminator.
+            self.block(block)
+                .is_ok_and(|body| (position as usize) <= body.operations.len())
+        })
+    }
+
     /// Verifies every arrival of `source` comes from backing usable with `access`:
     /// a view parameter, a measured fixed array or bounded view, a checked
     /// provider/access view, or (for shared bytes) a literal.
@@ -1268,11 +1282,14 @@ impl<'a> Storage<'a> {
                                 continue;
                             }
                         }
-                        let enclosing_path = projection
-                            .enclosing_storage()
-                            .map(|enclosing| enclosing.path)
+                        // The alias prefix ends at the runtime index. Only
+                        // the captured address also names the field after it.
+                        let path = self
+                            .indexed_window_backing(projection)
+                            .and_then(|field| field.captured_storage_path())
+                            .or_else(|| projection.enclosing_storage().map(|outer| outer.path))
                             .unwrap_or_else(|| super::static_storage_prefix(projection));
-                        authenticate_backing_path(*backing, &enclosing_path)?
+                        authenticate_backing_path(*backing, &path)?
                     }
                     DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                         machine,

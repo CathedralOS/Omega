@@ -553,6 +553,7 @@ fn a_subslice_of_a_returned_window_keeps_the_indexed_inline_field() {
         "accepted"
     );
     assert_eq!(verdict(source), "accepted");
+    assert_eq!(verdict(&source.replace("u8", "u16")), "accepted");
 
     // The row has four bytes, but its returned prefix can be shorter.
     let past_end = source.replace("1..bytes.length", "1..4");
@@ -561,7 +562,11 @@ fn a_subslice_of_a_returned_window_keeps_the_indexed_inline_field() {
     let upgrade = source
         .replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])")
         .replace("consume(@bytes", "consume(@mutable bytes");
-    assert_ne!(verdict(&upgrade), "accepted");
+    let refusal = verdict(&upgrade);
+    assert!(
+        refusal.contains("a subslice without authenticated backing and access"),
+        "{refusal}"
+    );
 }
 
 #[test]
