@@ -1188,8 +1188,7 @@ fn inline_scalar_field_storage_view_admits_matching_byte_and_rejects_wider_field
     assert!(!geometry.view_source_compatible(identity(5), &path, identity(2), Some(i8_scalar)));
 }
 
-#[test]
-fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
+fn two_case_sum() -> StructuralTypeDeclaration {
     use layout_plans::{ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding};
     use terminal_psi::{StructuralCaseDeclaration, StructuralSumStorage};
     let byte = StorageGeometry {
@@ -1218,7 +1217,7 @@ fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
             fields: vec![field(ordinal, StructuralFieldType::Scalar(scalar(8)), None)],
         })
         .collect::<Vec<_>>();
-    let mut types = [StructuralTypeDeclaration {
+    StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: vec![],
         quotient_carrier: None,
@@ -1236,20 +1235,28 @@ fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
             cases,
             storage: StructuralSumStorage::Resolved(Box::new(layout)),
         },
-    }];
-    let covers = |types: &[StructuralTypeDeclaration]| {
-        ReferenceStorageGeometry::new(types.iter(), |application| {
-            Err(StorageGeometryError::UnresolvedExtent(application))
-        })
-        .sum_bytes_are_initialized(ty)
-    };
-    assert_eq!(covers(&types), Some(true));
+    }
+}
+
+fn sum_bytes_initialized(types: &[StructuralTypeDeclaration]) -> Option<bool> {
+    ReferenceStorageGeometry::new(types.iter(), |application| {
+        Err(StorageGeometryError::UnresolvedExtent(application))
+    })
+    .sum_bytes_are_initialized(types[0].id)
+}
+
+#[test]
+fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
+    use terminal_psi::StructuralSumStorage;
+
+    let mut types = [two_case_sum()];
+    assert_eq!(sum_bytes_initialized(&types), Some(true));
     let mut atomic_case = types.clone();
     let StructuralTypeShape::TargetSum { cases, .. } = &mut atomic_case[0].shape else {
         unreachable!()
     };
     cases[1].fields[0].field_type = StructuralFieldType::Atomic(scalar(8));
-    assert_eq!(covers(&atomic_case), None);
+    assert_eq!(sum_bytes_initialized(&atomic_case), None);
     let StructuralTypeShape::TargetSum {
         cases,
         storage: StructuralSumStorage::Resolved(layout),
@@ -1260,5 +1267,48 @@ fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
     };
     cases[1].fields.clear();
     layout.case_field_offsets[1].clear();
-    assert_eq!(covers(&types), Some(false));
+    assert_eq!(sum_bytes_initialized(&types), Some(false));
+}
+
+#[test]
+fn sum_bytes_interleave_shared_fields_with_variable_payloads() {
+    let mut types = [two_case_sum()];
+    let StructuralTypeShape::TargetSum {
+        fields,
+        cases,
+        storage: terminal_psi::StructuralSumStorage::Resolved(layout),
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    // Seven single bytes in the first case, then a shorter span list.
+    // The shared byte and tag split both payloads into three runs.
+    let integer = |id, bits| field(id, StructuralFieldType::Scalar(scalar(bits)), None);
+    layout.storage.byte_size = 9;
+    layout.tag_byte_offset = 6;
+    layout.common_field_offsets = vec![2];
+    fields.push(integer(3, 8));
+    layout.case_field_offsets = vec![vec![8, 7, 5, 4, 3, 1, 0], vec![7, 3, 0, 5]];
+    cases[0].fields = (4..=10).map(|id| integer(id, 8)).collect();
+    cases[1].fields = vec![
+        integer(11, 16),
+        integer(12, 16),
+        integer(13, 16),
+        integer(14, 8),
+    ];
+    let mut erased = integer(15, 8);
+    erased.relevance = BindingRelevance::Erased;
+    cases[1].fields.insert(1, erased);
+    assert_eq!(sum_bytes_initialized(&types), Some(true));
+
+    let StructuralTypeShape::TargetSum {
+        storage: terminal_psi::StructuralSumStorage::Resolved(layout),
+        ..
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    // The last byte of the second case now aliases the tag.
+    layout.case_field_offsets[1][3] = 6;
+    assert_eq!(sum_bytes_initialized(&types), Some(false));
 }

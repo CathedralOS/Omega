@@ -298,88 +298,68 @@ machine span_less(
     a.start < b.start || (a.start == b.start && a.end < b.end)
 }
 
-machine insert_span_down(
-    buf: @mutable [ByteSpanRow],
-    pos: u64
+machine insert_span(
+    sorted: @mutable [ByteSpanRow],
+    index: u64,
+    span: ByteSpanRow
 )
-    requires pos < buf.length
-    terminates by pos
+    requires index < sorted.length
+    terminates by index
 {
-    match pos == 0u64 {
-        true -> {},
+    match index > 0u64 && span_less(span, sorted[index - 1u64]) {
         false -> {
-            let prev_idx: u64 = pos - 1u64;
-            let cur: ByteSpanRow = buf[pos];
-            let prev: ByteSpanRow = buf[prev_idx];
-            match span_less(cur, prev) {
-                false -> {},
-                true -> {
-                    buf[pos] = prev;
-                    buf[prev_idx] = cur;
-                    insert_span_down(buf, prev_idx)
-                }
-            }
+            sorted[index] = span;
+        },
+        true -> {
+            sorted[index] = sorted[index - 1u64];
+            insert_span(sorted, index - 1u64, span)
         }
     }
 }
 
-machine sort_spans_loop(
-    buf: @mutable [ByteSpanRow],
-    idx: u64,
-    count: u64
+machine sort_spans_into(
+    source: @[ByteSpanRow],
+    sorted: @mutable [ByteSpanRow],
+    index: u64
 )
-    requires idx <= count && count <= buf.length
-    terminates by count - idx
+    requires index <= source.length && source.length <= sorted.length
+    terminates by source.length - index
 {
-    match idx < count {
+    match index < source.length {
         false -> {},
         true -> {
-            insert_span_down(buf, idx);
-            sort_spans_loop(buf, idx + 1u64, count)
+            insert_span(sorted, index, source[index]);
+            sort_spans_into(source, sorted, index + 1u64)
         }
     }
 }
 
-machine copy_spans_range(
-    src: @[ByteSpanRow],
-    src_idx: u64,
-    src_end: u64,
-    dst: @mutable [ByteSpanRow],
-    dst_idx: u64
-) -> U64Option
-    requires src_idx <= src_end && src_end <= src.length && dst_idx <= dst.length
-    terminates by src_end - src_idx
-{
-    match src_idx < src_end {
-        false -> U64Option { valid: true, value: dst_idx },
-        true ->
-            match dst_idx < dst.length {
-                false -> U64Option { valid: false, value: 0u64 },
-                true -> {
-                    dst[dst_idx] = src[src_idx];
-                    copy_spans_range(src, src_idx + 1u64, src_end, dst, dst_idx + 1u64)
-                }
-            }
-    }
-}
-
-machine check_contiguous_spans_loop(
+// Merge by (start, end) so an empty span precedes a live span at the same offset.
+machine sum_spans_cover_storage(
     spans: @[ByteSpanRow],
-    idx: u64,
-    count: u64,
+    shared_len: u64,
+    shared: u64,
+    payload: u64,
     cursor: u64,
-    target_size: u64
+    storage_size: u64
 ) -> bool
-    requires idx <= count && count <= spans.length
-    terminates by count - idx
+    requires shared <= shared_len && shared_len <= payload && payload <= spans.length
+    terminates by spans.length - (payload - (shared_len - shared))
 {
-    match idx < count {
-        false -> cursor == target_size,
-        true -> {
-            let sp: ByteSpanRow = spans[idx];
-            match sp.start == cursor && sp.end >= sp.start {
+    match {
+        shared == shared_len && payload == spans.length -> cursor == storage_size,
+        shared < shared_len && (payload == spans.length || span_less(spans[shared], spans[payload])) -> {
+            let span: ByteSpanRow = spans[shared];
+            match span.start == cursor && span.end >= cursor {
                 false -> false,
-                true -> check_contiguous_spans_loop(spans, idx + 1u64, count, sp.end, target_size)
+                true -> sum_spans_cover_storage(spans, shared_len, shared + 1u64, payload, span.end, storage_size)
+            }
+        },
+        _ -> {
+            let span: ByteSpanRow = spans[payload];
+            match span.start == cursor && span.end >= cursor {
+                false -> false,
+                true -> sum_spans_cover_storage(spans, shared_len, shared, payload + 1u64, span.end, storage_size)
             }
         }
     }
@@ -387,40 +367,30 @@ machine check_contiguous_spans_loop(
 
 machine sum_cases_initialized_loop(
     storage_size: u64,
-    shared_spans: @[ByteSpanRow],
+    shared_len: u64,
     case_spans: @[ByteSpanRow],
     cases: @[CaseSpanSliceRow],
-    case_idx: u64,
+    case_index: u64,
     scratch: @mutable [ByteSpanRow]
 ) -> bool
-    requires case_idx <= cases.length
-    terminates by cases.length - case_idx
+    requires case_index <= cases.length && shared_len <= scratch.length
+    terminates by cases.length - case_index
 {
-    match case_idx < cases.length {
-        false -> true,
-        true -> {
-            let c: CaseSpanSliceRow = cases[case_idx];
-            let c_start: u64 = c.span_start;
-            let c_len: u64 = c.span_len;
-            match c_start <= case_spans.length && c_len <= case_spans.length - c_start {
-                false -> false,
-                true -> {
-                    let after_shared: U64Option = copy_spans_range(shared_spans, 0u64, shared_spans.length, scratch, 0u64);
-                    match after_shared.valid && after_shared.value <= scratch.length {
+    match case_index == cases.length {
+        true -> true,
+        false -> {
+            let row: CaseSpanSliceRow = cases[case_index];
+            let start: u64 = row.span_start;
+            let count: u64 = row.span_len;
+            match {
+                start > case_spans.length -> false,
+                count > case_spans.length - start || count > scratch.length - shared_len -> false,
+                _ -> {
+                    let end: u64 = shared_len + count;
+                    sort_spans_into(@case_spans[start..start + count], @mutable scratch[shared_len..end], 0u64);
+                    match sum_spans_cover_storage(@scratch[..end], shared_len, 0u64, shared_len, 0u64, storage_size) {
                         false -> false,
-                        true -> {
-                            let after_case: U64Option = copy_spans_range(case_spans, c_start, c_start + c_len, scratch, after_shared.value);
-                            match after_case.valid && after_case.value <= scratch.length {
-                                false -> false,
-                                true -> {
-                                    sort_spans_loop(scratch, 0u64, after_case.value);
-                                    match check_contiguous_spans_loop(@scratch[..], 0u64, after_case.value, 0u64, storage_size) {
-                                        false -> false,
-                                        true -> sum_cases_initialized_loop(storage_size, shared_spans, case_spans, cases, case_idx + 1u64, scratch)
-                                    }
-                                }
-                            }
-                        }
+                        true -> sum_cases_initialized_loop(storage_size, shared_len, case_spans, cases, case_index + 1u64, scratch)
                     }
                 }
             }
@@ -435,7 +405,15 @@ public machine sum_bytes_are_initialized(
     cases: @[CaseSpanSliceRow],
     scratch: @mutable [ByteSpanRow]
 ) -> bool {
-    sum_cases_initialized_loop(storage_size, shared_spans, case_spans, cases, 0u64, scratch)
+    match {
+        cases.length == 0u64 -> true,
+        shared_spans.length > scratch.length -> false,
+        _ -> {
+            // Keep the sorted shared prefix intact. Each case reuses the suffix.
+            sort_spans_into(shared_spans, scratch, 0u64);
+            sum_cases_initialized_loop(storage_size, shared_spans.length, case_spans, cases, 0u64, scratch)
+        }
+    }
 }
 
 // --- Iterative symbolic layout traversal (layout_is_symbolic_indexed) ---
