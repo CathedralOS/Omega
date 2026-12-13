@@ -34,9 +34,9 @@ public machine write_program(
     }
 }
 
-// The closed scalar profile admits only local operations, direct calls
-// and ordinary terminators. Each contributes a zero row, including in
-// unselected machines. An absent entry adds one global obligation first.
+// Local operations, direct calls and terminators (including unconditional
+// crashes) each contribute a zero row, even in unselected machines.
+// An absent entry adds one global obligation first.
 public data ScalarSynchronization {
     summary: |pops|::SynchronizationReport;
     starts: [u64; 128];
@@ -350,6 +350,17 @@ machine print_exit(
             |console|::Console::write(" kind=Jump ");
             print_successor(successor, arguments);
             |console|::Console::write_line("");
+        },
+        |scalar|::ScalarExit::Crash { edge, cause } -> {
+            |console|::Console::write(" kind=Crash { edge: EdgeId(");
+            |output|::write_u64(edge);
+            |console|::Console::write("), cause: ");
+            match cause {
+                1 -> |console|::Console::write("Trap"),
+                2 -> |console|::Console::write("Abort"),
+                _ -> |console|::Console::write("Unknown")
+            };
+            |console|::Console::write_line(", site_guard: [], frontier_lower_bound: [] }");
         },
         |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
             |console|::Console::write(" kind=Conditional { condition: ValueId(");

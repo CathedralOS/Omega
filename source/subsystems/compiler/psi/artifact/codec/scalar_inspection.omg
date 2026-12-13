@@ -65,21 +65,17 @@ public machine read_with_arguments(
                 layout.identity_count > ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
                     Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 layout.sections.has_debug -> Inspection::UnsupportedShape,
-                _ ->
-                    match layout.entry {
-                        |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
-                        _ -> {
-                            // Ordered name spans and evidence keys share the front of ids.
-                            // Keep the final count slots disjoint for catalog decoding.
-                            let count: u64 = layout.identity_count;
-                            let size: u64 = |evidence|::index_size(layout.seal_count, ids.length - count);
-                            transition {
-                                size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
-                                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], size, @metadata, parameters, operations, arguments)
-                            }
-                        }
+                _ -> {
+                    // Ordered name spans and evidence keys share the front of ids.
+                    // Keep the final count slots disjoint for catalog decoding.
+                    let count: u64 = layout.identity_count;
+                    let size: u64 = |evidence|::index_size(layout.seal_count, ids.length - count);
+                    transition {
+                        size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
+                            Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], size, @metadata, parameters, operations, arguments)
                     }
+                }
             }
         },
         reason -> Inspection::RecordRefusal { reason: reason }
@@ -121,6 +117,8 @@ machine close_scalar(
         sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, @tables) ->
+            Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
         layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         // A matching operand alone cannot prove site uniqueness, types or goal equality.
@@ -138,7 +136,7 @@ machine close_scalar(
             summary.count = graph.count;
             transition {
                 !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, 0, 0, 0, 0) -> Inspection::UnsupportedShape,
-                !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph, layout.entry) -> Inspection::UnsupportedShape,
+                !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph) -> Inspection::UnsupportedShape,
                 _ -> Inspection::Program { summary: move summary }
             }
         }
@@ -602,20 +600,14 @@ data Reachability {
 // Inspection retains all checked bodies. The entry selects the observed
 // signature, while every component must have valid call targets and no cycle.
 machine valid_call_graph(
-    graph: @|scope|::ScalarGraph,
-    entry: |prefix|::CallableEntry
+    graph: @|scope|::ScalarGraph
 ) -> bool {
-    let valid_entry: bool = match entry {
-        |prefix|::CallableEntry::None -> true,
-        |prefix|::CallableEntry::Machine { id } -> |scope|::machine_index(graph, id) < graph.count,
-        _ -> false
-    };
     mutable walk: Reachability;
     walk.count = graph.count;
     walk.cyclic = false;
     walk.used = 0;
     walk.finished = 0;
-    valid_entry && call_rows(graph, @mutable walk, 0) && visit_components(@mutable walk, 0) && !walk.cyclic
+    call_rows(graph, @mutable walk, 0) && visit_components(@mutable walk, 0) && !walk.cyclic
 }
 
 machine call_rows(

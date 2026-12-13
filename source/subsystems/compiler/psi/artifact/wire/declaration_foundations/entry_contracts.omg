@@ -61,21 +61,6 @@ machine valid_schemas(
     }
 }
 
-machine declared(
-    machines: @[|catalog|::MachineEntryRow],
-    entry: u64,
-    i: u64
-) -> bool
-    requires i <= machines.length
-    terminates by machines.length - i
-{
-    transition {
-        i == machines.length -> false,
-        machines[i].body.machine_id == entry -> machines[i].contract.has_declaration,
-        _ -> declared(machines, entry, i + 1)
-    }
-}
-
 machine committed(
     digest: @[u8],
     i: u64
@@ -120,13 +105,14 @@ machine valid_entries(
     transition i < entries.length {
         true -> {
             let entry: |providers|::ProgramEntryContractRow = entries[i];
+            let slot: u64 = |catalog|::retained_machine_index(machines, entry.entry);
             let start: u64 = entry.target_start;
             let len: u64 = entry.target_length;
             transition {
                 len == 0 || start > bytes.length || len > bytes.length - start -> false,
                 !unique_target(bytes, entries, start, len, i + 1) -> false,
                 !committed(@entry.physical_source_digest[..], 0) -> false,
-                !declared(machines, entry.entry, 0) -> false,
+                slot >= machines.length || !machines[slot].contract.has_declaration -> false,
                 !contains_schema(schemas, entry.schema_declaration, entry.schema_application, 0) -> false,
                 _ -> valid_entries(bytes, schemas, entries, machines, i + 1)
             }

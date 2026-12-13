@@ -1089,6 +1089,49 @@ public machine decode_module_catalog_with_sites(
     }
 }
 
+// Machine IDs need not be dense. Only the decoded rows are executable.
+public machine retained_machine_index(
+    machines: @[MachineEntryRow],
+    id: u64
+) -> u64 {
+    find(machines, id, 0)
+
+    machine find(
+        machines: @[MachineEntryRow],
+        id: u64,
+        i: u64
+    ) -> u64
+        requires i <= machines.length
+        terminates by machines.length - i
+    {
+        transition {
+            i == machines.length -> machines.length,
+            machines[i].body.machine_id == id -> i,
+            _ -> find(machines, id, i + 1)
+        }
+    }
+}
+
+// The prefix alone cannot establish that an entry exists. Resolve it
+// after decoding both root service reach and the executable bodies.
+public machine valid_portable_entry(
+    entry: |prefix|::CallableEntry,
+    counts: @ModuleSectionCounts,
+    tables: @ModuleCatalogTables
+) -> bool {
+    let count: u64 = counts.machine_count;
+    let empty_reach: bool = counts.concrete_reach_count == 0 && counts.reach_dependency_count == 0;
+    let retained: bool = match entry {
+        |prefix|::CallableEntry::Machine { id } -> count <= tables.machines.length && retained_machine_index(@tables.machines[..count], id) < count,
+        _ -> false
+    };
+    let present: bool = match entry {
+        |prefix|::CallableEntry::None -> false,
+        _ -> true
+    };
+    |foundation|::validate_portable_entry(present, retained, empty_reach) == |foundation|::ERR_OK
+}
+
 // Decodes a complete `PSITERM\0` semantic payload from byte 0 through exact
 // EOF, chaining `decode_semantic_prefix` (stage 1) with `decode_module_catalog`
 // (stages 2-15). Rolls back to zero counts and offset 0 on any refusal.
@@ -1109,9 +1152,12 @@ public machine decode_semantic_module(
                         true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, 0),
                         false -> decode_module_catalog(bytes, next, @mutable identity_slots[identity_count..identity_count + identity_count], tables)
                     };
-                    match catalog_result.status != |codec|::CODEC_OK {
-                        true -> failed_semantic_module(catalog_result.status, catalog_result.failed_section, catalog_result.failed_offset),
-                        false ->
+                    transition {
+                        catalog_result.status != |codec|::CODEC_OK ->
+                            failed_semantic_module(catalog_result.status, catalog_result.failed_section, catalog_result.failed_offset),
+                        !valid_portable_entry(entry, @catalog_result.counts, tables) ->
+                            failed_semantic_module(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, SECTION_SEMANTIC_PREFIX, 0),
+                        _ ->
                             SemanticModuleResult {
                                 status: |codec|::CODEC_OK,
                                 failed_section: SECTION_NONE,
