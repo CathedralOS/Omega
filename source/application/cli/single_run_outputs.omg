@@ -23,7 +23,7 @@ public machine termination(
     let record: |codec|::WriteResult = match {
         result.outcome == |wire|::PSI_OUTCOME_UNAVAILABLE -> |codec|::write_bytes(out, 0, "psi\tunavailable\tUnsupportedCapability(NativeCodeLayout)\n"),
         result.host_err != 0 -> |codec|::write_bytes(out, 0, "psi\tfailed\thost service rejected or failed\n"),
-        result.outcome == |wire|::PSI_OUTCOME_RETURNED && result.exited_via_host -> write_exit(out, result.exit_code & 4294967295u64),
+        result.outcome == |wire|::PSI_OUTCOME_RETURNED && result.process_exit -> write_exit(out, result.exit_code & 4294967295u64),
         result.outcome == |wire|::PSI_OUTCOME_RETURNED -> |codec|::write_bytes(out, 0, "psi\treturn\n"),
         result.outcome == |wire|::PSI_OUTCOME_FAULTED && trap -> |codec|::write_bytes(out, 0, "psi\tcrash\tTrap\n"),
         result.outcome == |wire|::PSI_OUTCOME_PAUSED -> |codec|::write_bytes(out, 0, "psi\tincomplete\tpsi work budget exhausted\n"),

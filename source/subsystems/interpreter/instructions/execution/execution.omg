@@ -69,13 +69,21 @@ public machine resume_until(
         status: u8,
         frame: u64
     ) -> |pw_cod|::PsiHostStep {
-        |pw_cod|::PsiHostStep { status: status, exit_code: 0, frame: frame, oidx: 0, cid: 0 }
+        |pw_cod|::PsiHostStep {
+            process_exit: false,
+            status: status,
+            exit_code: 0,
+            frame: frame,
+            oidx: 0,
+            cid: 0
+        }
     }
     machine completed(
         frame: u64,
         result_step: |pw_cod|::StepRes
     ) -> |pw_cod|::PsiHostStep {
         |pw_cod|::PsiHostStep {
+            process_exit: false,
             status: result_step.status,
             exit_code: result_step.exit_code,
             frame: frame,
@@ -98,6 +106,7 @@ public machine resume_until(
         let step: |pw_cod|::PsiHostStep = match bslot > 0 && bslot <= m.blk_count && bslot < |pw_cod|::PSI_MAX_BLKS && pc <= m.blk_op_count[bslot] {
             true -> dispatch_block(m, st, mode, f, bslot, pc),
             _ -> |pw_cod|::PsiHostStep {
+                    process_exit: false,
                     status: |pw_cod|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     frame: f,
@@ -116,8 +125,7 @@ public machine resume_until(
             step.status == |pw_cod|::PSI_STEP_BUILD_REQUEST -> {
                 st.steps = cur_steps;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         step
     }
@@ -137,7 +145,7 @@ public machine resume_until(
             true -> maybe_host(m, st, mode, f, fop + pc),
             _ -> {
                 transition pc >= ocnt {
-                    true -> completed(f, run_term(m, st, f, bslot)),
+                    true -> run_term(m, st, f, bslot),
                     _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, f)
                 }
             }
@@ -166,6 +174,7 @@ public machine resume_until(
             // Keep the instruction pending until the Build host accepts its operands and result.
             m.build_invocation && is_call && m.op_build_request[oidx] != 0 ->
                 |pw_cod|::PsiHostStep {
+                    process_exit: false,
                     status: |pw_cod|::PSI_STEP_BUILD_REQUEST,
                     exit_code: 0,
                     frame: f,
@@ -174,6 +183,7 @@ public machine resume_until(
                 },
             m.build_invocation && (tag == |pw_cod|::P_OP_IO_CALL || (is_call && m.op_source_boundary[oidx] != 0 && m.op_source_boundary[oidx] as u64 == cid)) ->
                 |pw_cod|::PsiHostStep {
+                    process_exit: false,
                     status: |pw_cod|::PSI_OUTCOME_FAULTED,
                     frame: f,
                     oidx: oidx,
@@ -183,6 +193,7 @@ public machine resume_until(
             !m.build_invocation && tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
             !m.build_invocation && is_call && m.has_native_provider_calls && m.op_native_provider_import[oidx] != 0 ->
                 |pw_cod|::PsiHostStep {
+                    process_exit: false,
                     status: |pw_cod|::PSI_STEP_NATIVE_PROVIDER,
                     exit_code: 0,
                     frame: f,
@@ -207,6 +218,7 @@ public machine resume_until(
             _ -> cur_pc
         };
         |pw_cod|::PsiHostStep {
+            process_exit: false,
             status: |pw_cod|::PSI_STEP_HOST_CALL,
             exit_code: 0,
             frame: f,
@@ -493,8 +505,7 @@ public machine resume_until(
                     sp[k] = |pw_cod|::get_val_ptr(st, f, vid);
                     save_args(m, st, f, first_ca, cnt, k + 1, sv, shi, sp)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine restore_args(
@@ -516,15 +527,13 @@ public machine resume_until(
                         true -> {
                             st.places_hi[param] = shi[k];
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     |pw_evl|::set_place(st, f, k + 1, sv[k]);
                     |pw_cod|::set_place_ptr(st, f, k + 1, sp[k]);
                     restore_args(st, f, cnt, k + 1, sv, shi, sp)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -572,7 +581,7 @@ public machine resume_until(
         st: @mutable |pw_cod|::PsiExecState,
         f: u64,
         bslot: u64
-    ) -> |pw_cod|::StepRes
+    ) -> |pw_cod|::PsiHostStep
         requires f < |pw_cod|::PSI_MAX_FRAMES, bslot < |pw_cod|::PSI_MAX_BLKS
     {
         let ttag: u8 = m.blk_term_tag[bslot];
@@ -581,21 +590,24 @@ public machine resume_until(
         let a2: u64 = m.blk_term_arg2[bslot];
         let v0: u64 = |pw_cod|::get_val(st, f, a0);
         transition ttag {
-            2 -> term_ret(st, f, a0, v0),
-            13 -> term_ret(st, f, 0, 0),
-            17 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_RETURNED, exit_code: v0 },
-            14 -> term_jmp(m, st, f, a0),
-            15 ->
-                term_jmp(
-                    m,
-                    st,
-                    f,
-                    match v0 != 0 {
-                        true -> a1,
-                        _ -> a2
-                    }
-                ),
-            _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
+            |pw_cod|::P_TERM_RETURN -> completed(f, term_ret(st, f, a0, v0)),
+            |pw_cod|::P_TERM_RETURN_UNIT -> completed(f, term_ret(st, f, 0, 0)),
+            |pw_cod|::P_TERM_EXIT -> |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_OUTCOME_RETURNED,
+                    process_exit: true,
+                    exit_code: v0,
+                    frame: f,
+                    ..
+                },
+            |pw_cod|::P_TERM_JUMP -> completed(f, term_jmp(m, st, f, a0)),
+            |pw_cod|::P_TERM_COND -> {
+                let destination: u64 = match v0 != 0 {
+                    true -> a1,
+                    _ -> a2
+                };
+                completed(f, term_jmp(m, st, f, destination))
+            },
+            _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, f)
         }
     }
     machine term_ret(
@@ -709,8 +721,7 @@ public machine resume_until(
     {
         match ret_sz > 0 {
             true -> |pw_evl|::mem_copy_safe(st, ret_dst, src_addr, ret_sz),
-            _ -> {
-            }
+            _ -> {}
         };
         st.vals[dst] = ret_dst;
         st.vec_hi[dst] = st.vec_hi[src];

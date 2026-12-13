@@ -1140,10 +1140,10 @@ machine single_run_termination()
         entry_ram_slot: 0,
         outcome: |pw_cod|::PSI_OUTCOME_RETURNED,
         host_err: 0,
-        exited_via_host: false
+        process_exit: false
     };
     expect(res, false, true, "psi\treturn\n");
-    res.exited_via_host = true;
+    res.process_exit = true;
     expect(res, false, true, "psi\texit\t0\n");
     res.exit_code = 2147483647;
     expect(res, false, true, "psi\texit\t2147483647\n");
@@ -1151,7 +1151,7 @@ machine single_run_termination()
     expect(res, false, true, "psi\texit\t-2147483648\n");
     res.exit_code = 18446744073709551615u64;
     expect(res, false, true, "psi\texit\t-1\n");
-    res.exited_via_host = false;
+    res.process_exit = false;
     res.outcome = |pw_cod|::PSI_OUTCOME_FAULTED;
     expect(res, true, true, "psi\tcrash\tTrap\n");
     res.host_err = |phost|::CHK_HOST_LIMIT;
