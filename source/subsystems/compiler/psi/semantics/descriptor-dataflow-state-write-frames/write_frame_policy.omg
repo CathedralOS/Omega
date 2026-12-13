@@ -112,3 +112,100 @@ public machine precise_write_frame_publishable(
 ) -> bool {
     min_cycle_depth >= my_depth
 }
+
+public const NO_SITE_INDEX: u64 = 18446744073709551615u64;
+public const SITE_KIND_OPERATION: u8 = 0u8;
+public const SITE_KIND_INVOKE_NO_NORMAL: u8 = 1u8;
+public const SITE_KIND_EXTERNAL_COMPLETION: u8 = 2u8;
+public const SITE_KIND_CLEANUP: u8 = 3u8;
+
+public data SortedSiteEntry [copy] {
+    site_kind: u8;
+    site_id: u64;
+    row_index: u64;
+}
+
+machine site_key_less_than(
+    left_kind: u8,
+    left_id: u64,
+    right_kind: u8,
+    right_id: u64
+) -> bool {
+    left_kind < right_kind || (left_kind == right_kind && left_id < right_id)
+}
+
+// O(log N) binary search over sorted `(site_kind, site_id) -> earliest row_index`.
+public machine find_sorted_site_row(
+    entries: @[SortedSiteEntry],
+    entry_count: u64,
+    target_kind: u8,
+    target_id: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= 1048576u64
+{
+    let pos: u64 = lower_bound_site(entries, target_kind, target_id, 0u64, entry_count, entry_count);
+    match pos < entry_count && entries[pos].site_kind == target_kind && entries[pos].site_id == target_id {
+        true -> entries[pos].row_index,
+        false -> NO_SITE_INDEX
+    }
+
+    machine lower_bound_site(
+        entries: @[SortedSiteEntry],
+        target_kind: u8,
+        target_id: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= entries.length && remaining_steps <= 1048576u64
+        ensures result >= low_index && result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let span: u64 = high_index - low_index;
+                let half: u64 = span / 2u64;
+                match half < span {
+                    false -> low_index,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        let mid_entry: SortedSiteEntry = entries[mid_index];
+                        match site_key_less_than(mid_entry.site_kind, mid_entry.site_id, target_kind, target_id) {
+                            true -> lower_bound_site(entries, target_kind, target_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                            false -> lower_bound_site(entries, target_kind, target_id, low_index, mid_index, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `StaticCallbackSiteLookup::lookup` in `write_frames.rs`:
+// looks up `(owner_kind, owner_id)` and, when `owner_kind == SITE_KIND_INVOKE_NO_NORMAL`,
+// also probes `(SITE_KIND_EXTERNAL_COMPLETION, owner_id)`, returning the smaller row index.
+public machine lookup_static_callback_site(
+    entries: @[SortedSiteEntry],
+    entry_count: u64,
+    owner_kind: u8,
+    owner_id: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= 1048576u64
+{
+    let primary_row: u64 = find_sorted_site_row(entries, entry_count, owner_kind, owner_id);
+    match owner_kind == SITE_KIND_INVOKE_NO_NORMAL {
+        false -> primary_row,
+        true -> {
+            let secondary_row: u64 = find_sorted_site_row(entries, entry_count, SITE_KIND_EXTERNAL_COMPLETION, owner_id);
+            match primary_row == NO_SITE_INDEX {
+                true -> secondary_row,
+                false ->
+                    match secondary_row == NO_SITE_INDEX || primary_row <= secondary_row {
+                        true -> primary_row,
+                        false -> secondary_row
+                    }
+            }
+        }
+    }
+}

@@ -1206,51 +1206,43 @@ impl<'a> DescriptorDataflow<'a> {
             .keys()
             .copied()
             .collect();
-        let match_static = |owner: terminal_psi::InvocationOwner| -> Option<usize> {
-            use semantic_vocabulary::InvocationSite;
-            use terminal_psi::InvocationOwner;
-            let primary: InvocationSite = owner.into();
-            static_callbacks.iter().position(|row| {
-                row.site == primary
-                    || matches!(
-                        (owner, row.site),
-                        (
-                            InvocationOwner::InvokeNoNormal(edge),
-                            InvocationSite::ExternalCompletion(other)
-                        ) if edge == other
-                    )
-            })
-        };
-        let match_forwarded = |owner: terminal_psi::InvocationOwner| -> Option<usize> {
-            use terminal_psi::{CallSite, InvocationOwner};
-            let site = match owner {
-                InvocationOwner::Operation(op) => CallSite::Operation(op),
-                InvocationOwner::InvokeNoNormal(edge) | InvocationOwner::Cleanup { edge, .. } => {
-                    CallSite::Edge(edge)
-                }
-            };
-            forwarded_calls.iter().position(|row| row.call.site == site)
-        };
+        let static_lookup = StaticCallbackSiteLookup::new(static_callbacks);
+        let forwarded_lookup = ForwardedWriteSiteLookup::new(forwarded_calls);
+        let has_any_symbolic_sites = !static_callbacks.is_empty() || !forwarded_calls.is_empty();
         let mut fixed_writes = Vec::new();
         let mut projections = Vec::new();
         let mut forwarded = Vec::new();
+        let mut call_matches: Vec<SymbolicCallMatch> = Vec::new();
+        let mut sibling_callees: Vec<MachineId> = Vec::new();
         for position in positions {
             let machine = self
                 .machine(identity)
                 .ok_or("write-frame dependency owner disappeared")?;
-            let has_symbolic = machine.calls_at(position).iter().any(|call| {
-                match_static(call.owner).is_some()
-                    || match_forwarded(call.owner).is_some_and(|idx| {
-                        matches!(
+            call_matches.clear();
+            let mut has_symbolic = false;
+            if has_any_symbolic_sites {
+                for call in machine.calls_at(position) {
+                    let matched = if let Some(callback_index) = static_lookup.lookup(call.owner) {
+                        has_symbolic = true;
+                        SymbolicCallMatch::StaticCallback(callback_index)
+                    } else if let Some(forwarded_index) = forwarded_lookup.lookup(call.owner)
+                        && matches!(
                             &call.target,
                             DescriptorInvocationTarget::Machine(callee)
                                 | DescriptorInvocationTarget::Public {
                                     effects_machine: Some(callee),
                                     ..
-                                } if forwarded_calls[idx].call.callee == *callee
+                                } if forwarded_calls[forwarded_index].call.callee == *callee
                         )
-                    })
-            });
+                    {
+                        has_symbolic = true;
+                        SymbolicCallMatch::ForwardedCall(forwarded_index)
+                    } else {
+                        SymbolicCallMatch::Sibling
+                    };
+                    call_matches.push(matched);
+                }
+            }
             if !has_symbolic {
                 let Some(writes) = self.write_targets(identity, position)? else {
                     return Ok(RawDirectWriteFrameDependency::opaque());
@@ -1270,53 +1262,37 @@ impl<'a> DescriptorDataflow<'a> {
             }
             let is_direct_call = machine.direct_call(position).is_some();
             // Prepare frames for any non-symbolic sibling calls (e.g. cleanup) at this position.
-            let sibling_callees: Vec<MachineId> = {
-                let mut callees = Vec::new();
-                for call in machine.calls_at(position) {
-                    if self
-                        .invocation_state(identity, position, call.owner)
-                        .is_none()
-                    {
-                        continue;
-                    }
-                    if match_static(call.owner).is_some() {
-                        continue;
-                    }
-                    if let Some(idx) = match_forwarded(call.owner) {
-                        let callee_matches = match &call.target {
-                            DescriptorInvocationTarget::Machine(callee)
-                            | DescriptorInvocationTarget::Public {
-                                effects_machine: Some(callee),
-                                ..
-                            } => forwarded_calls[idx].call.callee == *callee,
-                            _ => false,
-                        };
-                        if callee_matches {
-                            continue;
-                        }
-                    }
-                    let callee = match &call.target {
-                        DescriptorInvocationTarget::Machine(callee) => *callee,
-                        DescriptorInvocationTarget::Public {
-                            effects_machine: Some(callee),
-                            ..
-                        } if is_direct_call => *callee,
-                        DescriptorInvocationTarget::Provider {
-                            write_effect: ProviderWriteEffect::CheckedProvider(callee),
-                            ..
-                        } if is_direct_call => *callee,
-                        DescriptorInvocationTarget::Provider {
-                            write_effect:
-                                ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
-                            ..
-                        } => continue,
-                        _ => return Ok(RawDirectWriteFrameDependency::opaque()),
-                    };
-                    callees.push(callee);
+            sibling_callees.clear();
+            for (call, &matched) in machine.calls_at(position).iter().zip(&call_matches) {
+                if !matches!(matched, SymbolicCallMatch::Sibling) {
+                    continue;
                 }
-                callees
-            };
-            for callee in sibling_callees {
+                if self
+                    .invocation_state(identity, position, call.owner)
+                    .is_none()
+                {
+                    continue;
+                }
+                let callee = match &call.target {
+                    DescriptorInvocationTarget::Machine(callee) => *callee,
+                    DescriptorInvocationTarget::Public {
+                        effects_machine: Some(callee),
+                        ..
+                    } if is_direct_call => *callee,
+                    DescriptorInvocationTarget::Provider {
+                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                        ..
+                    } if is_direct_call => *callee,
+                    DescriptorInvocationTarget::Provider {
+                        write_effect:
+                            ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                        ..
+                    } => continue,
+                    _ => return Ok(RawDirectWriteFrameDependency::opaque()),
+                };
+                sibling_callees.push(callee);
+            }
+            for &callee in &sibling_callees {
                 self.prepare_write_frame(callee)?;
             }
             let machine = self
@@ -1331,46 +1307,39 @@ impl<'a> DescriptorDataflow<'a> {
             let Some(_) = states.get(&position) else {
                 continue;
             };
-            for call in machine.calls_at(position) {
+            for (call, &matched) in machine.calls_at(position).iter().zip(&call_matches) {
                 let Some(before) = self.invocation_state(identity, position, call.owner) else {
                     continue;
                 };
-                if let Some(cb_idx) = match_static(call.owner) {
-                    let cb = &static_callbacks[cb_idx];
-                    projections.push(RawWriteFrameMapping::Invoked { binder: cb.binder });
-                    let arg_targets = self.resolve_call_arg_targets(
-                        machine,
-                        before,
-                        states,
-                        call,
-                        cb.callee_structural_count,
-                        cb.callee_scalar_ids,
-                        tracks_native_addresses,
-                    )?;
-                    for (callee_formal, targets) in arg_targets.into_iter().enumerate() {
-                        let callee_formal = u32::try_from(callee_formal)
-                            .map_err(|_| "write-frame dependency formal exceeds ordinal range")?;
-                        for target in targets {
-                            projections.push(RawWriteFrameMapping::Formal {
-                                binder: cb.binder,
-                                callee_formal,
-                                target,
-                            });
+                match matched {
+                    SymbolicCallMatch::StaticCallback(callback_index) => {
+                        let cb = &static_callbacks[callback_index];
+                        projections.push(RawWriteFrameMapping::Invoked { binder: cb.binder });
+                        let arg_targets = self.resolve_call_arg_targets(
+                            machine,
+                            before,
+                            states,
+                            call,
+                            cb.callee_structural_count,
+                            cb.callee_scalar_ids,
+                            tracks_native_addresses,
+                        )?;
+                        for (callee_formal, targets) in arg_targets.into_iter().enumerate() {
+                            let callee_formal = u32::try_from(callee_formal).map_err(
+                                |_| "write-frame dependency formal exceeds ordinal range",
+                            )?;
+                            for target in targets {
+                                projections.push(RawWriteFrameMapping::Formal {
+                                    binder: cb.binder,
+                                    callee_formal,
+                                    target,
+                                });
+                            }
                         }
+                        continue;
                     }
-                    continue;
-                }
-                if let Some(fwd_idx) = match_forwarded(call.owner) {
-                    let fwd = &forwarded_calls[fwd_idx];
-                    let callee_matches = match &call.target {
-                        DescriptorInvocationTarget::Machine(callee)
-                        | DescriptorInvocationTarget::Public {
-                            effects_machine: Some(callee),
-                            ..
-                        } => fwd.call.callee == *callee,
-                        _ => false,
-                    };
-                    if callee_matches {
+                    SymbolicCallMatch::ForwardedCall(forwarded_index) => {
+                        let fwd = &forwarded_calls[forwarded_index];
                         let arg_targets = self.resolve_call_arg_targets(
                             machine,
                             before,
@@ -1388,6 +1357,7 @@ impl<'a> DescriptorDataflow<'a> {
                         });
                         continue;
                     }
+                    SymbolicCallMatch::Sibling => {}
                 }
                 // Sibling non-symbolic call (such as cleanup) at this position.
                 let callee_id = match &call.target {
@@ -1535,6 +1505,113 @@ impl<'a> DescriptorDataflow<'a> {
     }
 }
 
+const WRITE_SITE_LINEAR_LIMIT: usize = 4;
+
+#[derive(Clone, Copy)]
+enum SymbolicCallMatch {
+    StaticCallback(usize),
+    ForwardedCall(usize),
+    Sibling,
+}
+
+enum StaticCallbackSiteLookup<'a> {
+    Linear(&'a [StaticCallbackWriteSite<'a>]),
+    Sorted(Vec<(semantic_vocabulary::InvocationSite, usize)>),
+}
+
+impl<'a> StaticCallbackSiteLookup<'a> {
+    fn new(rows: &'a [StaticCallbackWriteSite<'a>]) -> Self {
+        if rows.len() <= WRITE_SITE_LINEAR_LIMIT {
+            return Self::Linear(rows);
+        }
+        let mut sorted: Vec<(semantic_vocabulary::InvocationSite, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (row.site, row_index))
+            .collect();
+        sorted.sort_unstable();
+        sorted.dedup_by_key(|(site, _)| *site);
+        Self::Sorted(sorted)
+    }
+
+    fn lookup(&self, owner: terminal_psi::InvocationOwner) -> Option<usize> {
+        use semantic_vocabulary::InvocationSite;
+        use terminal_psi::InvocationOwner;
+        let primary: InvocationSite = owner.into();
+        match self {
+            Self::Linear(rows) => rows.iter().position(|row| {
+                row.site == primary
+                    || matches!(
+                        (owner, row.site),
+                        (
+                            InvocationOwner::InvokeNoNormal(edge),
+                            InvocationSite::ExternalCompletion(other)
+                        ) if edge == other
+                    )
+            }),
+            Self::Sorted(sorted) => {
+                let primary_hit = sorted
+                    .binary_search_by_key(&primary, |(site, _)| *site)
+                    .ok()
+                    .map(|sorted_index| sorted[sorted_index].1);
+                let secondary_hit = match owner {
+                    InvocationOwner::InvokeNoNormal(edge) => sorted
+                        .binary_search_by_key(
+                            &InvocationSite::ExternalCompletion(edge),
+                            |(site, _)| *site,
+                        )
+                        .ok()
+                        .map(|sorted_index| sorted[sorted_index].1),
+                    _ => None,
+                };
+                match (primary_hit, secondary_hit) {
+                    (Some(first), Some(second)) => Some(first.min(second)),
+                    (Some(hit), None) | (None, Some(hit)) => Some(hit),
+                    (None, None) => None,
+                }
+            }
+        }
+    }
+}
+
+enum ForwardedWriteSiteLookup<'a> {
+    Linear(&'a [ForwardedWriteSite<'a>]),
+    Sorted(Vec<(terminal_psi::CallSite, usize)>),
+}
+
+impl<'a> ForwardedWriteSiteLookup<'a> {
+    fn new(rows: &'a [ForwardedWriteSite<'a>]) -> Self {
+        if rows.len() <= WRITE_SITE_LINEAR_LIMIT {
+            return Self::Linear(rows);
+        }
+        let mut sorted: Vec<(terminal_psi::CallSite, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (row.call.site, row_index))
+            .collect();
+        sorted.sort_unstable();
+        sorted.dedup_by_key(|(site, _)| *site);
+        Self::Sorted(sorted)
+    }
+
+    fn lookup(&self, owner: terminal_psi::InvocationOwner) -> Option<usize> {
+        use terminal_psi::{CallSite, InvocationOwner};
+        let target_site = match owner {
+            InvocationOwner::Operation(op) => CallSite::Operation(op),
+            InvocationOwner::InvokeNoNormal(edge) | InvocationOwner::Cleanup { edge, .. } => {
+                CallSite::Edge(edge)
+            }
+        };
+        match self {
+            Self::Linear(rows) => rows.iter().position(|row| row.call.site == target_site),
+            Self::Sorted(sorted) => sorted
+                .binary_search_by_key(&target_site, |(site, _)| *site)
+                .ok()
+                .map(|sorted_index| sorted[sorted_index].1),
+        }
+    }
+}
+
 fn compact_sorted_write_targets(writes: &mut Vec<StorageWriteTarget>) {
     if writes.len() <= 1 {
         return;
@@ -1599,5 +1676,53 @@ mod slice12_write_frame_tests {
             projection: Projection::new(&[]),
         });
         assert!(!is_extent_access_view_origin(&ram));
+    }
+
+    #[test]
+    fn sorted_static_callback_site_lookup_matches_linear_position_and_dual_keys() {
+        use semantic_vocabulary::{EdgeId, InvocationSite, OperationId};
+        use terminal_psi::InvocationOwner;
+
+        let op = |raw: u64| InvocationSite::Operation(OperationId::new(raw).unwrap());
+        let no_normal = |raw: u64| InvocationSite::InvokeNoNormal(EdgeId::new(raw).unwrap());
+        let external = |raw: u64| InvocationSite::ExternalCompletion(EdgeId::new(raw).unwrap());
+        let make_row = |site: InvocationSite| StaticCallbackWriteSite {
+            site,
+            binder: 0,
+            callee_structural_count: 0,
+            callee_scalar_ids: &[],
+        };
+
+        // Six rows exceed WRITE_SITE_LINEAR_LIMIT so the sorted index activates.
+        let rows = [
+            make_row(op(30)),
+            make_row(external(7)),
+            make_row(op(10)),
+            make_row(no_normal(7)),
+            make_row(op(30)),
+            make_row(external(9)),
+        ];
+        let lookup = StaticCallbackSiteLookup::new(&rows);
+        assert!(matches!(lookup, StaticCallbackSiteLookup::Sorted(_)));
+
+        // Duplicate Operation(30) must return earliest row index 0.
+        assert_eq!(
+            lookup.lookup(InvocationOwner::Operation(OperationId::new(30).unwrap())),
+            Some(0)
+        );
+        // InvokeNoNormal(7) matches both ExternalCompletion(7) at 1 and InvokeNoNormal(7) at 3 -> min = 1.
+        assert_eq!(
+            lookup.lookup(InvocationOwner::InvokeNoNormal(EdgeId::new(7).unwrap())),
+            Some(1)
+        );
+        // InvokeNoNormal(9) matches ExternalCompletion(9) at 5.
+        assert_eq!(
+            lookup.lookup(InvocationOwner::InvokeNoNormal(EdgeId::new(9).unwrap())),
+            Some(5)
+        );
+        assert_eq!(
+            lookup.lookup(InvocationOwner::Operation(OperationId::new(99).unwrap())),
+            None
+        );
     }
 }
