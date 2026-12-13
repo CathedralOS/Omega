@@ -1414,7 +1414,7 @@ pub(crate) fn finish_discharge<'m>(
                         tables.realized_guarantees = Vec::new();
                         tables.record_index_equalities = Vec::new();
                         tables.index_arguments = None;
-                        tables.crash_summaries = Vec::new();
+                        tables.crash_summaries = Default::default();
                         tables.forwarded_suppliers = Vec::new();
                     }
                     if release_obligations && lowered.ranked_scc.is_none() {

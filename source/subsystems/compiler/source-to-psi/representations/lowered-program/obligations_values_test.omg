@@ -248,4 +248,29 @@ public machine test_refusals_and_crash_summaries(
     require_true(|rf|::crash_summary_routes(@bufs.summaries, 3u64, 255u64) == 7u64);
     require_true(|rf|::crash_summary_routes(@bufs.summaries, 5u64, 255u64) == 1u64);
     require_true(|rf|::crash_summary_routes(@bufs.summaries, 9u64, 255u64) == 255u64);
+
+    // Reverse-order inserts past inline threshold 16 trigger open-table promotion and preserve updates.
+    fill_crash_summaries_reverse(@mutable bufs.summaries, 36u64, 10u64);
+    require_true(bufs.summaries.promoted && bufs.summaries.len == 30u64);
+    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 20u64, 42u64));
+    require_true(bufs.summaries.len == 30u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 20u64, 255u64) == 42u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 36u64, 255u64) == 36u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 99u64, 255u64) == 255u64);
+}
+
+machine fill_crash_summaries_reverse(
+    tbl: @mutable |rf|::CrashSummaryTable,
+    current_id: u64,
+    min_id: u64
+)
+    requires current_id >= min_id && min_id >= 1u64
+    terminates by current_id - min_id
+    crashes? Trap
+{
+    require_true(|rf|::crash_summary_upsert(tbl, current_id, current_id));
+    transition current_id == min_id {
+        true -> {},
+        false -> fill_crash_summaries_reverse(tbl, current_id - 1u64, min_id)
+    }
 }
