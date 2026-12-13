@@ -1,5 +1,6 @@
 use runtime_spill_uses.omg as u;
 use dominance.omg as dom;
+use snapshot_and_case_payload.omg as scp;
 
 public trait RuntimeSpillUsesTests {
     machine run()
@@ -174,4 +175,375 @@ public machine test_block_dominance_tree_and_require_dominated_uses()
         |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
     ];
     require_ok(|dom|::build_block_dominance(3u64, 0u64, 2u64, @bad_cfg[..], @mutable ws) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+}
+
+public machine test_snapshot_copy_source_use_and_case_payload_address()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. Direct snapshot copy (offset == 0): inst[0] = MaterializeI64(8192) -> v2, inst[1] = CopyBytes(v0, v1, v2, v3, v4).
+    let ops_direct: [|scp|::SpillInstOperand; 6] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 1u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 2u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 3u16,
+            virtual_register: 3u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 4u16,
+            virtual_register: 4u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let insts_direct: [|scp|::SpillBlockInst; 2] = [
+        |scp|::SpillBlockInst {
+            inst_id: 1u32,
+            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 8192u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 0u32,
+            operands_len: 1u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 2u32,
+            kind: |scp|::SNAP_KIND_COPY_BYTES,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 1u32,
+            operands_len: 5u32
+        }
+    ];
+    mutable steps: u64 = 0u64;
+    let r_direct: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
+        @insts_direct[..],
+        @ops_direct[..],
+        1u64,
+        0u32,
+        0u32,
+        8192u32,
+        @mutable steps,
+        100u64
+    );
+    require_ok(r_direct.status == |scp|::SNAP_STATUS_OK && r_direct.use_index == 1u64);
+
+    // Wrong byte size refused.
+    steps = 0u64;
+    let r_wrong_size: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
+        @insts_direct[..],
+        @ops_direct[..],
+        1u64,
+        0u32,
+        0u32,
+        8191u32,
+        @mutable steps,
+        100u64
+    );
+    require_ok(r_wrong_size.status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+
+    // 2. Displaced snapshot copy (offset == 17):
+    //    inst[0] = AddressOffset(17) v0 -> v5, inst[1] = MaterializeI64(8192) -> v2, inst[2] = CopyBytes(v5, v1, v2, v3, v4).
+    let ops_disp: [|scp|::SpillInstOperand; 8] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 5u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 5u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 1u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 2u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 3u16,
+            virtual_register: 3u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 4u16,
+            virtual_register: 4u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let insts_disp: [|scp|::SpillBlockInst; 3] = [
+        |scp|::SpillBlockInst {
+            inst_id: 0u32,
+            kind: |scp|::SNAP_KIND_ADDRESS_OFFSET,
+            constraint_key: 0u32,
+            byte_offset: 17u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 0u32,
+            operands_len: 2u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 1u32,
+            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 8192u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 2u32,
+            operands_len: 1u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 2u32,
+            kind: |scp|::SNAP_KIND_COPY_BYTES,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 3u32,
+            operands_len: 5u32
+        }
+    ];
+    steps = 0u64;
+    let r_disp: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
+        @insts_disp[..],
+        @ops_disp[..],
+        2u64,
+        0u32,
+        17u32,
+        8192u32,
+        @mutable steps,
+        100u64
+    );
+    require_ok(r_disp.status == |scp|::SNAP_STATUS_OK && r_disp.use_index == 0u64);
+
+    // Wrong offset (18 != 17) -> UNSUPPORTED_USE; unrelated target reg (6) -> NONE; budget 0 -> WORK_BUDGET.
+    steps = 0u64;
+    let r_bad_off: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
+        @insts_disp[..],
+        @ops_disp[..],
+        2u64,
+        0u32,
+        18u32,
+        8192u32,
+        @mutable steps,
+        100u64
+    );
+    require_ok(r_bad_off.status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    steps = 0u64;
+    let r_unrel: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
+        @insts_disp[..],
+        @ops_disp[..],
+        2u64,
+        6u32,
+        17u32,
+        8192u32,
+        @mutable steps,
+        100u64
+    );
+    require_ok(r_unrel.status == |scp|::SNAP_STATUS_NONE);
+    steps = 0u64;
+    let r_budget: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
+        @insts_disp[..],
+        @ops_disp[..],
+        2u64,
+        0u32,
+        17u32,
+        8192u32,
+        @mutable steps,
+        0u64
+    );
+    require_ok(r_budget.status == |scp|::SNAP_STATUS_WORK_BUDGET && steps == 1u64);
+
+    // 3. Case payload address correspondence (`case_payload_address.rs`):
+    //    Local slot 7 (size 32): inst[0] FrameAddress(slot=7, off=0)->v10, inst[1] AddressOffset(+8) v10->v11,
+    //    inst[2] Load(v11, disp=8)->v12 (total offset = 16, byte_count = 8).
+    let ops_case: [|scp|::SpillInstOperand; 5] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 10u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 10u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 11u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 11u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 12u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let insts_case: [|scp|::SpillBlockInst; 3] = [
+        |scp|::SpillBlockInst {
+            inst_id: 100u32,
+            kind: |scp|::SNAP_KIND_FRAME_ADDRESS,
+            constraint_key: 55u32,
+            byte_offset: 0u32,
+            slot_id: 7u32,
+            imm_u64: 0u64,
+            edge_count: 1u8,
+            edge0: 99u64,
+            implicit_uses_mask: 4u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 1u64,
+            operands_start: 0u32,
+            operands_len: 1u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 101u32,
+            kind: |scp|::SNAP_KIND_ADDRESS_OFFSET,
+            constraint_key: 0u32,
+            byte_offset: 8u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 1u8,
+            edge0: 99u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 1u32,
+            operands_len: 2u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 102u32,
+            kind: |scp|::SNAP_KIND_LOAD,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 1u8,
+            edge0: 99u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 3u32,
+            operands_len: 2u32
+        }
+    ];
+    let accs_case: [|scp|::CaseMemoryAccess; 1] = [|scp|::CaseMemoryAccess { inst_id: 102u32, origin_edge: 99u64, is_read_place: true, place_id: 40u32, byte_offset: 16u32, byte_count: 8u32 }];
+    let src_local: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
+        source_kind: |scp|::CASE_SRC_LOCAL,
+        has_place: true,
+        place_id: 40u32,
+        local_slot_id: 7u32,
+        local_slot_found: true,
+        borrowed_pointer: 0u32,
+        byte_size: 32u32
+    };
+    let fa_spec: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+        valid: true,
+        constraint_key: 55u32,
+        implicit_uses_mask: 4u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 1u64
+    };
+    require_ok(|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_local, fa_spec, 99u64, 16u32, 8u32, 8u32));
+    // Wrong displacement (4 + 8 = 12 != 16) rejected.
+    require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_local, fa_spec, 99u64, 16u32, 8u32, 4u32));
+    // Wrong FrameAddress constraint key rejected.
+    let bad_fa: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+        valid: true,
+        constraint_key: 56u32,
+        implicit_uses_mask: 4u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 1u64
+    };
+    require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_local, bad_fa, 99u64, 16u32, 8u32, 8u32));
+
+    // Borrowed root pointer (v10 NOT defined in block): inst[0] AddressOffset(+8) v10->v11, inst[1] Load(v11, disp=8)->v12.
+    let src_borrowed: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
+        source_kind: |scp|::CASE_SRC_BORROWED,
+        has_place: true,
+        place_id: 40u32,
+        local_slot_id: 0u32,
+        local_slot_found: false,
+        borrowed_pointer: 10u32,
+        byte_size: 32u32
+    };
+    require_ok(|scp|::case_payload_address_corresponds(
+        @insts_case[1u64..3u64],
+        @ops_case[..],
+        @accs_case[..],
+        1u64,
+        src_borrowed,
+        fa_spec,
+        99u64,
+        16u32,
+        8u32,
+        8u32
+    ));
+    // If borrowed root pointer v10 IS redefined inside the block (full slice starting at 0), must reject!
+    require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_borrowed, fa_spec, 99u64, 16u32, 8u32, 8u32));
 }
