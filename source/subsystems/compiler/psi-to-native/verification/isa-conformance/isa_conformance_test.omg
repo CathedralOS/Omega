@@ -1,0 +1,288 @@
+use isa_conformance.omg as harness;
+use float_result_policy.omg as float_policy;
+use narrow_load.omg as narrow;
+use system_call.omg as syscall;
+
+public trait IsaConformanceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_float_result_policy_oracles_inputs_and_mutations()
+    satisfies IsaConformanceTests::run
+    crashes? Trap
+{
+    // Verify form metadata across all 4 FloatResultPolicyForm variants
+    let trap_f32: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(0u64);
+    let trap_f64: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(1u64);
+    let sat_f32: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(2u64);
+    let sat_f64: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(3u64);
+
+    require_true(|float_policy|::form_is_binary32(trap_f32) && |float_policy|::form_can_trap(trap_f32) && |float_policy|::form_ordinal(trap_f32) == 0u8);
+    require_true(!|float_policy|::form_is_binary32(trap_f64) && |float_policy|::form_can_trap(trap_f64) && |float_policy|::form_ordinal(trap_f64) == 1u8);
+    require_true(|float_policy|::form_is_binary32(sat_f32) && !|float_policy|::form_can_trap(sat_f32) && |float_policy|::form_ordinal(sat_f32) == 6u8);
+    require_true(!|float_policy|::form_is_binary32(sat_f64) && !|float_policy|::form_can_trap(sat_f64) && |float_policy|::form_ordinal(sat_f64) == 7u8);
+
+    // Check binary64 16-case oracle table
+    mutable f64_cases: |float_policy|::FloatPolicyCaseList;
+    |float_policy|::build_cases(true, @mutable f64_cases);
+    require_true(f64_cases.case_count == 16u64);
+
+    // Case 0: [MAX, MAX, +Inf] -> saturates to +MAX on Saturating, traps on Trapping
+    let sat_overflow_pos: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[0u64]);
+    require_true(!sat_overflow_pos.traps && sat_overflow_pos.payload == |float_policy|::F64_MAX_BITS);
+    let trap_overflow_pos: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(trap_f64, f64_cases.cases[0u64]);
+    require_true(trap_overflow_pos.traps);
+
+    // Case 1: [-1.0, MAX, -Inf] -> saturates to -MAX (sign bit preserved!)
+    let sat_overflow_neg: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[1u64]);
+    require_true(!sat_overflow_neg.traps && sat_overflow_neg.payload == (|float_policy|::F64_MAX_BITS | |float_policy|::F64_SIGN_BIT));
+
+    // Case 2: [+Inf, 1.0, +Inf] -> non-finite input preserves +Inf on Saturating
+    let sat_inf_input: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[2u64]);
+    require_true(!sat_inf_input.traps && sat_inf_input.payload == |float_policy|::F64_POS_INF_BITS);
+
+    // Case 10: [1.0, 2.0, -0.0] -> signed zero preserved on both Trapping and Saturating
+    let trap_neg_zero: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(trap_f64, f64_cases.cases[10u64]);
+    require_true(!trap_neg_zero.traps && trap_neg_zero.payload == |float_policy|::F64_NEG_ZERO_BITS);
+
+    // Case 11: [1.0, 2.0, MINIMUM subnormal] -> subnormal preserved
+    let trap_subnormal: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(trap_f64, f64_cases.cases[11u64]);
+    require_true(!trap_subnormal.traps && trap_subnormal.payload == |float_policy|::MINIMUM_SUBNORMAL_BITS);
+
+    // Case 14 & 15: sNaN and -qNaN -> trap on Trapping, preserve exact payload on Saturating
+    let trap_snan: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(trap_f64, f64_cases.cases[14u64]);
+    require_true(trap_snan.traps);
+    let sat_qnan: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[15u64]);
+    require_true(!sat_qnan.traps && sat_qnan.payload == |float_policy|::F64_QNAN_PAYLOAD);
+
+    // Check binary32 16-case oracle table and input upper-32-bit poisoning
+    mutable f32_cases: |float_policy|::FloatPolicyCaseList;
+    |float_policy|::build_cases(false, @mutable f32_cases);
+    require_true(f32_cases.case_count == 16u64);
+    let sat_f32_overflow: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f32, f32_cases.cases[0u64]);
+    require_true(!sat_f32_overflow.traps && sat_f32_overflow.payload == |float_policy|::F32_MAX_BITS);
+
+    let f32_inputs: |float_policy|::FloatPolicyInputs = |float_policy|::build_inputs(sat_f32, f32_cases.cases[0u64]);
+    require_true(f32_inputs.count == 2u64);
+    require_true((f32_inputs.words[0u64] & 1u64) == 1u64);
+    require_true((f32_inputs.words[0u64] & |float_policy|::SATURATING_FLAG_POISON_MASK) == |float_policy|::SATURATING_FLAG_POISON_MASK);
+    require_true((f32_inputs.words[1u64] & |float_policy|::BINARY32_HIGH_POISON_MASK) == |float_policy|::BINARY32_HIGH_POISON_MASK);
+
+    // Check exact stream + full bit-flip / truncation / append / substitution sweeps for x86_64 and AArch64
+    let roster_sat: |float_policy|::FloatPolicyRegisterRoster = |float_policy|::default_roster_for_form(sat_f64);
+    let pinned_x64_bytes: [u8; 6] = [102u8, 231u8, 7u8, 0u8, 1u8, 2u8];
+    let exact_verdict: |harness|::ConformanceVerdict = |float_policy|::verify_exact_stream(
+        |harness|::ARCH_X86_64,
+        sat_f64,
+        roster_sat,
+        |harness|::byte_stream_from_slice(pinned_x64_bytes[0u64..6u64])
+    );
+    require_true(exact_verdict.passed);
+
+    let x64_sweep: |harness|::ConformanceVerdict = |float_policy|::verify_rejects_corrupted_and_substituted_streams(|harness|::ARCH_X86_64);
+    require_true(x64_sweep.passed && x64_sweep.checked_cases == 4u64 && x64_sweep.checked_mutations > 150u64);
+
+    let arm64_sweep: |harness|::ConformanceVerdict = |float_policy|::verify_rejects_corrupted_and_substituted_streams(|harness|::ARCH_AARCH64);
+    require_true(arm64_sweep.passed && arm64_sweep.checked_cases == 4u64 && arm64_sweep.checked_mutations > 150u64);
+}
+
+public machine test_narrow_load_conformance_aarch64_and_x86_64()
+    satisfies IsaConformanceTests::run
+    crashes? Trap
+{
+    // 1. AArch64 narrow-load conformance matching `isa-aarch64/selected_form_encoding/tests.rs` verbatim:
+    //    bases: [x0(0), x1(1), x15(15), x28(28)], destination: x2(2),
+    //    offsets(w): [0, w, 4095 * w],
+    //    exact: [x1, x2] -> (1, [0x22, 0x00, 0x40, 0x39]), (2, [0x22, 0x00, 0x40, 0x79]),
+    //    signed_opcode: (2, [0x80, 0x80]),
+    //    invalid_views: [sp(31), w1(101), d0(200)],
+    //    invalid_offsets: [(2, 1), (2, 8192), (1, 4096)]
+    mutable arm64_roster: |narrow|::NarrowLoadRoster;
+    arm64_roster.base_count = 4u64;
+    arm64_roster.bases[0u64] = 0u16;
+    arm64_roster.bases[1u64] = 1u16;
+    arm64_roster.bases[2u64] = 15u16;
+    arm64_roster.bases[3u64] = 28u16;
+    arm64_roster.destination = 2u16;
+    arm64_roster.offsets_width1_count = 3u64;
+    arm64_roster.offsets_width1[0u64] = 0u32;
+    arm64_roster.offsets_width1[1u64] = 1u32;
+    arm64_roster.offsets_width1[2u64] = 4095u32;
+    arm64_roster.offsets_width2_count = 3u64;
+    arm64_roster.offsets_width2[0u64] = 0u32;
+    arm64_roster.offsets_width2[1u64] = 2u32;
+    arm64_roster.offsets_width2[2u64] = 8190u32;
+
+    let arm64_pinned_w1: [u8; 4] = [34u8, 0u8, 64u8, 57u8]; // [0x22, 0x00, 0x40, 0x39]
+    let arm64_pinned_w2: [u8; 4] = [34u8, 0u8, 64u8, 121u8]; // [0x22, 0x00, 0x40, 0x79]
+    mutable arm64_exact: |narrow|::NarrowLoadExact;
+    arm64_exact.base_operand = 1u16;
+    arm64_exact.destination_operand = 2u16;
+    arm64_exact.expected_width1 = |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]);
+    arm64_exact.expected_width2 = |harness|::byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]);
+    arm64_exact.signed_opcode_index = 2u64;
+    arm64_exact.signed_opcode_width1 = 128u8; // 0x80
+    arm64_exact.signed_opcode_width2 = 128u8; // 0x80
+    arm64_exact.invalid_view_count = 3u64;
+    arm64_exact.invalid_views[0u64] = 31u16; // sp
+    arm64_exact.invalid_views[1u64] = 101u16; // w1
+    arm64_exact.invalid_views[2u64] = 200u16; // d0
+    arm64_exact.invalid_offset_count = 3u64;
+    arm64_exact.invalid_offsets[0u64] = |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 1u32 };
+    arm64_exact.invalid_offsets[1u64] = |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 8192u32 };
+    arm64_exact.invalid_offsets[2u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 4096u32 };
+
+    let arm64_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_AARCH64, arm64_roster, arm64_exact);
+    require_true(arm64_verdict.passed && arm64_verdict.checked_cases == 26u64 && arm64_verdict.checked_mutations > 1000u64);
+
+    // 2. x86_64 narrow-load conformance (bases: rcx(1), rdx(2), rbp(5), r12(12); dest: rax(0))
+    mutable x64_roster: |narrow|::NarrowLoadRoster;
+    x64_roster.base_count = 4u64;
+    x64_roster.bases[0u64] = 1u16; // rcx
+    x64_roster.bases[1u64] = 2u16; // rdx
+    x64_roster.bases[2u64] = 5u16; // rbp (requires disp32 even for offset 0)
+    x64_roster.bases[3u64] = 12u16; // r12 (requires REX.B)
+    x64_roster.destination = 0u16; // rax
+    x64_roster.offsets_width1_count = 3u64;
+    x64_roster.offsets_width1[0u64] = 0u32;
+    x64_roster.offsets_width1[1u64] = 1u32;
+    x64_roster.offsets_width1[2u64] = 256u32;
+    x64_roster.offsets_width2_count = 3u64;
+    x64_roster.offsets_width2[0u64] = 0u32;
+    x64_roster.offsets_width2[1u64] = 2u32;
+    x64_roster.offsets_width2[2u64] = 512u32;
+
+    let x64_pinned_w1: [u8; 3] = [15u8, 182u8, 1u8]; // [0x0f, 0xb6, 0x01] movzx eax, byte ptr [rcx]
+    let x64_pinned_w2: [u8; 3] = [15u8, 183u8, 1u8]; // [0x0f, 0xb7, 0x01] movzx eax, word ptr [rcx]
+    mutable x64_exact: |narrow|::NarrowLoadExact;
+    x64_exact.base_operand = 1u16;
+    x64_exact.destination_operand = 0u16;
+    x64_exact.expected_width1 = |harness|::byte_stream_from_slice(x64_pinned_w1[0u64..3u64]);
+    x64_exact.expected_width2 = |harness|::byte_stream_from_slice(x64_pinned_w2[0u64..3u64]);
+    x64_exact.signed_opcode_index = 1u64;
+    x64_exact.signed_opcode_width1 = 190u8; // 0xbe movsx r32, r/m8
+    x64_exact.signed_opcode_width2 = 191u8; // 0xbf movsx r32, r/m16
+    x64_exact.invalid_view_count = 3u64;
+    x64_exact.invalid_views[0u64] = 4u16; // rsp
+    x64_exact.invalid_views[1u64] = 100u16; // eax
+    x64_exact.invalid_views[2u64] = 200u16; // xmm0
+    x64_exact.invalid_offset_count = 2u64;
+    x64_exact.invalid_offsets[0u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 2147483648u32 };
+    x64_exact.invalid_offsets[1u64] = |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 2147483648u32 };
+
+    let x64_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_X86_64, x64_roster, x64_exact);
+    require_true(x64_verdict.passed && x64_verdict.checked_cases == 26u64 && x64_verdict.checked_mutations > 1000u64);
+}
+
+public machine test_system_call_and_effect_catalog_conformance()
+    satisfies IsaConformanceTests::run
+    crashes? Trap
+{
+    // 1. Linux x86_64 arities 0..=6 conformance + Windows x86_64 rejection
+    let x64_rows: [|syscall|::SystemCallConstraintRow; 7] = [
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 0u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 1u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 2u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 3u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 4u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 5u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 6u64)
+    ];
+    let x64_syscall_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_conformance(
+        |harness|::TARGET_PROFILE_LINUX_X86_64,
+        |harness|::TARGET_PROFILE_WINDOWS_X86_64,
+        x64_rows[0u64..7u64],
+        4u16 // rsp forged view
+    );
+    require_true(x64_syscall_verdict.passed && x64_syscall_verdict.checked_cases == 28u64 && x64_syscall_verdict.checked_mutations >= 190u64);
+
+    // 2. Linux AArch64 arities 0..=6 conformance + macOS arm64 rejection
+    let arm64_rows: [|syscall|::SystemCallConstraintRow; 7] = [
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 0u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 1u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 2u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 3u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 4u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 5u64),
+        |syscall|::build_linux_syscall_row(|harness|::ARCH_AARCH64, 6u64)
+    ];
+    let arm64_syscall_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_conformance(
+        |harness|::TARGET_PROFILE_LINUX_ARM64,
+        |harness|::TARGET_PROFILE_MACOS_ARM64,
+        arm64_rows[0u64..7u64],
+        31u16 // sp forged view
+    );
+    require_true(arm64_syscall_verdict.passed && arm64_syscall_verdict.checked_cases == 28u64 && arm64_syscall_verdict.checked_mutations >= 250u64);
+
+    // 3. MachineEffectCatalog conformance + 4-way corruption rejection + non-Linux catalog check
+    mutable linux_catalog: |syscall|::MachineEffectCatalog;
+    linux_catalog.declaration_count = 2u64;
+    let x64_clobbers: |harness|::RegisterViewList = |syscall|::canonical_linux_syscall_clobbers(|harness|::ARCH_X86_64);
+    let syscall_effects: |harness|::MachineEncodedEffects = |harness|::MachineEncodedEffects {
+        control: |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1,
+        memory: |harness|::memory_effect_none(),
+        stack: |harness|::stack_effect_unchanged(),
+        trap: |harness|::TRAP_BEHAVIOR_NONE_V1,
+        implicit_unit_clobbers: x64_clobbers
+    };
+    linux_catalog.declarations[0u64] = |syscall|::MachineEffectDeclaration {
+        constraint_family: |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL,
+        constraint_variant: 0u16,
+        semantic_kind: |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
+        call_effect_kind: |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
+        pre_call_stack_alignment: 0u16,
+        encoded: syscall_effects,
+        expected_clobbers: x64_clobbers
+    };
+    linux_catalog.declarations[1u64] = |syscall|::MachineEffectDeclaration {
+        constraint_family: |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL,
+        constraint_variant: 6u16,
+        semantic_kind: |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
+        call_effect_kind: |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
+        pre_call_stack_alignment: 0u16,
+        encoded: syscall_effects,
+        expected_clobbers: x64_clobbers
+    };
+    linux_catalog.normalized_foreign_count = 2u64;
+    linux_catalog.normalized_foreign_families[0u64] = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+    linux_catalog.normalized_foreign_families[1u64] = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+
+    mutable windows_catalog: |syscall|::MachineEffectCatalog;
+    windows_catalog.declaration_count = 0u64;
+    windows_catalog.normalized_foreign_count = 1u64;
+    windows_catalog.normalized_foreign_families[0u64] = |harness|::CONSTRAINT_FAMILY_GENERAL;
+
+    let key_variants: [u16; 2] = [0u16, 6u16];
+    let effects_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance(
+        @linux_catalog,
+        key_variants[0u64..2u64],
+        4u16,
+        @windows_catalog
+    );
+    require_true(effects_verdict.passed && effects_verdict.checked_cases == 2u64 && effects_verdict.checked_mutations == 8u64);
+
+    // 4. ConformanceSuiteSummary dispatch
+    let summary: |harness|::ConformanceSuiteSummary = |harness|::summarize_conformance_suite(
+        |harness|::TARGET_PROFILE_LINUX_X86_64,
+        |harness|::verdict_pass(4u64, 160u64),
+        |harness|::verdict_pass(26u64, 1000u64),
+        x64_syscall_verdict,
+        effects_verdict
+    );
+    require_true(summary.all_passed && summary.architecture == |harness|::ARCH_X86_64);
+}
