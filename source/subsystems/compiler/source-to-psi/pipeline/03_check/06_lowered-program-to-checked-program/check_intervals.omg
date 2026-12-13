@@ -1876,6 +1876,49 @@ public machine shared_view_binding(
     }
 }
 
+// An owned record of scalar fields cannot carry a reference to a caller
+// place. This also lets ownership stop following the view used to take it.
+// Require actual field metadata: an incomplete stream stub is not evidence.
+public machine is_record_of_scalars(
+    program: @|pops|::ProgramArena,
+    record_type: u16
+) -> bool {
+    let declaration: u64 = |psi|::data_decl_id(|psi|::strip_domains(program, record_type));
+    transition declaration > 0 && declaration <= program.decl_count && declaration < |arena|::MAX_DECLS {
+        true -> {
+            let record: |ptab|::Decl = program.decls[declaration];
+            transition record.kind == |arena|::DECL_DATA && record.first_member > 0 && record.member_count > 0 && record.first_member <= program.member_count
+                    && record.member_count - 1 <= program.member_count - record.first_member && record.gparam_count == 0 && record.mono_origin_decl == 0
+                    && program.some_tbl.some_count[declaration] == 0 && (record.flags & |arena|::FLAG_IS_SUM) == 0 {
+                true -> scalar_fields(program, record.first_member, record.member_count),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine scalar_fields(
+        program: @|pops|::ProgramArena,
+        member: u64,
+        remaining_members: u64
+    ) -> bool
+        terminates by remaining_members
+    {
+        transition {
+            remaining_members == 0 -> true,
+            member < |arena|::MAX_MEMBERS && remaining_members > 0 -> {
+                let field: |ptab|::Member = program.members[member];
+                let carrier: u16 = |psi|::strip_domains(program, field.type_id);
+                let scalar: bool = carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier);
+                transition field.kind == |arena|::MEMBER_FIELD && scalar {
+                    true -> scalar_fields(program, member + 1, remaining_members - 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 public machine read_only_call(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -1907,7 +1950,8 @@ public machine read_only_call(
                         let lid: u64 = cs.val_loan_id[av] as u64;
                         let loan_ok: bool = lid == 0 || (lid < 32 && cs.loan_kind[lid] == (|psi|::ACCESS_SHARED as u8));
                         let slice_ok: bool = bty != |psi|::TY_SLICE || (loan_ok && slice_val_immut(ir, av, 0));
-                        let ty_ok: bool = (is_interval_int_ty(bty) || bty == |psi|::TY_BORROW || bty == |psi|::TY_SLICE) && slice_ok && loan_ok;
+                        let ty_ok: bool = loan_ok && slice_ok && (is_interval_int_ty(bty) || |psi|::is_float_type(bty) || bty == |psi|::TY_BORROW
+                            || bty == |psi|::TY_SLICE || is_record_of_scalars(prog, bty));
                         transition ty_ok {
                             true -> call_args_readonly(prog, ir, cs, first, argc, k + 1),
                             _ -> false
