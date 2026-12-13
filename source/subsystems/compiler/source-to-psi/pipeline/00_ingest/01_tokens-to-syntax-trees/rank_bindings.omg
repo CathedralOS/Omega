@@ -445,7 +445,10 @@ machine resolve_constant(
             first >= |ptab|::MAX_GPARAMS -> true,
             _ -> {
                 let gp: |ptab|::GenericParam = prog.gparams[first];
-                |tokens|::spans_eq(src, gp.name_start, gp.name_len, pos, len) || generic(src, prog, first + 1, count - 1, pos, len)
+                transition |tokens|::spans_eq(src, gp.name_start, gp.name_len, pos, len) {
+                    true -> true,
+                    _ -> generic(src, prog, first + 1, count - 1, pos, len)
+                }
             }
         }
     }
