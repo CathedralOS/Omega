@@ -388,6 +388,7 @@ fn analyze_checked_product(
     let canonical_root =
         std::fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
     let mut writable_sources: WritableSources = Vec::new();
+    let mut writable_sources_ordered = true;
     for file in files.selected_files() {
         if file.origin != SourceOrigin::User
             || file.resolution_stratum != SourceResolutionStratum::Base
@@ -411,32 +412,34 @@ fn analyze_checked_product(
         };
         if inside_root {
             let source_id = file.source_id.0;
-            let entry = (
+            if let Some(&(last_id, _, _, _)) = writable_sources.last()
+                && last_id >= source_id
+            {
+                writable_sources_ordered = false;
+            }
+            writable_sources.push((
                 source_id,
                 file.source_id,
                 file.path.clone(),
                 Arc::clone(&file.source),
-            );
-            if let Some(&(last_id, _, _, _)) = writable_sources.last() {
-                match last_id.cmp(&source_id) {
-                    std::cmp::Ordering::Less => writable_sources.push(entry),
-                    std::cmp::Ordering::Equal => {
-                        let last_pos = writable_sources.len() - 1;
-                        writable_sources[last_pos] = entry;
-                    }
-                    std::cmp::Ordering::Greater => {
-                        match writable_sources[..writable_sources.len() - 1]
-                            .binary_search_by_key(&source_id, |&(id, _, _, _)| id)
-                        {
-                            Ok(pos) => writable_sources[pos] = entry,
-                            Err(pos) => writable_sources.insert(pos, entry),
-                        }
-                    }
-                }
-            } else {
-                writable_sources.push(entry);
-            }
+            ));
         }
+    }
+    if !writable_sources_ordered {
+        writable_sources.sort_by_key(|&(id, _, _, _)| id);
+        let mut write_index = 0usize;
+        for read_index in 0..writable_sources.len() {
+            if read_index + 1 < writable_sources.len()
+                && writable_sources[read_index].0 == writable_sources[read_index + 1].0
+            {
+                continue;
+            }
+            if write_index != read_index {
+                writable_sources.swap(write_index, read_index);
+            }
+            write_index += 1;
+        }
+        writable_sources.truncate(write_index);
     }
 
     let mut findings = Vec::new();
@@ -808,43 +811,133 @@ fn compute_call_graph_cycles(machines: &[(&TerminalMachine, Vec<CheckedCall>)]) 
 // Rule 1: `redundant-call-markers`
 // ---------------------------------------------------------------------------
 
-#[derive(Default)]
-struct StrippedEffects {
-    suspends: Vec<(u32, u32)>,
-    blocks: Vec<(u32, u32)>,
+const EFFECT_KEY_INLINE_LIMIT: usize = 16;
+
+fn pack_effect_key(key: (u32, u32)) -> u64 {
+    (u64::from(key.0) << 32) | u64::from(key.1)
 }
 
-impl StrippedEffects {
-    fn insert_sorted_unique(vec: &mut Vec<(u32, u32)>, key: (u32, u32)) {
-        if let Some(&last) = vec.last() {
-            match last.cmp(&key) {
-                std::cmp::Ordering::Less => vec.push(key),
-                std::cmp::Ordering::Equal => {}
-                std::cmp::Ordering::Greater => {
-                    if let Err(pos) = vec[..vec.len() - 1].binary_search(&key) {
-                        vec.insert(pos, key);
-                    }
+fn mix_effect_key(packed: u64) -> usize {
+    let mut mixed = packed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+enum EffectKeySet {
+    Inline {
+        entries: [u64; EFFECT_KEY_INLINE_LIMIT],
+        len: usize,
+    },
+    Table {
+        slots: Vec<Option<u64>>,
+        len: usize,
+    },
+}
+
+impl Default for EffectKeySet {
+    fn default() -> Self {
+        Self::Inline {
+            entries: [0; EFFECT_KEY_INLINE_LIMIT],
+            len: 0,
+        }
+    }
+}
+
+impl EffectKeySet {
+    fn insert_into_slots(slots: &mut [Option<u64>], packed: u64) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = mix_effect_key(packed) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(existing) if existing == packed => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some(packed);
+                    return true;
                 }
             }
-        } else {
-            vec.push(key);
         }
     }
 
+    fn insert(&mut self, key: (u32, u32)) {
+        let packed = pack_effect_key(key);
+        match self {
+            Self::Inline { entries, len } => {
+                if entries[..*len].contains(&packed) {
+                    return;
+                }
+                if *len < EFFECT_KEY_INLINE_LIMIT {
+                    entries[*len] = packed;
+                    *len += 1;
+                    return;
+                }
+                let mut slots = vec![None; 64];
+                for &existing in &entries[..*len] {
+                    let _ = Self::insert_into_slots(&mut slots, existing);
+                }
+                let _ = Self::insert_into_slots(&mut slots, packed);
+                let next_len = *len + 1;
+                *self = Self::Table {
+                    slots,
+                    len: next_len,
+                };
+            }
+            Self::Table { slots, len } => {
+                if (*len + 1) * 4 >= slots.len() * 3 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().flatten().copied() {
+                        let _ = Self::insert_into_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                if Self::insert_into_slots(slots, packed) {
+                    *len += 1;
+                }
+            }
+        }
+    }
+
+    fn contains(&self, key: (u32, u32)) -> bool {
+        let packed = pack_effect_key(key);
+        match self {
+            Self::Inline { entries, len } => entries[..*len].contains(&packed),
+            Self::Table { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = mix_effect_key(packed) & mask;
+                loop {
+                    match slots[slot_index] {
+                        Some(existing) if existing == packed => return true,
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                        None => return false,
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct StrippedEffects {
+    suspends: EffectKeySet,
+    blocks: EffectKeySet,
+}
+
+impl StrippedEffects {
     fn insert_suspend(&mut self, key: (u32, u32)) {
-        Self::insert_sorted_unique(&mut self.suspends, key);
+        self.suspends.insert(key);
     }
 
     fn insert_block(&mut self, key: (u32, u32)) {
-        Self::insert_sorted_unique(&mut self.blocks, key);
+        self.blocks.insert(key);
     }
 
     fn has_suspend(&self, key: (u32, u32)) -> bool {
-        !self.suspends.is_empty() && self.suspends.binary_search(&key).is_ok()
+        self.suspends.contains(key)
     }
 
     fn has_block(&self, key: (u32, u32)) -> bool {
-        !self.blocks.is_empty() && self.blocks.binary_search(&key).is_ok()
+        self.blocks.contains(key)
     }
 }
 
@@ -1912,8 +2005,13 @@ mod tests {
         stripped.insert_suspend((4, 1));
         stripped.insert_suspend((2, 3));
         stripped.insert_suspend((4, 1));
+        for key_index in 0u32..24u32 {
+            stripped.insert_suspend((100 + key_index, key_index % 5));
+        }
         assert!(stripped.has_suspend((2, 3)));
         assert!(stripped.has_suspend((4, 1)));
+        assert!(stripped.has_suspend((123, 3)));
+        assert!(!stripped.has_suspend((124, 0)));
         assert!(!stripped.has_block((4, 1)));
 
         let mut causes = vec![
