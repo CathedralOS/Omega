@@ -48,6 +48,13 @@ swaps a pair and a scalar between parameter positions for 262,145 tail calls,
 then reads the suspended caller's original locals. It prints `*` with empty
 input under both pair policies.
 
+Tail calls read the parent frame offset before moving the evaluated arguments
+into the current frame. The destination starts below the source, so a forward
+copy preserves unread slots even when the ranges overlap. The [tail call
+test](../../../tests/bootstrap/independent/fixtures/tail_slots.gamma)
+goes from one argument to zero and then to five. It prints `*` after reading
+the caller's saved pair.
+
 The native `first` and `second` helpers check the tag and replace the top
 operand with both words of the selected child. The [projection test](../../../tests/bootstrap/independent/fixtures/pair_projection.gamma)
 reads a shared pair through both children and prints `*` with empty input.

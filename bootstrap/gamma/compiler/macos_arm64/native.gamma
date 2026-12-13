@@ -61,12 +61,10 @@
 
 ; Share checked bodies of frequent operations across call sites. Helpers use
 ; native return addresses without entering a Gamma frame. Register 11 carries
-; a frame byte offset or tail-call argument word count.
+; a frame byte offset for e_slot.
 (def e_primitive ((s Int) (kind Int)) Int (i_call s (+ 20 kind)))
 (def e_slot ((s Int) (offset Int) (store Int)) Int
   (i_call (i_imm s 11 (* offset 16)) (+ 40 store)))
-(def e_move_args ((s Int) (words Int)) Int
-  (i_call (i_imm s 11 words) 42))
 
 (def e_push_imm ((s Int) (value Int)) Int
   ; Keep short move sequences for small literals. When the high half is occupied,
@@ -216,6 +214,25 @@
   (let offset Int (i_field (n_load_b s 247) 4 2332623177) ; add x9, x10, x9
     (i_field offset 4 2332623501))) ; add x13, x20, x9
 
+; x9 is the current parameter extent in bytes and x10 the new argument count.
+; Restore the parent offset before overwriting its slot. The arguments are
+; already evaluated above the frame, so copying forward also handles overlap
+; when the callee takes more arguments. No allocation occurs during the move.
+(def n_tail_frame ((s Int)) Int
+  (let ((frame Int (i_field s 4 4181974635)) ; ldr x11, [x19, #247*8]
+        (dest Int (i_field frame 4 2332754572)) ; add x12, x20, x11
+        (parent Int (i_field dest 4 4167657869)) ; ldr x13, [x12, x9]
+        (restore Int (i_field parent 4 4177780333)) ; str x13, [x19, #247*8]
+        (start Int (i_field restore 4 3406435081)) ; sub x9, x24, x10, lsl #4
+        (source Int (i_field start 4 2332623497)) ; add x9, x20, x9
+        (empty Int (i_field source 4 3019899050)) ; cbz x10, +20
+        (read_slot Int (i_field empty 4 2831234347)) ; ldp x11, x13, [x9], #16
+        (write_slot Int (i_field read_slot 4 2827040139)) ; stp x11, x13, [x12], #16
+        (less Int (i_field write_slot 4 4043310410)) ; subs x10, x10, #1
+        (again Int (i_field less 4 1426063265)) ; b.ne -12
+        (top Int (i_field again 4 3407085976))) ; sub x24, x12, x20
+    (i_ret (i_field top 4 3531604028)))) ; movz x28, #1
+
 ; Labels 56..63 share literal push, local slot access, boolean branch test,
 ; call-depth check, tail-call frame transfer, function entry, and return.
 (def n_frame_helpers ((s Int)) Int
@@ -227,13 +244,7 @@
         (h58 Int (n_stack_pop (n_local_address (s_mark h57 58)) 13 0))
         (h59 Int (i_ret (n_pop_lr (n_load_a (i_jnz (e_pop (n_push_lr (s_mark h58 59)) 0) 1 1) 0))))
         (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
-        (t0 Int (n_store_b (n_store (n_push_lr (s_mark h60 61)) 11) 13))
-        (t1 Int (i_mov (i_call t0 40) 14 0))
-        (t2 Int (i_mov (i_mov t1 8 246) 11 13))
-        (t3 Int (i_add (i_mul (i_imm t2 12 -16) 11 12) 8 11))
-        (t4 Int (i_add (i_mov (i_mov t3 9 247) 11 13) 11 13))
-        (t5 Int (i_field (i_mov (i_mov (i_call t4 42) 246 9) 247 14) 4 3531604028)) ; movz x28, #1
-        (h61 Int (i_ret (n_pop_lr t5)))
+        (h61 Int (n_tail_frame (s_mark h60 61)))
         (p_head Int (n_push_lr (i_field (i_field (i_field (s_mark h61 62) 4 3036676188) 4 4162785275) 4 3531603996)))
         (p0 Int (n_store_b (n_store p_head 11) 14))
         (p1 Int (i_sub (i_mov (i_imm (i_mov p0 0 247) 1 0) 247 246) 247 11))
@@ -269,12 +280,8 @@
         (left Int (n_stack_pop (s_mark push 15) 19 0))
         (stack Int (n_stack_pop (s_mark left 16) 19 2))
         (primitives Int (n_primitive_helpers stack 7))
-        (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
-        (entry Int (n_push_lr (s_mark slots 42)))
-        (loop Int (s_mark entry 71))
-        (copy Int (e_move_arg_word (i_jz loop 11 43)))
-        (next Int (e_add copy 11 -1)))
-    (n_frame_helpers (n_pair_helpers (i_ret (n_pop_lr (s_mark (i_jmp next 71) 43)))))))
+        (slots Int (n_slot_helper (n_slot_helper primitives 0) 1)))
+    (n_frame_helpers (n_pair_helpers slots))))
 
 ; ARM64 BL encodes a signed 26-bit instruction displacement from its own
 ; address (+-128 MiB reach, covering the full 128 MiB image limit).
