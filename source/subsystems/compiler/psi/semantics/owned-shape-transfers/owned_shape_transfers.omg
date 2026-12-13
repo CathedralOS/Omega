@@ -37,19 +37,19 @@ public const GAP_ABSENT_DOMAIN: u8 = 2u8;
 public const MAX_TYPES: u64 = 16u64;
 
 public data ShapeField [copy] {
-    kind: u8;
     target_type: u64;
+    kind: u8;
     is_erased_relevance: bool;
 }
 
 public data ShapeType [copy] {
     id: u64;
-    shape: u8;
-    has_erased_lifetimes: bool;
     child_type: u64;
-    access: u8;
     fields_start: u64;
     fields_len: u64;
+    shape: u8;
+    has_erased_lifetimes: bool;
+    access: u8;
 }
 
 public data DomainInfo [copy] {
@@ -258,7 +258,75 @@ public machine classify_transfer_membership_gap(
     supplied_domains: @[u64],
     out_routed: @mutable [u64]
 ) -> TransferGapOut {
-    claim_loop(domains, req_edges, claimed_domains, supplied_domains, out_routed, 0u64, 0u64)
+    mutable supplied_closure: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let seeded_count: u64 = seed_supplied_domains(supplied_domains, @mutable supplied_closure[..], 0u64, 0u64);
+    let supplied_closure_len: u64 = expand_domain_closure(req_edges, @mutable supplied_closure[..], 0u64, seeded_count);
+    claim_loop(domains, req_edges, claimed_domains, @supplied_closure[0u64..supplied_closure_len], out_routed, 0u64, 0u64)
 }
 
 machine count_shape_edges(
@@ -809,11 +877,36 @@ machine plain_referent_dfs(
     }
 }
 
+machine seed_supplied_domains(
+    supplied: @[u64],
+    closure: @mutable [u64],
+    supplied_index: u64,
+    count: u64
+) -> u64
+    requires supplied_index <= supplied.length && count <= closure.length
+    ensures result <= closure.length
+    terminates by supplied.length - supplied_index
+{
+    transition supplied_index < supplied.length {
+        false -> count,
+        true -> {
+            let domain_id: u64 = supplied[supplied_index];
+            transition !contains_u64(closure, count, domain_id, 0u64) && count < closure.length {
+                true -> {
+                    closure[count] = domain_id;
+                    seed_supplied_domains(supplied, closure, supplied_index + 1u64, count + 1u64)
+                },
+                false -> seed_supplied_domains(supplied, closure, supplied_index + 1u64, count)
+            }
+        }
+    }
+}
+
 machine claim_loop(
     domains: @[DomainInfo],
     req_edges: @[DomainReqEdge],
     claimed: @[u64],
-    supplied: @[u64],
+    supplied_closure: @[u64],
     out_routed: @mutable [u64],
     idx: u64,
     routed_count: u64
@@ -821,21 +914,21 @@ machine claim_loop(
     requires idx <= claimed.length && routed_count <= out_routed.length
     terminates by claimed.length - idx
 {
-    match idx >= claimed.length {
-        true -> {
+    transition idx < claimed.length {
+        false -> {
             let st: u8 = match routed_count > 0u64 {
                 true -> GAP_NEEDS_ROUTED_PROOF,
                 _ -> GAP_OK
             };
             TransferGapOut { status: st, routed_count: routed_count }
         },
-        _ -> {
+        true -> {
             let dom_id: u64 = claimed[idx];
             let didx: u64 = find_domain(domains, dom_id, 0u64);
             match didx >= domains.length || !domains[didx].known_prerequisites {
                 true -> TransferGapOut { status: GAP_ABSENT_DOMAIN, routed_count: 0u64 },
                 _ -> {
-                    // Collect closure of dom_id (including dom_id itself) and check against supplied closure
+                    // Collect closure of dom_id (including dom_id itself) and check against precomputed supplied closure
                     mutable closure: [u64; 16] = [
                         dom_id,
                         0u64,
@@ -855,17 +948,8 @@ machine claim_loop(
                         0u64
                     ];
                     let clen: u64 = expand_domain_closure(req_edges, @mutable closure[..], 0u64, 1u64);
-                    let next_rc: u64 = match clen <= 16u64 {
-                        true -> collect_missing_routed(domains, req_edges, @closure[0u64..clen], supplied, out_routed, 0u64, routed_count),
-                        _ -> routed_count
-                    };
-                    match next_rc <= out_routed.length {
-                        true -> claim_loop(domains, req_edges, claimed, supplied, out_routed, idx + 1u64, next_rc),
-                        _ -> TransferGapOut {
-                                status: GAP_NEEDS_ROUTED_PROOF,
-                                routed_count: out_routed.length
-                            }
-                    }
+                    let next_rc: u64 = collect_missing_routed(domains, @closure[0u64..clen], supplied_closure, out_routed, 0u64, routed_count);
+                    claim_loop(domains, req_edges, claimed, supplied_closure, out_routed, idx + 1u64, next_rc)
                 }
             }
         }
@@ -879,16 +963,19 @@ machine expand_domain_closure(
     count: u64
 ) -> u64
     requires q_idx <= closure.length && count <= closure.length
+    ensures result <= closure.length
     terminates by closure.length - q_idx
 {
-    match q_idx >= count || q_idx >= closure.length {
-        true -> count,
-        _ -> {
-            let cur: u64 = closure[q_idx];
-            let next_c: u64 = add_req_neighbors(edges, cur, closure, count, 0u64);
-            match next_c <= closure.length {
-                true -> expand_domain_closure(edges, closure, q_idx + 1u64, next_c),
-                _ -> count
+    transition q_idx < closure.length {
+        false -> count,
+        true -> {
+            transition q_idx < count {
+                false -> count,
+                true -> {
+                    let cur: u64 = closure[q_idx];
+                    let next_c: u64 = add_req_neighbors(edges, cur, closure, count, 0u64);
+                    expand_domain_closure(edges, closure, q_idx + 1u64, next_c)
+                }
             }
         }
     }
@@ -902,100 +989,58 @@ machine add_req_neighbors(
     idx: u64
 ) -> u64
     requires idx <= edges.length && count <= closure.length
+    ensures result <= closure.length
     terminates by edges.length - idx
 {
-    match idx >= edges.length {
-        true -> count,
-        _ -> {
+    transition idx < edges.length {
+        false -> count,
+        true -> {
             let e: DomainReqEdge = edges[idx];
-            match e.from_domain == cur && !contains_u64(closure, count, e.req_domain, 0u64) && count < closure.length {
+            transition e.from_domain == cur && !contains_u64(closure, count, e.req_domain, 0u64) && count < closure.length {
                 true -> {
                     closure[count] = e.req_domain;
                     add_req_neighbors(edges, cur, closure, count + 1u64, idx + 1u64)
                 },
-                _ -> add_req_neighbors(edges, cur, closure, count, idx + 1u64)
+                false -> add_req_neighbors(edges, cur, closure, count, idx + 1u64)
             }
         }
+    }
+}
+
+machine domain_has_routes(
+    domains: @[DomainInfo],
+    domain_id: u64
+) -> bool {
+    let didx: u64 = find_domain(domains, domain_id, 0u64);
+    match didx < domains.length {
+        true -> domains[didx].has_establishment_routes,
+        false -> false
     }
 }
 
 machine collect_missing_routed(
     domains: @[DomainInfo],
-    req_edges: @[DomainReqEdge],
     req_closure: @[u64],
-    supplied: @[u64],
+    supplied_closure: @[u64],
     out_routed: @mutable [u64],
     idx: u64,
     rc: u64
 ) -> u64
     requires idx <= req_closure.length && rc <= out_routed.length
+    ensures result <= out_routed.length
     terminates by req_closure.length - idx
 {
-    match idx >= req_closure.length {
-        true -> rc,
-        _ -> {
+    transition idx < req_closure.length {
+        false -> rc,
+        true -> {
             let req_id: u64 = req_closure[idx];
-            let is_supplied: bool = any_supplied_reaches(req_edges, supplied, req_id, 0u64);
-            match is_supplied {
-                true -> collect_missing_routed(domains, req_edges, req_closure, supplied, out_routed, idx + 1u64, rc),
-                _ -> {
-                    let didx: u64 = find_domain(domains, req_id, 0u64);
-                    let routed: bool = match didx < domains.length {
-                        true -> domains[didx].has_establishment_routes,
-                        _ -> false
-                    };
-                    match routed && !contains_u64(out_routed, rc, req_id, 0u64) && rc < out_routed.length {
-                        true -> {
-                            out_routed[rc] = req_id;
-                            collect_missing_routed(domains, req_edges, req_closure, supplied, out_routed, idx + 1u64, rc + 1u64)
-                        },
-                        _ -> collect_missing_routed(domains, req_edges, req_closure, supplied, out_routed, idx + 1u64, rc)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine any_supplied_reaches(
-    edges: @[DomainReqEdge],
-    supplied: @[u64],
-    target: u64,
-    idx: u64
-) -> bool
-    requires idx <= supplied.length
-    terminates by supplied.length - idx
-{
-    match idx >= supplied.length {
-        true -> false,
-        _ -> {
-            let s: u64 = supplied[idx];
-            mutable cl: [u64; 16] = [
-                s,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let clen: u64 = expand_domain_closure(edges, @mutable cl[..], 0u64, 1u64);
-            let hit: bool = match clen <= 16u64 {
-                true -> contains_u64(@cl[..], clen, target, 0u64),
-                _ -> false
-            };
-            match hit {
-                true -> true,
-                _ -> any_supplied_reaches(edges, supplied, target, idx + 1u64)
+            let needs_emit: bool = !contains_u64(supplied_closure, supplied_closure.length, req_id, 0u64) && domain_has_routes(domains, req_id);
+            transition needs_emit && !contains_u64(out_routed, rc, req_id, 0u64) && rc < out_routed.length {
+                true -> {
+                    out_routed[rc] = req_id;
+                    collect_missing_routed(domains, req_closure, supplied_closure, out_routed, idx + 1u64, rc + 1u64)
+                },
+                false -> collect_missing_routed(domains, req_closure, supplied_closure, out_routed, idx + 1u64, rc)
             }
         }
     }
@@ -1009,9 +1054,9 @@ machine find_shape_type(
     requires idx <= types.length
     terminates by types.length - idx
 {
-    match idx >= types.length {
-        true -> types.length,
-        _ ->
+    transition idx < types.length {
+        false -> types.length,
+        true ->
             match types[idx].id == id {
                 true -> idx,
                 _ -> find_shape_type(types, id, idx + 1u64)
@@ -1027,9 +1072,9 @@ machine find_domain(
     requires idx <= domains.length
     terminates by domains.length - idx
 {
-    match idx >= domains.length {
-        true -> domains.length,
-        _ ->
+    transition idx < domains.length {
+        false -> domains.length,
+        true ->
             match domains[idx].id == id {
                 true -> idx,
                 _ -> find_domain(domains, id, idx + 1u64)
@@ -1046,9 +1091,9 @@ machine contains_u64(
     requires len <= arr.length && idx <= len
     terminates by len - idx
 {
-    match idx >= len {
-        true -> false,
-        _ ->
+    transition idx < len {
+        false -> false,
+        true ->
             match arr[idx] == target {
                 true -> true,
                 _ -> contains_u64(arr, len, target, idx + 1u64)

@@ -28,14 +28,14 @@ public const CLOSURE_MISSING_MACHINE: u8 = 3u8;
 public const CLOSURE_BUDGET_EXCEEDED: u8 = 4u8;
 
 public data InvocationEdge [copy] {
-    has_activation_step: bool;
     activation_worker: u64;
-    target_kind: u8;
     primary_callee: u64;
-    has_effects_machine: bool;
     effects_machine: u64;
-    has_realization: bool;
     realization: u64;
+    has_activation_step: bool;
+    target_kind: u8;
+    has_effects_machine: bool;
+    has_realization: bool;
 }
 
 public data RowSlotState [copy] {
@@ -206,8 +206,7 @@ machine sort_u64_loop(
             insert_u64_loop(values, idx, key);
             sort_u64_loop(values, count, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -281,15 +280,13 @@ public machine sort_u64_if_needed(
     transition count > 1u64 {
         true -> {
             transition is_sorted_u64_loop(@values[..], count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     sort_u64_loop(values, count, 1u64);
                 }
             }
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -482,8 +479,7 @@ machine clear_mutated_slots_loop(
                 false -> clear_mutated_slots_loop(mutated_slots, mutated_count, idx + 1u64, states)
             }
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -564,8 +560,7 @@ machine clear_bools_loop(
             flags[idx] = false;
             clear_bools_loop(flags, count, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -970,8 +965,7 @@ machine reset_caller_slots(
             };
             reset_caller_slots(slots_by_machine, count - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -991,8 +985,7 @@ machine enqueue_caller(
             slots_by_machine[slot].next_pending = walk.pending;
             walk.pending = (slot + 1u64) as u32;
         },
-        true -> {
-        }
+        true -> {}
     }
 }
 

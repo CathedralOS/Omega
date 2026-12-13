@@ -42,16 +42,9 @@ public data ZeroSentinelSumInfo [copy] {
 }
 
 public data PropNode [copy] {
-    kind: u8;
-    // For binary relations (LT, LE, EQ): lhs/rhs term kind, path hash, const signum & is_unsigned_one.
-    lhs_kind: u8;
+    // For binary relations (LT, LE, EQ): lhs/rhs path hashes.
     lhs_path_hash: u64;
-    lhs_signum: u8;
-    lhs_is_u1: bool;
-    rhs_kind: u8;
     rhs_path_hash: u64;
-    rhs_signum: u8;
-    rhs_is_u1: bool;
     // For Conjunction / Disjunction: [child0, child1] indices (len = child_len in 0..=2).
     // For Implication: child0 = premise, child1 = conclusion.
     child0: u64;
@@ -59,10 +52,25 @@ public data PropNode [copy] {
     child_len: u64;
     // For CaseMembership:
     case_id: u32;
+    kind: u8;
+    // For binary relations (LT, LE, EQ): lhs/rhs term kind, const signum & is_unsigned_one.
+    lhs_kind: u8;
+    lhs_signum: u8;
+    lhs_is_u1: bool;
+    rhs_kind: u8;
+    rhs_signum: u8;
+    rhs_is_u1: bool;
 }
 
 public data FieldDecl [copy] {
+    // BoundedInteger range:
+    bounded_min: u64;
+    bounded_max: u64;
+    // RefinedScalar predicate prop index:
+    refinement_prop: u64;
     id: u32;
+    // Structural child type id:
+    child_type_id: u32;
     erased: bool;
     has_explicit_storage: bool;
     kind: u8;
@@ -71,14 +79,7 @@ public data FieldDecl [copy] {
     is_address: bool;
     is_signed: bool;
     bits: u8;
-    // BoundedInteger range:
     bounded_contains_zero: bool;
-    bounded_min: u64;
-    bounded_max: u64;
-    // RefinedScalar predicate prop index:
-    refinement_prop: u64;
-    // Structural child type id:
-    child_type_id: u32;
 }
 
 public data CaseDecl [copy] {
@@ -88,18 +89,18 @@ public data CaseDecl [copy] {
 }
 
 public data StructuralTypeDecl [copy] {
-    id: u32;
-    shape_kind: u8;
-    record_storage: u8;
     // For Record: fields[fields_start..+fields_len]; for Sum: cases[cases_start..+cases_len]
     fields_start: u64;
     fields_len: u64;
     cases_start: u64;
     cases_len: u64;
-    owns_linear_claim: bool;
-    has_scalar_restriction: bool;
     requires_start: u64;
     requires_len: u64;
+    id: u32;
+    shape_kind: u8;
+    record_storage: u8;
+    owns_linear_claim: bool;
+    has_scalar_restriction: bool;
 }
 
 public machine is_fixed_native_integer(

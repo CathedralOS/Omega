@@ -65,19 +65,19 @@ public data CleanupMachineSpec [copy] {
     id: u64;
     structural_param_count: u64;
     scalar_param_count: u64;
-    result_is_unit: bool;
     param0_position: u64;
     param0_structural_type: u64;
-    param0_is_owned: bool;
     param0_multiplicity: u64;
+    callee0: u64;
+    callee1: u64;
     contract: MachineContractSummary;
+    result_is_unit: bool;
+    param0_is_owned: bool;
     has_blocks: bool;
     has_unranked_cycle: bool;
     has_abnormal_terminator: bool;
     has_boundary_call: bool;
     has_unsafe_callable: bool;
-    callee0: u64;
-    callee1: u64;
 }
 
 public data CleanupMachineTable [copy] {
@@ -322,20 +322,20 @@ public machine contract_is_safe_for_cleanup(
 data DfsStack [copy] {
     len: u64;
     s0: u64;
-    r0: bool;
     s1: u64;
-    r1: bool;
     s2: u64;
-    r2: bool;
     s3: u64;
-    r3: bool;
     s4: u64;
-    r4: bool;
     s5: u64;
-    r5: bool;
     s6: u64;
-    r6: bool;
     s7: u64;
+    r0: bool;
+    r1: bool;
+    r2: bool;
+    r3: bool;
+    r4: bool;
+    r5: bool;
+    r6: bool;
     r7: bool;
 }
 

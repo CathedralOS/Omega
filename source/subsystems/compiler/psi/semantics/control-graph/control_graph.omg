@@ -2,6 +2,7 @@
 // `invocation_on_return` fixpoint analysis from
 // `psi/semantics/src/execution/control_graph/{control_graph,required_invocation}.rs`.
 
+use {omega}/language/core/numeric/integer.omg;
 use dominance.omg as dom;
 
 public const ERR_OK: u32 = 0u32;
@@ -25,7 +26,7 @@ public data DirectBlockSummary [copy] {
     succ_mask: u64;
 }
 
-/// Bitset fixed-point reachability from `start_mask`.
+/// Bitset fixed-point reachability from `start_mask` using O(V) frontier expansion.
 public machine reach_from(
     adj_masks: @[u64],
     count: u64,
@@ -33,48 +34,42 @@ public machine reach_from(
 ) -> u64
     requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length
 {
-    rounds(adj_masks, count, start_mask, 0u64)
+    let valid_mask: u64 = match count == 64u64 {
+        true -> 18446744073709551615u64,
+        false -> (1u64 << count) - 1u64
+    };
+    expand_frontier(adj_masks, count, valid_mask, start_mask, start_mask & valid_mask, count)
 
-    machine expand(
+    machine expand_frontier(
         adj_masks: @[u64],
         count: u64,
+        valid_mask: u64,
         visited: u64,
-        i: u64,
-        acc: u64
+        frontier: u64,
+        remaining: u64
     ) -> u64
-        requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length && i <= count
-        terminates by count - i
+        requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length && remaining <= count
+        terminates by remaining
     {
-        transition i < count {
+        transition remaining > 0u64 {
             true -> {
-                let next_acc: u64 = match (visited & |dom|::bit_u64(i)) != 0u64 {
-                    true -> acc | adj_masks[i],
-                    _ -> acc
-                };
-                expand(adj_masks, count, visited, i + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine rounds(
-        adj_masks: @[u64],
-        count: u64,
-        visited: u64,
-        iter: u64
-    ) -> u64
-        requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length && iter <= count
-        terminates by count - iter
-    {
-        transition iter < count {
-            true -> {
-                let next: u64 = visited | expand(adj_masks, count, visited, 0u64, 0u64);
-                match next == visited {
+                transition frontier == 0u64 {
                     true -> visited,
-                    _ -> rounds(adj_masks, count, next, iter + 1u64)
+                    false -> {
+                        let node_index: u64 = |integer|::trailing_zeros_u64(frontier);
+                        let rest_frontier: u64 = frontier & (frontier - 1u64);
+                        let outgoing: u64 = match node_index < count {
+                            true -> adj_masks[node_index],
+                            false -> 0u64
+                        };
+                        let newly_reached: u64 = outgoing & ~visited;
+                        let next_visited: u64 = visited | outgoing;
+                        let next_frontier: u64 = rest_frontier | (newly_reached & valid_mask);
+                        expand_frontier(adj_masks, count, valid_mask, next_visited, next_frontier, remaining - 1u64)
+                    }
                 }
             },
-            _ -> visited
+            false -> visited
         }
     }
 }
@@ -393,8 +388,7 @@ machine csr_zero_u64_loop(
     terminates by limit - slot_index
 {
     transition slot_index >= limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             values[slot_index] = 0u64;
             csr_zero_u64_loop(values, limit, slot_index + 1u64)
@@ -415,8 +409,7 @@ machine csr_count_incoming_loop(
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let target_block: u64 = target_slots[edge_index];
             match target_block < block_count {
@@ -428,16 +421,13 @@ machine csr_count_incoming_loop(
                                 true -> {
                                     incoming_offsets[count_slot] = incoming_offsets[count_slot] + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             csr_count_incoming_loop(target_slots, edge_count, block_count, incoming_offsets, edge_index + 1u64)
         }
@@ -457,8 +447,7 @@ machine csr_prefix_sum_loop(
     terminates by block_count - block_index
 {
     transition block_index >= block_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let base_offset: u64 = incoming_offsets[block_index];
             write_cursors[block_index] = base_offset;
@@ -492,8 +481,7 @@ machine csr_scatter_block_edges_loop(
     terminates by edge_end - edge_cursor
 {
     transition edge_cursor >= edge_end {
-        true -> {
-        },
+        true -> {},
         false -> {
             let target_block: u64 = target_slots[edge_cursor];
             match target_block < block_count && target_block < write_cursors.length {
@@ -504,12 +492,10 @@ machine csr_scatter_block_edges_loop(
                             incoming_slots[write_slot] = source_block;
                             write_cursors[target_block] = write_slot + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             csr_scatter_block_edges_loop(target_slots, source_block, block_count, edge_cursor + 1u64, edge_end, write_cursors, incoming_slots)
         }
@@ -532,8 +518,7 @@ machine csr_scatter_all_blocks_loop(
     terminates by block_count - source_block
 {
     transition source_block >= block_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let edge_start: u64 = target_offsets[source_block];
             let edge_end: u64 = target_offsets[source_block + 1u64];
@@ -541,8 +526,7 @@ machine csr_scatter_all_blocks_loop(
                 true -> {
                     csr_scatter_block_edges_loop(target_slots, source_block, block_count, edge_start, edge_end, write_cursors, incoming_slots);
                 },
-                false -> {
-                }
+                false -> {}
             };
             csr_scatter_all_blocks_loop(target_offsets, target_slots, block_count, edge_count, write_cursors, incoming_slots, source_block + 1u64)
         }
@@ -581,8 +565,7 @@ machine csr_zero_bool_loop(
     terminates by limit - slot_index
 {
     transition slot_index >= limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             flags[slot_index] = false;
             csr_zero_bool_loop(flags, limit, slot_index + 1u64)
@@ -908,8 +891,7 @@ machine csr_zero_u8_loop(
     terminates by count - cursor_index
 {
     transition cursor_index >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buffer[cursor_index] = 0u8;
             csr_zero_u8_loop(buffer, count, cursor_index + 1u64)
