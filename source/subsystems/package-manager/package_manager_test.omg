@@ -7,6 +7,7 @@ use reconcile.omg as rec;
 use source_acquisition.omg as sa;
 use review_and_proposal.omg as rp;
 use project_workspace.omg as pw;
+use package_key.omg as key;
 
 public data PackageManagerTestBufs {
     occ_ws: |oc|::OccurrenceWorkspace;
@@ -62,6 +63,25 @@ public trait PackageManagerTests {
         bufs: @mutable PackageManagerTestBufs
     )
         crashes? Trap;
+}
+
+public machine local_project_uses_external_source_context(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+{
+    // Rust CLI owners for an Application with identical source at two roots.
+    let first: |key|::PackageKeyIdentity = |key|::local_project_key("root_package", "/tmp/omega-explicit-01/minimal");
+    let moved: |key|::PackageKeyIdentity = |key|::local_project_key("root_package", "/tmp/omega-explicit-01/clone");
+    let renamed: |key|::PackageKeyIdentity = |key|::local_project_key("other", "/tmp/omega-explicit-01/minimal");
+    assert_true(first.ok && first.family == |key|::LIN_EXTERNAL_LOCAL && |key|::digest_matches_hex(
+        first.digest,
+        "f81f2c07ba3323e79cbb1832aebe8f3dfbe70a9be0822fbec93f0fd0c74901e2"
+    ));
+    assert_true(moved.ok && |key|::digest_matches_hex(moved.digest, "9c78caf0a3394d321be1fd81762f8bba41ee4c8575092dd23d4fe7118a42462e"));
+    assert_true(renamed.ok && !|key|::digest_eq(first.digest, renamed.digest));
+    assert_true(!|key|::local_project_key("", "/tmp").ok && !|key|::local_project_key("other", "").ok);
 }
 
 public machine test_occurrence_roster_derivation_and_baseline_lookup(

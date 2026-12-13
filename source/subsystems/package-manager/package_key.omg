@@ -1,4 +1,5 @@
 use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/digest_encoder.omg as digest;
 /*
 Mechanism (Notes Last Updated: 2026-12-03)
 
@@ -395,6 +396,21 @@ public machine compute_key_git(
             ok: false
         }
     }
+}
+
+// The local resolver binds the declared project name to its canonical
+// directory in the external-local lineage. Its context has little-endian
+// field lengths, while PackageKey itself uses big-endian lengths.
+public machine local_project_key(
+    name: @[u8],
+    canonical_root: @[u8]
+) -> PackageKeyIdentity {
+    mutable enc: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable enc, "");
+    |digest|::dde_bytes(@mutable enc, "omega-external-source-context-v1");
+    |digest|::dde_bytes(@mutable enc, "omega-local-project-v1");
+    let context: [u8; 32] = |digest|::dde_finish(@enc);
+    compute_key_digest_path(name, LIN_EXTERNAL_LOCAL, @context[..], canonical_root)
 }
 
 public machine compute_key_digest_path(
