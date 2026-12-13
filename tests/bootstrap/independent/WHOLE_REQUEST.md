@@ -284,7 +284,7 @@ The observer keeps every original package, dependency edge and Build file. Its
 provider and POSIX loader declarations used by the requesting Builds.
 The loader lives under `source/library/system/` but has its own package
 root. Each scoped file must match its Product owner, path and bytes in the
-ordinary plan. It executes the root's preparing stage through
+ordinary plan. The observer executes the root's preparing stage through
 the ordinary constructor sequence and runs the original successor and the
 ordinary package Build bodies. For each issuing package the comparison matches
 its reached path or bundled-source registration to the supplier's captured root
@@ -325,6 +325,13 @@ cmp "$work/prepared/scoped.bin" "$work/issued-native/scoped.bin"
 The compiled route requires a refusal on a truncated deployment before
 checking the complete observation against the ordinary plan. Keep the
 compiler inputs and intermediate outputs to establish the executable's origin.
+
+The observer asks the Epsilon compiler for the [boundary service parents](../../../wiki/spec/build/calling_plans.md)
+of each checked declaration. For example, the loader's `ForeignCodeExecution`
+also contributes `Unsafe`. The report retains the two source coordinates
+and counts each distinct declaration once per dependency. The comparison
+checks the service count on each edge, exact core identities and deferred
+operand paths. It records the planner's package-owned identities separately.
 
 The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,

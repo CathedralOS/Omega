@@ -141,10 +141,20 @@ def check(observation, projected, packages, builds, ordinary_groups, edges, sour
             observed_edges.append((owner, supplier, packages[supplier]['name']))
             services = []
             for _ in range(next(words)):
-                kind, start_site, end_site = next(words), next(words), next(words)
-                if kind == 0 and end_site == 0:
-                    services.append(service_declaration(arena, start_site, sources))
-                elif kind == 1 and start <= start_site < end_site <= start + len(body):
+                kind, start_site = next(words), next(words)
+                if kind == 0:
+                    service = service_declaration(arena, start_site, sources)
+                    parents = []
+                    while parent := next(words):
+                        declaration = service_declaration(arena, parent, sources)
+                        if parent == start_site or declaration in parents:
+                            raise ValueError(f'repeated service ancestor in {filename}')
+                        parents.append(declaration)
+                    services.append(dict(service, parents=parents))
+                elif kind == 1:
+                    end_site = next(words)
+                    if not start <= start_site < end_site <= start + len(body):
+                        raise ValueError(f'deferred service escaped Build source {filename}')
                     services.append(dict(deferred=span(arena, start_site, end_site).decode(),
                                          source=filename, byte=start_site - start))
                 else:
@@ -185,11 +195,23 @@ def compare_reach(replay, result, expected_digest):
             key = (record['package'], supplier, supplier)
             declared = registration['services']
             normal = identities.get(key, [])
-            if key not in edge_rows or key in matched or len(declared) != len(normal):
+            # A checked parent can be reached through several children on
+            # one edge. The planner records each declaration only once.
+            checked = {(item['source'], item['byte']): item['name']
+                       for child in declared if 'deferred' not in child
+                       for item in [child, *child['parents']]}
+            paths = sorted(item['deferred'] for item in declared if 'deferred' in item)
+            if key not in edge_rows or key in matched or len(checked) + len(paths) != len(normal):
                 raise ValueError(f'issued service count or requester differs: {key}')
             matched.add(key)
-            if sorted(item['deferred'] for item in declared if 'deferred' in item) != sorted(deferred.get(key, [])):
+            if paths != sorted(deferred.get(key, [])):
                 raise ValueError(f'issued deferred Product service paths differ: {key}')
+            for (source, _), name in checked.items():
+                if source.startswith('source/library/core/'):
+                    identity = (rf'trait-application(declaration(nominal\(toolchain-owner\,path\({name}\)\)),'
+                                'arguments(),lifetimes())')
+                    if identity not in normal:
+                        raise ValueError(f'issued core service identity differs: {key} {name}')
             registration['ordinary_service_identities'] = normal
             registration['ordinary_deferred_service_paths'] = deferred.get(key, [])
     if matched != edge_rows or (identities.keys() | deferred.keys()) - matched:
