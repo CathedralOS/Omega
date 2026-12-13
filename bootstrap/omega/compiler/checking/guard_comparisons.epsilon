@@ -691,6 +691,8 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Call -> call_slice_callee(self.value_payloads[origin],
                 self.parser.call_expressions[self.parser.expressions[origin].payload0], next_strength)
+            OmegaCheckedValueKind::MatchExpr -> return self.match_expr_at_slice_length_direct(
+                self.value_states[origin], self.parser.expressions[origin], right, next_strength)
             _ -> return 0
         }
     }
@@ -708,12 +710,59 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         }
     }
     machine call_slice_check(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.field < 0) && (b.is_slice_len == 1) && (b.strict >= next_strength) &&
+        transition (b.outer_field < 0) && (b.field < 0) && (b.is_slice_len == 1) && (b.strict >= next_strength) &&
             (b.param_offset < crow.argument_count) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], right) == 1) {
             true -> return 1
             _ -> call_slice_scan(callee, crow, next_strength, offset + 1)
         }
+    }
+}
+
+// Acyclic (depth=0) check that every arm of a guard-based value `match` is
+// bounded by `slot.length` (or `<` when `strict == 1`) under its stable arm guard.
+machine OmegaScalarCompiler::match_expr_at_slice_length_direct(
+    @mutable self, state: i32, row: OmegaExpressionSyntax, slot: i32, strict: i32
+) -> i32 {
+    transition (state >= 0) && (row.payload2 < 0) {
+        true -> next(row.payload0, -1, 0)
+        _ -> return 0
+    }
+    machine next(index: i32, last_cond: i32, arm_count: i32) {
+        transition index >= 0 {
+            true -> arm(self.parser.match_arms[index], arm_count)
+            _ -> fallback(last_cond, arm_count)
+        }
+    }
+    machine arm(choice: OmegaValueMatchArm, arm_count: i32) {
+        transition (self.pure_value(choice.condition) == 1) &&
+            (self.stable_predicate(state, choice.condition) == 1) &&
+            (self.stable_predicate(state, choice.value) == 1) &&
+            (((strict == 0) && (self.slice_length_operand(choice.value, slot) == 1)) ||
+             ((choice.condition >= 0) &&
+              (self.predicate_implies_in_scope(OmegaGuardGoal::IndexAtLength(choice.value, slot, strict),
+                 choice.condition, 1, -1, 0, 0, 0, 0) == 1))) {
+            true -> next(choice.next_arm, choice.condition, arm_count + 1)
+            _ -> return 0
+        }
+    }
+    machine fallback(last_cond: i32, arm_count: i32) {
+        transition (row.payload1 >= 0) && (self.stable_predicate(state, row.payload1) == 1) {
+            true -> fallback_guard(last_cond, arm_count)
+            _ -> return 0
+        }
+    }
+    machine fallback_guard(last_cond: i32, arm_count: i32) {
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> fallback_check(last_cond)
+            _ -> fallback_check(-1)
+        }
+    }
+    machine fallback_check(cond: i32) {
+        return ((strict == 0) && (self.slice_length_operand(row.payload1, slot) == 1)) ||
+            ((cond >= 0) &&
+             (self.predicate_implies_in_scope(OmegaGuardGoal::IndexAtLength(row.payload1, slot, strict),
+                cond, 0, -1, 0, 0, 0, 0) == 1));
     }
 }
 

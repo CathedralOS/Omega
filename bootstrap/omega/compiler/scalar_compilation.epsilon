@@ -193,6 +193,7 @@ data OmegaDataLayoutStatus {
 }
 
 data OmegaResultFieldBound {
+    outer_field: i32;
     field: i32;
     param_offset: i32;
     is_slice_len: i32;
@@ -9939,7 +9940,7 @@ machine OmegaScalarCompiler::prove_call_arg_bound(
         }
     }
     machine bound_row(crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) &&
+        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) &&
             ((b.strict == 0) || (maximum < 2147483647)) {
             true -> arg_kind(crow, offset, b.strict, self.parser.call_arguments[crow.first_argument + b.param_offset])
             _ -> scan(crow, offset + 1)
