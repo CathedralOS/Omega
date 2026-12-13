@@ -1,0 +1,3 @@
+machine main() -> u8 { |via|::answer() }
+
+use {lib}/bridge.omg as ;

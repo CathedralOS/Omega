@@ -1,0 +1,7 @@
+no-import	exit	42
+late-transitive	exit	42
+multiple	exit	42
+malformed-suffix	refuse	1	0	/* not closed
+missing-alias	refuse	1	0	;
+demanded-error	refuse	1	2	/* not closed
+unused-import	refuse	1	1	/* not closed
