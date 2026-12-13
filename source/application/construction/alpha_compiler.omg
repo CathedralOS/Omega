@@ -1085,8 +1085,7 @@ machine expr_field_scalar(
     terminates by 24 * fuel + 6
 {
     |acor|::emit_struct_base(st, 1, var_off, var_kind);
-    |acor|::emit_imm(st, 2, foff);
-    |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
+    |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
     st.last_expr_kind = 0;
     transition {
@@ -1297,14 +1296,12 @@ machine expr_end_index(
         _ -> {
             match fkind == 2 {
                 true -> {
-                    |acor|::emit_imm(st, 2, 8);
-                    |acor|::emit_rr(st, |acor|::OP_MUL, 0, 2);
+                    |acor|::emit_rr(st, |acor|::OP_MUL, 0, |acor|::REG_WORD);
                 },
                 _ -> {}
             };
             |acor|::emit_struct_base(st, 1, var_off, var_kind);
-            |acor|::emit_imm(st, 2, foff);
-            |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
+            |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
             |acor|::emit_rr(st, |acor|::OP_ADD, 1, 0);
             match fkind == 1 {
                 true -> {
@@ -1407,8 +1404,7 @@ machine expr_slice_end(
         },
         _ -> {
             |acor|::emit_struct_base(st, 2, var_off, var_kind);
-            |acor|::emit_imm(st, 3, foff);
-            |acor|::emit_rr(st, |acor|::OP_ADD, 2, 3);
+            |acor|::emit_offset(st, |acor|::OP_ADD, 2, foff);
             |acor|::emit_rr(st, |acor|::OP_ADD, 2, 1);
             |acor|::emit_rr(st, |acor|::OP_ADD, 0, 2);
         }
@@ -2328,14 +2324,12 @@ machine compile_field_assign_ok(
                     compile_expr(st);
                     |acor|::expect(st, |acor|::TK_SEMI);
                     |acor|::emit_struct_base(st, 1, var_off, var_kind);
-                    |acor|::emit_imm(st, 2, foff);
-                    |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
+                    |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                 },
                 _ -> {
                     |acor|::emit_struct_base(st, 1, var_off, var_kind);
-                    |acor|::emit_imm(st, 2, foff);
-                    |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
+                    |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
                     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
                     st.last_expr_kind = 0;
                     let base: u64 = st.op_sp;
@@ -2355,14 +2349,12 @@ machine compile_field_assign_ok(
             |acor|::expect(st, |acor|::TK_RBRACK);
             match fkind == 2 {
                 true -> {
-                    |acor|::emit_imm(st, 2, 8);
-                    |acor|::emit_rr(st, |acor|::OP_MUL, 0, 2);
+                    |acor|::emit_rr(st, |acor|::OP_MUL, 0, |acor|::REG_WORD);
                 },
                 _ -> {}
             };
             |acor|::emit_struct_base(st, 1, var_off, var_kind);
-            |acor|::emit_imm(st, 2, foff);
-            |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
+            |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
             |acor|::emit_rr(st, |acor|::OP_ADD, 1, 0);
             match st.tok_kind == |acor|::TK_EQ {
                 true -> {
@@ -3251,7 +3243,7 @@ machine patch_entry_and_fixups(
         true -> {
             |acor|::check_arity(st, entry_idx, 0);
             let eaddr: u64 = st.m_addr[entry_idx];
-            |acor|::patch_u64(st, entry_patch, eaddr);
+            |acor|::patch_entry(st, entry_patch, eaddr);
             apply_fixups(st, 0);
         },
         _ -> {

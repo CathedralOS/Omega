@@ -650,6 +650,40 @@ public machine main() -> u8 {
     )
 
 
+def verify_shared_offsets(native: Path, rebuilt: Path) -> None:
+    """Use the full register range and larger offsets on both sides of calls."""
+    def packet(arity: int) -> bytes:
+        parameters = ", ".join(f"v{index}: u8" for index in range(arity))
+        arguments = ", ".join(str(index + 1) for index in range(arity))
+        checks = " && ".join(f"v{index} == {index + 1}" for index in range(18))
+        lines = [
+            "machine main() -> u8 { run399() }",
+            f"machine check({parameters}) -> u8 {{ transition {checks} {{ true -> 42, _ -> 0 }} }}",
+        ]
+        lines.extend(
+            f"machine run{index}() -> u8 {{ let result: u8 = check({arguments}); result }}"
+            for index in range(400)
+        )
+        source = ("\n".join(lines) + "\n").encode()
+        return encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+
+    # Repeated offsets used to exhaust the output buffer at 24 arguments.
+    # A genuinely oversized output must still fail without emitting a prefix.
+    for arity in (24, 48):
+        data = packet(arity)
+        tapes = []
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=data, capture_output=True, timeout=60)
+            assert not result.stderr
+            if arity == 48:
+                assert (result.returncode, result.stdout) == (252, b"")
+            else:
+                assert result.returncode == 0 and run_alpha_native(result.stdout) == (42, b"")
+                tapes.append(result.stdout)
+        if tapes:
+            assert tapes[0] == tapes[1]
+
+
 def verify_machine_limits(native: Path, rebuilt: Path) -> None:
     """Exercise the last parameter of the last machine and both overflow edges."""
     def packet(count: int, supplied: str, expected: str, arity: int = 48) -> bytes:
@@ -831,6 +865,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         assert nat_code == 42 and nat_out == b""
 
         verify_machine_limits(binary, g2_exe)
+        verify_shared_offsets(binary, g2_exe)
         verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
 
     print(
