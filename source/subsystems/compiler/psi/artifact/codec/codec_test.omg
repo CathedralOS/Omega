@@ -1119,6 +1119,18 @@ machine check_opt_out(
 )
     crashes? Trap
 {
+    mutable graph: |scope|::ScalarGraph;
+    read_published_graph(artifact, 1, @mutable graph);
+    require_ok(graph.rows[0].decl.local_terminates == terminates_locally && !graph.rows[0].decl.envelope_terminates);
+}
+
+machine read_published_graph(
+    artifact: @[u8],
+    count: u64,
+    graph: @mutable |scope|::ScalarGraph
+)
+    crashes? Trap
+{
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
@@ -1126,12 +1138,10 @@ machine check_opt_out(
     let bytes: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    mutable graph: |scope|::ScalarGraph;
     mutable types: [u32; 1024];
     let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
-    require_ok(module.status == 0 && module.counts.machine_count == 1 && module.identity_count <= ids.length);
-    require_ok(|scope|::bind_graph(bytes, module.first_table_offset, @ids[..module.identity_count], @mutable types[..], @tables, 1, @mutable graph));
-    require_ok(graph.rows[0].decl.local_terminates == terminates_locally && !graph.rows[0].decl.envelope_terminates);
+    require_ok(module.status == 0 && module.counts.machine_count == count && module.identity_count <= ids.length);
+    require_ok(|scope|::bind_graph(bytes, module.first_table_offset, @ids[..module.identity_count], @mutable types[..], @tables, count, graph));
 }
 
 // Both call sites must survive the envelope, including their distinct arguments.
@@ -1891,6 +1901,9 @@ public machine test_canonical_publish_crash_routes(
     let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let art_len: u64 = pub_res.written;
     require_ok(pub_res.ok && art_len > 35u64 && art_len <= 8192u64);
+    mutable graph: |scope|::ScalarGraph;
+    read_published_graph(@bufs.artifact[..art_len], 2, @mutable graph);
+    require_ok(graph.obligation_owner_count == 1 && !graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
     mutable prof: [u8; 256];
     require_ok(
         match |si|::read_with_arguments(
@@ -1909,6 +1922,15 @@ public machine test_canonical_publish_crash_routes(
             _ -> false
         }
     );
+
+    // A second crash edge in the same machine does not add a second owner.
+    bufs.input.blocks.rows[2].exit = |scalar|::ScalarExit::Crash { edge: 3, cause: 1 };
+    let twice: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let used: u64 = twice.written;
+    require_ok(twice.ok && used <= 8192);
+    read_published_graph(@bufs.artifact[..used], 2, @mutable graph);
+    require_ok(graph.obligation_owner_count == 1 && !graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+    bufs.input.blocks.rows[2].exit = |scalar|::ScalarExit::ReturnUnit { edge: 3 };
 
     // Negative twin 1: caller omits CRASH_MASK_TRAP while calling a Trap-crashing callee -> refused.
     bufs.input.machines[0u64].promises.crash_mask = 0u8;
