@@ -20,6 +20,7 @@ public const KIND_BITWISE_AND_I64: u8 = 6u8;
 public const KIND_WRAPPING_ADD_I64: u8 = 7u8;
 public const KIND_WRAPPING_MULTIPLY_I64: u8 = 8u8;
 public const KIND_RETURN_SCALAR: u8 = 9u8;
+public const KIND_WRAPPING_SUBTRACT_I64: u8 = 10u8;
 
 public data ScheduleMode [copy] {
     schedule: bool;
@@ -88,6 +89,7 @@ public machine is_reduction_kind(
     kind: u8
 ) -> bool {
     kind == KIND_BITWISE_XOR_I64 || kind == KIND_BITWISE_OR_I64 || kind == KIND_BITWISE_AND_I64 || kind == KIND_WRAPPING_ADD_I64 || kind == KIND_WRAPPING_MULTIPLY_I64
+        || kind == KIND_WRAPPING_SUBTRACT_I64
 }
 
 machine rows_equal_exact(
@@ -517,39 +519,41 @@ machine suffix_rows_allowed(
 
 machine sort_leaf_inputs(
     inputs: @mutable [LeafInput],
+    start_offset: u64,
     leaf_count: u64,
     outer_index: u64
 )
-    requires leaf_count <= inputs.length && outer_index <= leaf_count
+    requires start_offset <= leaf_count && leaf_count <= inputs.length && outer_index >= start_offset && outer_index <= leaf_count
     terminates by leaf_count - outer_index
 {
     transition outer_index < leaf_count {
         false -> {},
         true -> {
             let key: LeafInput = inputs[outer_index];
-            insert_backward(inputs, outer_index, key);
-            sort_leaf_inputs(inputs, leaf_count, outer_index + 1u64)
+            insert_backward(inputs, start_offset, outer_index, key);
+            sort_leaf_inputs(inputs, start_offset, leaf_count, outer_index + 1u64)
         }
     }
 
     machine insert_backward(
         inputs: @mutable [LeafInput],
+        start_offset: u64,
         slot_index: u64,
         key: LeafInput
     )
-        requires slot_index < inputs.length
-        terminates by slot_index
+        requires start_offset <= slot_index && slot_index < inputs.length
+        terminates by slot_index - start_offset
     {
-        transition slot_index > 0u64 {
+        transition slot_index > start_offset {
             false -> {
-                inputs[0u64] = key;
+                inputs[start_offset] = key;
             },
             true -> {
                 let prev: LeafInput = inputs[slot_index - 1u64];
                 match prev.producer_position > key.producer_position {
                     true -> {
                         inputs[slot_index] = prev;
-                        insert_backward(inputs, slot_index - 1u64, key)
+                        insert_backward(inputs, start_offset, slot_index - 1u64, key)
                     },
                     false -> {
                         inputs[slot_index] = key;
@@ -858,12 +862,14 @@ public machine plan_reduction_schedule(
                                 NO_REGISTER,
                                 NO_REGISTER
                             ];
+                            let is_subtraction: bool = reduction_kind == KIND_WRAPPING_SUBTRACT_I64;
                             let leaf_count: u64 = extract_fold_leaves(
                                 rows,
                                 chain_start,
                                 chain_end,
                                 register_count,
                                 @use_counts[..],
+                                is_subtraction,
                                 chain_start,
                                 NO_REGISTER,
                                 @mutable leaves[..],
@@ -954,7 +960,11 @@ public machine plan_reduction_schedule(
                                         true -> {
                                             match mode.reassociate {
                                                 true -> {
-                                                    sort_leaf_inputs(@mutable inputs[..], leaf_count, 0u64);
+                                                    let sort_start: u64 = match is_subtraction {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    };
+                                                    sort_leaf_inputs(@mutable inputs[..], sort_start, leaf_count, sort_start);
                                                 },
                                                 false -> {}
                                             };
@@ -1078,6 +1088,7 @@ public machine plan_reduction_schedule(
         chain_end: u64,
         register_count: u64,
         use_counts: @[u64],
+        is_subtraction: bool,
         row_index: u64,
         previous_result: u32,
         leaves: @mutable [u32],
@@ -1115,6 +1126,7 @@ public machine plan_reduction_schedule(
                                                     chain_end,
                                                     register_count,
                                                     use_counts,
+                                                    is_subtraction,
                                                     row_index + 1u64,
                                                     row.defined_register,
                                                     leaves,
@@ -1123,7 +1135,7 @@ public machine plan_reduction_schedule(
                                             }
                                         },
                                     false ->
-                                        match (previous_result == row.left_use || previous_result == row.right_use) && leaf_count < leaves.length {
+                                        match (previous_result == row.left_use || (!is_subtraction && previous_result == row.right_use)) && leaf_count < leaves.length {
                                             false -> 0u64,
                                             true -> {
                                                 let other_leaf: u32 = match previous_result == row.left_use {
@@ -1137,6 +1149,7 @@ public machine plan_reduction_schedule(
                                                     chain_end,
                                                     register_count,
                                                     use_counts,
+                                                    is_subtraction,
                                                     row_index + 1u64,
                                                     row.defined_register,
                                                     leaves,
@@ -1798,7 +1811,8 @@ machine compute_reduction_signature(
                                                 }
                                             },
                                             false ->
-                                                match (previous_result == row.left_use || previous_result == row.right_use) && leaf_count < out_leaves.length {
+                                                match (previous_result == row.left_use || (reduction_kind != KIND_WRAPPING_SUBTRACT_I64 && previous_result == row.right_use))
+                                                        && leaf_count < out_leaves.length {
                                                     false -> 1048576u64,
                                                     true -> {
                                                         let other_idx: u64 = match previous_result == row.left_use {
@@ -2201,8 +2215,9 @@ public machine verify_reduction_certificate(
                                     true -> !crossed_clobber_hazard(before, candidate_index, chain_start, original_row.clobber_mask),
                                     false -> true
                                 };
+                                let sub_left_ok: bool = !reassociated || reduction_kind != KIND_WRAPPING_SUBTRACT_I64 || original_row.left_use == actual.left_use;
                                 let row_matches: bool = match reassociated {
-                                    true -> rows_equal_ignoring_inputs(original_row, actual),
+                                    true -> sub_left_ok && rows_equal_ignoring_inputs(original_row, actual),
                                     false -> rows_equal_exact(original_row, actual)
                                 };
                                 match clobber_ok && row_matches {

@@ -1,4 +1,6 @@
 use pressure_order.omg as po;
+use interactions.omg as inter;
+use predicates.omg as pred;
 
 public trait PressureOrderTests {
     machine run()
@@ -455,4 +457,150 @@ public machine test_experiment_budget_gating()
         @mutable candidate[..]
     );
     require_true(!second.accepted);
+}
+
+machine test_wrapping_subtract_preserves_positive_first_term()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 4-call + 4-copy + 3-sub chain: ((r5 - r7) - r1) - r3.
+    // Producer order of copies: r1@1, r3@3, r5@5, r7@7.
+    // Positive term r5 MUST stay as operand 0 of the first subtraction; subtrahends
+    // reassociate by producer order to r1, r3, r7 -> ((r5 - r1) - r3) - r7.
+    mutable before: [|po|::SelectedRow; 11];
+    build_four_call_xor_example(2u32, 3u32, 0u32, 1u32, @mutable before[..]);
+    before[8u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+    before[9u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+    before[10u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+
+    mutable candidate: [|po|::SelectedRow; 11];
+    let plan: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(@before[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    require_true(plan.admitted && plan.regrouped && plan.output_count == 11u64);
+    // First sub must keep r5 as left_use and take earliest subtrahend r1 as right_use.
+    // It schedules right after r5@5 (index 6 in output, after copies at 1,3,5).
+    require_true(candidate[6u64].kind == |po|::KIND_WRAPPING_SUBTRACT_I64 && candidate[6u64].left_use == 5u32 && candidate[6u64].right_use == 1u32);
+    require_true(candidate[7u64].kind == |po|::KIND_WRAPPING_SUBTRACT_I64 && candidate[7u64].left_use == 8u32 && candidate[7u64].right_use == 3u32);
+    require_true(|po|::verify_reduction_certificate(@before[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
+
+    // Tampering with operand 0 of the first subtraction (swapping r5 and r1) MUST fail the certificate!
+    mutable invalid_candidate: [|po|::SelectedRow; 11] = candidate;
+    invalid_candidate[6u64].left_use = 1u32;
+    invalid_candidate[6u64].right_use = 5u32;
+    require_true(!|po|::verify_reduction_certificate(@before[..], @invalid_candidate[..], 11u64, 10u32, 11u64, true, true));
+}
+
+machine test_pairwise_interaction_screening()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    mutable comparisons: [|inter|::InteractionRecord; 28];
+
+    // 1. Enabling pair: baseline=12, single0=12, single1=12, both=8 -> winner=3, bonus=+4, requires_both=true.
+    let has_4: [bool; 4] = [true, true, true, true];
+    let c_enabling: [u64; 4] = [12u64, 12u64, 12u64, 8u64];
+    let d1: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(d1.valid && d1.winner_mask == 3u64 && d1.comparison_count == 1u64);
+    require_true(comparisons[0u64].improves_on_both && comparisons[0u64].requires_both);
+    require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 4u64 }));
+
+    // 2. Negative interaction that still wins (costs = [12, 9, 8, 7] -> winner=3, bonus=-2, requires_both=false).
+    let c_neg: [u64; 4] = [12u64, 9u64, 8u64, 7u64];
+    let d2: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_neg[..], @mutable comparisons[..]);
+    require_true(d2.valid && d2.winner_mask == 3u64);
+    require_true(comparisons[0u64].improves_on_both && !comparisons[0u64].requires_both);
+    require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: true, magnitude_hi: 0u64, magnitude_lo: 2u64 }));
+
+    // 3. Positive interaction that still loses to baseline (costs = [12, 17, 19, 14] -> winner=0, bonus=+10).
+    let c_worse: [u64; 4] = [12u64, 17u64, 19u64, 14u64];
+    let d3: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_worse[..], @mutable comparisons[..]);
+    require_true(d3.valid && d3.winner_mask == 0u64 && !comparisons[0u64].improves_on_both);
+    require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 10u64 }));
+
+    // 4. u64::MAX extreme values without overflow: [MAX, MAX, MAX, 0] -> winner=3, bonus=+MAX.
+    let max_u64: u64 = 18446744073709551615u64;
+    let c_max: [u64; 4] = [max_u64, max_u64, max_u64, 0u64];
+    let d4: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_max[..], @mutable comparisons[..]);
+    require_true(d4.valid && d4.winner_mask == 3u64);
+    require_true(|inter|::signed_delta_eq(
+        comparisons[0u64].extra_savings,
+        |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: max_u64 }
+    ));
+
+    // 5. Missing evidence or insufficient budget -> invalid.
+    let has_missing: [bool; 4] = [true, true, true, false];
+    let d_miss: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_missing[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(!d_miss.valid);
+    let d_budget: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(3u64, 6u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(!d_budget.valid);
+    let d_rules: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(1u64, 4u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(!d_rules.valid);
+}
+
+machine test_predicate_trace_schedule_and_optimality()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Trace: [Boolean@0, Word@1, Call@2, Boolean@3] with tests [0, 1, 3].
+    //    Before scheduling: Call@2 sees 2 live predicates (0 and 1).
+    //    After scheduling: tests 0 and 1 are consumed before Call@2 -> 1 live predicate (2 - (2-1) = 1), optimal!
+    let events1: [u8; 4] = [
+        |pred|::EVENT_BOOLEAN,
+        |pred|::EVENT_WORD,
+        |pred|::EVENT_CALL,
+        |pred|::EVENT_BOOLEAN
+    ];
+    let tests1: [|pred|::PredicateTest; 3] = [
+        |pred|::PredicateTest { event_pos: 0u64, has_equals: false, equals_value: 0u64 },
+        |pred|::PredicateTest { event_pos: 1u64, has_equals: true, equals_value: 42u64 },
+        |pred|::PredicateTest { event_pos: 3u64, has_equals: false, equals_value: 0u64 }
+    ];
+    let lazy1: [u32; 1] = [7u32];
+    mutable steps: [|pred|::PredicateStep; 16];
+    let res1: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(res1.improved && res1.step_count == 7u64 && res1.before_cost == 2u64 && res1.after_cost == 1u64);
+
+    // 2. Hole-as-barrier: tests ordered [3, 0, 1] on same events -> at Call@2, test 0 (pos 3) is NOT ready,
+    //    so trailing_ones == 0, consumed == 0 -> before_cost == 2, after_cost == 2 -> no improvement!
+    let tests_hole: [|pred|::PredicateTest; 3] = [
+        |pred|::PredicateTest { event_pos: 3u64, has_equals: false, equals_value: 0u64 },
+        |pred|::PredicateTest { event_pos: 0u64, has_equals: false, equals_value: 0u64 },
+        |pred|::PredicateTest { event_pos: 1u64, has_equals: true, equals_value: 42u64 }
+    ];
+    let res_hole: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_OR,
+        @tests_hole[..],
+        3u64,
+        @lazy1[..],
+        0u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_hole.improved);
+
+    // 3. Duplicate lazy IDs must be rejected by `schedule_predicate_trace` / `check_predicate_plan`.
+    let dup_lazy: [u32; 2] = [9u32, 9u32];
+    let res_dup: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @dup_lazy[..],
+        2u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_dup.improved);
 }
