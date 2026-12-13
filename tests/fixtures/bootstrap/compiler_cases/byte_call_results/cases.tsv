@@ -1,0 +1,14 @@
+prior-bool	refuse	1
+forward-bool	refuse	1
+grouped-bool	refuse	1
+unit-result	refuse	1
+wide-result	refuse	1
+argument-bool	refuse	1
+nested-bool	refuse	1
+fallback-bool	refuse	1
+through-byte	exit	42
+argument-byte	exit	42
+converted-byte	exit	42
+local-guard	exit	42
+inner-argument	exit	42
+nested-byte	exit	42

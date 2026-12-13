@@ -1,0 +1,3 @@
+machine main() -> u8 { count() }
+
+machine count() -> u64 { 42 }
