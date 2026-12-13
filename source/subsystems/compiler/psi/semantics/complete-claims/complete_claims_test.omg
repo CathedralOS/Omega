@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -136,25 +135,40 @@ public machine test_sorted_claim_frontier_validation()
     satisfies CompleteClaimsTests::run
     crashes? Trap
 {
+    mutable matched: [u64; 1] = [0u64];
     let held_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let expected_ok: [u64; 3] = [20u64, 10u64, 30u64];
-    let r_ok: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_ok[..]);
+    let r_ok: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_ok[..], @mutable matched[..]);
     assert_true(r_ok.status == |cc|::ERR_OK && r_ok.consumed == 3u64);
 
     // Extra claim outside declared frontier -> ERR_EXTRA_CLAIM.
     let expected_sub: [u64; 2] = [10u64, 30u64];
-    let r_extra: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_sub[..]);
+    let r_extra: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_sub[..], @mutable matched[..]);
     assert_true(r_extra.status == |cc|::ERR_EXTRA_CLAIM && r_extra.consumed == 2u64);
 
     // Missing required claim -> ERR_MISSING_CLAIM.
     let expected_miss: [u64; 2] = [10u64, 99u64];
-    let r_miss: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_miss[..]);
+    let r_miss: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_miss[..], @mutable matched[..]);
     assert_true(r_miss.status == |cc|::ERR_MISSING_CLAIM);
 
     // Repeated live claim path -> ERR_REPEATED_CLAIM.
     let held_dup: [u64; 3] = [10u64, 20u64, 20u64];
-    let r_dup: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_dup[..], @expected_sub[..]);
+    let r_dup: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_dup[..], @expected_sub[..], @mutable matched[..]);
     assert_true(r_dup.status == |cc|::ERR_REPEATED_CLAIM);
+}
+
+public machine test_repeated_leaf_cannot_mask_an_extra_claim()
+    satisfies CompleteClaimsTests::run
+    crashes? Trap
+{
+    mutable matched: [u64; 1] = [0u64];
+    let held: [u64; 3] = [10u64, 20u64, 30u64];
+    let repeated: [u64; 3] = [30u64, 10u64, 30u64];
+    let result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held[..], @repeated[..], @mutable matched[..]);
+    assert_true(result.status == |cc|::ERR_REPEATED_CLAIM && result.consumed == 2u64);
+    let prefix_duplicate: [u64; 3] = [10u64, 20u64, 10u64];
+    let prefix: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held[..], @prefix_duplicate[..], @mutable matched[..]);
+    assert_true(prefix.status == |cc|::ERR_REPEATED_CLAIM && prefix.consumed == 2u64);
 }
 
 public machine test_dense_and_sparse_lookup_and_sorted_frontier()
@@ -250,16 +264,55 @@ public machine test_dense_and_sparse_lookup_and_sorted_frontier()
     assert_true(!gap_miss.found);
 
     // Sorted expected frontier exercises the O(N+M) two-pointer fast path.
+    mutable matched: [u64; 0] = [];
     let held_sorted: [u64; 4] = [5u64, 15u64, 25u64, 35u64];
     let expected_exact: [u64; 4] = [5u64, 15u64, 25u64, 35u64];
-    let exact_result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_sorted[..], @expected_exact[..]);
+    let exact_result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_sorted[..], @expected_exact[..], @mutable matched[..]);
     assert_true(exact_result.status == |cc|::ERR_OK && exact_result.consumed == 4u64);
 
     let expected_subset: [u64; 2] = [15u64, 35u64];
-    let extra_result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_sorted[..], @expected_subset[..]);
+    let extra_result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_sorted[..], @expected_subset[..], @mutable matched[..]);
     assert_true(extra_result.status == |cc|::ERR_EXTRA_CLAIM && extra_result.consumed == 2u64);
 
     let expected_missing: [u64; 3] = [5u64, 20u64, 35u64];
-    let missing_result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_sorted[..], @expected_missing[..]);
+    let missing_result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_sorted[..], @expected_missing[..], @mutable matched[..]);
     assert_true(missing_result.status == |cc|::ERR_MISSING_CLAIM && missing_result.consumed == 1u64);
+}
+
+data FrontierKeys {
+    held: [u64; 65];
+    expected: [u64; 65];
+}
+
+machine fill_frontier(
+    keys: @mutable FrontierKeys,
+    slot: u64
+)
+    requires slot <= 65u64
+    terminates by 65u64 - slot
+{
+    match slot < 65u64 {
+        false -> {},
+        true -> {
+            keys.held[slot] = slot;
+            keys.expected[slot] = 64u64 - slot;
+            fill_frontier(keys, slot + 1u64)
+        }
+    }
+}
+
+public machine test_shuffled_frontier_spans_two_words()
+    satisfies CompleteClaimsTests::run
+    crashes? Trap
+{
+    mutable keys: FrontierKeys = FrontierKeys { .. };
+    fill_frontier(@mutable keys, 0u64);
+    mutable matched: [u64; 2] = [1u64, 1u64];
+    let short: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@keys.held[..], @keys.expected[..], @mutable matched[..1]);
+    assert_true(short.status == |cc|::ERR_SHORT_SCRATCH && short.consumed == 0u64);
+    let exact: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@keys.held[..], @keys.expected[..], @mutable matched[..]);
+    assert_true(exact.status == |cc|::ERR_OK && exact.consumed == 65u64);
+    keys.expected[64] = 64u64;
+    let repeated: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@keys.held[..], @keys.expected[..], @mutable matched[..]);
+    assert_true(repeated.status == |cc|::ERR_REPEATED_CLAIM && repeated.consumed == 64u64);
 }
