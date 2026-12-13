@@ -5,23 +5,284 @@ use std::{cell::Cell, cmp::Ordering, rc::Rc};
 
 pub(super) type Interval = (Term, Term);
 
-fn sorted_pair_contains(rows: &[(Term, Term)], a: &Term, b: &Term) -> bool {
-    rows.binary_search_by(|(x, y)| x.cmp(a).then_with(|| y.cmp(b)))
-        .is_ok()
+const BOUNDS_INLINE_LIMIT: usize = 16;
+
+fn hash_term(term: &Term) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(term)
 }
 
-fn sorted_pair_insert(rows: &mut Vec<(Term, Term)>, a: Term, b: Term) {
-    if let Err(position) = rows.binary_search_by(|(x, y)| x.cmp(&a).then_with(|| y.cmp(&b))) {
-        rows.insert(position, (a, b));
+fn hash_term_pair(left: &Term, right: &Term) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one((left, right))
+}
+
+#[derive(Clone, Default)]
+struct TermSet {
+    entries: Vec<(u64, Term)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl TermSet {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Term> {
+        self.entries.iter().map(|(_, term)| term)
+    }
+
+    fn insert(&mut self, term: Term) -> bool {
+        let hash = hash_term(&term);
+        if self.slots.is_none() {
+            if self
+                .entries
+                .iter()
+                .any(|(entry_hash, existing)| *entry_hash == hash && existing == &term)
+            {
+                return false;
+            }
+            self.entries.push((hash, term));
+            if self.entries.len() > BOUNDS_INLINE_LIMIT {
+                self.rebuild_slots((BOUNDS_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, existing) = &self.entries[entry_index];
+                    if *entry_hash == hash && existing == &term {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, term));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[derive(Clone, Default)]
+struct TermPairSet {
+    entries: Vec<(u64, Term, Term)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl TermPairSet {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&Term, &Term)> {
+        self.entries.iter().map(|(_, left, right)| (left, right))
+    }
+
+    fn contains(&self, left: &Term, right: &Term) -> bool {
+        let hash = hash_term_pair(left, right);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .any(|(entry_hash, a, b)| *entry_hash == hash && a == left && b == right);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, a, b) = &self.entries[entry_index];
+                    if *entry_hash == hash && a == left && b == right {
+                        return true;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => return false,
+            }
+        }
+    }
+
+    fn insert(&mut self, left: Term, right: Term) -> bool {
+        let hash = hash_term_pair(&left, &right);
+        if self.slots.is_none() {
+            if self
+                .entries
+                .iter()
+                .any(|(entry_hash, a, b)| *entry_hash == hash && a == &left && b == &right)
+            {
+                return false;
+            }
+            self.entries.push((hash, left, right));
+            if self.entries.len() > BOUNDS_INLINE_LIMIT {
+                self.rebuild_slots((BOUNDS_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, a, b) = &self.entries[entry_index];
+                    if *entry_hash == hash && a == &left && b == &right {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, left, right));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[derive(Clone, Default)]
+struct TermMap {
+    entries: Vec<(u64, Term, Term)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl TermMap {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn get(&self, key: &Term) -> Option<&Term> {
+        let hash = hash_term(key);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_hash, existing_key, _)| *entry_hash == hash && existing_key == key)
+                .map(|(_, _, value)| value);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing_key, value) = &self.entries[entry_index];
+            if *entry_hash == hash && existing_key == key {
+                return Some(value);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, key: Term, value: Term) {
+        let hash = hash_term(&key);
+        if self.slots.is_none() {
+            if let Some((_, _, existing_value)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_hash, existing_key, _)| *entry_hash == hash && existing_key == &key)
+            {
+                *existing_value = value;
+                return;
+            }
+            self.entries.push((hash, key, value));
+            if self.entries.len() > BOUNDS_INLINE_LIMIT {
+                self.rebuild_slots((BOUNDS_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, existing_key, existing_value) = &mut self.entries[entry_index];
+                    if *entry_hash == hash && existing_key == &key {
+                        *existing_value = value;
+                        return;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, key, value));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Bounds {
     comparisons: Rc<Cell<usize>>,
-    nonnegative: Vec<Term>,
-    orders: Vec<(Term, Term)>,
-    equal: Vec<(Term, Term)>,
+    nonnegative: TermSet,
+    orders: TermPairSet,
+    mutual_orders: Vec<(Term, Term)>,
+    equal: TermMap,
 }
 
 impl Bounds {
@@ -30,16 +291,15 @@ impl Bounds {
     }
 
     pub(super) fn nonnegative(&mut self, term: Term) {
-        if let Err(position) = self.nonnegative.binary_search(&term) {
-            self.nonnegative.insert(position, term);
-        }
+        self.nonnegative.insert(term);
     }
 
     pub(super) fn order(&mut self, lower: Term, upper: Term) {
         if lower == upper {
             return;
         }
-        if sorted_pair_contains(&self.orders, &upper, &lower) {
+        let has_reverse = self.orders.contains(&upper, &lower);
+        if has_reverse {
             // Two opposite bounds identify the atoms on this branch. Give
             // the class a stable representative before ring normalization.
             let atom = |t: &Term| {
@@ -53,20 +313,24 @@ impl Bounds {
                 let b = self.representative(&upper).clone();
                 if a != b {
                     let (smaller, larger) = if a < b { (a, b) } else { (b, a) };
-                    match self.equal.binary_search_by(|(k, _)| k.cmp(&larger)) {
-                        Ok(position) => self.equal[position].1 = smaller,
-                        Err(position) => self.equal.insert(position, (larger, smaller)),
-                    }
+                    self.equal.insert(larger, smaller);
                 }
             }
         }
-        sorted_pair_insert(&mut self.orders, lower, upper);
+        if has_reverse {
+            let mutual_pair = (lower.clone(), upper.clone());
+            if self.orders.insert(lower, upper) {
+                self.mutual_orders.push(mutual_pair);
+            }
+        } else {
+            self.orders.insert(lower, upper);
+        }
     }
 
     fn representative<'a>(&'a self, term: &'a Term) -> &'a Term {
         let mut current = term;
-        while let Ok(position) = self.equal.binary_search_by(|(k, _)| k.cmp(current)) {
-            current = &self.equal[position].1;
+        while let Some(next) = self.equal.get(current) {
+            current = next;
         }
         current
     }
@@ -105,15 +369,20 @@ impl Bounds {
         if let Some(order) = self.ring_compare(a, b)? {
             return Ok(Some(order));
         }
+        if self.mutual_orders.is_empty() {
+            return Ok(None);
+        }
         // Equalities between compound terms also hold after adding or
         // subtracting the same expression from both sides (e.g. endpoints).
         let difference = Term::Subtract(Box::new(a.clone()), Box::new(b.clone()));
-        for (left, right) in &self.orders {
-            if sorted_pair_contains(&self.orders, right, left) {
-                let equal_to_zero = Term::Subtract(Box::new(left.clone()), Box::new(right.clone()));
-                if self.ring_compare(&difference, &equal_to_zero)? == Some(Ordering::Equal) {
-                    return Ok(Some(Ordering::Equal));
-                }
+        for (left, right) in &self.mutual_orders {
+            let equal_to_zero = Term::Subtract(Box::new(left.clone()), Box::new(right.clone()));
+            if self.ring_compare(&difference, &equal_to_zero)? == Some(Ordering::Equal) {
+                return Ok(Some(Ordering::Equal));
+            }
+            let negated_zero = Term::Subtract(Box::new(right.clone()), Box::new(left.clone()));
+            if self.ring_compare(&difference, &negated_zero)? == Some(Ordering::Equal) {
+                return Ok(Some(Ordering::Equal));
             }
         }
         Ok(None)
@@ -128,12 +397,12 @@ impl Bounds {
 
     fn ordered_by_known_differences(&self, a: &Term, b: &Term) -> Result<bool, &'static str> {
         let difference = Term::Subtract(Box::new(b.clone()), Box::new(a.clone()));
-        for nonnegative in &self.nonnegative {
+        for nonnegative in self.nonnegative.iter() {
             if self.compare(&difference, nonnegative)? == Some(Ordering::Equal) {
                 return Ok(true);
             }
         }
-        for (lower, upper) in &self.orders {
+        for (lower, upper) in self.orders.iter() {
             let known = Term::Subtract(Box::new(upper.clone()), Box::new(lower.clone()));
             if self.compare(&difference, &known)? == Some(Ordering::Equal) {
                 return Ok(true);
@@ -249,3 +518,60 @@ fn total_length(intervals: &[&Interval]) -> Result<Term, &'static str> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod bounds_table_tests {
+    use super::Bounds;
+    use semantic_vocabulary::{IntegerMathTerm as Term, IntegerSign, IntegerType, ValueId};
+    use std::cmp::Ordering;
+
+    fn math_var(id: u64) -> Term {
+        Term::MathValue {
+            source_type: IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            value: ValueId::new(id).unwrap(),
+        }
+    }
+
+    #[test]
+    fn bounds_tables_promote_past_inline_threshold_and_track_mutual_orders() {
+        let mut bounds = Bounds::default();
+        for step in (1..=36u64).rev() {
+            let lower = math_var(step);
+            let upper = math_var(step + 100);
+            bounds.nonnegative(lower.clone());
+            bounds.nonnegative(lower.clone());
+            bounds.order(lower, upper);
+        }
+        assert!(bounds.nonnegative.slots.is_some());
+        assert!(bounds.orders.slots.is_some());
+        assert!(bounds.mutual_orders.is_empty());
+
+        // Mutual compound orders populate `mutual_orders` once and allow equality derivation.
+        let sum_a = Term::Add(Box::new(math_var(1)), Box::new(math_var(2)));
+        let sum_b = Term::Add(Box::new(math_var(3)), Box::new(math_var(4)));
+        bounds.order(sum_a.clone(), sum_b.clone());
+        bounds.order(sum_b.clone(), sum_a.clone());
+        bounds.order(sum_b.clone(), sum_a.clone());
+        assert_eq!(bounds.mutual_orders.len(), 1);
+        assert_eq!(
+            bounds.compare(&sum_a, &sum_b).unwrap(),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            bounds.compare(&sum_b, &sum_a).unwrap(),
+            Some(Ordering::Equal)
+        );
+
+        // Mutual atom orders populate `equal` past inline threshold.
+        for step in (1..=20u64).rev() {
+            let a = math_var(step);
+            let b = math_var(step + 100);
+            bounds.order(b, a);
+        }
+        assert!(bounds.equal.slots.is_some());
+        assert_eq!(
+            bounds.compare(&math_var(105), &math_var(5)).unwrap(),
+            Some(Ordering::Equal)
+        );
+    }
+}

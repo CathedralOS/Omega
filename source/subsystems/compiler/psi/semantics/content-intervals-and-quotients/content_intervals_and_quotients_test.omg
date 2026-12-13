@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -136,4 +135,43 @@ public machine test_quotient_representations_and_carriers()
     assert_true(!|qor|::validate_quotient_carrier_node(true, 1u64, false));
     assert_true(!|qor|::validate_quotient_carrier_node(false, 1u64, true));
     assert_true(!|qor|::validate_quotient_carrier_node(false, 5u64, false));
+}
+
+machine fill_bounds_orders_loop(
+    table: @mutable |ip|::BoundsOrderTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let lower: u64 = step + 1u64;
+            let upper: u64 = step + 101u64;
+            assert_true(|ip|::bounds_order_table_record(table, lower, upper));
+            assert_true(!|ip|::bounds_order_table_record(table, lower, upper));
+            fill_bounds_orders_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_bounds_order_table_promotes_and_tracks_mutual_orders()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap
+{
+    mutable table: |ip|::BoundsOrderTable = |ip|::bounds_order_table_new();
+    fill_bounds_orders_loop(@mutable table, 0u64, 16u64);
+    assert_true(!table.promoted && table.entry_count == 16u64 && table.mutual_count == 0u64);
+    fill_bounds_orders_loop(@mutable table, 16u64, 32u64);
+    assert_true(table.promoted && table.entry_count == 32u64 && table.mutual_count == 0u64);
+    // Reversing an existing order records one canonical mutual pair and deduplicates repeats.
+    assert_true(|ip|::bounds_order_table_record(@mutable table, 105u64, 5u64));
+    assert_true(!|ip|::bounds_order_table_record(@mutable table, 105u64, 5u64));
+    assert_true(table.mutual_count == 1u64);
+    assert_true(|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 5u64, upper: 105u64 }));
+    assert_true(|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 105u64, upper: 5u64 }));
+    assert_true(!|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 999u64, upper: 1000u64 }));
 }
