@@ -591,7 +591,20 @@ machine same_leaf_cs(
     let c1: u64 = canon_read_val(ir, cs, v1);
     let c2: u64 = canon_read_val(ir, cs, v2);
     same_leaf_source(ir, cs, v1, v2) || (c1 != v1 && same_leaf_source(ir, cs, c1, v2)) || (c2 != v2 && same_leaf_source(ir, cs, v1, c2)) || (c1 != v1
-        && c2 != v2 && same_leaf_source(ir, cs, c1, c2)) || same_cast_cs(ir, cs, c1, c2)
+        && c2 != v2 && same_leaf_source(ir, cs, c1, c2)) || same_cast_cs(ir, cs, c1, c2) || same_integer_operand(ir, cs, v1, v2)
+    // Constant propagation may have folded just one side of a comparison.
+    // Equal singleton intervals suffice for arithmetic operands in this
+    // state. They say nothing about the identity or version of a place.
+    machine same_integer_operand(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64
+    ) -> bool {
+        a > 0 && b > 0 && a <= ir.val_count && b <= ir.val_count && a < |psi|::MAX_VALS && b < |psi|::MAX_VALS && ir.vals[a].type_id == ir.vals[b].type_id
+            && has_int_carrier(ir.vals[a].type_id) && |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b) && cs.val_lo_neg[a] == cs.val_lo_neg[b]
+            && cs.val_lo[a] == cs.val_lo[b]
+    }
 }
 
 // Equal operand trees need the same carrier and arithmetic interpretation.
