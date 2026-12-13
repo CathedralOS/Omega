@@ -1,0 +1,16 @@
+// Tier 2 positive: ranked recursive loop with preserved bound and decreasing measure.
+machine count_ok(remaining: u64, accumulator: u64) -> u64
+requires remaining <= 100u64 && accumulator <= 100u64
+terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> finish(accumulator),
+        false -> count_ok(remaining - 1u64, accumulator),
+    }
+
+    machine finish(final_value: u64) -> u64 {
+        final_value
+    }
+}
+
+machine main() {}

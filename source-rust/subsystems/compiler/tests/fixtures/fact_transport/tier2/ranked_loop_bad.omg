@@ -1,0 +1,15 @@
+// Tier 2 negative (MUT-4): non-decreasing cyclic cut fails termination rank check.
+machine count_bad(remaining: u64) -> u64
+terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> finish(remaining),
+        false -> count_bad(remaining),
+    }
+
+    machine finish(final_value: u64) -> u64 {
+        final_value
+    }
+}
+
+machine main() {}

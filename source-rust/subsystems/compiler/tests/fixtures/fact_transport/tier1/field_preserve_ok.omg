@@ -1,0 +1,15 @@
+// Tier 1 positive: writing pair.first preserves disjoint field pair.second.
+data Pair [copy] {
+    first: u64;
+    second: u64;
+}
+
+machine write_first_preserves_second(pair: @mutable Pair, replacement: u64) -> u64
+requires pair.first == 10u64 && pair.second == 20u64
+ensures result == 20u64
+{
+    pair.first = replacement;
+    pair.second
+}
+
+machine main() {}

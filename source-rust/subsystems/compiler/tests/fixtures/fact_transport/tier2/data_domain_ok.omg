@@ -1,0 +1,12 @@
+// Tier 2 positive: DataDomain invariant maintained when writing within proved range.
+data Meter requires level <= 10u64 {
+    level: u64;
+}
+
+machine set_level_ok(meter: @mutable Meter, next_level: u64)
+requires next_level <= 10u64
+{
+    meter.level = next_level;
+}
+
+machine main() {}

@@ -1,0 +1,18 @@
+// Tier 1 negative twin: mutating callee clobbers prior storage fact (MUT-3).
+data Boxed [copy] {
+    value: u64;
+}
+
+machine clobber_slot(slot: @mutable u64) {
+    $slot = 99u64;
+}
+
+machine after_clobber_call_bad(boxed: @mutable Boxed) -> u64
+requires boxed.value <= 10u64
+ensures result <= 10u64
+{
+    clobber_slot(@mutable boxed.value);
+    boxed.value
+}
+
+machine main() {}

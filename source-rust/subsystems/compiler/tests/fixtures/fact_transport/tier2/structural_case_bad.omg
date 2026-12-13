@@ -1,0 +1,16 @@
+// Tier 2 negative twin: omitting requires current_mode in Mode::Busy leaves Mode::Idle reachable, so ensures result == 1u64 fails Stage 06 checking.
+data Mode {
+    case Idle;
+    case Busy(level: u64);
+}
+
+machine extract_busy_bad(current_mode: Mode) -> u64
+ensures result == 1u64
+{
+    match current_mode {
+        Mode::Busy { level } -> 1u64,
+        Mode::Idle -> 0u64,
+    }
+}
+
+machine main() {}

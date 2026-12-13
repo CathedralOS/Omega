@@ -1,0 +1,8 @@
+// Tier 2 positive: slice bounds proved via element_index < view.length.
+machine read_slice_ok(slice_view: @[u64], element_index: u64) -> u64
+requires element_index < slice_view.length
+{
+    slice_view[element_index]
+}
+
+machine main() {}

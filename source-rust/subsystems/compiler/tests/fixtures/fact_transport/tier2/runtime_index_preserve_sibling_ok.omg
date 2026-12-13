@@ -1,0 +1,19 @@
+// Tier 2 positive (MUT-5 Direction B): runtime-indexed array store preserves disjoint sibling field.
+data Table [copy] {
+    cells: [u64; 4];
+    tag: u64;
+}
+
+machine runtime_store_preserves_sibling(
+    table: @mutable Table,
+    element_index: u64,
+    replacement: u64
+) -> u64
+requires element_index < 4u64 && table.tag == 7u64
+ensures result == 7u64
+{
+    table.cells[element_index] = replacement;
+    table.tag
+}
+
+machine main() {}

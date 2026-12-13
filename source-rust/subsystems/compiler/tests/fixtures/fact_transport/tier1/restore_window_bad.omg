@@ -1,0 +1,16 @@
+// Tier 1 negative twin: restoring into wrong field leaves pair_cell.left vacant (MUT-3).
+data Cell {
+    payload: u8;
+}
+
+data PairCell {
+    left: Cell;
+    right: Cell;
+}
+
+machine restore_window_bad(pair_cell: @mutable PairCell) {
+    let extracted: Cell = move pair_cell.left;
+    pair_cell.right = move extracted;
+}
+
+machine main() {}

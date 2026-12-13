@@ -1,0 +1,61 @@
+// Tier 3 combo: combines entry requires ranges, parameter_order, SealedIndexOrder slice indexing,
+// exact arithmetic, disjoint field updates, and ranked termination loop.
+
+data Accumulator [copy] {
+    sum: u64;
+    label: u64;
+}
+
+machine sum_prefix(
+    values: @[u64],
+    position: u64,
+    limit: u64,
+    state: @mutable Accumulator
+) -> u64
+requires position <= limit && limit <= values.length && limit <= 4u64 && state.sum <= 1000u64 && state.label == 7u64
+terminates by limit - position
+{
+    transition position < limit {
+        true -> step(values, position, limit, state),
+        false -> done(state),
+    }
+
+    machine step(
+        values: @[u64],
+        position: u64,
+        limit: u64,
+        state: @mutable Accumulator
+    ) -> u64
+    requires position < limit && limit <= values.length && limit <= 4u64 && state.sum <= 1000u64 && state.label == 7u64
+    terminates by limit - position
+    {
+        let current: u64 = values[position];
+        let clamped: u64 = match current <= 50u64 {
+            true -> current,
+            false -> 50u64,
+        };
+        let next_sum: u64 = match state.sum <= 950u64 {
+            true -> state.sum + clamped,
+            false -> state.sum,
+        };
+        state.sum = next_sum;
+        sum_prefix(values, position + 1u64, limit, state)
+    }
+
+    machine done(state: @mutable Accumulator) -> u64
+    requires state.sum <= 1000u64 && state.label == 7u64
+    {
+        state.sum + state.label
+    }
+}
+
+machine main() crashes? Trap {
+    let buffer: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    mutable state: Accumulator = Accumulator { sum: 0u64, label: 7u64 };
+    let answer: u64 = sum_prefix(@buffer[..], 0u64, 4u64, @mutable state);
+    // 10 + 20 + 30 + 40 + 7 = 107
+    match answer == 107u64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
