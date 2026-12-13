@@ -38,6 +38,12 @@ public const EXPR_RECORD: u64 = 3;
 public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
 public const EXPR_IMPLICIT_RECORD: u64 = 5;
 public const EXPR_CALL: u64 = 6;
+public const EXPR_NONBYTE: u64 = 7;
+
+// Named scalar slots all occupy eight bytes. Keep the declared byte
+// distinction in the kind alongside the existing reference and array kinds.
+public const BYTE_SLOT: u64 = 5;
+public const NONBYTE_SLOT: u64 = 6;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -2077,16 +2083,19 @@ machine parse_array_type(
 machine parse_named_type(
     st: @mutable CompilerState
 ) -> u64 {
-    let is_scalar: bool = tok_is2(st, 117, 56) || tok_is3(st, 117, 51, 50) || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52) || tok_is4(
-        st,
-        98,
-        111,
-        111,
-        108
-    );
+    let is_byte: bool = tok_is2(st, 117, 56);
+    let is_scalar: bool = is_byte || tok_is3(st, 117, 51, 50) || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52) || tok_is4(st, 98, 111, 111, 108);
     mutable res: u64 = 8;
     match is_scalar {
         true -> {
+            match is_byte {
+                true -> {
+                    res = BYTE_SLOT * 1000000 + 8;
+                },
+                _ -> {
+                    res = NONBYTE_SLOT * 1000000 + 8;
+                }
+            };
             next_tok(st);
         },
         _ -> {
@@ -2649,12 +2658,14 @@ machine compile_cast_step(
                 true -> {
                     emit_imm(st, 1, 256);
                     emit_rr(st, OP_MOD, 0, 1);
+                    st.last_expr_kind = 0;
                 },
-                _ -> {}
+                _ -> {
+                    st.last_expr_kind = EXPR_NONBYTE;
+                }
             };
         }
     };
-    st.last_expr_kind = 0;
 }
 
 public machine emit_finished_call(

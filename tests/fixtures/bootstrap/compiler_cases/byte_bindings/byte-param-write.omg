@@ -1,0 +1,7 @@
+machine choose(value: u8) -> u8 {
+    mutable x: u8 = 0;
+    x = value;
+    x
+}
+
+machine main() -> u8 { choose(42) }

@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable x: u8 = 0;
+    x = 1 == 1;
+    x
+}

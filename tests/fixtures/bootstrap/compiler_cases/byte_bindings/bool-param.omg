@@ -1,0 +1,3 @@
+machine choose(value: bool) -> u8 { (value) }
+
+machine main() -> u8 { choose(true) }

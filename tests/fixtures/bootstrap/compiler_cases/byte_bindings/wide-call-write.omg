@@ -1,0 +1,7 @@
+machine count() -> u64 { 42 }
+
+machine main() -> u8 {
+    mutable x: u8 = 0;
+    x = count();
+    x
+}
