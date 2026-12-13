@@ -20,10 +20,10 @@ public data StructuralRow [copy] {
     field_count: u64;
     case_count: u64;
     clause_count: u64;
-    // Only a reference can justify an identity-only referent. An
-    // element view uses a different access encoding and cannot do so.
-    reference_target: u64;
-    reference_access: u8;
+    // Reference referent or array/view element. Zero means no link.
+    // Arrays and views without an access qualifier have zero access.
+    target_type: u64;
+    target_access: u8;
     // Nonzero storage_start locates the parallel field storage list.
     byte_size: u64;
     byte_alignment: u64;
@@ -119,8 +119,8 @@ machine read_row(
             row.field_count = 0;
             row.case_count = 0;
             row.clause_count = 0;
-            row.reference_target = 0;
-            row.reference_access = 0;
+            row.target_type = 0;
+            row.target_access = 0;
             row.byte_size = 0;
             row.byte_alignment = 0;
             row.storage_start = 0;
@@ -170,7 +170,7 @@ machine payload(
             authored_record(reader, bytes, row, names),
         tag == |types|::TAG_RECORD_PACKED -> field_list(reader, bytes, row, names),
         tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES -> case_list(reader, bytes, row, names),
-        tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes),
+        tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes, row),
         tag == |types|::TAG_REFERENCE || tag == |types|::TAG_ELEMENT_VIEW -> reference(reader, bytes, row, tag == |types|::TAG_ELEMENT_VIEW),
         tag == |types|::TAG_PRIMITIVE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
         tag == |types|::TAG_PRIMITIVE_RESTRICTED -> {
@@ -273,16 +273,19 @@ machine reference(
         false -> |wire|::ReadBoolResult { status: referent.status, value: true }
     };
     transition {
-        present.status != |codec|::CODEC_OK || !present.value -> present.status,
+        present.status != |codec|::CODEC_OK -> present.status,
+        !present.value -> {
+            row.target_type = referent.value;
+            |codec|::CODEC_OK
+        },
         _ -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
                 tag.status != |codec|::CODEC_OK -> tag.status,
                 tag.value < |fields|::TAG_ACCESS_OWNED || tag.value > |fields|::TAG_ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_INVALID_TAG,
-                optional -> |codec|::CODEC_OK,
                 _ -> {
-                    row.reference_target = referent.value;
-                    row.reference_access = tag.value;
+                    row.target_type = referent.value;
+                    row.target_access = tag.value;
                     |codec|::CODEC_OK
                 }
             }
@@ -292,12 +295,14 @@ machine reference(
 
 machine fixed_array(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable StructuralRow
 ) -> u8 {
     let element: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match element.status == |codec|::CODEC_OK {
         false -> element.status,
         true -> {
+            row.target_type = element.value;
             let extent: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
                 extent.status != |codec|::CODEC_OK -> extent.status,
