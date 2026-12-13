@@ -21,7 +21,7 @@ use pipeline/03_emit/04_bound-framed-machine-to-image/a64_enc.omg as enc;
 use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64_simd.omg as a64s;
 use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64_ops.omg as a64o;
 use pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_sched.omg as pas;
-use pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_ldpstp.omg as pairs;
+use {encoding_and_layout}/aarch64_ldpstp.omg as pairs;
 
 // --- ABI & Fixup Constants ---
 
@@ -3191,7 +3191,7 @@ machine emit_a64_inst(
         // The counted loop takes four words including its materialization.
         let covered: bool = ready && match pair_count > 4 {
             true -> {
-                let store: |pairs|::OptWord = |pairs|::encode_post_index_pair(false, |pairs|::PCLS_X, 31, 31, REG_X16, 16i64);
+                let store: |pairs|::OptWord = |pairs|::encode_post_index_pair(false, |pairs|::PREG_X, 31, 31, REG_X16, 16i64);
                 store.some && |enc|::emit_mov_imm64(output, REG_X17, pair_count) && emit_word(output, store.word) && emit_word(
                     output,
                     enc_sub_imm(REG_X17, REG_X17, 1)

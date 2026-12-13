@@ -25,7 +25,6 @@ use driver/arm64_test_fixture.omg as arm64_fixture;
 use pipeline/03_emit/04_bound-framed-machine-to-image/unwind_debug.omg as debug;
 use pipeline/03_emit/04_bound-framed-machine-to-image/a64_enc.omg as a64words;
 use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64_ops.omg as a64ops;
-use pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_ldpstp.omg as lp;
 
 public trait LayoutStorageEmitTests {
     machine run(
@@ -340,12 +339,12 @@ machine check_arm64_unwind(
     require_true(|arm64_fixture|::append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable unwind, @mutable lines));
     require_true(unwind.count == 1 && unwind.code_start[0] == 4 && (unwind.code_len[0] as u64) + 4 == out.len && lines.count == 1);
     let bytes: u32 = unwind.stack_alloc_bytes[0];
-    let first: u32 = |lp|::read_u32_le(@out.bytes[..], 12);
+    let first: u32 = |obuf|::read_u32_le(@out.bytes[..], 12);
     transition split {
         true -> {
             require_true(unwind.prologue_size[0] == 16 && bytes > 4096 && bytes < 8192);
             require_true(first == |a64words|::enc_sub_imm_lsl12(31, 31, 1));
-            require_true(|lp|::read_u32_le(@out.bytes[..], 16) == |a64words|::enc_sub_imm(31, 31, bytes & 4095));
+            require_true(|obuf|::read_u32_le(@out.bytes[..], 16) == |a64words|::enc_sub_imm(31, 31, bytes & 4095));
         },
         _ -> {
             require_true(unwind.prologue_size[0] == 12 && bytes >= 64 && bytes <= 4095);
@@ -390,36 +389,36 @@ machine arm64_materialization_emit(
 {
     out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 1, 0xffffffff00000000u64));
-    require_true(out.len == 4 && |lp|::read_u32_le(@out.bytes[..], 0) == 0xB2607FE1u32);
+    require_true(out.len == 4 && |obuf|::read_u32_le(@out.bytes[..], 0) == 0xB2607FE1u32);
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x5555555555555555u64));
-    require_true(out.len == 8 && |lp|::read_u32_le(@out.bytes[..], 4) == 0xB200F3E1u32);
+    require_true(out.len == 8 && |obuf|::read_u32_le(@out.bytes[..], 4) == 0xB200F3E1u32);
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x55555555u64));
-    require_true(out.len == 12 && |lp|::read_u32_le(@out.bytes[..], 8) == 0x3200F3E1u32);
+    require_true(out.len == 12 && |obuf|::read_u32_le(@out.bytes[..], 8) == 0x3200F3E1u32);
     require_true(|a64words|::emit_mov_imm64(out, 1, 0xffff1234u64));
-    require_true(out.len == 16 && |lp|::read_u32_le(@out.bytes[..], 12) == 0x129DB961u32);
+    require_true(out.len == 16 && |obuf|::read_u32_le(@out.bytes[..], 12) == 0x129DB961u32);
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234ffffu64));
-    require_true(out.len == 20 && |lp|::read_u32_le(@out.bytes[..], 16) == 0x12BDB961u32);
+    require_true(out.len == 20 && |obuf|::read_u32_le(@out.bytes[..], 16) == 0x12BDB961u32);
     out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x155555555u64));
     require_true(out.len == 8);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0x3200F3E1u32);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 0) == 0x3200F3E1u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
     out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x1FFFF1234u64));
     require_true(out.len == 8);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0x129DB961u32);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 0) == 0x129DB961u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
     out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234555555555555u64));
     require_true(out.len == 8);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2E24681u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 4) == 0xF2E24681u32);
     out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 1, 0x5555123455559ABCu64));
     require_true(out.len == 12);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2935781u32);
-    require_true(|lp|::read_u32_le(@out.bytes[..], 8) == 0xF2C24681u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 4) == 0xF2935781u32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 8) == 0xF2C24681u32);
     out.len = 0;
     require_true(|a64words|::emit_mov_imm64(out, 31, 0x55555555u64));
     require_true(out.len == 8);
@@ -650,7 +649,7 @@ machine has_arm64_immediate(
 {
     transition offset <= 65532 && offset + 4 <= out.len {
         true ->
-            match (|lp|::read_u32_le(@out.bytes[..], offset) & mask) == expected {
+            match (|obuf|::read_u32_le(@out.bytes[..], offset) & mask) == expected {
                 true -> true,
                 _ -> has_arm64_immediate(out, offset + 4, mask, expected)
             },
@@ -744,8 +743,8 @@ machine arm64_live_product_survives_float_reloads(
     {
         transition offset <= 65528 && offset + 8 <= out.len {
             true -> {
-                let multiply: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
-                let add: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 4);
+                let multiply: u32 = |obuf|::read_u32_le(@out.bytes[..], offset);
+                let add: u32 = |obuf|::read_u32_le(@out.bytes[..], offset + 4);
                 let left: u32 = (multiply >> 5) & 31;
                 let right: u32 = (multiply >> 16) & 31;
                 transition (multiply & 0xFFE0FC1Fu32) == (0x1E600800u32 | second) && add == (0x1E602800u32 | ((second & 31) << 16) | ((first & 31) << 5) | result) {
@@ -825,7 +824,7 @@ machine emit_scalar_square_roots(
     {
         transition offset <= 65532 && offset + 4 <= out.len {
             true -> {
-                let word: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+                let word: u32 = |obuf|::read_u32_le(@out.bytes[..], offset);
                 transition {
                     word == expected -> true,
                     target == 2 -> has_root(out, offset + 4, target, expected),
@@ -1018,7 +1017,7 @@ machine has_x64_word(
 {
     transition offset <= 65532 && offset + 4 <= out.len {
         true ->
-            match (|lp|::read_u32_le(@out.bytes[..], offset) & mask) == expected {
+            match (|obuf|::read_u32_le(@out.bytes[..], offset) & mask) == expected {
                 true -> true,
                 _ -> has_x64_word(out, offset + 1, mask, expected)
             },
@@ -1112,12 +1111,12 @@ machine has_immediate_product(
 {
     transition offset <= 65532 && offset + 4 <= out.len {
         true -> {
-            let product: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            let product: u32 = |obuf|::read_u32_le(@out.bytes[..], offset);
             let expected: u32 = 0x00C00048u32 | ((opcode as u32) << 8u32) | (((factor & 255) as u32) << 24u32);
             transition {
                 (product & 0xFFC0FFF8u32) != expected -> has_immediate_product(out, offset + 1, opcode, factor),
                 opcode == 107 -> true,
-                offset <= 65529 && offset + 7 <= out.len -> |lp|::read_u32_le(@out.bytes[..], offset + 3) == ((factor & 4294967295) as u32),
+                offset <= 65529 && offset + 7 <= out.len -> |obuf|::read_u32_le(@out.bytes[..], offset + 3) == ((factor & 4294967295) as u32),
                 _ -> false
             }
         },
@@ -1242,21 +1241,21 @@ machine has_product_clamp(
 {
     transition offset <= 65508 && offset + 20 <= out.len {
         true -> {
-            let product: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            let product: u32 = |obuf|::read_u32_le(@out.bytes[..], offset);
             let low: u32 = product & 31u32;
-            let high: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 4);
-            let compare: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 8);
-            let limit: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 12);
+            let high: u32 = |obuf|::read_u32_le(@out.bytes[..], offset + 4);
+            let compare: u32 = |obuf|::read_u32_le(@out.bytes[..], offset + 8);
+            let limit: u32 = |obuf|::read_u32_le(@out.bytes[..], offset + 12);
             let selection: u32 = 0x9A900000u32 | (low << 5u32) | low;
             transition {
                 (product & 0xFFFFFFE0u32) != 0x9B117E00u32 -> has_product_clamp(out, offset + 4, signed),
                 signed && offset + 28 <= out.len ->
-                    (high == 0x9B517E10u32 && compare == (0xEB80FE1Fu32 | (low << 16u32)) && limit == 0x937FFE10u32 && |lp|::read_u32_le(
+                    (high == 0x9B517E10u32 && compare == (0xEB80FE1Fu32 | (low << 16u32)) && limit == 0x937FFE10u32 && |obuf|::read_u32_le(
                         @out.bytes[..],
                         offset + 16
-                    ) == 0x92F00011u32 && |lp|::read_u32_le(@out.bytes[..], offset + 20) == 0xCA110210u32 && |lp|::read_u32_le(@out.bytes[..], offset + 24) == selection),
+                    ) == 0x92F00011u32 && |obuf|::read_u32_le(@out.bytes[..], offset + 20) == 0xCA110210u32 && |obuf|::read_u32_le(@out.bytes[..], offset + 24) == selection),
                 !signed ->
-                    (high == 0x9BD17E10u32 && compare == 0xF100021Fu32 && limit == 0x92800010u32 && |lp|::read_u32_le(@out.bytes[..], offset + 16) == selection),
+                    (high == 0x9BD17E10u32 && compare == 0xF100021Fu32 && limit == 0x92800010u32 && |obuf|::read_u32_le(@out.bytes[..], offset + 16) == selection),
                 _ -> false
             }
         },
@@ -1275,7 +1274,7 @@ machine has_product(
 {
     transition offset <= 65532u64 && offset + 4 <= out.len {
         true -> {
-            let word: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            let word: u32 = |obuf|::read_u32_le(@out.bytes[..], offset);
             // Ignore register fields, and distinguish the MUL alias by its XZR addend.
             let opcode: u32 = match subtract {
                 true -> 0x9B008000u32,
@@ -1482,15 +1481,17 @@ machine linked_pe_large_text(
     out.has_dll_import = 1;
     out.dll_imp_mask = 1;
     require_true(backwards && imported && exit_call && out.len == 65552 && |xops|::patch_call_fixups(out));
-    require_true(|lp|::read_u32_le(@out.bytes[..], 65537) == 0xfffefffbu32);
+    require_true(|obuf|::read_u32_le(@out.bytes[..], 65537) == 0xfffefffbu32);
     mutable image: [u8; 147456];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 147456, 0);
     let layout: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, 1, @mutable view, @mutable image[..]);
     let file: u64 = layout.user_code_file as u64;
     let address: u64 = layout.user_code_rva as u64;
     require_true(layout.ok && view.ok && file < 8192 && address <= 8192 && view.len >= file + 65552);
-    require_true(file < 8192 && address <= 8192 && |lp|::read_u32_le(@image[..], file + 65537) == 0xfffefffbu32 && (|lp|::read_u32_le(@image[..], file + 65542) as u64) + address + 65546 == 4294967296 + (layout.thunk_rvas[0] as u64)
-        && (|lp|::read_u32_le(@image[..], file + 65548) as u64) + address + 65552 == (layout.iat_rvas[0] as u64));
+    require_true(file < 8192 && address <= 8192 && |obuf|::read_u32_le(@image[..], file + 65537) == 0xfffefffbu32 && (|obuf|::read_u32_le(
+        @image[..],
+        file + 65542
+    ) as u64) + address + 65546 == 4294967296 + (layout.thunk_rvas[0] as u64) && (|obuf|::read_u32_le(@image[..], file + 65548) as u64) + address + 65552 == (layout.iat_rvas[0] as u64));
     out.fixed_pe_io = true;
     require_true(!|pe64|::emit_pe64_from_output_linked(out, 1, @mutable view, @mutable image[..]).ok);
     out.fixed_pe_io = false;
@@ -2028,14 +2029,14 @@ machine x86_fallthrough_selection(
     let middle: u64 = out.block_offsets[2];
     // Both E9 rel32 jumps land at the immediately following instruction.
     require_true(middle >= 11 && middle <= 65530 && out.block_offsets[3] == middle + 5 && out.bytes[middle - 5] == 233 && out.bytes[middle] == 233);
-    require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |lp|::read_u32_le(@out.bytes[..], middle - 4) == 0
-        && |lp|::read_u32_le(@out.bytes[..], middle + 1) == 0);
+    require_true(middle >= 11 && middle <= 65530 && |obuf|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |obuf|::read_u32_le(@out.bytes[..], middle - 4) == 0
+        && |obuf|::read_u32_le(@out.bytes[..], middle + 1) == 0);
     // Threading alone redirects the false edge through block 2 to block 3.
     prog.x86_thread_branches = true;
     |obuf|::reset_output(out);
     require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
     require_true(middle >= 11 && middle <= 65530 && out.block_offsets[2] == middle && out.block_offsets[3] == middle + 5);
-    require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |lp|::read_u32_le(@out.bytes[..], middle - 4) == 5);
+    require_true(middle >= 11 && middle <= 65530 && |obuf|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |obuf|::read_u32_le(@out.bytes[..], middle - 4) == 5);
     prog.x86_elide_fallthrough = true;
     |arena|::reset_program_keep_deps(prog);
     require_true(prog.x86_elide_fallthrough && prog.x86_thread_branches);
@@ -2043,7 +2044,7 @@ machine x86_fallthrough_selection(
     |obuf|::reset_output(out);
     require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
     require_true(middle >= 5 && out.block_offsets[2] == middle - 5 && out.block_offsets[3] == out.block_offsets[2]);
-    require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 0);
+    require_true(middle >= 11 && middle <= 65530 && |obuf|::read_u32_le(@out.bytes[..], middle - 9) == 0);
     prog.x86_relax_branches = true;
     |arena|::reset_program_keep_deps(prog);
     require_true(prog.x86_relax_branches);
@@ -2130,7 +2131,7 @@ machine x86_relaxation_fixups(
     require_true(out.fixup_count == 4 && out.fixups[0].patch_pos == 1 && out.fixups[0].target_id == 27);
     require_true(out.bytes[12] == 232 && out.fixups[1].kind == |obuf|::FIXUP_CALL && out.fixups[1].patch_pos == 13 && out.fixups[1].target_id == 31);
     require_true(out.bytes[136] == 232 && out.fixups[2].kind == |obuf|::FIXUP_DLL_IMPORT && out.fixups[2].patch_pos == 136 && out.fixups[2].target_id == 8);
-    require_true(out.bytes[141] == 233 && out.fixups[3].patch_pos == 142 && |lp|::read_u32_le(@out.bytes[..], 142) == 4294967160);
+    require_true(out.bytes[141] == 233 && out.fixups[3].patch_pos == 142 && |obuf|::read_u32_le(@out.bytes[..], 142) == 4294967160);
 
     // Forward distances 128 and 127 from the end of the candidate.
     |obuf|::reset_output(out);
@@ -2144,7 +2145,7 @@ machine x86_relaxation_fixups(
     require_true(!|relaxation|::relax_branches(out, 0, 3));
     out.fixups[0].target_id = 3;
     require_true(|relaxation|::relax_branches(out, 0, 3) && |xops|::patch_block_fixups(out, 0));
-    require_true(out.len == 135 && out.fixup_count == 1 && |lp|::read_u32_le(@out.bytes[..], 2) == 128);
+    require_true(out.len == 135 && out.fixup_count == 1 && |obuf|::read_u32_le(@out.bytes[..], 2) == 128);
     out.block_offsets[3] = 133;
     require_true(|relaxation|::relax_branches(out, 0, 3));
     require_true(out.len == 131 && out.fixup_count == 0 && out.bytes[0] == 127 && out.bytes[1] == 127);
