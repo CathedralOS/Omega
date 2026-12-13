@@ -3467,7 +3467,7 @@ machine call_graph_reaches(
 }
 
 // Resolve deferred direct-call obligations in the call graph's callee-first order.
-public machine verify_private_termination(
+machine check_termination_dependencies(
     prog: @mutable |pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
 ) -> bool {
@@ -3540,7 +3540,7 @@ public machine verify_program_termination(
     transition prog.term.dirty == 0 {
         true -> true,
         _ ->
-            match verify_private_termination(prog, cs) && walk_scc(prog, cs, 1) {
+            match check_termination_dependencies(prog, cs) && walk_scc(prog, cs, 1) {
                 true ->
                     match check_provider_cycles(prog) {
                         true -> true,

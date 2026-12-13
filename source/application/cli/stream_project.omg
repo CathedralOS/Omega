@@ -1057,9 +1057,9 @@ machine compile_batch_machines(
         fp,
         ft
     );
-    // The executable walk drains first. The direct driver can then reuse
-    // these instances and check remaining admissible rows as proof-only.
-    let term_ok: bool = walked && |driver|::check_finite_types(src, prog, prov, @mutable ms.mt, ts, ir, cs) && |chk|::verify_private_termination(prog, cs);
+    // Close all obligations before publishing summaries. A cycle can
+    // preserve its rank at every call even if each dependency terminates.
+    let term_ok: bool = walked && |driver|::check_finite_types(src, prog, prov, @mutable ms.mt, ts, ir, cs) && |chk|::verify_program_termination(prog, cs);
     match term_ok {
         true -> {
             |loader|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
