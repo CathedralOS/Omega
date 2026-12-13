@@ -1,4 +1,121 @@
+use std::hash::{Hash, Hasher};
+
 use super::*;
+
+const NO_NAMED_BUCKET: u32 = u32::MAX;
+const INITIAL_NAMED_BUCKETS: usize = 32;
+
+struct FnvEntryHasher(u64);
+
+impl FnvEntryHasher {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for FnvEntryHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+fn hash_named_key(key: &Named) -> u64 {
+    let mut hasher = FnvEntryHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Flat open-addressed hash index over `Declarations::entries`, turning
+/// repeated `Named` lookups from O(N) linear scans into O(1) probes.
+#[derive(Clone, Default)]
+pub(super) struct NamedEntryIndex {
+    buckets: Vec<u32>,
+    hashes: Vec<u64>,
+}
+
+impl NamedEntryIndex {
+    fn find(&self, entries: &[(Named, TermHandle)], key: &Named) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let hash = hash_named_key(key);
+        self.find_with_hash(entries, key, hash)
+    }
+
+    fn find_with_hash(
+        &self,
+        entries: &[(Named, TermHandle)],
+        key: &Named,
+        hash: u64,
+    ) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = (hash as usize) & mask;
+        loop {
+            let slot = self.buckets[bucket_index];
+            if slot == NO_NAMED_BUCKET {
+                return None;
+            }
+            let entry_index = slot as usize;
+            if self.hashes[entry_index] == hash && entries[entry_index].0 == *key {
+                return Some(entry_index);
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, entries: &[(Named, TermHandle)], entry_index: usize) {
+        let hash = hash_named_key(&entries[entry_index].0);
+        self.insert_with_hash(entry_index, hash);
+    }
+
+    fn insert_with_hash(&mut self, entry_index: usize, hash: u64) {
+        if self.hashes.len() <= entry_index {
+            self.hashes.resize(entry_index + 1, 0);
+        }
+        self.hashes[entry_index] = hash;
+        let count = entry_index + 1;
+        if self.buckets.is_empty() || count * 10 >= self.buckets.len() * 7 {
+            let next_capacity = if self.buckets.is_empty() {
+                INITIAL_NAMED_BUCKETS
+            } else {
+                self.buckets.len() * 2
+            };
+            self.rebuild(next_capacity);
+            return;
+        }
+        self.place_bucket(entry_index, hash);
+    }
+
+    fn rebuild(&mut self, capacity: usize) {
+        self.buckets.clear();
+        self.buckets.resize(capacity, NO_NAMED_BUCKET);
+        for entry_index in 0..self.hashes.len() {
+            let hash = self.hashes[entry_index];
+            self.place_bucket(entry_index, hash);
+        }
+    }
+
+    fn place_bucket(&mut self, entry_index: usize, hash: u64) {
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = (hash as usize) & mask;
+        while self.buckets[bucket_index] != NO_NAMED_BUCKET {
+            bucket_index = (bucket_index + 1) & mask;
+        }
+        self.buckets[bucket_index] = entry_index as u32;
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Judgment {
@@ -22,7 +139,7 @@ pub(super) fn bridged_integer(
 }
 
 /// Meaning of one declaration in a proof check's kernel signature.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Named {
     Carrier(FieldCarrier),
     Input(PlaceId),
@@ -55,7 +172,7 @@ pub(super) enum Named {
 /// Kernel type of a record field: either a `ClauseCarrier` named directly by
 /// clauses, or an opaque type (atomic, byte-sequence, or erased) that still
 /// participates in its record's product identity.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum FieldCarrier {
     Clause(ClauseCarrier),
     Atomic(semantic_vocabulary::ScalarType),
@@ -123,6 +240,7 @@ pub(super) struct Declarations<'a> {
     pub(super) integer_comparisons: Vec<(IntegerType, TermHandle, TermHandle, TermHandle)>,
     pub(super) arena: TermArena,
     pub(super) entries: Vec<(Named, TermHandle)>,
+    pub(super) entry_index: NamedEntryIndex,
     pub(super) signature: Vec<Declaration>,
     pub(super) products: Vec<Product>,
     pub(super) sums: Vec<FiniteSum>,
@@ -145,6 +263,7 @@ pub(crate) struct CheckedIdentityTable {
     pub(super) declarations: Vec<Declaration>,
     pub(super) all_ordinary: bool,
     pub(super) entries: Vec<(Named, TermHandle)>,
+    pub(super) entry_index: NamedEntryIndex,
     pub(super) products: Vec<Product>,
     pub(super) sums: Vec<FiniteSum>,
     /// Algebraic laws from const record parameters, bound to the supplier that
@@ -212,24 +331,24 @@ pub(crate) fn check_identity_table(
     let mut licenses: Vec<License> = Vec::new();
     let mut distributions: Vec<Distribution> = Vec::new();
     let mut unit_laws: Vec<TermHandle> = Vec::new();
-    let operation_supplier = |entries: &[(Named, TermHandle)],
-                              arena: &TermArena,
-                              decl_index: u32|
-     -> Option<(u32, u32)> {
-        entries.iter().find_map(|(named, term)| {
-            let Named::Operation(ClauseDeclaration::Source {
-                supplier: Some(supplier),
-                ..
-            }) = named
-            else {
-                return None;
-            };
-            matches!(
-                arena.get(*term),
-                Term::Constant { declaration, .. } if declaration == decl_index
-            )
-            .then_some(*supplier)
-        })
+    let mut declaration_suppliers: Vec<Option<(u32, u32)>> =
+        vec![None; declarations.signature.len()];
+    for (named, term) in &declarations.entries {
+        if let Named::Operation(ClauseDeclaration::Source {
+            supplier: Some(supplier),
+            ..
+        }) = named
+            && let Term::Constant { declaration, .. } = declarations.arena.get(*term)
+            && let Some(slot) = declaration_suppliers.get_mut(declaration as usize)
+        {
+            *slot = Some(*supplier);
+        }
+    }
+    let operation_supplier = |decl_index: u32| -> Option<(u32, u32)> {
+        declaration_suppliers
+            .get(decl_index as usize)
+            .copied()
+            .flatten()
     };
     let constant_for = |arena: &mut TermArena, declaration: u32| {
         arena.insert(Term::Constant {
@@ -267,9 +386,7 @@ pub(crate) fn check_identity_table(
         if let Some((operation_decl, shape)) =
             terminal_check_tables::mathematics::operand_law(&declarations.arena, stated)
         {
-            if operation_supplier(&declarations.entries, &declarations.arena, operation_decl)
-                != Some(law_supplier)
-            {
+            if operation_supplier(operation_decl) != Some(law_supplier) {
                 continue;
             }
             let Some(carrier) = carrier_of(&declarations.arena, &declarations.signature, law_decl)
@@ -318,9 +435,7 @@ pub(crate) fn check_identity_table(
                     from_left,
                     product_first,
                 } => {
-                    if operation_supplier(&declarations.entries, &declarations.arena, over)
-                        != Some(law_supplier)
-                    {
+                    if operation_supplier(over) != Some(law_supplier) {
                         continue;
                     }
                     let inner = constant_for(&mut declarations.arena, over);
@@ -351,6 +466,7 @@ pub(crate) fn check_identity_table(
             .all(|entry| matches!(entry.kind, DeclarationKind::Ordinary)),
         declarations: declarations.signature,
         entries: declarations.entries,
+        entry_index: declarations.entry_index,
         products: declarations.products,
         sums: declarations.sums,
         licenses,
@@ -374,6 +490,7 @@ impl<'a> Declarations<'a> {
             integer_comparisons: Vec::new(),
             arena: TermArena::default(),
             entries: Vec::new(),
+            entry_index: NamedEntryIndex::default(),
             signature: Vec::new(),
             products: Vec::new(),
             sums: Vec::new(),
@@ -403,6 +520,7 @@ impl<'a> Declarations<'a> {
                 .iter()
                 .map(|(key, term)| (key.clone(), *term))
                 .collect(),
+            entry_index: table.entry_index.clone(),
             signature: table.declarations.clone(),
             products: table.products.clone(),
             sums: table.sums.clone(),
@@ -423,7 +541,51 @@ impl<'a> Declarations<'a> {
     }
 
     pub(super) fn known(&self, key: &Named) -> Option<usize> {
-        self.entries.iter().position(|(known, _)| known == key)
+        self.entry_index.find(&self.entries, key)
+    }
+
+    fn push_entry(&mut self, key: Named, term: TermHandle) {
+        let entry_index = self.entries.len();
+        self.entries.push((key, term));
+        self.entry_index.insert(&self.entries, entry_index);
+    }
+
+    fn find_sum_position(&self, record: StructuralTypeId) -> Option<usize> {
+        self.sums
+            .binary_search_by_key(&record, |sum| sum.record)
+            .ok()
+    }
+
+    fn find_sum(&self, record: StructuralTypeId) -> Option<&FiniteSum> {
+        self.find_sum_position(record)
+            .map(|position| &self.sums[position])
+    }
+
+    fn insert_sum(&mut self, sum: FiniteSum) {
+        match self
+            .sums
+            .binary_search_by_key(&sum.record, |existing| existing.record)
+        {
+            Ok(position) => self.sums[position] = sum,
+            Err(position) => self.sums.insert(position, sum),
+        }
+    }
+
+    fn find_product(&self, record: StructuralTypeId) -> Option<&Product> {
+        self.products
+            .binary_search_by_key(&record, |product| product.record)
+            .ok()
+            .map(|position| &self.products[position])
+    }
+
+    fn insert_product(&mut self, product: Product) {
+        match self
+            .products
+            .binary_search_by_key(&product.record, |existing| existing.record)
+        {
+            Ok(position) => self.products[position] = product,
+            Err(position) => self.products.insert(position, product),
+        }
     }
 
     pub(super) fn entry(&mut self, key: Named, ty: TermHandle) -> Result<TermHandle, &'static str> {
@@ -470,7 +632,7 @@ impl<'a> Declarations<'a> {
             levels: vec![],
         });
         self.signature.push(declaration);
-        self.entries.push((key, term));
+        self.push_entry(key, term);
         Ok(term)
     }
 
@@ -481,7 +643,7 @@ impl<'a> Declarations<'a> {
     /// ([record identity](wiki/spec/proofs/contracts.md#record-identity-from-field-identities)).
     pub(super) fn product_fields(&self, record: StructuralTypeId) -> Option<Vec<Field>> {
         use terminal_psi::StructuralTypeShape;
-        let declaration = self.module.structural_type(record)?;
+        let declaration = self.type_index().find(record)?;
         if declaration.quotient_carrier.is_some() || declaration.scalar_restriction.is_some() {
             return None;
         }
@@ -547,8 +709,8 @@ impl<'a> Declarations<'a> {
         arguments: &[ClauseCarrier],
     ) -> Result<bool, &'static str> {
         let Some(fields) = self
-            .module
-            .structural_type(record)
+            .type_index()
+            .find(record)
             .and_then(|declaration| declaration.shape.sum_members())
             .and_then(|(_, cases)| cases.iter().find(|known| known.id == case))
             .map(|known| {
@@ -595,7 +757,7 @@ impl<'a> Declarations<'a> {
         let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier else {
             return self.entry(key, universe);
         };
-        if let Some(cases) = self.module.structural_type(record).and_then(|declaration| {
+        if let Some(cases) = self.type_index().find(record).and_then(|declaration| {
             let (common, cases) = declaration.shape.sum_members()?;
             (common.is_empty()
                 && declaration.quotient_carrier.is_none()
@@ -628,9 +790,9 @@ impl<'a> Declarations<'a> {
                 declaration: first,
                 levels: Vec::new(),
             });
-            self.entries.push((key, ty));
+            self.push_entry(key, ty);
             let terms = finite_sum::Sum::of(&mut self.arena, data, first, ty);
-            self.sums.push(FiniteSum {
+            self.insert_sum(FiniteSum {
                 record,
                 cases: cases.iter().map(|case| case.id).collect(),
                 terms,
@@ -653,7 +815,7 @@ impl<'a> Declarations<'a> {
             .arena
             .product_type(&components)
             .ok_or("a product of no fields")?;
-        self.products.push(Product { record, fields });
+        self.insert_product(Product { record, fields });
         self.declare(key, Declaration::definition(0, universe, body))
     }
 
@@ -665,10 +827,7 @@ impl<'a> Declarations<'a> {
             return Ok(None);
         };
         self.field_carrier(carrier)?;
-        Ok(self
-            .products
-            .iter()
-            .find(|product| product.record == record))
+        Ok(self.find_product(record))
     }
 
     /// The value at a field path of a record: a projection of the term of
@@ -725,15 +884,12 @@ impl<'a> Declarations<'a> {
             // storage. Projecting the record as a product would yield its contents.
             if binders.is_empty()
                 && let ClauseCarrier::Structural(storage) = written
-                && self
-                    .module
-                    .structural_type(storage)
-                    .is_some_and(|declaration| {
-                        matches!(
-                            declaration.shape,
-                            terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
-                        )
-                    })
+                && self.type_index().find(storage).is_some_and(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                    )
+                })
                 && terminal_semantics::canonical_structural_path_tip(
                     self.type_index(),
                     enclosing,
@@ -755,7 +911,7 @@ impl<'a> Declarations<'a> {
             if binders.is_empty() && !pure_record_projection {
                 let ty = self.carrier(written)?;
                 if (self.product(FieldCarrier::Clause(written))?.is_some()
-                    || matches!(written, ClauseCarrier::Structural(sum) if self.sums.iter().any(|known| known.record == sum)))
+                    || matches!(written, ClauseCarrier::Structural(sum) if self.find_sum_position(sum).is_some()))
                     && let Some(contents) =
                         self.contents_of(root, &mut path.to_vec(), FieldCarrier::Clause(written))?
                 {
@@ -776,7 +932,7 @@ impl<'a> Declarations<'a> {
         } else if !binders.is_empty() {
             return Err("law names storage outside its telescope");
         } else if (self.product(FieldCarrier::Clause(carrier))?.is_some()
-            || matches!(carrier, ClauseCarrier::Structural(sum) if self.sums.iter().any(|known| known.record == sum)))
+            || matches!(carrier, ClauseCarrier::Structural(sum) if self.find_sum_position(sum).is_some()))
             && let Some(contents) =
                 self.contents_of(root, &mut Vec::new(), FieldCarrier::Clause(carrier))?
         {
@@ -820,7 +976,7 @@ impl<'a> Declarations<'a> {
         }
         let ty = self.field_carrier(carrier)?;
         if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
-            && let Some(position) = self.sums.iter().position(|sum| sum.record == record)
+            && let Some(position) = self.find_sum_position(record)
         {
             let key = if path.is_empty() {
                 Named::Input(root)
@@ -1200,14 +1356,10 @@ impl<'a> Declarations<'a> {
                         .iter()
                         .map(|&argument| clause.values[argument as usize].carrier)
                         .collect::<Vec<_>>();
-                    if self.sums.iter().any(|known| known.record == record)
+                    if self.find_sum_position(record).is_some()
                         && self.payloads_fit(record, *case, &carriers)?
                     {
-                        let sum = self
-                            .sums
-                            .iter()
-                            .find(|known| known.record == record)
-                            .expect("the sum was found above");
+                        let sum = self.find_sum(record).expect("the sum was found above");
                         let position = sum
                             .cases
                             .iter()
@@ -1248,7 +1400,7 @@ impl<'a> Declarations<'a> {
                     };
                     let domain = self.carrier(ClauseCarrier::Structural(record))?;
                     // The recursor observes only the constructor and ignores its fields.
-                    if let Some(sum) = self.sums.iter().find(|known| known.record == record) {
+                    if let Some(sum) = self.find_sum(record) {
                         let position = sum
                             .cases
                             .iter()
@@ -1446,9 +1598,9 @@ impl<'a> Declarations<'a> {
             return whole.map_err(Unproved::from);
         };
         if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
-            && let Some(sum) = self.sums.iter().find(|sum| sum.record == record)
+            && let Some(sum_position) = self.find_sum_position(record)
         {
-            return sum
+            return self.sums[sum_position]
                 .terms
                 .prove_from_case_tests(&mut self.arena, context, left, right, citations, budget)
                 .map_err(Unproved::from);
@@ -1514,5 +1666,53 @@ impl<'a> Declarations<'a> {
             reached[position] = rights[position];
         }
         Ok(proof)
+    }
+}
+
+#[cfg(test)]
+mod entry_index_tests {
+    use super::*;
+
+    #[test]
+    fn named_entry_index_handles_collisions_and_growth() {
+        let mut entries = Vec::new();
+        let mut index = NamedEntryIndex::default();
+        let mut arena = TermArena::default();
+
+        for raw in 1u64..=48u64 {
+            let key = Named::Law(MachineId::new(raw).expect("nonzero machine id"), raw as u32);
+            let term = arena.insert(Term::Constant {
+                declaration: raw as u32,
+                levels: Vec::new(),
+            });
+            let forced_hash = if raw <= 8 {
+                0xdead_beef_cafe_0001
+            } else {
+                hash_named_key(&key)
+            };
+            assert_eq!(index.find_with_hash(&entries, &key, forced_hash), None);
+            let entry_index = entries.len();
+            entries.push((key, term));
+            index.insert_with_hash(entry_index, forced_hash);
+        }
+
+        assert!(index.buckets.len() >= 128);
+        for raw in 1u64..=48u64 {
+            let key = Named::Law(MachineId::new(raw).expect("nonzero machine id"), raw as u32);
+            let forced_hash = if raw <= 8 {
+                0xdead_beef_cafe_0001
+            } else {
+                hash_named_key(&key)
+            };
+            assert_eq!(
+                index.find_with_hash(&entries, &key, forced_hash),
+                Some((raw - 1) as usize)
+            );
+        }
+        let missing = Named::Law(MachineId::new(999).expect("nonzero machine id"), 999);
+        assert_eq!(
+            index.find_with_hash(&entries, &missing, 0xdead_beef_cafe_0001),
+            None
+        );
     }
 }

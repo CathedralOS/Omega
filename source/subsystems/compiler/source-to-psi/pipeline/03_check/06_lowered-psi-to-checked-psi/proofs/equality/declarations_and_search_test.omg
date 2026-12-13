@@ -1361,3 +1361,86 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
     );
     assert_true(skipped_res.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
 }
+
+public machine test_named_entry_bucket_index_lookup_and_collisions()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    let empty_carrier: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(false, 64u64, false));
+    let no_supplier: |equality_core|::SupplierId = |equality_core|::SupplierId { has_supplier: false, arena_index: 0u64, generation: 0u64 };
+    let key0: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_LAW,
+        primary_id: 10u64,
+        secondary_id: 1u64,
+        path_hash: 0u64,
+        supplier: no_supplier,
+        carrier: empty_carrier
+    };
+    let key1: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_LAW,
+        primary_id: 20u64,
+        secondary_id: 2u64,
+        path_hash: 0u64,
+        supplier: no_supplier,
+        carrier: empty_carrier
+    };
+    let key2: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_LAW,
+        primary_id: 30u64,
+        secondary_id: 3u64,
+        path_hash: 0u64,
+        supplier: no_supplier,
+        carrier: empty_carrier
+    };
+    let missing_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_LAW,
+        primary_id: 99u64,
+        secondary_id: 9u64,
+        path_hash: 0u64,
+        supplier: no_supplier,
+        carrier: empty_carrier
+    };
+    let entries: [|equality_core|::DeclarationEntry; 3] = [
+        |equality_core|::DeclarationEntry {
+            key: key0,
+            term_handle: 100u64,
+            type_handle: 1u64,
+            declaration_index: 0u64
+        },
+        |equality_core|::DeclarationEntry {
+            key: key1,
+            term_handle: 101u64,
+            type_handle: 1u64,
+            declaration_index: 1u64
+        },
+        |equality_core|::DeclarationEntry {
+            key: key2,
+            term_handle: 102u64,
+            type_handle: 1u64,
+            declaration_index: 2u64
+        }
+    ];
+    mutable buckets: [u32; 8] = [
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET,
+        |equality_core|::NO_NAMED_BUCKET
+    ];
+    mutable hashes: [u64; 3] = [0u64, 0u64, 0u64];
+
+    // Force wrap-around collision at bucket 7 for key0 and key1; use real FNV hash for key2.
+    let colliding_hash: u64 = 15u64;
+    let hash2: u64 = |equality_core|::hash_named_key(key2);
+    assert_true(|equality_core|::insert_declaration_entry_bucket(0u64, colliding_hash, @mutable buckets[..], @mutable hashes[..]));
+    assert_true(|equality_core|::insert_declaration_entry_bucket(1u64, colliding_hash, @mutable buckets[..], @mutable hashes[..]));
+    assert_true(|equality_core|::insert_declaration_entry_bucket(2u64, hash2, @mutable buckets[..], @mutable hashes[..]));
+
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key0, colliding_hash) == 0u64);
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key1, colliding_hash) == 1u64);
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key2, hash2) == 2u64);
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], missing_key, colliding_hash) == |equality_core|::NO_INDEX);
+}
