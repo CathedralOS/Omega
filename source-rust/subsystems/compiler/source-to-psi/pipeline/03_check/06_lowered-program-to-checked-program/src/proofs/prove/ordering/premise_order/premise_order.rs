@@ -371,12 +371,8 @@ impl Prover<'_> {
 
         let active_subjects = self
             .bound_facts
-            .by_value
-            .members()
-            .filter_map(|(id, facts)| {
-                if facts.is_empty() {
-                    return None;
-                }
+            .non_empty_member_values()
+            .filter_map(|id| {
                 let ty = self.values.scalar_type(id)?.as_integer()?;
                 ty.is_computational().then_some(Subject::Value(id, ty))
             })

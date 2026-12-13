@@ -215,13 +215,97 @@ impl ExactFactWork {
     }
 }
 
+/// Flat two-pass CSR index mapping `ValueFamily` members (and rare overflow
+/// values) to strictly ascending fact ordinals. Mirrors `proofs/search/fact_tables.omg`
+/// so empty tables (such as `disjunctions_by_value` when no unanimous disjunctions
+/// exist) allocate zero bytes and non-empty tables avoid per-value heap `Vec`s.
+#[derive(Default)]
+pub(in crate::proofs::prove) struct ValueFactCsr {
+    offsets: Vec<u32>,
+    facts: Vec<usize>,
+    overflow: Vec<(ValueId, Vec<usize>)>,
+}
+
+impl ValueFactCsr {
+    fn push_overflow(overflow: &mut Vec<(ValueId, Vec<usize>)>, value: ValueId, fact_index: usize) {
+        let pos = match overflow.binary_search_by_key(&value, |(id, _)| *id) {
+            Ok(pos) => pos,
+            Err(pos) => {
+                overflow.insert(pos, (value, Vec::new()));
+                pos
+            }
+        };
+        let indices = &mut overflow[pos].1;
+        if indices.last() != Some(&fact_index) {
+            indices.push(fact_index);
+        }
+    }
+
+    fn from_member_pairs(
+        member_count: usize,
+        pairs: &[(usize, usize)],
+        overflow: Vec<(ValueId, Vec<usize>)>,
+    ) -> Self {
+        if pairs.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                facts: Vec::new(),
+                overflow,
+            };
+        }
+        let mut offsets = vec![0u32; member_count + 1];
+        for &(slot, _) in pairs {
+            offsets[slot + 1] += 1;
+        }
+        for slot in 0..member_count {
+            offsets[slot + 1] += offsets[slot];
+        }
+        let total = offsets[member_count] as usize;
+        let mut facts = vec![0usize; total];
+        let mut write_cursors = offsets[..member_count].to_vec();
+        for &(slot, fact_index) in pairs {
+            let write_pos = write_cursors[slot] as usize;
+            facts[write_pos] = fact_index;
+            write_cursors[slot] += 1;
+        }
+        Self {
+            offsets,
+            facts,
+            overflow,
+        }
+    }
+
+    fn get(&self, family: &crate::known::ValueFamily, value: ValueId) -> &[usize] {
+        if !family.contains_in_namespace(value) {
+            return &[];
+        }
+        if let Some(slot) = family.index(value) {
+            if self.offsets.is_empty() {
+                return &[];
+            }
+            let start = self.offsets[slot] as usize;
+            let end = self.offsets[slot + 1] as usize;
+            return &self.facts[start..end];
+        }
+        if self.overflow.is_empty() {
+            return &[];
+        }
+        self.overflow
+            .binary_search_by_key(&value, |(id, _)| *id)
+            .ok()
+            .map(|pos| self.overflow[pos].1.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
 /// Bound construction needs a fact naming the queried value. Keep its original
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
-    pub(in crate::proofs::prove) by_value: ValueRows<Vec<usize>>,
-    pub(in crate::proofs::prove) disjunctions_by_value: ValueRows<Vec<usize>>,
+    family: crate::known::ValueFamily,
+    by_value: ValueFactCsr,
+    disjunctions_by_value: ValueFactCsr,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
 
@@ -236,22 +320,33 @@ impl BoundFacts {
         facts: &[Fact],
         declarations: &ValueRows<Option<usize>>,
     ) -> Self {
-        let mut result = Self {
-            has_mixed_or_shifted_order: false,
-            by_value: declarations.like(Vec::new()),
-            disjunctions_by_value: declarations.like(Vec::new()),
-            fallback: Vec::new(),
-        };
+        let family = declarations.family().clone();
+        let member_count = family.len();
+        let mut has_mixed_or_shifted_order = false;
+        let mut by_value_pairs: Vec<(usize, usize)> = Vec::new();
+        let mut by_value_overflow: Vec<(ValueId, Vec<usize>)> = Vec::new();
+        let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
+        let mut disjunction_overflow: Vec<(ValueId, Vec<usize>)> = Vec::new();
+        let mut fallback = Vec::new();
+        let mut seen_in_fact: Vec<usize> = Vec::new();
+
         for (index, fact) in facts.iter().enumerate() {
             if let Proposition::Disjunction(arms) = fact.proposition()
                 && !arms.is_empty()
                 && arms.len() <= 64
             {
+                seen_in_fact.clear();
                 for value in unanimous_disjunction_bound_values(arms) {
-                    if let Some(indices) = result.disjunctions_by_value.get_mut(value)
-                        && indices.last() != Some(&index)
-                    {
-                        indices.push(index);
+                    if !family.contains_in_namespace(value) {
+                        continue;
+                    }
+                    if let Some(slot) = family.index(value) {
+                        if !seen_in_fact.contains(&slot) {
+                            seen_in_fact.push(slot);
+                            disjunction_pairs.push((slot, index));
+                        }
+                    } else {
+                        ValueFactCsr::push_overflow(&mut disjunction_overflow, value, index);
                     }
                 }
                 continue;
@@ -269,7 +364,7 @@ impl BoundFacts {
             ) {
                 continue;
             }
-            result.has_mixed_or_shifted_order |= match fact.proposition() {
+            has_mixed_or_shifted_order |= match fact.proposition() {
                 Proposition::IntegerMathEqual(..)
                 | Proposition::IntegerMathLessThan(..)
                 | Proposition::IntegerMathLessOrEqual(..) => true,
@@ -285,28 +380,59 @@ impl BoundFacts {
                 }
                 _ => false,
             };
+            seen_in_fact.clear();
             let complete = fact.proposition().visit_value_ids(|value| {
-                if let Some(indices) = result.by_value.get_mut(value)
-                    && indices.last() != Some(&index)
-                {
-                    indices.push(index);
+                if !family.contains_in_namespace(value) {
+                    return;
+                }
+                if let Some(slot) = family.index(value) {
+                    if !seen_in_fact.contains(&slot) {
+                        seen_in_fact.push(slot);
+                        by_value_pairs.push((slot, index));
+                    }
+                } else {
+                    ValueFactCsr::push_overflow(&mut by_value_overflow, value, index);
                 }
             });
             if !complete {
                 // Opaque terms need the ordinary matcher even when the
                 // visitor exposed no subject. Partial visits may also have
                 // indexed this fact; the ordinal merge removes that duplicate.
-                result.fallback.push(index);
+                fallback.push(index);
             }
         }
-        result
+        Self {
+            has_mixed_or_shifted_order,
+            by_value: ValueFactCsr::from_member_pairs(
+                member_count,
+                &by_value_pairs,
+                by_value_overflow,
+            ),
+            disjunctions_by_value: ValueFactCsr::from_member_pairs(
+                member_count,
+                &disjunction_pairs,
+                disjunction_overflow,
+            ),
+            family,
+            fallback,
+        }
+    }
+
+    pub(in crate::proofs::prove) fn non_empty_member_values(
+        &self,
+    ) -> impl Iterator<Item = ValueId> + '_ {
+        let count = if self.by_value.offsets.is_empty() {
+            0
+        } else {
+            self.family.len()
+        };
+        (0..count)
+            .filter(|&slot| self.by_value.offsets[slot] < self.by_value.offsets[slot + 1])
+            .map(|slot| self.family.member(slot))
     }
 
     pub(in crate::proofs::prove) fn disjunctions(&self, value: ValueId) -> &[usize] {
-        self.disjunctions_by_value
-            .get(value)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.disjunctions_by_value.get(&self.family, value)
     }
 
     pub(in crate::proofs::prove) fn next(
@@ -316,8 +442,8 @@ impl BoundFacts {
     ) -> Option<usize> {
         let local = self
             .by_value
-            .get(value)
-            .and_then(|indices| indices.get(cursor.value_position))
+            .get(&self.family, value)
+            .get(cursor.value_position)
             .copied();
         let fallback = self.fallback.get(cursor.fallback_position).copied();
         match (local, fallback) {
@@ -616,5 +742,59 @@ impl<'source> Assumptions<'source> {
 
     pub(in crate::proofs::prove) fn iter(&self) -> impl Iterator<Item = &'source Proposition> + '_ {
         self.original.iter().chain(self.local.iter().copied())
+    }
+}
+
+#[cfg(test)]
+mod csr_tests {
+    use super::ValueFactCsr;
+    use crate::known::{ProofValues, ValueFamily};
+    use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
+
+    struct RangeValues(u64, usize);
+
+    impl ProofValues for RangeValues {
+        fn count(&self) -> usize {
+            self.1
+        }
+        fn identity(&self, position: usize) -> Option<ValueId> {
+            (position < self.1).then(|| ValueId::new(self.0 + position as u64).unwrap())
+        }
+        fn scalar_type(&self, _: ValueId) -> Option<ScalarType> {
+            None
+        }
+    }
+
+    fn named_bool(raw: u64) -> Proposition {
+        Proposition::Equal(
+            ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        )
+    }
+
+    #[test]
+    fn value_fact_csr_preserves_ascending_slices_and_handles_empty_and_overflow() {
+        let props = [named_bool(1), named_bool(3)];
+        let family = ValueFamily::of(&RangeValues(1, 10), &props);
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let out_of_ns = ValueId::new(99).unwrap();
+
+        let empty = ValueFactCsr::from_member_pairs(family.len(), &[], Vec::new());
+        assert!(empty.offsets.is_empty() && empty.facts.is_empty());
+        assert!(empty.get(&family, v1).is_empty());
+
+        let mut overflow = Vec::new();
+        ValueFactCsr::push_overflow(&mut overflow, v2, 2);
+        ValueFactCsr::push_overflow(&mut overflow, v2, 2);
+        ValueFactCsr::push_overflow(&mut overflow, v2, 6);
+
+        let pairs = [(0, 0), (1, 1), (1, 4), (0, 5), (1, 7)];
+        let csr = ValueFactCsr::from_member_pairs(family.len(), &pairs, overflow);
+        assert_eq!(csr.get(&family, v1), &[0, 5]);
+        assert_eq!(csr.get(&family, v3), &[1, 4, 7]);
+        assert_eq!(csr.get(&family, v2), &[2, 6]);
+        assert!(csr.get(&family, out_of_ns).is_empty());
     }
 }
