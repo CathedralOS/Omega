@@ -235,3 +235,1333 @@ public machine classify_msr_entry_stub(
             }
     }
 }
+
+data AssemblySccPopResult [copy] {
+    tarjan_length: u64;
+    member_count: u64;
+}
+
+machine pop_assembly_scc_members(
+    budget: u64,
+    root_block: u64,
+    tarjan_length: u64,
+    member_count: u64,
+    tarjan_stack: @mutable [u64; 64],
+    on_stack: @mutable [bool; 64],
+    scc_members: @mutable [u64; 64]
+) -> AssemblySccPopResult
+    requires tarjan_length <= 64u64
+    requires member_count <= 64u64
+    ensures result.tarjan_length <= 64u64
+    ensures result.member_count <= 64u64
+    terminates by budget
+{
+    transition budget == 0u64 || tarjan_length == 0u64 {
+        true -> AssemblySccPopResult { tarjan_length: tarjan_length, member_count: member_count },
+        false -> {
+            let next_tarjan_length: u64 = tarjan_length - 1u64;
+            let member_block: u64 = tarjan_stack[next_tarjan_length];
+            match member_block < 64u64 {
+                true -> {
+                    on_stack[member_block] = false;
+                },
+                false -> {}
+            };
+            let next_member_count: u64 = match member_count < 64u64 {
+                true -> {
+                    scc_members[member_count] = member_block;
+                    member_count + 1u64
+                },
+                false -> member_count
+            };
+            match member_block == root_block {
+                true -> AssemblySccPopResult {
+                        tarjan_length: next_tarjan_length,
+                        member_count: next_member_count
+                    },
+                false -> pop_assembly_scc_members(budget - 1u64, root_block, next_tarjan_length, next_member_count, tarjan_stack, on_stack, scc_members)
+            }
+        }
+    }
+}
+
+machine mark_assembly_scc_cycle_members(
+    member_index: u64,
+    member_count: u64,
+    scc_members: @[u64; 64],
+    on_cycle: @mutable [bool; 64]
+) -> u64
+    requires member_count <= 64u64
+    requires member_index <= member_count
+    terminates by member_count - member_index
+{
+    transition member_index == member_count {
+        true -> member_count,
+        false -> {
+            let member_block: u64 = scc_members[member_index];
+            match member_block < 64u64 {
+                true -> {
+                    on_cycle[member_block] = true;
+                },
+                false -> {}
+            };
+            mark_assembly_scc_cycle_members(member_index + 1u64, member_count, scc_members, on_cycle)
+        }
+    }
+}
+
+machine run_assembly_tarjan_dfs(
+    budget: u64,
+    block_count: u64,
+    reachable: @[bool],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    dfs_length: u64,
+    tarjan_length: u64,
+    next_time: u64,
+    disc: @mutable [u64; 64],
+    low: @mutable [u64; 64],
+    on_stack: @mutable [bool; 64],
+    on_cycle: @mutable [bool; 64],
+    tarjan_stack: @mutable [u64; 64],
+    dfs_nodes: @mutable [u64; 64],
+    dfs_edges: @mutable [u64; 64],
+    scc_members: @mutable [u64; 64]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires dfs_length <= 64u64
+    requires tarjan_length <= 64u64
+    requires next_time <= 1024u64
+    terminates by budget
+{
+    transition budget == 0u64 || dfs_length == 0u64 {
+        true -> next_time,
+        false -> {
+            let top_index: u64 = dfs_length - 1u64;
+            let block_index: u64 = dfs_nodes[top_index];
+            let edge_index: u64 = dfs_edges[top_index];
+            match block_index < block_count && block_index < 64u64 && block_index + 1u64 < succ_offsets.length {
+                false ->
+                    run_assembly_tarjan_dfs(
+                        budget - 1u64,
+                        block_count,
+                        reachable,
+                        succ_offsets,
+                        succ_targets,
+                        top_index,
+                        tarjan_length,
+                        next_time,
+                        disc,
+                        low,
+                        on_stack,
+                        on_cycle,
+                        tarjan_stack,
+                        dfs_nodes,
+                        dfs_edges,
+                        scc_members
+                    ),
+                true -> {
+                    let edge_end: u64 = succ_offsets[block_index + 1u64] as u64;
+                    match edge_index < edge_end && edge_index < succ_targets.length {
+                        true -> {
+                            dfs_edges[top_index] = edge_index + 1u64;
+                            let target_block: u64 = succ_targets[edge_index] as u64;
+                            match target_block < block_count && target_block < 64u64 && target_block < reachable.length && target_block < succ_offsets.length {
+                                false ->
+                                    run_assembly_tarjan_dfs(
+                                        budget - 1u64,
+                                        block_count,
+                                        reachable,
+                                        succ_offsets,
+                                        succ_targets,
+                                        dfs_length,
+                                        tarjan_length,
+                                        next_time,
+                                        disc,
+                                        low,
+                                        on_stack,
+                                        on_cycle,
+                                        tarjan_stack,
+                                        dfs_nodes,
+                                        dfs_edges,
+                                        scc_members
+                                    ),
+                                true ->
+                                    match reachable[target_block] {
+                                        false ->
+                                            run_assembly_tarjan_dfs(
+                                                budget - 1u64,
+                                                block_count,
+                                                reachable,
+                                                succ_offsets,
+                                                succ_targets,
+                                                dfs_length,
+                                                tarjan_length,
+                                                next_time,
+                                                disc,
+                                                low,
+                                                on_stack,
+                                                on_cycle,
+                                                tarjan_stack,
+                                                dfs_nodes,
+                                                dfs_edges,
+                                                scc_members
+                                            ),
+                                        true -> {
+                                            match target_block == block_index {
+                                                true -> {
+                                                    on_cycle[block_index] = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            match disc[target_block] == 0u64 {
+                                                true ->
+                                                    match dfs_length < 64u64 && tarjan_length < 64u64 && next_time < 1024u64 {
+                                                        true -> {
+                                                            disc[target_block] = next_time;
+                                                            low[target_block] = next_time;
+                                                            on_stack[target_block] = true;
+                                                            tarjan_stack[tarjan_length] = target_block;
+                                                            dfs_nodes[dfs_length] = target_block;
+                                                            dfs_edges[dfs_length] = succ_offsets[target_block] as u64;
+                                                            run_assembly_tarjan_dfs(
+                                                                budget - 1u64,
+                                                                block_count,
+                                                                reachable,
+                                                                succ_offsets,
+                                                                succ_targets,
+                                                                dfs_length + 1u64,
+                                                                tarjan_length + 1u64,
+                                                                next_time + 1u64,
+                                                                disc,
+                                                                low,
+                                                                on_stack,
+                                                                on_cycle,
+                                                                tarjan_stack,
+                                                                dfs_nodes,
+                                                                dfs_edges,
+                                                                scc_members
+                                                            )
+                                                        },
+                                                        false -> next_time
+                                                    },
+                                                false -> {
+                                                    let cur_low: u64 = low[block_index];
+                                                    let target_disc: u64 = disc[target_block];
+                                                    match on_stack[target_block] && target_disc < cur_low {
+                                                        true -> {
+                                                            low[block_index] = target_disc;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    run_assembly_tarjan_dfs(
+                                                        budget - 1u64,
+                                                        block_count,
+                                                        reachable,
+                                                        succ_offsets,
+                                                        succ_targets,
+                                                        dfs_length,
+                                                        tarjan_length,
+                                                        next_time,
+                                                        disc,
+                                                        low,
+                                                        on_stack,
+                                                        on_cycle,
+                                                        tarjan_stack,
+                                                        dfs_nodes,
+                                                        dfs_edges,
+                                                        scc_members
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false -> {
+                            match top_index > 0u64 {
+                                true -> {
+                                    let parent_block: u64 = dfs_nodes[top_index - 1u64];
+                                    match parent_block < 64u64 {
+                                        true -> {
+                                            let child_low: u64 = low[block_index];
+                                            let parent_low: u64 = low[parent_block];
+                                            match child_low < parent_low {
+                                                true -> {
+                                                    low[parent_block] = child_low;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            let next_tarjan_length: u64 = match low[block_index] == disc[block_index] {
+                                false -> tarjan_length,
+                                true -> {
+                                    let popped: AssemblySccPopResult = pop_assembly_scc_members(
+                                        64u64,
+                                        block_index,
+                                        tarjan_length,
+                                        0u64,
+                                        tarjan_stack,
+                                        on_stack,
+                                        scc_members
+                                    );
+                                    match popped.member_count > 1u64 {
+                                        true -> {
+                                            _ = mark_assembly_scc_cycle_members(0u64, popped.member_count, scc_members, on_cycle);
+                                        },
+                                        false -> {}
+                                    };
+                                    popped.tarjan_length
+                                }
+                            };
+                            run_assembly_tarjan_dfs(
+                                budget - 1u64,
+                                block_count,
+                                reachable,
+                                succ_offsets,
+                                succ_targets,
+                                top_index,
+                                next_tarjan_length,
+                                next_time,
+                                disc,
+                                low,
+                                on_stack,
+                                on_cycle,
+                                tarjan_stack,
+                                dfs_nodes,
+                                dfs_edges,
+                                scc_members
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_assembly_scc_roots(
+    start_block: u64,
+    block_count: u64,
+    reachable: @[bool],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    next_time: u64,
+    disc: @mutable [u64; 64],
+    low: @mutable [u64; 64],
+    on_stack: @mutable [bool; 64],
+    on_cycle: @mutable [bool; 64],
+    tarjan_stack: @mutable [u64; 64],
+    dfs_nodes: @mutable [u64; 64],
+    dfs_edges: @mutable [u64; 64],
+    scc_members: @mutable [u64; 64]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires succ_targets.length <= 4096u64
+    requires start_block <= block_count
+    requires next_time <= 1024u64
+    terminates by block_count - start_block
+{
+    transition start_block == block_count {
+        true -> next_time,
+        false ->
+            match !reachable[start_block] || disc[start_block] != 0u64 || next_time >= 1024u64 {
+                true ->
+                    scan_assembly_scc_roots(
+                        start_block + 1u64,
+                        block_count,
+                        reachable,
+                        succ_offsets,
+                        succ_targets,
+                        next_time,
+                        disc,
+                        low,
+                        on_stack,
+                        on_cycle,
+                        tarjan_stack,
+                        dfs_nodes,
+                        dfs_edges,
+                        scc_members
+                    ),
+                false -> {
+                    disc[start_block] = next_time;
+                    low[start_block] = next_time;
+                    on_stack[start_block] = true;
+                    tarjan_stack[0u64] = start_block;
+                    dfs_nodes[0u64] = start_block;
+                    dfs_edges[0u64] = succ_offsets[start_block] as u64;
+                    let dfs_budget: u64 = (block_count * 4u64) + (succ_targets.length * 2u64) + 1u64;
+                    let updated_time: u64 = run_assembly_tarjan_dfs(
+                        dfs_budget,
+                        block_count,
+                        reachable,
+                        succ_offsets,
+                        succ_targets,
+                        1u64,
+                        1u64,
+                        next_time + 1u64,
+                        disc,
+                        low,
+                        on_stack,
+                        on_cycle,
+                        tarjan_stack,
+                        dfs_nodes,
+                        dfs_edges,
+                        scc_members
+                    );
+                    let bounded_time: u64 = match updated_time <= 1024u64 {
+                        true -> updated_time,
+                        false -> 1024u64
+                    };
+                    scan_assembly_scc_roots(
+                        start_block + 1u64,
+                        block_count,
+                        reachable,
+                        succ_offsets,
+                        succ_targets,
+                        bounded_time,
+                        disc,
+                        low,
+                        on_stack,
+                        on_cycle,
+                        tarjan_stack,
+                        dfs_nodes,
+                        dfs_edges,
+                        scc_members
+                    )
+                }
+            }
+    }
+}
+
+machine find_first_unranked_cyclic_step(
+    block_index: u64,
+    block_count: u64,
+    reachable: @[bool],
+    has_ranking: @[bool],
+    on_cycle: @[bool; 64]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count <= has_ranking.length
+    requires block_index <= block_count
+    ensures result <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index == block_count {
+        true -> block_count,
+        false ->
+            match reachable[block_index] && !has_ranking[block_index] && on_cycle[block_index] {
+                true -> block_index,
+                false -> find_first_unranked_cyclic_step(block_index + 1u64, block_count, reachable, has_ranking, on_cycle)
+            }
+    }
+}
+
+// Mirrors `assembly_graph::mark_cyclic_reachable_blocks_scc`: finds the first
+// reachable cyclic assembly block lacking a `terminates by` ranking in O(B + E)
+// via single-pass iterative Tarjan SCC. Returns `block_count` if all cyclic
+// reachable blocks are ranked.
+public machine find_first_unranked_cyclic_block_scc(
+    block_count: u64,
+    reachable: @[bool],
+    has_ranking: @[bool],
+    succ_offsets: @[u32],
+    succ_targets: @[u32]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count <= has_ranking.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires succ_targets.length <= 4096u64
+    ensures result <= block_count
+{
+    mutable disc: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable low: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable on_stack: [bool; 64] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable on_cycle: [bool; 64] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable tarjan_stack: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable dfs_nodes: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable dfs_edges: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable scc_members: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    _ = scan_assembly_scc_roots(
+        0u64,
+        block_count,
+        reachable,
+        succ_offsets,
+        succ_targets,
+        1u64,
+        @mutable disc,
+        @mutable low,
+        @mutable on_stack,
+        @mutable on_cycle,
+        @mutable tarjan_stack,
+        @mutable dfs_nodes,
+        @mutable dfs_edges,
+        @mutable scc_members
+    );
+    find_first_unranked_cyclic_step(0u64, block_count, reachable, has_ranking, @on_cycle)
+}
+
+machine init_assembly_must_init_step(
+    block_index: u64,
+    block_count: u64,
+    all_scratch_mask: u64,
+    reachable: @[bool],
+    block_gen: @[u64],
+    block_kill: @[u64],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires block_count <= reachable.length
+    requires block_count <= block_gen.length
+    requires block_count <= block_kill.length
+    requires block_count <= in_init.length
+    requires block_count <= out_init.length
+    requires block_count <= in_worklist.length
+    requires block_index <= block_count
+    requires worklist_length <= worklist.length
+    terminates by block_count - block_index
+{
+    transition block_index == block_count {
+        true -> worklist_length,
+        false -> {
+            let entry_bits: u64 = match block_index > 0u64 && reachable[block_index] {
+                true -> all_scratch_mask,
+                false -> 0u64
+            };
+            in_init[block_index] = entry_bits;
+            let exit_bits: u64 = match reachable[block_index] {
+                true -> (entry_bits & (18446744073709551615u64 ^ block_kill[block_index])) | block_gen[block_index],
+                false -> 0u64
+            };
+            out_init[block_index] = exit_bits;
+            match block_index > 0u64 && reachable[block_index] && worklist_length < worklist.length && block_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[block_index] = true;
+                    worklist[worklist_length] = block_index as u32;
+                    init_assembly_must_init_step(
+                        block_index + 1u64,
+                        block_count,
+                        all_scratch_mask,
+                        reachable,
+                        block_gen,
+                        block_kill,
+                        in_init,
+                        out_init,
+                        in_worklist,
+                        worklist,
+                        worklist_length + 1u64
+                    )
+                },
+                false -> {
+                    in_worklist[block_index] = false;
+                    init_assembly_must_init_step(
+                        block_index + 1u64,
+                        block_count,
+                        all_scratch_mask,
+                        reachable,
+                        block_gen,
+                        block_kill,
+                        in_init,
+                        out_init,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine intersect_pred_out_init_step(
+    pred_edge_index: u64,
+    pred_edge_end: u64,
+    block_count: u64,
+    pred_sources: @[u32],
+    out_init: @[u64],
+    accumulated_mask: u64
+) -> u64
+    requires pred_edge_end <= pred_sources.length
+    requires pred_edge_index <= pred_edge_end
+    requires block_count <= out_init.length
+    terminates by pred_edge_end - pred_edge_index
+{
+    transition pred_edge_index == pred_edge_end {
+        true -> accumulated_mask,
+        false -> {
+            let pred_block: u64 = pred_sources[pred_edge_index] as u64;
+            let next_mask: u64 = match pred_block < block_count && pred_block < out_init.length {
+                true -> accumulated_mask & out_init[pred_block],
+                false -> accumulated_mask
+            };
+            intersect_pred_out_init_step(pred_edge_index + 1u64, pred_edge_end, block_count, pred_sources, out_init, next_mask)
+        }
+    }
+}
+
+machine enqueue_assembly_succs_step(
+    succ_edge_index: u64,
+    succ_edge_end: u64,
+    block_count: u64,
+    reachable: @[bool],
+    succ_targets: @[u32],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires succ_edge_end <= succ_targets.length
+    requires succ_edge_index <= succ_edge_end
+    requires block_count <= reachable.length
+    requires block_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    ensures result <= worklist.length
+    terminates by succ_edge_end - succ_edge_index
+{
+    transition succ_edge_index == succ_edge_end {
+        true -> worklist_length,
+        false -> {
+            let succ_block: u64 = succ_targets[succ_edge_index] as u64;
+            match succ_block > 0u64 && succ_block < block_count && succ_block < reachable.length && succ_block < in_worklist.length && reachable[succ_block]
+                    && !in_worklist[succ_block] && worklist_length < worklist.length && succ_block <= 4294967295u64 {
+                true -> {
+                    in_worklist[succ_block] = true;
+                    worklist[worklist_length] = succ_block as u32;
+                    enqueue_assembly_succs_step(
+                        succ_edge_index + 1u64,
+                        succ_edge_end,
+                        block_count,
+                        reachable,
+                        succ_targets,
+                        in_worklist,
+                        worklist,
+                        worklist_length + 1u64
+                    )
+                },
+                false ->
+                    enqueue_assembly_succs_step(
+                        succ_edge_index + 1u64,
+                        succ_edge_end,
+                        block_count,
+                        reachable,
+                        succ_targets,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    )
+            }
+        }
+    }
+}
+
+machine assembly_must_init_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    block_count: u64,
+    all_scratch_mask: u64,
+    reachable: @[bool],
+    block_gen: @[u64],
+    block_kill: @[u64],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    pred_offsets: @[u32],
+    pred_sources: @[u32],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count <= block_gen.length
+    requires block_count <= block_kill.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires block_count + 1u64 <= pred_offsets.length
+    requires block_count <= in_init.length
+    requires block_count <= out_init.length
+    requires block_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let block_index: u64 = worklist[remaining_length] as u64;
+            match block_index > 0u64 && block_index < block_count && block_index + 1u64 < pred_offsets.length && block_index + 1u64 < succ_offsets.length {
+                false ->
+                    assembly_must_init_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        block_count,
+                        all_scratch_mask,
+                        reachable,
+                        block_gen,
+                        block_kill,
+                        succ_offsets,
+                        succ_targets,
+                        pred_offsets,
+                        pred_sources,
+                        in_init,
+                        out_init,
+                        in_worklist,
+                        worklist
+                    ),
+                true -> {
+                    in_worklist[block_index] = false;
+                    let pred_start: u64 = pred_offsets[block_index] as u64;
+                    let pred_end: u64 = pred_offsets[block_index + 1u64] as u64;
+                    let next_in: u64 = match pred_start < pred_end && pred_end <= pred_sources.length {
+                        true -> intersect_pred_out_init_step(pred_start, pred_end, block_count, pred_sources, out_init, all_scratch_mask),
+                        false -> 0u64
+                    };
+                    let next_length: u64 = match next_in == in_init[block_index] {
+                        true -> remaining_length,
+                        false -> {
+                            in_init[block_index] = next_in;
+                            let next_out: u64 = (next_in & (18446744073709551615u64 ^ block_kill[block_index])) | block_gen[block_index];
+                            match next_out == out_init[block_index] {
+                                true -> remaining_length,
+                                false -> {
+                                    out_init[block_index] = next_out;
+                                    let succ_start: u64 = succ_offsets[block_index] as u64;
+                                    let succ_end: u64 = succ_offsets[block_index + 1u64] as u64;
+                                    match succ_start <= succ_end && succ_end <= succ_targets.length {
+                                        true ->
+                                            enqueue_assembly_succs_step(
+                                                succ_start,
+                                                succ_end,
+                                                block_count,
+                                                reachable,
+                                                succ_targets,
+                                                in_worklist,
+                                                worklist,
+                                                remaining_length
+                                            ),
+                                        false -> remaining_length
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    assembly_must_init_worklist_loop(
+                        budget - 1u64,
+                        next_length,
+                        block_count,
+                        all_scratch_mask,
+                        reachable,
+                        block_gen,
+                        block_kill,
+                        succ_offsets,
+                        succ_targets,
+                        pred_offsets,
+                        pred_sources,
+                        in_init,
+                        out_init,
+                        in_worklist,
+                        worklist
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `assembly_graph::solve_assembly_must_init_worklist`: computes
+// must-initialized 64-slot scratch bitsets at each reachable block entry via a
+// forward CFG worklist over flat successor/predecessor CSR tables.
+public machine solve_assembly_must_init_worklist(
+    block_count: u64,
+    all_scratch_mask: u64,
+    reachable: @[bool],
+    block_gen: @[u64],
+    block_kill: @[u64],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    pred_offsets: @[u32],
+    pred_sources: @[u32],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires block_count <= 64u64
+    requires block_count <= reachable.length
+    requires block_count <= block_gen.length
+    requires block_count <= block_kill.length
+    requires block_count + 1u64 <= succ_offsets.length
+    requires block_count + 1u64 <= pred_offsets.length
+    requires block_count <= in_init.length
+    requires block_count <= out_init.length
+    requires block_count <= in_worklist.length
+    requires block_count <= worklist.length
+{
+    let initial_length: u64 = init_assembly_must_init_step(
+        0u64,
+        block_count,
+        all_scratch_mask,
+        reachable,
+        block_gen,
+        block_kill,
+        in_init,
+        out_init,
+        in_worklist,
+        worklist,
+        0u64
+    );
+    let budget: u64 = (block_count * 65u64) + 1u64;
+    match initial_length <= worklist.length {
+        true ->
+            assembly_must_init_worklist_loop(
+                budget,
+                initial_length,
+                block_count,
+                all_scratch_mask,
+                reachable,
+                block_gen,
+                block_kill,
+                succ_offsets,
+                succ_targets,
+                pred_offsets,
+                pred_sources,
+                in_init,
+                out_init,
+                in_worklist,
+                worklist
+            ),
+        false -> 0u64
+    }
+}
