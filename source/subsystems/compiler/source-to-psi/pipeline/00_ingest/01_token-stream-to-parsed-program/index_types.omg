@@ -952,6 +952,23 @@ public machine try_record_type_eq_req(
 }
 
 // Skip a `reaches <expr>` / `crashes <expr>` / `satisfies <Trait::op>` clause body up to the next clause keyword, '{', or ';' (strictly 2-state).
+// Only the suffix of a completed signature or conformance can introduce
+// a retired binding. A path segment, alias or parameter may be named via.
+public machine retired_binding_suffix(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    cur: u64
+) -> bool {
+    transition cur > 1 && cur <= ts.count && cur < |lex|::TOK_CAP && ts.tokens[cur].kind == |lex|::TOK_IDENT && ts.tokens[cur].len == 3 {
+        true -> {
+            let previous: u16 = |icor|::tok_kind(ts, cur - 1);
+            (previous == |lex|::TOK_RPAREN || previous == |lex|::TOK_RBRACKET || previous == |lex|::TOK_IDENT || previous == |lex|::TOK_GT || previous == |lex|::TOK_SHR)
+                && |icor|::span_eq_lit(src, ts.tokens[cur].start, 3, "via")
+        },
+        _ -> false
+    }
+}
+
 public machine skip_effect_clause_ex(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -979,7 +996,7 @@ public machine skip_effect_clause_ex(
                 let k: u16 = ts.tokens[cur].kind;
                 let is_stop: bool = k == |lex|::TOK_LBRACE || |icor|::is_header_clause_kw(k) || (depth == 0 && |icor|::is_ctx_clause_ident(src, ts, cur) != 0);
                 match {
-                    depth == 0 && is_stop -> cur,
+                    depth == 0 && (is_stop || (track_angles && retired_binding_suffix(src, ts, cur))) -> cur,
                     depth == 0 && k == |lex|::TOK_SEMI && allow_semi -> cur,
                     depth == 0 && k == |lex|::TOK_SEMI -> 0,
                     ((track_angles && k == |lex|::TOK_LT) || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 ->
@@ -5081,30 +5098,19 @@ public machine m16_check_type_span(
     }
 }
 
-machine span_eq_lit_m18(
-    src: @[u8],
-    s: u64,
-    l: u64,
-    lit: @[u8]
-) -> bool {
-    |icor|::span_eq_lit(src, s, l, lit)
-}
-
 public machine check_m18_retired_tokens(
     src: @[u8],
     ts: @|lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> bool {
-    let k_via: [u8; 3] = "via";
     let k_ext: [u8; 15] = "ExternalBinding";
     let k_asm_c: [u8; 23] = "assume_binding_contract";
-    walk(src, ts, prog, @k_via[..], @k_ext[..], @k_asm_c[..], 1)
+    walk(src, ts, prog, @k_ext[..], @k_asm_c[..], 1)
 
     machine walk(
         src: @[u8],
         ts: @|lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        k_via: @[u8],
         k_ext: @[u8],
         k_asm_c: @[u8],
         i: u64
@@ -5120,13 +5126,12 @@ public machine check_m18_retired_tokens(
                         let s: u64 = t.start;
                         let l: u64 = t.len;
                         transition {
-                            l == 3 && span_eq_lit_m18(src, s, l, k_via) -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),
-                            l == 15 && span_eq_lit_m18(src, s, l, k_ext) -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),
-                            l == 23 && span_eq_lit_m18(src, s, l, k_asm_c) -> fail_m18(prog, |arena|::CHK_ASSUMED_CONTRACT_REMOVED, s),
-                            _ -> walk(src, ts, prog, k_via, k_ext, k_asm_c, i + 1)
+                            l == 15 && |icor|::span_eq_lit(src, s, l, k_ext) -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),
+                            l == 23 && |icor|::span_eq_lit(src, s, l, k_asm_c) -> fail_m18(prog, |arena|::CHK_ASSUMED_CONTRACT_REMOVED, s),
+                            _ -> walk(src, ts, prog, k_ext, k_asm_c, i + 1)
                         }
                     },
-                    _ -> walk(src, ts, prog, k_via, k_ext, k_asm_c, i + 1)
+                    _ -> walk(src, ts, prog, k_ext, k_asm_c, i + 1)
                 }
             },
             _ -> true
