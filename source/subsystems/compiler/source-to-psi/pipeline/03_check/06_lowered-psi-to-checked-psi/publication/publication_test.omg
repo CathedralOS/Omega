@@ -17,8 +17,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -227,4 +226,71 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
     assert_true(total_children == 3u64);
     assert_true(dom_offsets[0u64] == 0u64 && dom_offsets[1u64] == 2u64 && dom_offsets[2u64] == 3u64 && dom_offsets[3u64] == 3u64 && dom_offsets[4u64] == 3u64);
     assert_true(dom_children[0u64] == 10u64 && dom_children[1u64] == 20u64 && dom_children[2u64] == 30u64);
+}
+
+public machine test_dead_scalar_and_loop_param_source_worklists()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+{
+    // Dead pure scalar chain:
+    //   v0 (protected, use_count = 1)
+    //   v1 = op(v0) (eliminable, used by v2 -> use_count = 1)
+    //   v2 = op(v1, v1) (eliminable, duplicate operand -> use_count = 0)
+    //   v3 = op(v0) (non-eliminable, use_count = 0)
+    // Worklist eliminates v2 -> decrements v1 twice? Wait: v2 uses v1 twice so initial use_count[v1] = 2!
+    let has_op_a: [bool; 4] = [false, true, true, true];
+    let op_a: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
+    let has_op_b: [bool; 4] = [false, false, true, false];
+    let op_b: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
+    let is_elim: [bool; 4] = [false, true, true, false];
+    mutable use_counts: [u32; 4] = [3u32, 2u32, 0u32, 0u32];
+    mutable eliminated: [bool; 4] = [false, false, false, false];
+    mutable dead_worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let elim_count: u64 = |vp|::eliminate_dead_pure_scalars_worklist(
+        4u64,
+        @has_op_a[..],
+        @op_a[..],
+        @has_op_b[..],
+        @op_b[..],
+        @is_elim[..],
+        @mutable use_counts[..],
+        @mutable eliminated[..],
+        @mutable dead_worklist[..]
+    );
+    assert_true(elim_count == 2u64);
+    assert_true(!eliminated[0u64] && eliminated[1u64] && eliminated[2u64] && !eliminated[3u64]);
+    assert_true(use_counts[0u64] == 2u32 && use_counts[1u64] == 0u32);
+
+    // Loop-invariant block parameter worklist (matches Rust unit test):
+    //   0: Single(10) -> 1
+    //   1 <-> 2 (cycle) -> both Single(10)
+    //   2 -> 3 (initially Single(20)) -> NonUniform
+    //   3 -> 4 (Unseen) -> NonUniform
+    let dep_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 5u32, 5u32];
+    let dep_targets: [u32; 5] = [1u32, 2u32, 1u32, 3u32, 4u32];
+    mutable param_slots: [|vp|::UniformArgSlot; 5] = [
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 10u64 },
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 },
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 },
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 20u64 },
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
+    ];
+    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable param_worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let leftover: u64 = |vp|::solve_loop_param_sources_worklist(
+        5u64,
+        @dep_offsets[..],
+        @dep_targets[..],
+        @mutable param_slots[..],
+        @mutable in_worklist[..],
+        @mutable param_worklist[..]
+    );
+    assert_true(leftover == 0u64);
+    assert_true(param_slots[0u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[0u64].value_id == 10u64);
+    assert_true(param_slots[1u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[1u64].value_id == 10u64);
+    assert_true(param_slots[2u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[2u64].value_id == 10u64);
+    assert_true(param_slots[3u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+    assert_true(param_slots[4u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
 }

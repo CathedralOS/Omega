@@ -1764,48 +1764,78 @@ fn is_dead_eliminable_pure_scalar(kind: &OperationKind) -> bool {
 }
 
 /// Replaces unused pure, check-free, non-constant scalar ops with a zero
-/// constant of the same type (to fixed point), preserving `ValueId` and source sites.
+/// constant of the same type (to fixed point) in O(Ops) via a use-count
+/// worklist, preserving `ValueId` and source sites.
 fn eliminate_dead_pure_scalars(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
-    loop {
-        let mut used = protected.clone();
-        for block in &mut machine.blocks {
-            for operation in &mut block.operations {
-                operation.kind.map_scalar_uses(&mut |id| {
-                    used.insert(id);
-                    id
-                });
-            }
-            block.terminator.map_scalar_uses(&mut |id| {
-                used.insert(id);
+    let mut use_counts: IdTable<ValueId, u32> =
+        tables.values.map(|id, _| u32::from(protected.contains(id)));
+    let mut eliminable_defs: IdTable<ValueId, Option<(usize, usize)>> =
+        tables.values.map(|_, _| None);
+
+    for (block_position, block) in machine.blocks.iter_mut().enumerate() {
+        for (operation_position, operation) in block.operations.iter_mut().enumerate() {
+            operation.kind.map_scalar_uses(&mut |id| {
+                if let Some(count) = use_counts.get_mut(id) {
+                    *count = count.saturating_add(1);
+                }
                 id
             });
-        }
-        let mut changed = false;
-        for block in &mut machine.blocks {
-            for operation in &mut block.operations {
-                let Some(result) = operation.result.scalar() else {
-                    continue;
-                };
-                if result.qualifications != ScalarQualificationSetId::ZERO
-                    || used.contains(result.id)
-                    || !is_dead_eliminable_pure_scalar(&operation.kind)
-                {
-                    continue;
-                }
-                if let Some(replacement) = zero_constant(result.scalar_type) {
-                    operation.kind = replacement;
-                    changed = true;
-                }
+            let Some(result) = operation.result.scalar() else {
+                continue;
+            };
+            if result.qualifications == ScalarQualificationSetId::ZERO
+                && is_dead_eliminable_pure_scalar(&operation.kind)
+                && zero_constant(result.scalar_type).is_some()
+                && let Some(slot) = eliminable_defs.get_mut(result.id)
+            {
+                *slot = Some((block_position, operation_position));
             }
         }
-        if !changed {
-            break;
+        block.terminator.map_scalar_uses(&mut |id| {
+            if let Some(count) = use_counts.get_mut(id) {
+                *count = count.saturating_add(1);
+            }
+            id
+        });
+    }
+
+    let mut worklist = Vec::new();
+    for (value_id, def_site) in eliminable_defs.iter() {
+        if def_site.is_some() && use_counts.get(value_id).copied().unwrap_or(0) == 0 {
+            worklist.push(value_id);
         }
+    }
+
+    while let Some(value_id) = worklist.pop() {
+        let Some((block_position, operation_position)) =
+            eliminable_defs.get_mut(value_id).and_then(Option::take)
+        else {
+            continue;
+        };
+        let operation = &mut machine.blocks[block_position].operations[operation_position];
+        let Some(result) = operation.result.scalar() else {
+            continue;
+        };
+        let Some(replacement) = zero_constant(result.scalar_type) else {
+            continue;
+        };
+        operation.kind.map_scalar_uses(&mut |operand_id| {
+            if let Some(count) = use_counts.get_mut(operand_id)
+                && *count > 0
+            {
+                *count -= 1;
+                if *count == 0 && eliminable_defs.get(operand_id).copied().flatten().is_some() {
+                    worklist.push(operand_id);
+                }
+            }
+            operand_id
+        });
+        operation.kind = replacement;
     }
 }
 
@@ -2174,7 +2204,7 @@ fn natural_loops(machine: &TerminalMachine, graph: &crate::Graph) -> Vec<Natural
     loops
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParamSource {
     Unseen,
     Outside(ValueId),
@@ -2256,6 +2286,54 @@ impl FlatIncomingArgs {
     }
 }
 
+fn solve_loop_param_sources_worklist(
+    param_states: &mut [ParamSource],
+    dep_edges: &mut Vec<(usize, usize)>,
+) {
+    let param_count = param_states.len();
+    if param_count == 0 || dep_edges.is_empty() {
+        return;
+    }
+    dep_edges.sort_unstable();
+    dep_edges.dedup();
+    let mut offsets = vec![0usize; param_count + 1];
+    for &(source_param, _) in dep_edges.iter() {
+        offsets[source_param + 1] += 1;
+    }
+    for param_index in 0..param_count {
+        offsets[param_index + 1] += offsets[param_index];
+    }
+    let targets: Vec<usize> = dep_edges
+        .iter()
+        .map(|&(_, target_param)| target_param)
+        .collect();
+
+    let mut in_worklist = vec![false; param_count];
+    let mut worklist = Vec::with_capacity(param_count);
+    for (param_index, &state) in param_states.iter().enumerate() {
+        if state != ParamSource::Unseen {
+            in_worklist[param_index] = true;
+            worklist.push(param_index);
+        }
+    }
+    while let Some(source_param) = worklist.pop() {
+        in_worklist[source_param] = false;
+        let source_state = param_states[source_param];
+        let start = offsets[source_param];
+        let end = offsets[source_param + 1];
+        for &target_param in &targets[start..end] {
+            let next = param_states[target_param].join(source_state);
+            if next != param_states[target_param] {
+                param_states[target_param] = next;
+                if !in_worklist[target_param] {
+                    in_worklist[target_param] = true;
+                    worklist.push(target_param);
+                }
+            }
+        }
+    }
+}
+
 /// Resolve loop-local block parameters that always carry the same outside
 /// dominating value on every arrival into and within `natural_loop`.
 fn loop_invariant_block_parameters(
@@ -2267,93 +2345,70 @@ fn loop_invariant_block_parameters(
     outside_invariant: &IdSet<ValueId>,
     value_types: &IdTable<ValueId, Option<QualifiedScalarType>>,
 ) -> (IdTable<ValueId, Option<ValueId>>, bool) {
-    let mut param_sources: IdTable<ValueId, Option<ParamSource>> = tables.values.map(|_, _| None);
-    let mut loop_param_blocks = Vec::new();
-    let mut has_params = false;
+    let mut param_slot_by_id: IdTable<ValueId, Option<usize>> = tables.values.map(|_, _| None);
+    let mut param_entries: Vec<(BlockId, usize, ValueId, QualifiedScalarType)> = Vec::new();
     for block in &machine.blocks {
         if !natural_loop.blocks.contains(block.id) || block.parameters.is_empty() {
             continue;
         }
-        loop_param_blocks.push(block.id);
-        for formal in &block.parameters {
-            if let Some(slot) = param_sources.get_mut(formal.id) {
-                *slot = Some(ParamSource::Unseen);
-                has_params = true;
+        for (position, formal) in block.parameters.iter().enumerate() {
+            let param_index = param_entries.len();
+            if let Some(slot) = param_slot_by_id.get_mut(formal.id) {
+                *slot = Some(param_index);
+                param_entries.push((block.id, position, formal.id, formal.value_type()));
             }
         }
     }
     let mut resolved: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
-    if !has_params {
+    if param_entries.is_empty() {
         return (resolved, false);
     }
 
-    loop {
-        let mut changed = false;
-        for &block_id in &loop_param_blocks {
-            let block_slot = block_index(block_id);
-            let block = &machine.blocks[block_slot];
-            let arrival_count = incoming_args.arrival_count(block_slot);
-            let expected_preds = graph.predecessors(block_id).map(|p| p.len()).unwrap_or(0);
-            let complete_arrivals = arrival_count > 0 && arrival_count == expected_preds;
-            for (position, formal) in block.parameters.iter().enumerate() {
-                let current = param_sources
-                    .get(formal.id)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(ParamSource::Varying);
-                if current == ParamSource::Varying {
-                    continue;
+    let mut param_states = vec![ParamSource::Unseen; param_entries.len()];
+    let mut dep_edges: Vec<(usize, usize)> = Vec::new();
+    for (param_index, &(block_id, position, formal_id, _)) in param_entries.iter().enumerate() {
+        let block_slot = block_index(block_id);
+        let arrival_count = incoming_args.arrival_count(block_slot);
+        let expected_preds = graph.predecessors(block_id).map(|p| p.len()).unwrap_or(0);
+        let complete_arrivals = arrival_count > 0 && arrival_count == expected_preds;
+        if !complete_arrivals {
+            param_states[param_index] = ParamSource::Varying;
+            continue;
+        }
+        let mut base = ParamSource::Unseen;
+        for args in incoming_args.arrivals(block_slot) {
+            let Some(&arg) = args.get(position) else {
+                base = ParamSource::Varying;
+                break;
+            };
+            if arg == formal_id {
+                continue;
+            }
+            if outside_invariant.contains(arg) {
+                base = base.join(ParamSource::Outside(arg));
+                if base == ParamSource::Varying {
+                    break;
                 }
-                let next = if !complete_arrivals {
-                    ParamSource::Varying
-                } else {
-                    let mut joined = ParamSource::Unseen;
-                    for args in incoming_args.arrivals(block_slot) {
-                        let Some(&arg) = args.get(position) else {
-                            joined = ParamSource::Varying;
-                            break;
-                        };
-                        let incoming = if arg == formal.id {
-                            ParamSource::Unseen
-                        } else if outside_invariant.contains(arg) {
-                            ParamSource::Outside(arg)
-                        } else if let Some(source) = param_sources.get(arg).copied().flatten() {
-                            source
-                        } else {
-                            ParamSource::Varying
-                        };
-                        joined = joined.join(incoming);
-                        if joined == ParamSource::Varying {
-                            break;
-                        }
-                    }
-                    joined
-                };
-                if next != current
-                    && let Some(slot) = param_sources.get_mut(formal.id)
-                {
-                    *slot = Some(next);
-                    changed = true;
-                }
+            } else if let Some(dep_param) = param_slot_by_id.get(arg).copied().flatten() {
+                dep_edges.push((dep_param, param_index));
+            } else {
+                base = ParamSource::Varying;
+                break;
             }
         }
-        if !changed {
-            break;
-        }
+        param_states[param_index] = base;
     }
 
+    solve_loop_param_sources_worklist(&mut param_states, &mut dep_edges);
+
     let mut has_resolved = false;
-    for &block_id in &loop_param_blocks {
-        let block = &machine.blocks[block_index(block_id)];
-        for formal in &block.parameters {
-            if let Some(ParamSource::Outside(source)) =
-                param_sources.get(formal.id).copied().flatten()
-                && value_types.get(source).copied().flatten() == Some(formal.value_type())
-                && let Some(slot) = resolved.get_mut(formal.id)
-            {
-                *slot = Some(source);
-                has_resolved = true;
-            }
+    for (param_index, &(_, _, formal_id, formal_type)) in param_entries.iter().enumerate() {
+        if let ParamSource::Outside(source) = param_states[param_index]
+            && value_types.get(source).copied().flatten() == Some(formal_type)
+            && let Some(slot) = resolved.get_mut(formal_id)
+        {
+            *slot = Some(source);
+            has_resolved = true;
         }
     }
     (resolved, has_resolved)
@@ -2464,61 +2519,115 @@ fn hoist_loop_invariant_scalars(
         let mut invariant_ops = IdSet::default();
         let mut candidates: Vec<(BlockId, OperationId, ValueId, bool, [Option<ValueId>; 2])> =
             Vec::new();
-        loop {
-            let mut changed = false;
-            for &block_id in &loop_rpo {
-                let block = &machine.blocks[block_index(block_id)];
-                for operation in &block.operations {
-                    if invariant_ops.contains(operation.id)
-                        || protections.pinned_ops.contains(operation.id)
-                        || operation.static_reach_binding.is_some()
-                        || operation.required_contract.is_some()
-                        || operation.suspension_crossing.is_some()
-                    {
-                        continue;
-                    }
-                    let Some(result) = operation.result.scalar() else {
-                        continue;
-                    };
-                    let Some((is_constant, operands)) =
-                        hoistable_pure_scalar_operands(&operation.kind)
-                    else {
-                        continue;
-                    };
-                    let rewrites_operand = has_param_aliases
-                        && operands
-                            .into_iter()
-                            .flatten()
-                            .any(|operand| param_aliases.get(operand).copied().flatten().is_some());
-                    let is_comparison_or_boolean = matches!(
-                        operation.kind,
-                        OperationKind::BooleanNot { .. }
-                            | OperationKind::BooleanEqual { .. }
-                            | OperationKind::IntegerEqual { .. }
-                            | OperationKind::IntegerLessThan { .. }
-                            | OperationKind::IntegerLessOrEqual { .. }
-                    );
-                    if rewrites_operand
-                        && (is_comparison_or_boolean
-                            || protected_vals.contains(result.id)
-                            || protections.semantics_ops.contains(operation.id))
-                    {
-                        continue;
-                    }
-                    if operands
+        let mut pending_ops: Vec<(
+            BlockId,
+            OperationId,
+            ValueId,
+            bool,
+            [Option<ValueId>; 2],
+            u8,
+        )> = Vec::new();
+        let mut waiting_edges: Vec<(ValueId, usize)> = Vec::new();
+        let mut ready_values: std::collections::VecDeque<ValueId> =
+            std::collections::VecDeque::new();
+
+        for &block_id in &loop_rpo {
+            let block = &machine.blocks[block_index(block_id)];
+            for operation in &block.operations {
+                if invariant_ops.contains(operation.id)
+                    || protections.pinned_ops.contains(operation.id)
+                    || operation.static_reach_binding.is_some()
+                    || operation.required_contract.is_some()
+                    || operation.suspension_crossing.is_some()
+                {
+                    continue;
+                }
+                let Some(result) = operation.result.scalar() else {
+                    continue;
+                };
+                let Some((is_constant, operands)) = hoistable_pure_scalar_operands(&operation.kind)
+                else {
+                    continue;
+                };
+                let rewrites_operand = has_param_aliases
+                    && operands
                         .into_iter()
                         .flatten()
-                        .all(|operand| invariant_values.contains(operand))
+                        .any(|operand| param_aliases.get(operand).copied().flatten().is_some());
+                let is_comparison_or_boolean = matches!(
+                    operation.kind,
+                    OperationKind::BooleanNot { .. }
+                        | OperationKind::BooleanEqual { .. }
+                        | OperationKind::IntegerEqual { .. }
+                        | OperationKind::IntegerLessThan { .. }
+                        | OperationKind::IntegerLessOrEqual { .. }
+                );
+                if rewrites_operand
+                    && (is_comparison_or_boolean
+                        || protected_vals.contains(result.id)
+                        || protections.semantics_ops.contains(operation.id))
+                {
+                    continue;
+                }
+                let mut missing = [None; 2];
+                let mut missing_count = 0u8;
+                for operand in operands.into_iter().flatten() {
+                    if !invariant_values.contains(operand)
+                        && !missing[..missing_count as usize].contains(&Some(operand))
                     {
-                        invariant_ops.insert(operation.id);
-                        invariant_values.insert(result.id);
-                        candidates.push((block_id, operation.id, result.id, is_constant, operands));
-                        changed = true;
+                        missing[missing_count as usize] = Some(operand);
+                        missing_count += 1;
+                    }
+                }
+                if missing_count == 0 {
+                    invariant_ops.insert(operation.id);
+                    invariant_values.insert(result.id);
+                    candidates.push((block_id, operation.id, result.id, is_constant, operands));
+                    ready_values.push_back(result.id);
+                } else {
+                    let pending_index = pending_ops.len();
+                    pending_ops.push((
+                        block_id,
+                        operation.id,
+                        result.id,
+                        is_constant,
+                        operands,
+                        missing_count,
+                    ));
+                    for operand in missing.into_iter().flatten() {
+                        waiting_edges.push((operand, pending_index));
                     }
                 }
             }
-            if !changed {
-                break;
+        }
+        if !pending_ops.is_empty() && !ready_values.is_empty() {
+            waiting_edges.sort_unstable();
+            while let Some(ready_value) = ready_values.pop_front() {
+                let mut edge_index =
+                    waiting_edges.partition_point(|&(operand, _)| operand < ready_value);
+                while edge_index < waiting_edges.len() && waiting_edges[edge_index].0 == ready_value
+                {
+                    let pending_index = waiting_edges[edge_index].1;
+                    edge_index += 1;
+                    let entry = &mut pending_ops[pending_index];
+                    if entry.5 > 0 {
+                        entry.5 -= 1;
+                        if entry.5 == 0 {
+                            let (block_id, op_id, result_id, is_constant, operands, _) = *entry;
+                            if invariant_ops.insert(op_id) {
+                                invariant_values.insert(result_id);
+                                candidates.push((
+                                    block_id,
+                                    op_id,
+                                    result_id,
+                                    is_constant,
+                                    operands,
+                                ));
+                                ready_values.push_back(result_id);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -2571,5 +2680,41 @@ fn hoist_loop_invariant_scalars(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ParamSource, solve_loop_param_sources_worklist};
+    use semantic_vocabulary::ValueId;
+
+    #[test]
+    fn loop_param_sources_worklist_resolves_chains_cycles_and_conflicts() {
+        let outside_a = ValueId::new(10).unwrap();
+        let outside_b = ValueId::new(20).unwrap();
+        // Params:
+        //   0: Outside(10)
+        //   1 <-> 2 (cycle fed by 0 -> both settle to Outside(10))
+        //   3: fed by 2 and Outside(20) -> Varying
+        //   4: fed by 3 -> Varying
+        let mut states = vec![
+            ParamSource::Outside(outside_a),
+            ParamSource::Unseen,
+            ParamSource::Unseen,
+            ParamSource::Outside(outside_b),
+            ParamSource::Unseen,
+        ];
+        let mut dep_edges = vec![(0, 1), (1, 2), (2, 1), (2, 3), (3, 4), (0, 1)];
+        solve_loop_param_sources_worklist(&mut states, &mut dep_edges);
+        assert_eq!(
+            states,
+            vec![
+                ParamSource::Outside(outside_a),
+                ParamSource::Outside(outside_a),
+                ParamSource::Outside(outside_a),
+                ParamSource::Varying,
+                ParamSource::Varying,
+            ]
+        );
     }
 }
