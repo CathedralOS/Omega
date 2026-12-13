@@ -3219,6 +3219,8 @@ public machine scan_build_env(
     bstart: u64,
     bend: u64
 ) {
+    // Build token scanning must not clear a failure from Product collection.
+    let saved_err: u64 = st.err;
     let saved_start: u64 = st.src_start;
     let saved_end: u64 = st.src_end;
     st.src_start = bstart;
@@ -3228,7 +3230,7 @@ public machine scan_build_env(
     scan_build_loop(st, EXPR_FUEL);
     st.src_start = saved_start;
     st.src_end = saved_end;
-    st.err = 0;
+    st.err = saved_err;
 }
 
 machine scan_build_loop(
