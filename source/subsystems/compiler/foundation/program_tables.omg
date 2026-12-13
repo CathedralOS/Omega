@@ -1028,6 +1028,7 @@ public data Import [copy] {
 }
 
 public data Param [copy] {
+    elem_type: u16; // Known scalar element of a resolved signature, or zero.
     type_id: u16; // Resolved TypeId (0 if unresolved).
     lifetime_id: u8; // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
     name_start: u64; // Byte offset of parameter name in src.
@@ -2303,6 +2304,7 @@ public const MAX_STREAM_CONTRACTS: u64 = 32768;
 // Names for contract substitution refer to retained source, never to a
 // previous file window. Signatures without contracts omit the name.
 public data StreamParameter [copy] {
+    elem_type: u16;
     name_start: u32;
     name_len: u32;
     type_id: u16;
@@ -2470,7 +2472,128 @@ public data CanonModQual [copy] {
     resolved: bool;
 }
 
+// Stream summaries distinguish mutable slices until lowering supplies the
+// access mode to ParamTypeInfo. These markers are never emitted as Psi IDs.
+public const STREAM_MUTABLE_SLICE: u16 = 99;
+public const STREAM_NOMINAL: u16 = 100;
+
+public data StreamType [copy] {
+    type_id: u16;
+    elem_type: u16;
+}
+
 public machine resolve_stream_scalar_ty(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> u16 {
+    let shape: StreamType = resolve_stream_type(src, s, l);
+    shape.type_id
+}
+
+// Capture only facts that survive switching files. A nominal type in the
+// element position needs the declaring module's bindings.
+public machine resolve_stream_type(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> StreamType {
+    transition {
+        s < 1000000000 && l >= 2 && s < src.length && src[s] == 91 -> StreamType { type_id: 6, .. },
+        s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> {
+            let end: u64 = match l <= src.length - s {
+                true -> s + l,
+                _ -> src.length
+            };
+            transition {
+                end <= src.length && s + 8 <= end && canon_span_eq_lit(src, s + 1, 7, "mutable") -> reference(src, s + 8, end, true),
+                l >= 6 && canon_span_eq_lit(src, s + 1, 5, "write") -> StreamType { type_id: 18, .. },
+                end <= src.length && s + 1 <= end -> reference(src, s + 1, end, false),
+                _ -> StreamType { .. }
+            }
+        },
+        _ -> StreamType { type_id: stream_builtin(src, s, l), .. }
+    }
+
+    machine reference(
+        src: @[u8],
+        p: u64,
+        end: u64,
+        is_mut: bool
+    ) -> StreamType
+        requires p <= end, end <= src.length
+        terminates by end - p
+    {
+        transition {
+            p < end && space(src[p]) -> reference(src, p + 1, end, is_mut),
+            p < end && src[p] == 91 -> bracket(src, p + 1, end, end, end, is_mut),
+            _ -> borrow(is_mut)
+        }
+    }
+
+    machine borrow(
+        is_mut: bool
+    ) -> StreamType {
+        StreamType {
+            type_id: match is_mut {
+                true -> 8,
+                _ -> 7
+            },
+            ..
+        }
+    }
+
+    machine space(
+        b: u8
+    ) -> bool {
+        b == 32 || b == 9 || b == 10 || b == 13
+    }
+
+    machine bracket(
+        src: @[u8],
+        p: u64,
+        end: u64,
+        first: u64,
+        after: u64,
+        is_mut: bool
+    ) -> StreamType
+        requires p <= end, end <= src.length
+        terminates by end - p
+    {
+        transition {
+            p >= end -> StreamType { .. },
+            src[p] == 59 -> borrow(is_mut),
+            src[p] == 93 -> {
+                let elem: u16 = match first < after && after <= p {
+                    true -> stream_builtin(src, first, after - first),
+                    _ -> 0
+                };
+                StreamType {
+                    type_id: match is_mut {
+                        true -> STREAM_MUTABLE_SLICE,
+                        _ -> 10
+                    },
+                    elem_type: elem
+                }
+            },
+            space(src[p]) -> bracket(src, p + 1, end, first, after, is_mut),
+            _ ->
+                bracket(
+                    src,
+                    p + 1,
+                    end,
+                    match first == end {
+                        true -> p,
+                        _ -> first
+                    },
+                    p + 1,
+                    is_mut
+                )
+        }
+    }
+}
+
+machine stream_builtin(
     src: @[u8],
     s: u64,
     l: u64
@@ -2503,77 +2626,6 @@ public machine resolve_stream_scalar_ty(
         canon_span_eq_lit(src, s, l, @k_addr[..]) -> 24,
         canon_span_eq_lit(src, s, l, @k_f32[..]) -> 25,
         canon_span_eq_lit(src, s, l, @k_f64[..]) -> 26,
-        s < 1000000000 && l >= 2 && s < src.length && src[s] == 91 -> 6, // TY_ARRAY ([T; N])
-        s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> chk_at(src, s + 1, l - 1),
         _ -> 0
-    }
-    machine chk_at(
-        src: @[u8],
-        p1: u64,
-        rem: u64
-    ) -> u16
-        requires p1 < src.length
-    {
-        let k_mut: [u8; 7] = "mutable";
-        let k_wr: [u8; 5] = "write";
-        let end: u64 = match rem <= src.length - p1 {
-            true -> p1 + rem,
-            _ -> src.length
-        };
-        transition {
-            end <= src.length && src[p1] == 91 ->
-                match p1 + 1 <= end && bracket_has_semi(src, p1 + 1, end) {
-                    true -> 7,
-                    _ -> 10
-                },
-            end <= src.length && rem >= 7 && src.length - p1 >= 7 && p1 + 7 <= end && canon_span_eq_lit(src, p1, 7, @k_mut[..]) ->
-                chk_mut_after(src, p1 + 7, end),
-            rem >= 5 && canon_span_eq_lit(src, p1, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
-            _ -> 7 // TY_BORROW
-        }
-        machine chk_mut_after(
-            src: @[u8],
-            p: u64,
-            end: u64
-        ) -> u16
-            requires p <= end, end <= src.length
-            terminates by end - p
-        {
-            transition p < end {
-                true -> {
-                    let b: u8 = src[p];
-                    transition {
-                        b == 32 || b == 9 || b == 10 || b == 13 -> chk_mut_after(src, p + 1, end),
-                        b == 91 ->
-                            match bracket_has_semi(src, p + 1, end) {
-                                true -> 8,
-                                _ -> 99
-                            },
-                        _ -> 8
-                    }
-                },
-                _ -> 8
-            }
-        }
-        machine bracket_has_semi(
-            src: @[u8],
-            p: u64,
-            end: u64
-        ) -> bool
-            requires p <= end, end <= src.length
-            terminates by end - p
-        {
-            transition p < end {
-                true -> {
-                    let b: u8 = src[p];
-                    transition {
-                        b == 59 -> true,
-                        b == 93 -> false,
-                        _ -> bracket_has_semi(src, p + 1, end)
-                    }
-                },
-                _ -> false
-            }
-        }
     }
 }

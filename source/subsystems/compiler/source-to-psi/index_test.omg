@@ -1141,6 +1141,29 @@ machine index_last_stream_parameter(
     require_true(prog.param_count == 1 && prog.params[1].type_id == |psi|::TY_U64 && prog.param_flags[1] == |arena|::PARAM_ERASED);
 }
 
+machine index_stream_formal_shapes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "use box.omg as model; machine inputs(bytes: @[u8], target: @mutable [ u16 ], one: @|model|::Item, many: @[|model|::Item], fixed: @[u8; 4]) {}";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.param_ty_count == 5);
+    |arena|::reset_program(prog);
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, 0, 5, 0) == 1);
+    require_true(prog.params[1].type_id == |psi|::TY_SLICE && prog.params[1].elem_type == |psi|::TY_U8);
+    require_true(prog.params[2].type_id == |tables|::STREAM_MUTABLE_SLICE && prog.params[2].elem_type == |psi|::TY_U16);
+    require_true(prog.params[3].type_id == |psi|::TY_BORROW && prog.params[3].type_len == 0);
+    require_true(prog.params[4].type_id == |psi|::TY_SLICE && prog.params[4].elem_type == |psi|::TY_NONE);
+    require_true(prog.params[5].type_id == |psi|::TY_BORROW && prog.params[5].elem_type == |psi|::TY_NONE);
+}
+
 machine index_stream_parameter_capacity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1162,6 +1185,7 @@ machine index_stream_parameter_capacity(
     |arena|::reset_program(prog);
     require_true(|arena|::restore_stream_parameters(prog, @declarations, 0, 2, 0) == 1);
     require_true(prog.param_flags[1] == |arena|::PARAM_ERASED && prog.param_flags[2] == 0 && prog.params[2].type_id == |psi|::TY_U64);
+    require_true(prog.params[1].elem_type == 0 && prog.params[2].elem_type == 0);
     require_true(|arena|::restore_stream_parameters(prog, @declarations, 1, 2, 7) == 0 && !prog.ok && prog.err_pos == 7 && prog.param_count == 2);
     |arena|::reset_program(prog);
     prog.param_count = |arena|::MAX_PARAMS - 2;

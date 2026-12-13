@@ -1830,6 +1830,7 @@ public machine restore_stream_parameters(
             remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                 let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
+                    elem_type: parameter.elem_type,
                     type_id: parameter.type_id,
                     lifetime_id: 0,
                     name_start: parameter.name_start as u64,
@@ -2825,9 +2826,9 @@ public machine stream_decl_record_batch(
                 remaining == 0 -> true,
                 remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                     let parameter: |ptab|::Param = program.params[first];
-                    let scalar: u16 = match parameter.type_id > 0 && parameter.type_id < 100 {
-                        true -> parameter.type_id,
-                        _ -> |ptab|::resolve_stream_scalar_ty(src, parameter.type_start, parameter.type_len)
+                    let shape: |ptab|::StreamType = match parameter.type_id > 0 && parameter.type_id < |ptab|::STREAM_NOMINAL {
+                        true -> |ptab|::StreamType { type_id: parameter.type_id, elem_type: parameter.elem_type },
+                        _ -> |ptab|::resolve_stream_type(src, parameter.type_start, parameter.type_len)
                     };
                     let name_start: u64 = match keep_names {
                         true -> parameter.name_start,
@@ -2840,9 +2841,10 @@ public machine stream_decl_record_batch(
                     transition name_start <= 4294967295 && name_len <= 4294967295 {
                         true -> {
                             declarations.parameters[start] = |ptab|::StreamParameter {
-                                type_id: match scalar == 0 && parameter.type_len > 0 {
-                                    true -> 100,
-                                    _ -> scalar
+                                elem_type: shape.elem_type,
+                                type_id: match shape.type_id == 0 && parameter.type_len > 0 {
+                                    true -> |ptab|::STREAM_NOMINAL,
+                                    _ -> shape.type_id
                                 },
                                 name_start: name_start as u32,
                                 name_len: name_len as u32,

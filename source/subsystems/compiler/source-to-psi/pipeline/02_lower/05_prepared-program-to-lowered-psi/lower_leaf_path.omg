@@ -4020,8 +4020,8 @@ public machine resolve_param_type_info(
     {
         let p: |ptab|::Param = prog.params[p_slot];
         let stub_ok: bool = p.type_len == 0 && p.type_id != |psi|::TY_NONE;
-        let is_mut_sl_stub: bool = stub_ok && p.type_id == 99;
-        let is_data_stub: bool = stub_ok && p.type_id == 100;
+        let is_mut_sl_stub: bool = stub_ok && p.type_id == |ptab|::STREAM_MUTABLE_SLICE;
+        let is_data_stub: bool = stub_ok && p.type_id == |ptab|::STREAM_NOMINAL;
         let fast_ty: u16 = match {
             is_mut_sl_stub -> |psi|::TY_SLICE,
             is_data_stub -> |psi|::TY_DATA_BASE,
@@ -4034,7 +4034,7 @@ public machine resolve_param_type_info(
                 |lcor|::ParamTypeInfo {
                     type_id: fast_ty,
                     elem_type: match fast_ty == |psi|::TY_SLICE {
-                        true -> |psi|::TY_NONE,
+                        true -> p.elem_type,
                         _ -> 0
                     },
                     is_mut: match fast_ty == |psi|::TY_BORROW_MUT || is_mut_sl_stub {
