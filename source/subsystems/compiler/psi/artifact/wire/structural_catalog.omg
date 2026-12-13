@@ -430,9 +430,11 @@ machine authored_record(
     }
 }
 
-// Authored records use the idle case stamp for one storage fact per
-// field. Widths 1..16 and these markers precede every possible case
-// list offset. Forward structural links need the selected child layout.
+// Authored records have no cases. Until each mapping is consumed, its
+// case stamp holds the width or a marker in the low byte. Whole integers
+// also retain the carrier tag so equal widths cannot hide a sign change.
+// A structural link still needs its selected child layout.
+const WIDTH_MASK: u64 = 255;
 const ERASED_FIELD: u64 = 0;
 const UNKNOWN_WIDTH: u64 = 17;
 const STRUCTURAL_FIELD: u64 = 18;
@@ -444,14 +446,24 @@ machine field_footprint(
         field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> ERASED_FIELD,
         _ ->
             match field.field_type {
-                |fields|::FieldType::Scalar { value } -> scalar_width(value),
-                |fields|::FieldType::Atomic { value } -> scalar_width(value),
-                |fields|::FieldType::BoundedInteger { bounds } -> scalar_width(bounds.integer_type),
-                |fields|::FieldType::AtomicBoundedInteger { bounds } -> scalar_width(bounds.integer_type),
+                |fields|::FieldType::Scalar { value } -> scalar_footprint(value),
+                |fields|::FieldType::Atomic { value } -> scalar_footprint(value),
+                |fields|::FieldType::BoundedInteger { bounds } -> scalar_footprint(bounds.integer_type),
+                |fields|::FieldType::AtomicBoundedInteger { bounds } -> scalar_footprint(bounds.integer_type),
                 |fields|::FieldType::IeeeFloat { format } -> float_width(format),
                 |fields|::FieldType::Structural { type_id } -> STRUCTURAL_FIELD,
                 _ -> UNKNOWN_WIDTH
             }
+    }
+}
+
+machine scalar_footprint(
+    scalar: |places|::ScalarTypeWire
+) -> u64 {
+    let width: u64 = scalar_width(scalar);
+    match scalar.tag == |places|::SCALAR_INTEGER {
+        true -> ((scalar.sub_tag as u64) << 8u64) | width,
+        false -> width
     }
 }
 
@@ -485,16 +497,18 @@ machine valid_extent(
     footprint: u64,
     size: u64
 ) -> bool {
+    let width: u64 = footprint & WIDTH_MASK;
     transition {
         storage.tag == |types|::FIELD_STORAGE_NONE || storage.tag == |types|::FIELD_STORAGE_FRAGMENTED -> true,
         storage.tag == |types|::FIELD_STORAGE_REPEATED -> (footprint == STRUCTURAL_FIELD),
         storage.byte_offset > size -> false,
         storage.tag == |types|::FIELD_STORAGE_SCALAR_STORED -> {
-            let width: u64 = scalar_width(storage.stored_scalar);
-            width != UNKNOWN_WIDTH && width <= size - storage.byte_offset
+            let stored: u64 = scalar_footprint(storage.stored_scalar);
+            let stored_width: u64 = stored & WIDTH_MASK;
+            stored_width != UNKNOWN_WIDTH && stored_width <= size - storage.byte_offset && (footprint <= WIDTH_MASK || footprint == stored)
         },
-        footprint == STRUCTURAL_FIELD || footprint == UNKNOWN_WIDTH -> true,
-        _ -> (footprint <= size - storage.byte_offset)
+        footprint == STRUCTURAL_FIELD || width == UNKNOWN_WIDTH -> true,
+        _ -> (width <= size - storage.byte_offset)
     }
 }
 
@@ -502,7 +516,7 @@ machine storage_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @StructuralRow,
-    names: @[|prefix|::IdentitySlot],
+    names: @mutable [|prefix|::IdentitySlot],
     remaining: u64
 ) -> u8
     terminates by remaining
@@ -516,6 +530,8 @@ machine storage_list(
                 storage.status != |codec|::CODEC_OK -> storage.status,
                 !valid_mapping(row, @storage, names[remaining - 1].end) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
+                    // A later case list offset may equal an integer footprint.
+                    names[remaining - 1].end = 0;
                     reader.offset = storage.offset;
                     storage_list(reader, bytes, row, names, remaining - 1)
                 }
