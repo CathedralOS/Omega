@@ -277,30 +277,29 @@ impl ReferenceCompletionError {
     }
 }
 
-fn lookup_occurrence<Identity: Ord>(
-    id_index: &[(&Identity, usize)],
+fn lookup_occurrence<'a, Row, Identity: Ord + 'a>(
+    rows: &[Row],
     target: &Identity,
+    identity: impl Fn(&Row) -> &'a Identity,
 ) -> Option<usize> {
-    let &(first_id, first_pos) = id_index.first()?;
-    match target.cmp(first_id) {
+    match target.cmp(identity(rows.first()?)) {
         std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(first_pos),
+        std::cmp::Ordering::Equal => return Some(0),
         std::cmp::Ordering::Greater => {}
     }
-    let last_index = id_index.len() - 1;
-    let (last_id, last_pos) = id_index[last_index];
-    match target.cmp(last_id) {
+    let last = rows.len() - 1;
+    match target.cmp(identity(&rows[last])) {
         std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(last_pos),
+        std::cmp::Ordering::Equal => return Some(last),
         std::cmp::Ordering::Less => {}
     }
-    if last_index <= 1 {
+    if last <= 1 {
         return None;
     }
-    id_index[1..last_index]
-        .binary_search_by(|&(identity, _)| identity.cmp(target))
+    rows[1..last]
+        .binary_search_by(|row| identity(row).cmp(target))
         .ok()
-        .map(|slot| id_index[1 + slot].1)
+        .map(|slot| slot + 1)
 }
 
 pub fn validate_reference_result_completion<Identity: Ord>(
@@ -309,20 +308,33 @@ pub fn validate_reference_result_completion<Identity: Ord>(
     if occurrences.is_empty() {
         return Ok(());
     }
-    let mut id_index: Vec<(&Identity, usize)> = occurrences
-        .iter()
-        .enumerate()
-        .map(|(position, occurrence)| (occurrence.identity, position))
-        .collect();
-    if id_index.len() > 1 {
-        let strictly_sorted = id_index.windows(2).all(|pair| pair[0].0 < pair[1].0);
-        if !strictly_sorted {
-            id_index.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            if id_index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err(ReferenceCompletionError::DuplicateOccurrence);
-            }
+
+    // Ordered rows are their own index. For shuffled input keep each identity
+    // beside its original position so searches avoid chasing row indices.
+    let mut index = Vec::new();
+    if !occurrences
+        .windows(2)
+        .all(|pair| pair[0].identity < pair[1].identity)
+    {
+        index.extend(
+            occurrences
+                .iter()
+                .enumerate()
+                .map(|(position, row)| (row.identity, position)),
+        );
+        index.sort_unstable_by_key(|&(identity, _)| identity);
+        if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(ReferenceCompletionError::DuplicateOccurrence);
         }
     }
+    let position_of = |target: &Identity| {
+        if index.is_empty() {
+            lookup_occurrence(occurrences, target, |row| row.identity)
+        } else {
+            lookup_occurrence(&index, target, |&(identity, _)| identity).map(|slot| index[slot].1)
+        }
+    };
+
     let mut visited = vec![0u8; occurrences.len()];
     let mut closing = vec![false; occurrences.len()];
     let mut any_closing = false;
@@ -350,8 +362,8 @@ pub fn validate_reference_result_completion<Identity: Ord>(
             visited[position] = 1;
             pending.push((position, true));
             for parent in occurrences[position].parents.iter().rev() {
-                let parent_position = lookup_occurrence(&id_index, parent)
-                    .ok_or(ReferenceCompletionError::MissingParent)?;
+                let parent_position =
+                    position_of(parent).ok_or(ReferenceCompletionError::MissingParent)?;
                 let parent = &occurrences[parent_position];
                 if !parent.in_caller_storage && (!parent.disposed || parent.returned) {
                     return Err(ReferenceCompletionError::UndisposedParent);
@@ -371,7 +383,7 @@ pub fn validate_reference_result_completion<Identity: Ord>(
             if child
                 .parents
                 .iter()
-                .any(|parent| lookup_occurrence(&id_index, parent).is_some_and(|pos| closing[pos]))
+                .any(|parent| position_of(parent).is_some_and(|pos| closing[pos]))
             {
                 return Err(ReferenceCompletionError::SurvivingChild);
             }
@@ -390,7 +402,7 @@ fn flat_completion_validator_handles_unsorted_ids_and_all_rejections() {
     let id99 = 99u32;
 
     // Valid out-of-order occurrences: 30 (returned) -> 20 (disposed) -> 10 (caller storage).
-    let valid_unsorted = [
+    let mut chain = [
         ReferenceCompletionOccurrence {
             identity: &id30,
             parents: vec![&id20],
@@ -413,9 +425,21 @@ fn flat_completion_validator_handles_unsorted_ids_and_all_rejections() {
             disposed: true,
         },
     ];
+    assert_eq!(validate_reference_result_completion(&chain), Ok(()));
+
+    chain.sort_unstable_by_key(|row| row.identity);
+    assert_eq!(validate_reference_result_completion(&chain), Ok(()));
+    let gap = 25u32;
+    chain[2].parents[0] = &gap;
     assert_eq!(
-        validate_reference_result_completion(&valid_unsorted),
-        Ok(())
+        validate_reference_result_completion(&chain),
+        Err(ReferenceCompletionError::MissingParent)
+    );
+    // A non-adjacent duplicate takes priority over a missing parent.
+    chain[2].identity = &id10;
+    assert_eq!(
+        validate_reference_result_completion(&chain),
+        Err(ReferenceCompletionError::DuplicateOccurrence)
     );
 
     // Duplicate identity refused.
@@ -454,7 +478,7 @@ fn flat_completion_validator_handles_unsorted_ids_and_all_rejections() {
     );
 
     // Surviving child of closing parent refused.
-    let surviving = [
+    let mut surviving = [
         ReferenceCompletionOccurrence {
             identity: &id30,
             parents: vec![&id20],
@@ -484,6 +508,11 @@ fn flat_completion_validator_handles_unsorted_ids_and_all_rejections() {
             disposed: true,
         },
     ];
+    assert_eq!(
+        validate_reference_result_completion(&surviving),
+        Err(ReferenceCompletionError::SurvivingChild)
+    );
+    surviving.sort_unstable_by_key(|row| row.identity);
     assert_eq!(
         validate_reference_result_completion(&surviving),
         Err(ReferenceCompletionError::SurvivingChild)

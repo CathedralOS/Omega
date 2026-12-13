@@ -24,6 +24,16 @@ machine require_true(
     }
 }
 
+machine completion_status(
+    occurrences: @[|rc|::OccurrenceRow],
+    parents: @[u64]
+) -> u64 {
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable closing: [bool; 4] = [false, false, false, false];
+    mutable stack: [|rc|::DfsFrame; 8];
+    |rc|::validate_reference_result_completion(occurrences, parents, @mutable visited[..], @mutable closing[..], @mutable stack[..], 32u64)
+}
+
 public machine test_completion_graph_and_cleanup_disposal()
     satisfies ReferenceCompletionTests::run
     crashes? Trap
@@ -59,19 +69,10 @@ public machine test_completion_graph_and_cleanup_disposal()
         }
     ];
     let parents_ok: [u64; 2] = [10u64, 20u64];
-    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable closing: [bool; 4] = [false, false, false, false];
-    let zero_frame: |rc|::DfsFrame = |rc|::DfsFrame { position: 0u64, completed: false };
-    mutable stack: [|rc|::DfsFrame; 8] = [
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame
-    ];
+    // A successful traversal must not hide a missing parent on the next call.
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 77u64];
+    mutable closing: [bool; 4] = [false, false, false, true];
+    mutable stack: [|rc|::DfsFrame; 8];
     require_true(|rc|::validate_reference_result_completion(
         @occs_ok[..],
         @parents_ok[..],
@@ -80,33 +81,33 @@ public machine test_completion_graph_and_cleanup_disposal()
         @mutable stack[..],
         32u64
     ) == |rc|::ERR_OK);
+    let shuffled: [|rc|::OccurrenceRow; 3] = [occs_ok[1], occs_ok[2], occs_ok[0]];
+    require_true(completion_status(@shuffled[..], @parents_ok[..]) == |rc|::ERR_OK);
+    let returned_parent: [u64; 2] = [10u64, 30u64];
+    require_true(completion_status(@occs_ok[..], @returned_parent[..]) == |rc|::ERR_UNDISPOSED_PARENT);
+    let gap: [u64; 2] = [10u64, 25u64];
+    require_true(|rc|::validate_reference_result_completion(@occs_ok[..], @gap[..], @mutable visited[..], @mutable closing[..], @mutable stack[..], 32u64) == |rc|::ERR_MISSING_PARENT);
+    require_true(visited[3] == 77u64 && closing[3] && !closing[1]);
+    require_true(|rc|::validate_reference_result_completion(
+        @occs_ok[..],
+        @parents_ok[..],
+        @mutable visited[..],
+        @mutable closing[..1],
+        @mutable stack[..],
+        32u64
+    ) == |rc|::ERR_CAPACITY);
+
+    // Reject duplicate identities before walking the broken parent edge.
+    let duplicate: [|rc|::OccurrenceRow; 3] = [occs_ok[2], occs_ok[1], occs_ok[2]];
+    require_true(completion_status(@duplicate[..], @gap[..]) == |rc|::ERR_DUPLICATE_OCCURRENCE);
+    let repeated_tail: [|rc|::OccurrenceRow; 3] = [occs_ok[2], occs_ok[0], occs_ok[0]];
+    require_true(completion_status(@repeated_tail[..], @gap[..]) == |rc|::ERR_DUPLICATE_OCCURRENCE);
 
     // Surviving child (id 40) of closing parent (id 20) is rejected.
     let occs_surviving: [|rc|::OccurrenceRow; 4] = [
-        |rc|::OccurrenceRow {
-            identity: 10u64,
-            parent_start: 0u64,
-            parent_len: 0u64,
-            returned: false,
-            in_caller_storage: true,
-            disposed: false
-        },
-        |rc|::OccurrenceRow {
-            identity: 20u64,
-            parent_start: 0u64,
-            parent_len: 1u64,
-            returned: false,
-            in_caller_storage: false,
-            disposed: true
-        },
-        |rc|::OccurrenceRow {
-            identity: 30u64,
-            parent_start: 1u64,
-            parent_len: 1u64,
-            returned: true,
-            in_caller_storage: false,
-            disposed: false
-        },
+        occs_ok[0],
+        occs_ok[1],
+        occs_ok[2],
         |rc|::OccurrenceRow {
             identity: 40u64,
             parent_start: 1u64,
@@ -116,16 +117,14 @@ public machine test_completion_graph_and_cleanup_disposal()
             disposed: false
         }
     ];
-    mutable visited2: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable closing2: [bool; 4] = [false, false, false, false];
-    require_true(|rc|::validate_reference_result_completion(
-        @occs_surviving[..],
-        @parents_ok[..],
-        @mutable visited2[..],
-        @mutable closing2[..],
-        @mutable stack[..],
-        32u64
-    ) == |rc|::ERR_SURVIVING_CHILD);
+    require_true(completion_status(@occs_surviving[..], @parents_ok[..]) == |rc|::ERR_SURVIVING_CHILD);
+    let shuffled_live: [|rc|::OccurrenceRow; 4] = [
+        occs_surviving[2],
+        occs_surviving[3],
+        occs_surviving[0],
+        occs_surviving[1]
+    ];
+    require_true(completion_status(@shuffled_live[..], @parents_ok[..]) == |rc|::ERR_SURVIVING_CHILD);
 
     // Cyclic ancestry is rejected.
     let occs_cycle: [|rc|::OccurrenceRow; 2] = [
@@ -147,16 +146,7 @@ public machine test_completion_graph_and_cleanup_disposal()
         }
     ];
     let parents_cycle: [u64; 2] = [10u64, 10u64];
-    mutable visited3: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable closing3: [bool; 4] = [false, false, false, false];
-    require_true(|rc|::validate_reference_result_completion(
-        @occs_cycle[..],
-        @parents_cycle[..],
-        @mutable visited3[..],
-        @mutable closing3[..],
-        @mutable stack[..],
-        32u64
-    ) == |rc|::ERR_CYCLIC_ANCESTRY);
+    require_true(completion_status(@occs_cycle[..], @parents_cycle[..]) == |rc|::ERR_CYCLIC_ANCESTRY);
 
     // cleanup_disposes_reference: InvokeOwned on carrier 1, path [Field(1)]
     let segs: [|rc|::PathSeg; 3] = [
