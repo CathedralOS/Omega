@@ -1,7 +1,6 @@
 use super::{
     Architecture, CallSiteOwner, NativeTarget, OperationKind, OperatorPhysicalSpan,
-    OptimizedOperatorOccurrence, PhysicalRelocationDisposition, SectionKind, derive_span,
-    ranges_overlap,
+    OptimizedOperatorOccurrence, PhysicalRelocationDisposition, derive_span,
 };
 
 pub(super) fn derive(
@@ -56,17 +55,18 @@ pub(super) fn derive(
         .get(opcode..end)
         .ok_or("D29 fragment call is outside object text")?;
     validate_object_destination(target.architecture, opcode, bytes, callee, object)?;
-    let mut attribution = object.semantic_code_attribution().iter().filter(|row| {
-        row.machine == function.machine
-            && row.attribution.site
+    let mut attribution = object
+        .semantic_code_attribution_for_ordinal(function.machine, occurrence.operation_ordinal())
+        .iter()
+        .filter(|row| {
+            row.attribution.site
                 == machine_code::SemanticCodeSite::Operation(occurrence.operation())
-            && row.attribution.operation_ordinal == occurrence.operation_ordinal()
-            && row.text_offset <= opcode
-            && row
-                .text_offset
-                .checked_add(row.attribution.byte_count)
-                .is_some_and(|limit| end <= limit)
-    });
+                && row.text_offset <= opcode
+                && row
+                    .text_offset
+                    .checked_add(row.attribution.byte_count)
+                    .is_some_and(|limit| end <= limit)
+        });
     let row = attribution
         .next()
         .ok_or("D29 fragment call lacks its exact semantic interval")?;
@@ -75,15 +75,7 @@ pub(super) fn derive(
             .text_offset
             .checked_add(row.attribution.code_offset)
             != Some(row.text_offset)
-        || object.relocations().records().any(|(_, relocation)| {
-            relocation.section == SectionKind::Text
-                && ranges_overlap(
-                    opcode,
-                    end,
-                    relocation.offset,
-                    relocation.offset.saturating_add(relocation.byte_width),
-                )
-        })
+        || object.has_text_relocation_in_range(opcode, end)
     {
         return Err("D29 resolved fragment call has ambiguous attribution or a relocation");
     }

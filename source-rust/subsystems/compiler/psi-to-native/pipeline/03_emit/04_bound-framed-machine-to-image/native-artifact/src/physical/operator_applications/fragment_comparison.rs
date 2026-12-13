@@ -1,6 +1,6 @@
 use super::{
-    OperatorPhysicalSpan, OptimizedOperatorOccurrence, PhysicalRelocationDisposition, SectionKind,
-    derive_span, ranges_overlap,
+    OperatorPhysicalSpan, OptimizedOperatorOccurrence, PhysicalRelocationDisposition, derive_span,
+    ranges_overlap,
 };
 use image_emission::ObjectCodeAttribution;
 use machine_code::SemanticCodeSite;
@@ -36,15 +36,7 @@ pub(super) fn derive(
     let end = start
         .checked_add(length)
         .ok_or("D29 comparison text end overflow")?;
-    if object.relocations().records().any(|(_, relocation)| {
-        relocation.section == SectionKind::Text
-            && ranges_overlap(
-                start,
-                end,
-                relocation.offset,
-                relocation.offset.saturating_add(relocation.byte_width),
-            )
-    }) {
+    if object.has_text_relocation_in_range(start, end) {
         return Err("D29 comparison direct bytes contain a relocation");
     }
     derive_span(

@@ -683,12 +683,10 @@ pub(super) fn derive_normalized_foreign_child(
         .function_on_machine(occurrence.machine())
         .ok_or("normalized foreign D41 child names an absent object function")?;
     let matching_attributions = object
-        .semantic_code_attribution()
+        .semantic_code_attribution_for_ordinal(occurrence.machine(), occurrence.operation_ordinal())
         .iter()
         .filter(|attribution| {
-            attribution.machine == occurrence.machine()
-                && attribution.attribution.site == machine_code::semantic_code_site(invocation_site)
-                && attribution.attribution.operation_ordinal == occurrence.operation_ordinal()
+            attribution.attribution.site == machine_code::semantic_code_site(invocation_site)
         })
         .collect::<Vec<_>>();
     let intervals = CoveredInvocationIntervals::derive(function, &matching_attributions)?;

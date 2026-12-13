@@ -285,9 +285,7 @@ pub(super) fn derive_boundary_internal_call_child(
         return Err("installed provider internal call changed its requirement");
     }
     let callee = object
-        .functions()
-        .iter()
-        .find(|candidate| candidate.machine == call.target())
+        .function_on_machine(call.target())
         .ok_or("selected boundary internal call names an absent object callee")?;
     let call_field_offset = call.text_offset();
     let opcode = match target.architecture {
@@ -304,16 +302,17 @@ pub(super) fn derive_boundary_internal_call_child(
         .get(opcode..end)
         .ok_or("selected boundary internal call is outside object text")?;
     validate_object_destination(target.architecture, opcode, bytes, callee, object)?;
-    let mut attribution = object.semantic_code_attribution().iter().filter(|row| {
-        row.machine == function.machine
-            && row.attribution.site == semantic_site
-            && row.attribution.operation_ordinal == occurrence.operation_ordinal()
-            && row.text_offset <= opcode
-            && row
-                .text_offset
-                .checked_add(row.attribution.byte_count)
-                .is_some_and(|limit| end <= limit)
-    });
+    let mut attribution = object
+        .semantic_code_attribution_for_ordinal(function.machine, occurrence.operation_ordinal())
+        .iter()
+        .filter(|row| {
+            row.attribution.site == semantic_site
+                && row.text_offset <= opcode
+                && row
+                    .text_offset
+                    .checked_add(row.attribution.byte_count)
+                    .is_some_and(|limit| end <= limit)
+        });
     let interval = attribution
         .next()
         .ok_or("selected boundary internal call lacks its exact semantic interval")?;

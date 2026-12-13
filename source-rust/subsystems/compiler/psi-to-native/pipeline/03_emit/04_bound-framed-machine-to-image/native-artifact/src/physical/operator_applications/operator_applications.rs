@@ -219,16 +219,17 @@ fn derive_integer_comparison_span(
     let function = object
         .function_on_machine(occurrence.machine())
         .ok_or("D29 integer comparison names an absent object function")?;
-    let mut attributed = object.semantic_code_attribution().iter().filter(|row| {
-        row.machine == function.machine
-            && row.attribution.site
+    let mut attributed = object
+        .semantic_code_attribution_for_ordinal(function.machine, occurrence.operation_ordinal())
+        .iter()
+        .filter(|row| {
+            row.attribution.site
                 == machine_code::SemanticCodeSite::Operation(occurrence.operation())
-            && row.attribution.operation_ordinal == occurrence.operation_ordinal()
-            && function
-                .text_offset
-                .checked_add(row.attribution.code_offset)
-                == Some(row.text_offset)
-    });
+                && function
+                    .text_offset
+                    .checked_add(row.attribution.code_offset)
+                    == Some(row.text_offset)
+        });
     let Some(row) = attributed.next() else {
         return Ok(None);
     };
