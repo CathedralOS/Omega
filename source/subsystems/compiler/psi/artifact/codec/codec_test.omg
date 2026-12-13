@@ -1469,10 +1469,39 @@ public machine test_canonical_publish_roundtrip(
     // checked, reported, and bound by the semantic fingerprint.
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 2 };
     check_independent_bodies(bufs, true);
-    // A disconnected self-call still needs recursion evidence.
+    // A disconnected self-call needs recursion evidence only if it
+    // promises termination. Selecting another entry changes neither rule.
     bufs.input.ops[0].callee = 1;
     check_independent_bodies(bufs, false);
+    bufs.input.machines[0].promises.termination = false;
+    check_independent_bodies(bufs, true);
+    bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::Return { edge: 1, value: 1 };
+    check_independent_bodies(bufs, false);
+    bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::Return { edge: 1, value: 2 };
     bufs.input.ops[0].callee = 2;
+    // Make the leaf call the first machine. The two-machine cycle is
+    // unranked, so both ends must opt out.
+    let literal: |scalar|::ScalarOperation = bufs.input.ops[1];
+    bufs.input.ops[1] = bufs.input.ops[0];
+    bufs.input.ops[1].callee = 1;
+    bufs.input.ops[1].argument_start = 1;
+    bufs.input.args[1] = 1;
+    bufs.input.arg_count = 2;
+    check_independent_bodies(bufs, false);
+    bufs.input.machines[1].promises.termination = false;
+    // Both opted out, but the addition after the call still needs a frame.
+    check_independent_bodies(bufs, false);
+    let addition: |scalar|::ScalarOperation = bufs.input.ops[2];
+    bufs.input.ops[2] = bufs.input.ops[1];
+    bufs.input.ops[2].id = 2;
+    bufs.input.ops[2].result.id = 3;
+    bufs.input.ops[1] = literal;
+    check_independent_bodies(bufs, true);
+    bufs.input.machines[0].promises.termination = true;
+    bufs.input.machines[1].promises.termination = true;
+    check_independent_bodies(bufs, false);
+    bufs.input.ops[2] = addition;
+    bufs.input.arg_count = 1;
     // An independent sibling with no calls is also a valid component.
     let call: |scalar|::ScalarOperation = bufs.input.ops[0];
     bufs.input.ops[0] = bufs.input.ops[1];
