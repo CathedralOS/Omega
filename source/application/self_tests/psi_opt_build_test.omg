@@ -968,8 +968,10 @@ machine native_target_rules(
     let elision: bool = enabled && !|optsel|::elide_fallthrough_jumps(selected, elide) && !|optsel|::elide_fallthrough_jumps(thread, 0);
     let thread_enabled: bool = |optsel|::thread_direct_branches(selected, elide);
     let threading: bool = thread_enabled && !|optsel|::thread_direct_branches(selected, thread) && !|optsel|::thread_direct_branches(elide, 0);
-    let relaxing: bool = |optsel|::supported(relax) && |optsel|::relax_conditional_branches(selected, thread | elide)
-        && !|optsel|::relax_conditional_branches(selected, relax) && !|optsel|::relax_conditional_branches(thread, 0);
+    let relaxing: bool = |optsel|::supported(relax) && |optsel|::relax_conditional_branches(selected, thread | elide) && !|optsel|::relax_conditional_branches(
+        selected,
+        relax
+    ) && !|optsel|::relax_conditional_branches(thread, 0);
     let x86_ok: bool = |optsel|::unsupported_arm64_rule(selected, 0, x86) == |catalog|::OPT_NONE;
     let portable_ok: bool = |optsel|::unsupported_arm64_rule(portable, 0, linux) == |catalog|::OPT_NONE;
     threading && elision && x86_ok && portable_ok && rolled_back == |catalog|::OPT_NONE && mixed == |catalog|::OPT_X86_SCALED_INDEXED_LOAD && layout == |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES
@@ -1047,6 +1049,80 @@ machine streamed_psi_optimization(
     |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, false, body, state, @mutable exclusions));
     |fix|::require_true(state.ok && exclusions.dirty == 1 && body.insts[12].op == |psi|::OP_JUMP);
     |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == |popt|::OPT_CFG_CLEANUP);
+}
+
+// Streaming used to roll back the entire selection at 256 blocks.
+// The literal true edge must still reach the last block after folding.
+machine streamed_psi_optimization_large_body(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    check_selection(program, body, state, 255, false);
+    check_selection(program, body, state, 256, false);
+    check_selection(program, body, state, 256, true);
+
+    machine check_selection(
+        program: @mutable |pops|::ProgramArena,
+        body: @mutable |psi|::TerminalMachine,
+        state: @mutable |cst|::CheckState,
+        last_block: u64,
+        disabled: bool
+    )
+        crashes? Trap
+        terminates?
+    {
+        mutable providers: |tables|::ProviderTable;
+        mutable exclusions: |hosted|::ExclFacts;
+        |arena|::reset_providers(@mutable providers, 1);
+        |hosted|::reset_excl_facts(@mutable exclusions);
+        |arena|::reset_program(program);
+        |psi|::reset_terminal_machine(body);
+        body.decl_id = 1;
+        body.ret_type = |psi|::TY_UNIT;
+        _ = |psi|::open_block(body, 0);
+        let condition: u64 = |psi|::push_val(body, mk_val(|psi|::VAL_CONST_INT, |psi|::TY_BOOL, 1), 0);
+        _ = |psi|::push_inst(body, mk_inst(|psi|::OP_CONST_INT, |psi|::TY_BOOL, condition, 0, 0, 1), 0);
+        let branch: u64 = |psi|::push_inst(body, mk_inst(|psi|::OP_BRANCH, |psi|::TY_UNIT, 0, condition, last_block, 2), 0);
+        |fix|::require_true(|psi|::close_block(body, branch, 0));
+        append_blocks(body, 2, last_block);
+        |fix|::require_true(body.err_kind == 0 && body.block_count == last_block);
+        body.ok = true;
+
+        program.psi_optimizations = |popt|::OPT_CFG_CLEANUP;
+        |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, disabled, body, state, @mutable exclusions));
+        |fix|::require_true(state.ok && program.preopt.count == 1);
+        match disabled {
+            true -> |fix|::require_true(body.insts[2].op == |psi|::OP_BRANCH && program.preopt.opt_enabled_mask[1] == 0),
+            _ ->
+                |fix|::require_true(body.insts[2].op == |psi|::OP_JUMP && body.insts[2].arg0 == last_block && program.preopt.opt_enabled_mask[1] == |popt|::OPT_CFG_CLEANUP)
+        }
+    }
+
+    machine append_blocks(
+        body: @mutable |psi|::TerminalMachine,
+        block: u64,
+        last_block: u64
+    )
+        crashes? Trap
+        terminates?
+    {
+        |fix|::require_true(|psi|::open_block(body, 0) == block);
+        let terminator: |psi|::Inst = match block < last_block && block < |psi|::MAX_BLOCKS {
+            true -> mk_inst(|psi|::OP_JUMP, |psi|::TY_UNIT, 0, block + 1, 0, 0),
+            _ -> mk_inst(|psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0)
+        };
+        let instruction: u64 = |psi|::push_inst(body, terminator, 0);
+        |fix|::require_true(|psi|::close_block(body, instruction, 0));
+        transition block < last_block && block < |psi|::MAX_BLOCKS {
+            true -> append_blocks(body, block + 1, last_block),
+            _ -> {}
+        }
+    }
 }
 
 machine loop_motion(
