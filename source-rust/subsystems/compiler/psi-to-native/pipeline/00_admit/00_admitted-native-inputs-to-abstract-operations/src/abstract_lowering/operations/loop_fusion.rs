@@ -1826,6 +1826,7 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
         AbstractOperation::TrappingInteger { operation, .. } => {
             operation.operands().for_each(visit)
         }
+        AbstractOperation::FloatResultPolicy { policy, .. } => policy.operands().for_each(visit),
         AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
             left,
             right,
@@ -1966,6 +1967,9 @@ fn substitute_op(
         }
         AbstractOperation::TrappingInteger { operation, .. } => {
             operation.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
+        }
+        AbstractOperation::FloatResultPolicy { policy, .. } => {
+            policy.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
         }
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. } => {
@@ -3767,6 +3771,95 @@ mod tests {
         let fused = fuse_adjacent_counted_loops(&mut func);
         assert_eq!(fused, 0, "mismatched bounds 0..n vs 0..m must NOT fuse");
         assert_eq!(func, original);
+    }
+
+    #[test]
+    fn exit_float_policy_preserves_header_operands() {
+        use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
+        use terminal_psi::FloatResultPolicy;
+
+        for saturating in [false, true] {
+            let mut function = build_two_loop_function(false, false, false, false);
+            let raw_result = val(90);
+            // Isolate the two dependencies. For saturation only the predicate
+            // comes from the eliminated header, while the raw value dominates it.
+            let (block, policy) = if saturating {
+                let Some(AbstractOperation::Conditional { condition, .. }) =
+                    function.blocks[4].operations.last()
+                else {
+                    panic!("expected consumer branch")
+                };
+                (
+                    0,
+                    FloatResultPolicy::Saturating {
+                        raw_result,
+                        eligible: *condition,
+                    },
+                )
+            } else {
+                (4, FloatResultPolicy::Trapping { raw_result })
+            };
+            function.blocks[block].operations.insert(
+                0,
+                AbstractOperation::IeeeFloatConstant {
+                    psi_operation: op_id(90),
+                    result: raw_result,
+                    value: IeeeFloatValue::Binary32(0),
+                },
+            );
+            function.blocks[6].operations.insert(
+                0,
+                AbstractOperation::FloatResultPolicy {
+                    psi_operation: op_id(91),
+                    result: val(91),
+                    format: IeeeFloatFormat::Binary32,
+                    policy,
+                },
+            );
+            let original = function.clone();
+            assert_eq!(fuse_adjacent_counted_loops(&mut function), 0, "{policy:?}");
+            assert_eq!(function, original);
+        }
+    }
+
+    #[test]
+    fn exit_float_policy_remaps_each_input_once_in_operand_order() {
+        use terminal_psi::FloatResultPolicy;
+
+        let replacements = [(val(1), val(2)), (val(2), val(1_000_001))]
+            .into_iter()
+            .collect();
+        for (policy, expected) in [
+            (
+                FloatResultPolicy::Trapping { raw_result: val(1) },
+                &[val(2)][..],
+            ),
+            (
+                FloatResultPolicy::Saturating {
+                    raw_result: val(1),
+                    eligible: val(2),
+                },
+                &[val(1_000_001), val(2)],
+            ),
+            (
+                FloatResultPolicy::Saturating {
+                    raw_result: val(3),
+                    eligible: val(1_000_001),
+                },
+                &[val(1_000_001), val(3)],
+            ),
+        ] {
+            let mut operation = AbstractOperation::FloatResultPolicy {
+                psi_operation: op_id(91),
+                result: val(91),
+                format: semantic_vocabulary::IeeeFloatFormat::Binary32,
+                policy,
+            };
+            substitute_op(&mut operation, &replacements, &FlatMap::new());
+            let mut inputs = Vec::new();
+            visit_used_scalar_values(&operation, |value| inputs.push(value));
+            assert_eq!(inputs, expected);
+        }
     }
 
     #[test]

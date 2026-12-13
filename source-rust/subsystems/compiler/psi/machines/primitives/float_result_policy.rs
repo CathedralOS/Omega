@@ -20,14 +20,12 @@ impl FloatResultPolicy {
     pub const fn can_trap(self) -> bool {
         matches!(self, Self::Trapping { .. })
     }
-    pub fn operands(self) -> Vec<ValueId> {
-        match self {
-            Self::Trapping { raw_result } => vec![raw_result],
-            Self::Saturating {
-                raw_result,
-                eligible,
-            } => vec![eligible, raw_result],
-        }
+    pub fn operands(self) -> impl Iterator<Item = ValueId> {
+        let eligible = match self {
+            Self::Trapping { .. } => None,
+            Self::Saturating { eligible, .. } => Some(eligible),
+        };
+        eligible.into_iter().chain([self.raw_result()])
     }
     pub fn accepts_operand_types(
         self,

@@ -34,13 +34,16 @@ pub(crate) fn emit(
             FloatResultPolicy::Saturating { .. } => FloatResultPolicyKind::Saturating,
         },
     };
-    let mut values = policy.operands();
-    let mut registers = Vec::with_capacity(values.len() + 1);
-    for &value in &values {
+    // Provenance owns the inputs followed by the output. Only saturation
+    // needs the extra eligibility register.
+    let values: Vec<_> = policy.operands().chain([result.value]).collect();
+    let input_count = values.len() - 1;
+    let mut registers = [VirtualRegisterId(0); 3];
+    for (index, &value) in values[..input_count].iter().enumerate() {
         let (_, register, _, _) = state
             .resolve(value)
             .ok_or(SelectedInstructionError::custody())?;
-        registers.push(register);
+        registers[index] = register;
     }
     let key = state
         .constraints
@@ -48,12 +51,11 @@ pub(crate) fn emit(
         .for_semantic(MachineSemanticKind::FloatResultPolicy(form))
         .ok_or(SelectedInstructionError::custody())?;
     let output = state.register(result.value, result.definition_site, result.scalar_type)?;
-    registers.push(output);
-    values.push(result.value);
+    registers[input_count] = output;
     state.emit(
         SelectedInstructionKind::FloatResultPolicy { form },
         key,
-        &registers,
+        &registers[..values.len()],
         operation_provenance(operation, values),
     )?;
     Ok(output)

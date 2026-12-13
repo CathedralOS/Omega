@@ -60,21 +60,31 @@ public machine float_policy_accepts_operand_types(
     }
 }
 
-public machine float_policy_map_operands_add(
+// Value IDs index the substitution table directly. Missing rows and zero
+// entries leave the operand unchanged. Each original ID is mapped once.
+public machine float_policy_map_operands(
     policy: @mutable FloatResultPolicy,
-    delta: u64
-)
-    requires delta <= 1000000u64
-    requires policy.raw_result <= 1000000u64
-    requires policy.eligible <= 1000000u64
-{
-    transition policy.kind == FLOAT_POLICY_TRAPPING {
-        true -> {
-            policy.raw_result = policy.raw_result + delta;
-        },
-        false -> {
-            policy.eligible = policy.eligible + delta;
-            policy.raw_result = policy.raw_result + delta;
+    replacements: @[u64]
+) {
+    policy.eligible = match policy.kind == FLOAT_POLICY_TRAPPING {
+        true -> policy.eligible,
+        false -> remap(policy.eligible, replacements)
+    };
+    policy.raw_result = remap(policy.raw_result, replacements);
+
+    machine remap(
+        value: u64,
+        replacements: @[u64]
+    ) -> u64 {
+        transition value > 0u64 && value < replacements.length {
+            true -> {
+                let replacement: u64 = replacements[value];
+                match replacement == 0u64 {
+                    true -> value,
+                    false -> replacement
+                }
+            },
+            false -> value
         }
     }
 }
