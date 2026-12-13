@@ -1,0 +1,302 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/layout/constraints.rs`:
+// transitive propagation of layout-constrained declarations across boundary
+// machines, ABI signatures, layout applications, native policies, access view
+// and lifecycle plans, opaque carriers, toolchain contracts, authored/fixed
+// records, and target sums.
+
+use timings.omg;
+
+public const SHAPE_PACKED_RECORD: u8 = 0u8;
+public const SHAPE_OTHER_RECORD: u8 = 1u8;
+public const SHAPE_TARGET_SUM: u8 = 2u8;
+public const SHAPE_REFERENCE: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const SHAPE_OTHER: u8 = 6u8;
+
+public data ConstraintNode [copy] {
+    type_id: u64;
+    has_declaration_identity: bool;
+    declaration_identity: u32;
+    is_toolchain_contract: bool;
+    shape_kind: u8;
+    child_type_id: u64;
+    fields_start: u64;
+    fields_count: u64;
+}
+
+public data ConstraintFieldRef [copy] {
+    has_structural_type: bool;
+    structural_type_id: u64;
+}
+
+public data ConstraintsOutcome [copy] {
+    ok: bool;
+    peak_scratch_bytes: u64;
+}
+
+machine clear_bool_slice(
+    flags: @mutable [bool],
+    cursor: u64,
+    count: u64
+)
+    requires count <= flags.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            flags[cursor] = false;
+            clear_bool_slice(flags, cursor + 1u64, count)
+        }
+    }
+}
+
+machine push_seed_slice(
+    seeds: @[u64],
+    cursor: u64,
+    seed_count: u64,
+    pending: @mutable [u64],
+    pending_count: u64
+) -> u64
+    requires seed_count <= seeds.length
+    requires cursor <= seed_count
+    requires pending_count <= pending.length
+    ensures result <= pending.length
+    terminates by seed_count - cursor
+{
+    transition cursor == seed_count || pending_count >= pending.length {
+        true -> pending_count,
+        false -> {
+            pending[pending_count] = seeds[cursor];
+            push_seed_slice(seeds, cursor + 1u64, seed_count, pending, pending_count + 1u64)
+        }
+    }
+}
+
+machine seed_declaration_roots(
+    nodes: @[ConstraintNode],
+    cursor: u64,
+    node_count: u64,
+    pending: @mutable [u64],
+    pending_count: u64
+) -> u64
+    requires node_count <= nodes.length
+    requires cursor <= node_count
+    requires pending_count <= pending.length
+    ensures result <= pending.length
+    terminates by node_count - cursor
+{
+    transition cursor == node_count || pending_count >= pending.length {
+        true -> pending_count,
+        false -> {
+            let node: ConstraintNode = nodes[cursor];
+            let is_constrained_shape: bool = node.shape_kind == SHAPE_OTHER_RECORD || node.shape_kind == SHAPE_TARGET_SUM;
+            let should_seed: bool = node.is_toolchain_contract || is_constrained_shape;
+            transition should_seed {
+                true -> {
+                    pending[pending_count] = node.type_id;
+                    seed_declaration_roots(nodes, cursor + 1u64, node_count, pending, pending_count + 1u64)
+                },
+                false -> seed_declaration_roots(nodes, cursor + 1u64, node_count, pending, pending_count)
+            }
+        }
+    }
+}
+
+machine push_field_refs(
+    field_refs: @[ConstraintFieldRef],
+    cursor: u64,
+    end_index: u64,
+    pending: @mutable [u64],
+    pending_count: u64
+) -> u64
+    requires end_index <= field_refs.length
+    requires cursor <= end_index
+    requires pending_count <= pending.length
+    ensures result <= pending.length
+    terminates by end_index - cursor
+{
+    transition cursor == end_index || pending_count >= pending.length {
+        true -> pending_count,
+        false -> {
+            let field_ref: ConstraintFieldRef = field_refs[cursor];
+            transition field_ref.has_structural_type {
+                true -> {
+                    pending[pending_count] = field_ref.structural_type_id;
+                    push_field_refs(field_refs, cursor + 1u64, end_index, pending, pending_count + 1u64)
+                },
+                false -> push_field_refs(field_refs, cursor + 1u64, end_index, pending, pending_count)
+            }
+        }
+    }
+}
+
+machine propagate_worklist(
+    nodes: @[ConstraintNode],
+    node_count: u64,
+    first_type_id: u64,
+    field_refs: @[ConstraintFieldRef],
+    pending: @mutable [u64],
+    pending_count: u64,
+    peak_pending: u64,
+    visited: @mutable [bool],
+    constrained: @mutable [bool],
+    remaining_steps: u64
+) -> u64
+    requires node_count <= nodes.length
+    requires node_count <= visited.length
+    requires pending_count <= pending.length
+    terminates by remaining_steps
+{
+    let next_peak: u64 = match pending_count > peak_pending {
+        true -> pending_count,
+        _ -> peak_pending
+    };
+    transition pending_count == 0u64 || remaining_steps == 0u64 {
+        true -> next_peak,
+        false -> {
+            let top_index: u64 = pending_count - 1u64;
+            let owner_id: u64 = pending[top_index];
+            transition owner_id < first_type_id {
+                true ->
+                    propagate_worklist(
+                        nodes,
+                        node_count,
+                        first_type_id,
+                        field_refs,
+                        pending,
+                        top_index,
+                        next_peak,
+                        visited,
+                        constrained,
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    let slot: u64 = owner_id - first_type_id;
+                    transition slot >= node_count || slot >= nodes.length || slot >= visited.length {
+                        true ->
+                            propagate_worklist(
+                                nodes,
+                                node_count,
+                                first_type_id,
+                                field_refs,
+                                pending,
+                                top_index,
+                                next_peak,
+                                visited,
+                                constrained,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            let node: ConstraintNode = nodes[slot];
+                            transition node.type_id != owner_id || visited[slot] {
+                                true ->
+                                    propagate_worklist(
+                                        nodes,
+                                        node_count,
+                                        first_type_id,
+                                        field_refs,
+                                        pending,
+                                        top_index,
+                                        next_peak,
+                                        visited,
+                                        constrained,
+                                        remaining_steps - 1u64
+                                    ),
+                                false -> {
+                                    visited[slot] = true;
+                                    match node.has_declaration_identity && (node.declaration_identity as u64) < constrained.length {
+                                        true -> {
+                                            constrained[node.declaration_identity as u64] = true;
+                                        },
+                                        _ -> {}
+                                    };
+                                    let next_pending: u64 = match node.shape_kind == SHAPE_REFERENCE || node.shape_kind == SHAPE_FIXED_ARRAY || node.shape_kind == SHAPE_ELEMENT_VIEW {
+                                        true -> {
+                                            pending[top_index] = node.child_type_id;
+                                            top_index + 1u64
+                                        },
+                                        _ -> {
+                                            match node.fields_start <= field_refs.length && node.fields_count <= field_refs.length - node.fields_start {
+                                                true ->
+                                                    push_field_refs(field_refs, node.fields_start, node.fields_start + node.fields_count, pending, top_index),
+                                                _ -> top_index
+                                            }
+                                        }
+                                    };
+                                    propagate_worklist(
+                                        nodes,
+                                        node_count,
+                                        first_type_id,
+                                        field_refs,
+                                        pending,
+                                        next_pending,
+                                        next_peak,
+                                        visited,
+                                        constrained,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `layout/constraints.rs::declarations`:
+// populates `constrained[declaration_identity] = true` for every declaration
+// reachable from external contracts, layout applications, policies, opaque
+// carriers, toolchain contracts, authored/fixed records, or target sums.
+public machine collect_constrained_declarations(
+    nodes: @[ConstraintNode],
+    node_count: u64,
+    field_refs: @[ConstraintFieldRef],
+    external_seeds: @[u64],
+    external_seed_count: u64,
+    identity_count: u64,
+    pending_scratch: @mutable [u64],
+    visited_scratch: @mutable [bool],
+    constrained_out: @mutable [bool],
+    initial_peak_bytes: u64
+) -> ConstraintsOutcome
+    requires node_count <= nodes.length
+    requires external_seed_count <= external_seeds.length
+    requires node_count <= visited_scratch.length
+    requires identity_count <= constrained_out.length
+{
+    clear_bool_slice(constrained_out, 0u64, identity_count);
+    clear_bool_slice(visited_scratch, 0u64, node_count);
+    let after_external: u64 = push_seed_slice(external_seeds, 0u64, external_seed_count, pending_scratch, 0u64);
+    let initial_pending: u64 = seed_declaration_roots(nodes, 0u64, node_count, pending_scratch, after_external);
+    let first_type_id: u64 = match node_count > 0u64 {
+        true -> nodes[0u64].type_id,
+        _ -> 0u64
+    };
+    let step_budget: u64 = initial_pending +% field_refs.length +% node_count +% 1u64;
+    let peak_pending: u64 = propagate_worklist(
+        nodes,
+        node_count,
+        first_type_id,
+        field_refs,
+        pending_scratch,
+        initial_pending,
+        initial_pending,
+        visited_scratch,
+        constrained_out,
+        step_budget
+    );
+    let scratch_bytes: u64 = |timings|::buffer_scratch_bytes(peak_pending, 8u64) +% |timings|::buffer_scratch_bytes(node_count, 1u64) +% |timings|::buffer_scratch_bytes(
+        identity_count,
+        1u64
+    );
+    let next_peak: u64 = match scratch_bytes > initial_peak_bytes {
+        true -> scratch_bytes,
+        _ -> initial_peak_bytes
+    };
+    ConstraintsOutcome { ok: true, peak_scratch_bytes: next_peak }
+}

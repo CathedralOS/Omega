@@ -1,0 +1,526 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/allocation/visits.rs`:
+// derive a conservative upper bound on cycle visits per machine invocation from
+// checked natural-number SCC ranks and literal or formal-requires entry bounds.
+
+use access/induction.omg;
+
+public data ScalarLiteral [copy] {
+    value_id: u64;
+    unsigned_value: u64;
+}
+
+public data FormalRequiresLimit [copy] {
+    parameter_value_id: u64;
+    upper_limit: u64;
+}
+
+public data RankRow [copy] {
+    block_id: u64;
+    is_unsigned_scalar: bool;
+    rank_value_id: u64;
+}
+
+public data RankedSccComponent [copy] {
+    rows_start: u64;
+    rows_count: u64;
+}
+
+public data EntryEdge [copy] {
+    source_block_id: u64;
+    target_block_id: u64;
+    scalar_args_start: u64;
+    scalar_args_count: u64;
+}
+
+public data BlockParamRange [copy] {
+    block_id: u64;
+    params_start: u64;
+    params_count: u64;
+}
+
+public data VisitsBoundOutcome [copy] {
+    found: bool;
+    max_visits: u64;
+}
+
+public data OptU64 [copy] {
+    present: bool;
+    value: u64;
+}
+
+public machine lookup_scalar_literal(
+    literals: @[ScalarLiteral],
+    cursor: u64,
+    literal_count: u64,
+    target_value_id: u64
+) -> OptU64
+    requires literal_count <= literals.length
+    requires cursor <= literal_count
+    terminates by literal_count - cursor
+{
+    transition cursor == literal_count {
+        true -> OptU64 { present: false, value: 0u64 },
+        false -> {
+            transition literals[cursor].value_id == target_value_id {
+                true -> OptU64 { present: true, value: literals[cursor].unsigned_value },
+                false -> lookup_scalar_literal(literals, cursor + 1u64, literal_count, target_value_id)
+            }
+        }
+    }
+}
+
+machine slice_contains_u64(
+    items: @[u64],
+    cursor: u64,
+    count: u64,
+    target: u64
+) -> bool
+    requires count <= items.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> false,
+        false -> {
+            transition items[cursor] == target {
+                true -> true,
+                false -> slice_contains_u64(items, cursor + 1u64, count, target)
+            }
+        }
+    }
+}
+
+machine min_formal_limit(
+    limits: @[FormalRequiresLimit],
+    cursor: u64,
+    limit_count: u64,
+    target_value_id: u64,
+    has_min: bool,
+    current_min: u64
+) -> OptU64
+    requires limit_count <= limits.length
+    requires cursor <= limit_count
+    terminates by limit_count - cursor
+{
+    transition cursor == limit_count {
+        true -> OptU64 { present: has_min, value: current_min },
+        false -> {
+            let entry: FormalRequiresLimit = limits[cursor];
+            let matches: bool = entry.parameter_value_id == target_value_id;
+            let next_has: bool = has_min || matches;
+            let next_min: u64 = match !matches {
+                true -> current_min,
+                _ ->
+                    match !has_min || entry.upper_limit < current_min {
+                        true -> entry.upper_limit,
+                        _ -> current_min
+                    }
+            };
+            min_formal_limit(limits, cursor + 1u64, limit_count, target_value_id, next_has, next_min)
+        }
+    }
+}
+
+// Mirrors `allocation/visits.rs::formal_limit`.
+public machine formal_parameter_limit(
+    machine_parameters: @[u64],
+    machine_param_count: u64,
+    requires_limits: @[FormalRequiresLimit],
+    requires_count: u64,
+    value_id: u64
+) -> OptU64
+    requires machine_param_count <= machine_parameters.length
+    requires requires_count <= requires_limits.length
+{
+    transition !slice_contains_u64(machine_parameters, 0u64, machine_param_count, value_id) {
+        true -> OptU64 { present: false, value: 0u64 },
+        false -> min_formal_limit(requires_limits, 0u64, requires_count, value_id, false, 0u64)
+    }
+}
+
+machine component_matches_cycle(
+    rank_rows: @[RankRow],
+    rows_start: u64,
+    sorted_cycle_blocks: @[u64],
+    cursor: u64,
+    count: u64
+) -> bool
+    requires rows_start <= rank_rows.length
+    requires count <= rank_rows.length - rows_start
+    requires count <= sorted_cycle_blocks.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> true,
+        false -> {
+            transition rank_rows[rows_start + cursor].block_id != sorted_cycle_blocks[cursor] {
+                true -> false,
+                false -> component_matches_cycle(rank_rows, rows_start, sorted_cycle_blocks, cursor + 1u64, count)
+            }
+        }
+    }
+}
+
+machine all_ranks_unsigned(
+    rank_rows: @[RankRow],
+    rows_start: u64,
+    cursor: u64,
+    count: u64
+) -> bool
+    requires rows_start <= rank_rows.length
+    requires count <= rank_rows.length - rows_start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> true,
+        false -> {
+            transition !rank_rows[rows_start + cursor].is_unsigned_scalar {
+                true -> false,
+                false -> all_ranks_unsigned(rank_rows, rows_start, cursor + 1u64, count)
+            }
+        }
+    }
+}
+
+data ComponentFindOutcome [copy] {
+    found: bool;
+    rows_start: u64;
+}
+
+machine find_matching_component(
+    components: @[RankedSccComponent],
+    cursor: u64,
+    component_count: u64,
+    rank_rows: @[RankRow],
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64
+) -> ComponentFindOutcome
+    requires component_count <= components.length
+    requires cursor <= component_count
+    requires cycle_count <= sorted_cycle_blocks.length
+    terminates by component_count - cursor
+{
+    transition cursor == component_count {
+        true -> ComponentFindOutcome { found: false, rows_start: 0u64 },
+        false -> {
+            let component: RankedSccComponent = components[cursor];
+            let matches: bool = component.rows_count == cycle_count && component.rows_start <= rank_rows.length && cycle_count <= rank_rows.length - component.rows_start
+                && component_matches_cycle(rank_rows, component.rows_start, sorted_cycle_blocks, 0u64, cycle_count);
+            transition matches {
+                true -> ComponentFindOutcome { found: true, rows_start: component.rows_start },
+                false -> find_matching_component(components, cursor + 1u64, component_count, rank_rows, sorted_cycle_blocks, cycle_count)
+            }
+        }
+    }
+}
+
+machine binary_search_position(
+    sorted_values: @[u64],
+    low: u64,
+    high: u64,
+    target: u64
+) -> OptU64
+    requires low <= high
+    requires high <= sorted_values.length
+    terminates by high - low
+{
+    transition low == high {
+        true -> OptU64 { present: false, value: 0u64 },
+        false -> {
+            let middle: u64 = low + (high - low) / 2u64;
+            let value: u64 = sorted_values[middle];
+            transition value == target {
+                true -> OptU64 { present: true, value: middle },
+                false -> {
+                    transition value < target {
+                        true -> {
+                            let next_low: u64 = middle + 1u64;
+                            transition high - next_low < high - low {
+                                true -> binary_search_position(sorted_values, next_low, high, target),
+                                _ -> OptU64 { present: false, value: 0u64 }
+                            }
+                        },
+                        false -> {
+                            transition middle - low < high - low {
+                                true -> binary_search_position(sorted_values, low, middle, target),
+                                _ -> OptU64 { present: false, value: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_param_position(
+    block_param_ranges: @[BlockParamRange],
+    cursor: u64,
+    range_count: u64,
+    block_param_ids: @[u64],
+    target_block_id: u64,
+    rank_value_id: u64
+) -> OptU64
+    requires range_count <= block_param_ranges.length
+    requires cursor <= range_count
+    terminates by range_count - cursor
+{
+    transition cursor == range_count {
+        true -> OptU64 { present: false, value: 0u64 },
+        false -> {
+            let range: BlockParamRange = block_param_ranges[cursor];
+            transition range.block_id != target_block_id {
+                true -> find_block_param_position(block_param_ranges, cursor + 1u64, range_count, block_param_ids, target_block_id, rank_value_id),
+                false -> {
+                    transition range.params_start > block_param_ids.length || range.params_count > block_param_ids.length - range.params_start {
+                        true -> OptU64 { present: false, value: 0u64 },
+                        false -> find_value_offset(block_param_ids, range.params_start, 0u64, range.params_count, rank_value_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_value_offset(
+    values: @[u64],
+    start: u64,
+    cursor: u64,
+    count: u64,
+    target: u64
+) -> OptU64
+    requires start <= values.length
+    requires count <= values.length - start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> OptU64 { present: false, value: 0u64 },
+        false -> {
+            transition values[start + cursor] == target {
+                true -> OptU64 { present: true, value: cursor },
+                false -> find_value_offset(values, start, cursor + 1u64, count, target)
+            }
+        }
+    }
+}
+
+machine scan_entry_edges(
+    entry_edges: @[EntryEdge],
+    cursor: u64,
+    edge_count: u64,
+    edge_scalar_args: @[u64],
+    block_param_ranges: @[BlockParamRange],
+    block_param_range_count: u64,
+    block_param_ids: @[u64],
+    rank_rows: @[RankRow],
+    component_rows_start: u64,
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64,
+    literals: @[ScalarLiteral],
+    literal_count: u64,
+    machine_parameters: @[u64],
+    machine_param_count: u64,
+    requires_limits: @[FormalRequiresLimit],
+    requires_count: u64,
+    has_max: bool,
+    current_max: u64
+) -> OptU64
+    requires edge_count <= entry_edges.length
+    requires cursor <= edge_count
+    requires block_param_range_count <= block_param_ranges.length
+    requires cycle_count <= sorted_cycle_blocks.length
+    requires component_rows_start <= rank_rows.length
+    requires cycle_count <= rank_rows.length - component_rows_start
+    requires literal_count <= literals.length
+    requires machine_param_count <= machine_parameters.length
+    requires requires_count <= requires_limits.length
+    terminates by edge_count - cursor
+{
+    transition cursor == edge_count {
+        true -> OptU64 { present: has_max, value: current_max },
+        false -> {
+            let edge: EntryEdge = entry_edges[cursor];
+            // Only consider edges coming from outside the cycle into the cycle.
+            transition |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, edge.source_block_id) {
+                true ->
+                    scan_entry_edges(
+                        entry_edges,
+                        cursor + 1u64,
+                        edge_count,
+                        edge_scalar_args,
+                        block_param_ranges,
+                        block_param_range_count,
+                        block_param_ids,
+                        rank_rows,
+                        component_rows_start,
+                        sorted_cycle_blocks,
+                        cycle_count,
+                        literals,
+                        literal_count,
+                        machine_parameters,
+                        machine_param_count,
+                        requires_limits,
+                        requires_count,
+                        has_max,
+                        current_max
+                    ),
+                false -> {
+                    let target_pos: OptU64 = binary_search_position(sorted_cycle_blocks, 0u64, cycle_count, edge.target_block_id);
+                    transition !target_pos.present || target_pos.value >= cycle_count {
+                        true ->
+                            scan_entry_edges(
+                                entry_edges,
+                                cursor + 1u64,
+                                edge_count,
+                                edge_scalar_args,
+                                block_param_ranges,
+                                block_param_range_count,
+                                block_param_ids,
+                                rank_rows,
+                                component_rows_start,
+                                sorted_cycle_blocks,
+                                cycle_count,
+                                literals,
+                                literal_count,
+                                machine_parameters,
+                                machine_param_count,
+                                requires_limits,
+                                requires_count,
+                                has_max,
+                                current_max
+                            ),
+                        false -> {
+                            let rank_row: RankRow = rank_rows[component_rows_start + target_pos.value];
+                            let param_pos: OptU64 = find_block_param_position(
+                                block_param_ranges,
+                                0u64,
+                                block_param_range_count,
+                                block_param_ids,
+                                edge.target_block_id,
+                                rank_row.rank_value_id
+                            );
+                            transition !param_pos.present || param_pos.value >= edge.scalar_args_count || edge.scalar_args_start > edge_scalar_args.length
+                                    || edge.scalar_args_count > edge_scalar_args.length - edge.scalar_args_start {
+                                true -> OptU64 { present: false, value: 0u64 },
+                                false -> {
+                                    let actual_value_id: u64 = edge_scalar_args[edge.scalar_args_start + param_pos.value];
+                                    let lit: OptU64 = lookup_scalar_literal(literals, 0u64, literal_count, actual_value_id);
+                                    let resolved: OptU64 = match lit.present {
+                                        true -> lit,
+                                        _ -> formal_parameter_limit(machine_parameters, machine_param_count, requires_limits, requires_count, actual_value_id)
+                                    };
+                                    transition !resolved.present {
+                                        true -> OptU64 { present: false, value: 0u64 },
+                                        false -> {
+                                            let next_max: u64 = match !has_max || resolved.value > current_max {
+                                                true -> resolved.value,
+                                                _ -> current_max
+                                            };
+                                            scan_entry_edges(
+                                                entry_edges,
+                                                cursor + 1u64,
+                                                edge_count,
+                                                edge_scalar_args,
+                                                block_param_ranges,
+                                                block_param_range_count,
+                                                block_param_ids,
+                                                rank_rows,
+                                                component_rows_start,
+                                                sorted_cycle_blocks,
+                                                cycle_count,
+                                                literals,
+                                                literal_count,
+                                                machine_parameters,
+                                                machine_param_count,
+                                                requires_limits,
+                                                requires_count,
+                                                true,
+                                                next_max
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `allocation/visits.rs::upper_bound`.
+public machine visits_upper_bound(
+    machine_entry_block_id: u64,
+    has_natural_ranked_scc: bool,
+    components: @[RankedSccComponent],
+    component_count: u64,
+    rank_rows: @[RankRow],
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64,
+    entry_edges: @[EntryEdge],
+    edge_count: u64,
+    edge_scalar_args: @[u64],
+    block_param_ranges: @[BlockParamRange],
+    block_param_range_count: u64,
+    block_param_ids: @[u64],
+    literals: @[ScalarLiteral],
+    literal_count: u64,
+    machine_parameters: @[u64],
+    machine_param_count: u64,
+    requires_limits: @[FormalRequiresLimit],
+    requires_count: u64
+) -> VisitsBoundOutcome
+    requires component_count <= components.length
+    requires cycle_count <= sorted_cycle_blocks.length
+    requires edge_count <= entry_edges.length
+    requires block_param_range_count <= block_param_ranges.length
+    requires literal_count <= literals.length
+    requires machine_param_count <= machine_parameters.length
+    requires requires_count <= requires_limits.length
+{
+    transition !has_natural_ranked_scc || |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, machine_entry_block_id) {
+        true -> VisitsBoundOutcome { found: false, max_visits: 0u64 },
+        false -> {
+            let found_comp: ComponentFindOutcome = find_matching_component(components, 0u64, component_count, rank_rows, sorted_cycle_blocks, cycle_count);
+            transition !found_comp.found || found_comp.rows_start > rank_rows.length || cycle_count > rank_rows.length - found_comp.rows_start {
+                true -> VisitsBoundOutcome { found: false, max_visits: 0u64 },
+                false -> {
+                    transition !all_ranks_unsigned(rank_rows, found_comp.rows_start, 0u64, cycle_count) {
+                        true -> VisitsBoundOutcome { found: false, max_visits: 0u64 },
+                        false -> {
+                            let maximum: OptU64 = scan_entry_edges(
+                                entry_edges,
+                                0u64,
+                                edge_count,
+                                edge_scalar_args,
+                                block_param_ranges,
+                                block_param_range_count,
+                                block_param_ids,
+                                rank_rows,
+                                found_comp.rows_start,
+                                sorted_cycle_blocks,
+                                cycle_count,
+                                literals,
+                                literal_count,
+                                machine_parameters,
+                                machine_param_count,
+                                requires_limits,
+                                requires_count,
+                                false,
+                                0u64
+                            );
+                            transition !maximum.present || maximum.value == 18446744073709551615u64 {
+                                true -> VisitsBoundOutcome { found: false, max_visits: 0u64 },
+                                false -> VisitsBoundOutcome { found: true, max_visits: maximum.value + 1u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

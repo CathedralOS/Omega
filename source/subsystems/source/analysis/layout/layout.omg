@@ -1,0 +1,959 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/layout.rs`:
+// native record geometry measurement for hosted targets, record/field size
+// lookup, padding threshold evaluation, and `layout.padding` finding emission.
+
+use model.omg;
+use timings.omg;
+use layout/ordering.omg;
+use layout/constraints.omg;
+
+public const TARGET_LINUX: u8 = 1u8;
+public const TARGET_MACOS: u8 = 2u8;
+public const TARGET_WINDOWS: u8 = 3u8;
+public const TARGET_WASM: u8 = 4u8;
+
+public const LAYOUT_OK: u8 = 0u8;
+public const LAYOUT_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const LAYOUT_ERR_CAPACITY: u8 = 2u8;
+
+public data FieldSpec [copy] {
+    field_id: u64;
+    ordinal: u32;
+    name: |model|::TextSlice;
+    is_erased: bool;
+    has_explicit_storage: bool;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data RecordDeclSpec [copy] {
+    type_id: u64;
+    name: |model|::TextSlice;
+    has_declaration_identity: bool;
+    declaration_identity: u32;
+    has_location: bool;
+    location: |model|::Location;
+    shape_kind: u8;
+    fields_start: u64;
+    fields_count: u64;
+}
+
+public data MeasuredRecord [copy] {
+    present: bool;
+    type_id: u64;
+    decl_index: u64;
+    size: u32;
+    alignment: u32;
+    placements_start: u64;
+    placements_count: u64;
+}
+
+public data BuildLayoutsOutcome [copy] {
+    status: u8;
+    first_type_id: u64;
+    record_count: u64;
+    placement_count: u64;
+}
+
+public data SizeLookup [copy] {
+    found: bool;
+    size: u32;
+}
+
+public data PaddingCollectOutcome [copy] {
+    finding_count: u32;
+    padding_fields_used: u32;
+    padding_orders_used: u32;
+    peak_scratch_bytes: u64;
+}
+
+public machine target_is_hosted_native(
+    target_family: u8
+) -> bool {
+    target_family == TARGET_LINUX || target_family == TARGET_MACOS || target_family == TARGET_WINDOWS
+}
+
+data MeasureFieldsOutcome [copy] {
+    ok: bool;
+    end_offset: u32;
+    max_alignment: u32;
+    written_placements: u64;
+}
+
+machine measure_record_fields(
+    field_specs: @[FieldSpec],
+    cursor: u64,
+    end_index: u64,
+    current_offset: u32,
+    current_max_align: u32,
+    placements_out: @mutable [|ordering|::Placement],
+    written_count: u64
+) -> MeasureFieldsOutcome
+    requires end_index <= field_specs.length
+    requires cursor <= end_index
+    requires written_count <= placements_out.length
+    ensures result.written_placements <= placements_out.length
+    terminates by end_index - cursor
+{
+    transition cursor == end_index {
+        true -> MeasureFieldsOutcome {
+                ok: true,
+                end_offset: current_offset,
+                max_alignment: current_max_align,
+                written_placements: written_count
+            },
+        false -> {
+            let field: FieldSpec = field_specs[cursor];
+            transition field.is_erased {
+                true -> measure_record_fields(field_specs, cursor + 1u64, end_index, current_offset, current_max_align, placements_out, written_count),
+                false -> {
+                    transition field.has_explicit_storage || field.alignment == 0u32 || written_count >= placements_out.length {
+                        true -> MeasureFieldsOutcome {
+                                ok: false,
+                                end_offset: 0u32,
+                                max_alignment: 1u32,
+                                written_placements: written_count
+                            },
+                        false -> {
+                            let aligned: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(current_offset, field.alignment);
+                            transition !aligned.ok {
+                                true -> MeasureFieldsOutcome {
+                                        ok: false,
+                                        end_offset: 0u32,
+                                        max_alignment: 1u32,
+                                        written_placements: written_count
+                                    },
+                                false -> {
+                                    let next_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(aligned.value, field.byte_size);
+                                    transition !next_end.ok {
+                                        true -> MeasureFieldsOutcome {
+                                                ok: false,
+                                                end_offset: 0u32,
+                                                max_alignment: 1u32,
+                                                written_placements: written_count
+                                            },
+                                        false -> {
+                                            placements_out[written_count] = |ordering|::Placement {
+                                                field_id: field.field_id,
+                                                ordinal: field.ordinal,
+                                                offset: aligned.value,
+                                                size: field.byte_size,
+                                                alignment: field.alignment
+                                            };
+                                            let next_align: u32 = match field.alignment > current_max_align {
+                                                true -> field.alignment,
+                                                _ -> current_max_align
+                                            };
+                                            measure_record_fields(
+                                                field_specs,
+                                                cursor + 1u64,
+                                                end_index,
+                                                next_end.value,
+                                                next_align,
+                                                placements_out,
+                                                written_count + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_layouts_step(
+    declarations: @[RecordDeclSpec],
+    cursor: u64,
+    decl_count: u64,
+    field_specs: @[FieldSpec],
+    records_out: @mutable [MeasuredRecord],
+    placements_out: @mutable [|ordering|::Placement],
+    placement_count: u64
+) -> u64
+    requires decl_count <= declarations.length
+    requires decl_count <= records_out.length
+    requires cursor <= decl_count
+    requires placement_count <= placements_out.length
+    ensures result <= placements_out.length
+    terminates by decl_count - cursor
+{
+    transition cursor == decl_count {
+        true -> placement_count,
+        false -> {
+            let decl: RecordDeclSpec = declarations[cursor];
+            let valid_packed: bool = decl.shape_kind == |constraints|::SHAPE_PACKED_RECORD && decl.fields_start <= field_specs.length && decl.fields_count <= field_specs.length - decl.fields_start;
+            transition !valid_packed {
+                true -> {
+                    records_out[cursor] = MeasuredRecord {
+                        present: false,
+                        type_id: decl.type_id,
+                        decl_index: cursor,
+                        size: 0u32,
+                        alignment: 1u32,
+                        placements_start: placement_count,
+                        placements_count: 0u64
+                    };
+                    build_layouts_step(declarations, cursor + 1u64, decl_count, field_specs, records_out, placements_out, placement_count)
+                },
+                false -> {
+                    let measured: MeasureFieldsOutcome = measure_record_fields(
+                        field_specs,
+                        decl.fields_start,
+                        decl.fields_start + decl.fields_count,
+                        0u32,
+                        1u32,
+                        placements_out,
+                        placement_count
+                    );
+                    transition !measured.ok {
+                        true -> {
+                            records_out[cursor] = MeasuredRecord {
+                                present: false,
+                                type_id: decl.type_id,
+                                decl_index: cursor,
+                                size: 0u32,
+                                alignment: 1u32,
+                                placements_start: placement_count,
+                                placements_count: 0u64
+                            };
+                            build_layouts_step(declarations, cursor + 1u64, decl_count, field_specs, records_out, placements_out, placement_count)
+                        },
+                        false -> {
+                            let aligned_size: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(measured.end_offset, measured.max_alignment);
+                            transition !aligned_size.ok || measured.written_placements < placement_count {
+                                true -> {
+                                    records_out[cursor] = MeasuredRecord {
+                                        present: false,
+                                        type_id: decl.type_id,
+                                        decl_index: cursor,
+                                        size: 0u32,
+                                        alignment: 1u32,
+                                        placements_start: placement_count,
+                                        placements_count: 0u64
+                                    };
+                                    build_layouts_step(declarations, cursor + 1u64, decl_count, field_specs, records_out, placements_out, placement_count)
+                                },
+                                false -> {
+                                    records_out[cursor] = MeasuredRecord {
+                                        present: true,
+                                        type_id: decl.type_id,
+                                        decl_index: cursor,
+                                        size: aligned_size.value,
+                                        alignment: measured.max_alignment,
+                                        placements_start: placement_count,
+                                        placements_count: measured.written_placements - placement_count
+                                    };
+                                    build_layouts_step(
+                                        declarations,
+                                        cursor + 1u64,
+                                        decl_count,
+                                        field_specs,
+                                        records_out,
+                                        placements_out,
+                                        measured.written_placements
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `layout.rs::Layouts::new`.
+public machine build_layouts(
+    target_family: u8,
+    declarations: @[RecordDeclSpec],
+    decl_count: u64,
+    field_specs: @[FieldSpec],
+    records_out: @mutable [MeasuredRecord],
+    placements_out: @mutable [|ordering|::Placement]
+) -> BuildLayoutsOutcome
+    requires decl_count <= declarations.length
+{
+    transition !target_is_hosted_native(target_family) {
+        true -> BuildLayoutsOutcome {
+                status: LAYOUT_ERR_UNSUPPORTED_TARGET,
+                first_type_id: 0u64,
+                record_count: 0u64,
+                placement_count: 0u64
+            },
+        false -> {
+            transition decl_count > records_out.length {
+                true -> BuildLayoutsOutcome {
+                        status: LAYOUT_ERR_CAPACITY,
+                        first_type_id: 0u64,
+                        record_count: 0u64,
+                        placement_count: 0u64
+                    },
+                false -> {
+                    let placement_count: u64 = build_layouts_step(declarations, 0u64, decl_count, field_specs, records_out, placements_out, 0u64);
+                    let first_type_id: u64 = match decl_count > 0u64 {
+                        true -> declarations[0u64].type_id,
+                        _ -> 0u64
+                    };
+                    BuildLayoutsOutcome {
+                        status: LAYOUT_OK,
+                        first_type_id: first_type_id,
+                        record_count: decl_count,
+                        placement_count: placement_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine layout_record_size(
+    records: @[MeasuredRecord],
+    record_count: u64,
+    first_type_id: u64,
+    owner_type_id: u64
+) -> SizeLookup
+    requires record_count <= records.length
+{
+    transition owner_type_id < first_type_id {
+        true -> SizeLookup { found: false, size: 0u32 },
+        false -> {
+            let slot: u64 = owner_type_id - first_type_id;
+            transition slot >= record_count || slot >= records.length {
+                true -> SizeLookup { found: false, size: 0u32 },
+                false -> {
+                    let record: MeasuredRecord = records[slot];
+                    transition record.present && record.type_id == owner_type_id {
+                        true -> SizeLookup { found: true, size: record.size },
+                        false -> SizeLookup { found: false, size: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_placement_size(
+    placements: @[|ordering|::Placement],
+    cursor: u64,
+    end_index: u64,
+    target_field_id: u64
+) -> SizeLookup
+    requires end_index <= placements.length
+    requires cursor <= end_index
+    terminates by end_index - cursor
+{
+    transition cursor == end_index {
+        true -> SizeLookup { found: false, size: 0u32 },
+        false -> {
+            transition placements[cursor].field_id == target_field_id {
+                true -> SizeLookup { found: true, size: placements[cursor].size },
+                false -> find_placement_size(placements, cursor + 1u64, end_index, target_field_id)
+            }
+        }
+    }
+}
+
+public machine layout_field_size(
+    records: @[MeasuredRecord],
+    record_count: u64,
+    first_type_id: u64,
+    placements: @[|ordering|::Placement],
+    owner_type_id: u64,
+    field_id: u64
+) -> SizeLookup
+    requires record_count <= records.length
+{
+    transition owner_type_id < first_type_id {
+        true -> SizeLookup { found: false, size: 0u32 },
+        false -> {
+            let slot: u64 = owner_type_id - first_type_id;
+            transition slot >= record_count || slot >= records.length {
+                true -> SizeLookup { found: false, size: 0u32 },
+                false -> {
+                    let record: MeasuredRecord = records[slot];
+                    transition !record.present || record.type_id != owner_type_id {
+                        true -> SizeLookup { found: false, size: 0u32 },
+                        false -> {
+                            transition record.placements_start <= placements.length {
+                                false -> SizeLookup { found: false, size: 0u32 },
+                                true -> {
+                                    transition record.placements_count <= placements.length - record.placements_start {
+                                        false -> SizeLookup { found: false, size: 0u32 },
+                                        true ->
+                                            find_placement_size(
+                                                placements,
+                                                record.placements_start,
+                                                record.placements_start + record.placements_count,
+                                                field_id
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sum_placement_sizes(
+    placements: @[|ordering|::Placement],
+    cursor: u64,
+    end_index: u64,
+    running_total: u32
+) -> |ordering|::CheckedU32
+    requires end_index <= placements.length
+    requires cursor <= end_index
+    terminates by end_index - cursor
+{
+    transition cursor == end_index {
+        true -> |ordering|::CheckedU32 { ok: true, value: running_total },
+        false -> {
+            let next_sum: |ordering|::CheckedU32 = |ordering|::checked_add_u32(running_total, placements[cursor].size);
+            transition !next_sum.ok {
+                true -> next_sum,
+                false -> sum_placement_sizes(placements, cursor + 1u64, end_index, next_sum.value)
+            }
+        }
+    }
+}
+
+public machine padding_meets_threshold(
+    record_size: u32,
+    candidate_size: u32,
+    config: |model|::Config
+) -> bool {
+    transition candidate_size >= record_size {
+        true -> false,
+        false -> {
+            let savings: u32 = record_size - candidate_size;
+            savings > 0u32 && savings >= config.min_padding && (100u64 *% (savings as u64)) >= ((config.min_padding_percent as u64) *% (record_size as u64))
+        }
+    }
+}
+
+machine copy_placements_slice(
+    source: @[|ordering|::Placement],
+    start: u64,
+    cursor: u64,
+    count: u64,
+    destination: @mutable [|ordering|::Placement]
+)
+    requires start <= source.length
+    requires count <= source.length - start
+    requires count <= destination.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            destination[cursor] = source[start + cursor];
+            copy_placements_slice(source, start, cursor + 1u64, count, destination)
+        }
+    }
+}
+
+machine emit_padding_fields(
+    placements: @[|ordering|::Placement],
+    decl_fields: @[FieldSpec],
+    decl_fields_start: u64,
+    decl_fields_count: u64,
+    cursor: u64,
+    count: u64,
+    out_fields: @mutable [|model|::Field],
+    out_start: u64
+)
+    requires count <= placements.length
+    requires decl_fields_start <= decl_fields.length
+    requires decl_fields_count <= decl_fields.length - decl_fields_start
+    requires out_start <= out_fields.length
+    requires count <= out_fields.length - out_start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            let placement: |ordering|::Placement = placements[cursor];
+            let ordinal_index: u64 = placement.ordinal as u64;
+            transition ordinal_index < decl_fields_count {
+                true -> {
+                    transition ordinal_index < decl_fields.length - decl_fields_start {
+                        true -> {
+                            let field_idx: u64 = decl_fields_start +% ordinal_index;
+                            transition field_idx < decl_fields.length {
+                                true -> {
+                                    let field_name: |model|::TextSlice = decl_fields[field_idx].name;
+                                    out_fields[out_start + cursor] = |model|::Field {
+                                        name: field_name,
+                                        offset: placement.offset,
+                                        size: placement.size,
+                                        alignment: placement.alignment
+                                    };
+                                    emit_padding_fields(
+                                        placements,
+                                        decl_fields,
+                                        decl_fields_start,
+                                        decl_fields_count,
+                                        cursor + 1u64,
+                                        count,
+                                        out_fields,
+                                        out_start
+                                    )
+                                },
+                                false -> {
+                                    out_fields[out_start + cursor] = |model|::Field {
+                                        name: |model|::empty_text_slice(),
+                                        offset: placement.offset,
+                                        size: placement.size,
+                                        alignment: placement.alignment
+                                    };
+                                    emit_padding_fields(
+                                        placements,
+                                        decl_fields,
+                                        decl_fields_start,
+                                        decl_fields_count,
+                                        cursor + 1u64,
+                                        count,
+                                        out_fields,
+                                        out_start
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            out_fields[out_start + cursor] = |model|::Field {
+                                name: |model|::empty_text_slice(),
+                                offset: placement.offset,
+                                size: placement.size,
+                                alignment: placement.alignment
+                            };
+                            emit_padding_fields(placements, decl_fields, decl_fields_start, decl_fields_count, cursor + 1u64, count, out_fields, out_start)
+                        }
+                    }
+                },
+                false -> {
+                    out_fields[out_start + cursor] = |model|::Field {
+                        name: |model|::empty_text_slice(),
+                        offset: placement.offset,
+                        size: placement.size,
+                        alignment: placement.alignment
+                    };
+                    emit_padding_fields(placements, decl_fields, decl_fields_start, decl_fields_count, cursor + 1u64, count, out_fields, out_start)
+                }
+            }
+        }
+    }
+}
+
+machine copy_order_out(
+    source: @[u32],
+    cursor: u64,
+    count: u64,
+    destination: @mutable [u32],
+    dest_start: u64
+)
+    requires count <= source.length
+    requires dest_start <= destination.length
+    requires count <= destination.length - dest_start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            destination[dest_start + cursor] = source[cursor];
+            copy_order_out(source, cursor + 1u64, count, destination, dest_start)
+        }
+    }
+}
+
+data PaddingEmitOutcome [copy] {
+    finding_count: u32;
+    padding_fields_used: u32;
+    padding_orders_used: u32;
+}
+
+machine try_emit_padding_finding(
+    decl: RecordDeclSpec,
+    field_specs: @[FieldSpec],
+    record: MeasuredRecord,
+    storage: u32,
+    alternative_size: u32,
+    placement_scratch: @[|ordering|::Placement],
+    order_scratch: @[u32],
+    findings_out: @mutable [|model|::Finding],
+    finding_count: u32,
+    padding_fields_out: @mutable [|model|::Field],
+    padding_fields_used: u32,
+    padding_orders_out: @mutable [u32],
+    padding_orders_used: u32
+) -> PaddingEmitOutcome
+    requires record.placements_count > 0u64
+    requires record.placements_count <= placement_scratch.length
+    requires record.placements_count <= order_scratch.length
+{
+    let unchanged: PaddingEmitOutcome = PaddingEmitOutcome {
+        finding_count: finding_count,
+        padding_fields_used: padding_fields_used,
+        padding_orders_used: padding_orders_used
+    };
+    let last_placement: |ordering|::Placement = placement_scratch[record.placements_count - 1u64];
+    let last_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(last_placement.offset, last_placement.size);
+    let fields_start_u64: u64 = padding_fields_used as u64;
+    let orders_start_u64: u64 = padding_orders_used as u64;
+    let finding_index_u64: u64 = finding_count as u64;
+    transition !last_end.ok || record.size < last_end.value || finding_index_u64 >= findings_out.length {
+        true -> unchanged,
+        false -> {
+            transition record.placements_count <= 4294967295u64 {
+                false -> unchanged,
+                true -> {
+                    transition fields_start_u64 <= padding_fields_out.length {
+                        false -> unchanged,
+                        true -> {
+                            transition record.placements_count <= padding_fields_out.length - fields_start_u64 {
+                                false -> unchanged,
+                                true -> {
+                                    transition orders_start_u64 <= padding_orders_out.length {
+                                        false -> unchanged,
+                                        true -> {
+                                            transition record.placements_count <= padding_orders_out.length - orders_start_u64 {
+                                                false -> unchanged,
+                                                true -> {
+                                                    transition decl.fields_start <= field_specs.length {
+                                                        false -> unchanged,
+                                                        true -> {
+                                                            transition decl.fields_count <= field_specs.length - decl.fields_start {
+                                                                false -> unchanged,
+                                                                true -> {
+                                                                    let trailing: u32 = record.size - last_end.value;
+                                                                    let interior: u32 = match record.size >= storage {
+                                                                        true ->
+                                                                            match (record.size - storage) >= trailing {
+                                                                                true -> (record.size - storage) - trailing,
+                                                                                _ -> 0u32
+                                                                            },
+                                                                        _ -> 0u32
+                                                                    };
+                                                                    emit_padding_fields(
+                                                                        placement_scratch,
+                                                                        field_specs,
+                                                                        decl.fields_start,
+                                                                        decl.fields_count,
+                                                                        0u64,
+                                                                        record.placements_count,
+                                                                        padding_fields_out,
+                                                                        fields_start_u64
+                                                                    );
+                                                                    copy_order_out(
+                                                                        order_scratch,
+                                                                        0u64,
+                                                                        record.placements_count,
+                                                                        padding_orders_out,
+                                                                        orders_start_u64
+                                                                    );
+                                                                    let count_u32: u32 = record.placements_count as u32;
+                                                                    findings_out[finding_index_u64] = |model|::Finding {
+                                                                        subject_id: decl.type_id,
+                                                                        subject: decl.name,
+                                                                        has_location: decl.has_location,
+                                                                        location: decl.location,
+                                                                        observation: |model|::CONFIDENCE_ESTABLISHED,
+                                                                        advice: |model|::CONFIDENCE_OPPORTUNITY,
+                                                                        rule: |model|::RULE_PADDING,
+                                                                        padding: |model|::PaddingEvidence {
+                                                                            size: record.size,
+                                                                            alignment: record.alignment,
+                                                                            storage: storage,
+                                                                            interior: interior,
+                                                                            trailing: trailing,
+                                                                            alternative: alternative_size,
+                                                                            fields_start: padding_fields_used,
+                                                                            fields_count: count_u32,
+                                                                            order_start: padding_orders_used,
+                                                                            order_count: count_u32
+                                                                        },
+                                                                        sparse: |model|::empty_sparse_evidence(),
+                                                                        allocation: |model|::empty_allocation_evidence()
+                                                                    };
+                                                                    PaddingEmitOutcome {
+                                                                        finding_count: finding_count +% 1u32,
+                                                                        padding_fields_used: padding_fields_used +% count_u32,
+                                                                        padding_orders_used: padding_orders_used +% count_u32
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_padding_step(
+    declarations: @[RecordDeclSpec],
+    field_specs: @[FieldSpec],
+    records: @[MeasuredRecord],
+    cursor: u64,
+    record_count: u64,
+    placements: @[|ordering|::Placement],
+    constrained: @[bool],
+    config: |model|::Config,
+    placement_scratch: @mutable [|ordering|::Placement],
+    order_scratch: @mutable [u32],
+    dp_scratch: @mutable [|ordering|::SubsetBest],
+    findings_out: @mutable [|model|::Finding],
+    finding_count: u32,
+    padding_fields_out: @mutable [|model|::Field],
+    padding_fields_used: u32,
+    padding_orders_out: @mutable [u32],
+    padding_orders_used: u32,
+    order_peak_bytes: u64
+) -> PaddingCollectOutcome
+    requires record_count <= records.length
+    requires cursor <= record_count
+    terminates by record_count - cursor
+{
+    transition cursor == record_count {
+        true ->
+            PaddingCollectOutcome {
+                finding_count: finding_count,
+                padding_fields_used: padding_fields_used,
+                padding_orders_used: padding_orders_used,
+                peak_scratch_bytes: order_peak_bytes
+            },
+        false -> {
+            let record: MeasuredRecord = records[cursor];
+            transition !record.present || record.decl_index >= declarations.length || record.placements_count == 0u64 {
+                true ->
+                    collect_padding_step(
+                        declarations,
+                        field_specs,
+                        records,
+                        cursor + 1u64,
+                        record_count,
+                        placements,
+                        constrained,
+                        config,
+                        placement_scratch,
+                        order_scratch,
+                        dp_scratch,
+                        findings_out,
+                        finding_count,
+                        padding_fields_out,
+                        padding_fields_used,
+                        padding_orders_out,
+                        padding_orders_used,
+                        order_peak_bytes
+                    ),
+                false -> {
+                    let decl: RecordDeclSpec = declarations[record.decl_index];
+                    let is_constrained: bool = !decl.has_declaration_identity || ((decl.declaration_identity as u64) < constrained.length && constrained[decl.declaration_identity as u64]);
+                    transition is_constrained || record.placements_start > placements.length || record.placements_count > placements.length - record.placements_start
+                            || record.placements_count > placement_scratch.length || record.placements_count > order_scratch.length {
+                        true ->
+                            collect_padding_step(
+                                declarations,
+                                field_specs,
+                                records,
+                                cursor + 1u64,
+                                record_count,
+                                placements,
+                                constrained,
+                                config,
+                                placement_scratch,
+                                order_scratch,
+                                dp_scratch,
+                                findings_out,
+                                finding_count,
+                                padding_fields_out,
+                                padding_fields_used,
+                                padding_orders_out,
+                                padding_orders_used,
+                                order_peak_bytes
+                            ),
+                        false -> {
+                            let storage_sum: |ordering|::CheckedU32 = sum_placement_sizes(
+                                placements,
+                                record.placements_start,
+                                record.placements_start + record.placements_count,
+                                0u32
+                            );
+                            let lower_bound: |ordering|::CheckedU32 = match storage_sum.ok {
+                                true -> |ordering|::checked_align_up_u32(storage_sum.value, record.alignment),
+                                _ -> |ordering|::CheckedU32 { ok: false, value: 0u32 }
+                            };
+                            transition !lower_bound.ok || !padding_meets_threshold(record.size, lower_bound.value, config) {
+                                true ->
+                                    collect_padding_step(
+                                        declarations,
+                                        field_specs,
+                                        records,
+                                        cursor + 1u64,
+                                        record_count,
+                                        placements,
+                                        constrained,
+                                        config,
+                                        placement_scratch,
+                                        order_scratch,
+                                        dp_scratch,
+                                        findings_out,
+                                        finding_count,
+                                        padding_fields_out,
+                                        padding_fields_used,
+                                        padding_orders_out,
+                                        padding_orders_used,
+                                        order_peak_bytes
+                                    ),
+                                false -> {
+                                    copy_placements_slice(placements, record.placements_start, 0u64, record.placements_count, placement_scratch);
+                                    let cand: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
+                                        @placement_scratch[..],
+                                        record.placements_count,
+                                        record.alignment,
+                                        lower_bound.value,
+                                        order_scratch,
+                                        dp_scratch,
+                                        order_peak_bytes
+                                    );
+                                    transition !cand.ok || !padding_meets_threshold(record.size, cand.size, config) {
+                                        true ->
+                                            collect_padding_step(
+                                                declarations,
+                                                field_specs,
+                                                records,
+                                                cursor + 1u64,
+                                                record_count,
+                                                placements,
+                                                constrained,
+                                                config,
+                                                placement_scratch,
+                                                order_scratch,
+                                                dp_scratch,
+                                                findings_out,
+                                                finding_count,
+                                                padding_fields_out,
+                                                padding_fields_used,
+                                                padding_orders_out,
+                                                padding_orders_used,
+                                                cand.peak_scratch_bytes
+                                            ),
+                                        false -> {
+                                            let emitted: PaddingEmitOutcome = try_emit_padding_finding(
+                                                decl,
+                                                field_specs,
+                                                record,
+                                                storage_sum.value,
+                                                cand.size,
+                                                @placement_scratch[..],
+                                                @order_scratch[..],
+                                                findings_out,
+                                                finding_count,
+                                                padding_fields_out,
+                                                padding_fields_used,
+                                                padding_orders_out,
+                                                padding_orders_used
+                                            );
+                                            collect_padding_step(
+                                                declarations,
+                                                field_specs,
+                                                records,
+                                                cursor + 1u64,
+                                                record_count,
+                                                placements,
+                                                constrained,
+                                                config,
+                                                placement_scratch,
+                                                order_scratch,
+                                                dp_scratch,
+                                                findings_out,
+                                                emitted.finding_count,
+                                                padding_fields_out,
+                                                emitted.padding_fields_used,
+                                                padding_orders_out,
+                                                emitted.padding_orders_used,
+                                                cand.peak_scratch_bytes
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `layout.rs::findings`.
+public machine collect_padding_findings(
+    declarations: @[RecordDeclSpec],
+    field_specs: @[FieldSpec],
+    records: @[MeasuredRecord],
+    record_count: u64,
+    placements: @[|ordering|::Placement],
+    constrained: @[bool],
+    constrained_count: u64,
+    config: |model|::Config,
+    placement_scratch: @mutable [|ordering|::Placement],
+    order_scratch: @mutable [u32],
+    dp_scratch: @mutable [|ordering|::SubsetBest],
+    findings_out: @mutable [|model|::Finding],
+    initial_finding_count: u32,
+    padding_fields_out: @mutable [|model|::Field],
+    initial_padding_fields_used: u32,
+    padding_orders_out: @mutable [u32],
+    initial_padding_orders_used: u32,
+    initial_peak_bytes: u64
+) -> PaddingCollectOutcome
+    requires record_count <= records.length
+{
+    let step_result: PaddingCollectOutcome = collect_padding_step(
+        declarations,
+        field_specs,
+        records,
+        0u64,
+        record_count,
+        placements,
+        constrained,
+        config,
+        placement_scratch,
+        order_scratch,
+        dp_scratch,
+        findings_out,
+        initial_finding_count,
+        padding_fields_out,
+        initial_padding_fields_used,
+        padding_orders_out,
+        initial_padding_orders_used,
+        0u64
+    );
+    let combined_peak: u64 = |timings|::buffer_scratch_bytes(constrained_count, 1u64) +% step_result.peak_scratch_bytes;
+    let final_peak: u64 = match combined_peak > initial_peak_bytes {
+        true -> combined_peak,
+        _ -> initial_peak_bytes
+    };
+    PaddingCollectOutcome {
+        finding_count: step_result.finding_count,
+        padding_fields_used: step_result.padding_fields_used,
+        padding_orders_used: step_result.padding_orders_used,
+        peak_scratch_bytes: final_peak
+    }
+}

@@ -1,0 +1,1014 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/allocation.rs`:
+// activation-claim indexing across module machines, bundled allocator library
+// recognition, threshold eligibility, and `allocation.in_loop` finding emission.
+
+use model.omg;
+use timings.omg;
+use allocation/lifetime.omg;
+use allocation/visits.omg;
+
+public const ALLOC_SITE_OTHER: u8 = 0u8;
+public const ALLOC_SITE_ESTABLISH_CLAIM: u8 = 1u8;
+public const ALLOC_SITE_DECLARED_CALL: u8 = 2u8;
+public const ALLOC_SITE_MODULE_CALL: u8 = 3u8;
+
+public data ActivationClaim [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    bound: u64;
+    has_requested: bool;
+    requested: u64;
+    has_parameter_ordinal: bool;
+    parameter_ordinal: u64;
+    callee_name: |model|::TextSlice;
+}
+
+public data AllocationSiteOp [copy] {
+    block_id: u64;
+    block_index: u64;
+    operation_id: u64;
+    site_kind: u8;
+    claim_bound: u64;
+    committed_value_id: u64;
+    established_case_id: u64;
+    has_structural_result: bool;
+    callee_machine_id: u64;
+    declared_path: |model|::TextSlice;
+    scalar_args_start: u64;
+    scalar_args_count: u64;
+    structural_args_count: u64;
+    lifetime_op: |lifetime|::LifetimeOp;
+    has_location: bool;
+    location: |model|::Location;
+}
+
+public data LibraryKindMatch [copy] {
+    matched: bool;
+    allocation_kind: u8;
+    element_width: u64;
+}
+
+public data AllocationCollectOutcome [copy] {
+    finding_count: u32;
+    text_pool_used: u32;
+}
+
+// Mirrors `allocation.rs::eligible`:
+// a positive minimum requires evidence of that many requested bytes, not just
+// an upper bound; oversized activation requests necessarily take rejection.
+public machine allocation_eligible(
+    has_requested: bool,
+    requested: u64,
+    has_bound: bool,
+    bound: u64,
+    minimum: u64
+) -> bool {
+    match has_requested {
+        true -> requested > 0u64 && requested >= minimum && (!has_bound || requested <= bound),
+        _ -> minimum == 0u64 && (!has_bound || bound != 0u64)
+    }
+}
+
+// Mirrors `allocation.rs::library_kind`.
+public machine classify_library_kind(
+    text_pool: @[u8],
+    path: |model|::TextSlice,
+    scalar_count: u64,
+    structural_count: u64
+) -> LibraryKindMatch {
+    let is_bump_alloc: bool = scalar_count == 2u64 && structural_count == 1u64 && |model|::text_slice_equals_bytes(text_pool, path, "bump/bump.omg::allocate");
+    let is_bump_try: bool = scalar_count == 1u64 && structural_count == 1u64 && |model|::text_slice_equals_bytes(text_pool, path, "bump/bump.omg::try_allocate");
+    transition is_bump_alloc || is_bump_try {
+        true -> LibraryKindMatch {
+                matched: true,
+                allocation_kind: |model|::ALLOCATION_BUMP,
+                element_width: 1u64
+            },
+        false -> {
+            let is_vec_grow: bool = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+                text_pool,
+                path,
+                "vec/vec.omg::try_grow_with_bump"
+            );
+            transition is_vec_grow {
+                true -> LibraryKindMatch {
+                        matched: true,
+                        allocation_kind: |model|::ALLOCATION_COLLECTION_GROWTH,
+                        element_width: 1u64
+                    },
+                false -> {
+                    let is_container_try: bool = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+                        text_pool,
+                        path,
+                        "container.omg::try_grow_with_bump"
+                    );
+                    let is_container_grow: bool = scalar_count == 2u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+                        text_pool,
+                        path,
+                        "container.omg::grow_with_bump"
+                    );
+                    transition is_container_try || is_container_grow {
+                        true -> LibraryKindMatch {
+                                matched: true,
+                                allocation_kind: |model|::ALLOCATION_COLLECTION_GROWTH,
+                                element_width: 4u64
+                            },
+                        false -> {
+                            let is_vm_alloc: bool = scalar_count == 1u64 && structural_count == 0u64 && (|model|::text_slice_equals_bytes(
+                                text_pool,
+                                path,
+                                "virtual_memory.omg::VirtualMemoryHost::allocate"
+                            ) || |model|::text_slice_equals_bytes(text_pool, path, "virtual_memory.omg::VirtualMemoryHost::try_allocate"));
+                            transition is_vm_alloc {
+                                true -> LibraryKindMatch {
+                                        matched: true,
+                                        allocation_kind: |model|::ALLOCATION_VIRTUAL_MEMORY,
+                                        element_width: 1u64
+                                    },
+                                false -> LibraryKindMatch { matched: false, allocation_kind: 0u8, element_width: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine claim_precedes(
+    left: ActivationClaim,
+    right: ActivationClaim
+) -> bool {
+    match left.machine_id != right.machine_id {
+        true -> left.machine_id < right.machine_id,
+        _ -> left.operation_id < right.operation_id
+    }
+}
+
+machine insert_claim_sorted(
+    claims: @mutable [ActivationClaim],
+    slot: u64,
+    candidate: ActivationClaim
+)
+    requires slot < claims.length
+    terminates by slot
+{
+    transition slot == 0u64 {
+        true -> {
+            claims[0u64] = candidate;
+        },
+        false -> {
+            let previous: ActivationClaim = claims[slot - 1u64];
+            transition claim_precedes(candidate, previous) {
+                true -> {
+                    claims[slot] = previous;
+                    insert_claim_sorted(claims, slot - 1u64, candidate)
+                },
+                false -> {
+                    claims[slot] = candidate;
+                }
+            }
+        }
+    }
+}
+
+public machine sort_activation_claims(
+    claims: @mutable [ActivationClaim],
+    cursor: u64,
+    claim_count: u64
+)
+    requires claim_count <= claims.length
+    requires cursor <= claim_count
+    terminates by claim_count - cursor
+{
+    transition cursor == claim_count {
+        true -> {},
+        false -> {
+            let candidate: ActivationClaim = claims[cursor];
+            insert_claim_sorted(claims, cursor, candidate);
+            sort_activation_claims(claims, cursor + 1u64, claim_count)
+        }
+    }
+}
+
+public machine allocation_index_scratch_bytes(
+    claim_capacity: u64
+) -> u64 {
+    |timings|::buffer_scratch_bytes(claim_capacity, 64u64)
+}
+
+machine claim_partition_point(
+    claims: @[ActivationClaim],
+    low: u64,
+    high: u64,
+    target_machine_id: u64
+) -> u64
+    requires low <= high
+    requires high <= claims.length
+    ensures result <= high
+    terminates by high - low
+{
+    transition low == high {
+        true -> low,
+        false -> {
+            let middle: u64 = low + (high - low) / 2u64;
+            transition claims[middle].machine_id < target_machine_id {
+                true -> {
+                    let next_low: u64 = middle + 1u64;
+                    transition high - next_low < high - low {
+                        true -> claim_partition_point(claims, next_low, high, target_machine_id),
+                        _ -> high
+                    }
+                },
+                false -> {
+                    transition middle - low < high - low {
+                        true -> claim_partition_point(claims, low, middle, target_machine_id),
+                        _ -> low
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CheckedMulU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_mul_u64(
+    left: u64,
+    right: u64
+) -> CheckedMulU64 {
+    transition left == 0u64 || right == 0u64 {
+        true -> CheckedMulU64 { ok: true, value: 0u64 },
+        false -> {
+            transition left <= 18446744073709551615u64 / right {
+                true -> CheckedMulU64 { ok: true, value: left *% right },
+                false -> CheckedMulU64 { ok: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+machine format_u64_decimal_rev(
+    value: u64,
+    digits: @mutable [u8; 20],
+    count: u64
+) -> u64
+    requires count <= 20u64
+    ensures result <= 20u64
+    terminates by 20u64 - count
+{
+    transition count == 20u64 {
+        true -> count,
+        false -> {
+            let digit: u8 = (value % 10u64) as u8;
+            digits[count] = 48u8 +% digit;
+            let next_value: u64 = value / 10u64;
+            transition next_value == 0u64 {
+                true -> {
+                    count + 1u64
+                },
+                false -> format_u64_decimal_rev(next_value, digits, count + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_pool_slice_to_pool(
+    pool: @mutable [u8],
+    src_start: u64,
+    dst_start: u64,
+    cursor: u64,
+    length: u64
+)
+    requires src_start <= pool.length
+    requires length <= pool.length - src_start
+    requires dst_start <= pool.length
+    requires length <= pool.length - dst_start
+    requires cursor <= length
+    terminates by length - cursor
+{
+    transition cursor == length {
+        true -> {},
+        false -> {
+            pool[dst_start + cursor] = pool[src_start + cursor];
+            copy_pool_slice_to_pool(pool, src_start, dst_start, cursor + 1u64, length)
+        }
+    }
+}
+
+machine write_reversed_digits(
+    pool: @mutable [u8],
+    dst_start: u64,
+    digits: @[u8; 20],
+    cursor: u64,
+    count: u64
+)
+    requires count <= 20u64
+    requires dst_start <= pool.length
+    requires count <= pool.length - dst_start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            pool[dst_start + cursor] = digits[(count - 1u64) - cursor];
+            write_reversed_digits(pool, dst_start, digits, cursor + 1u64, count)
+        }
+    }
+}
+
+// Formats `<callee_name> (operation <op_id>)` directly into `text_pool`.
+machine format_helper_via(
+    text_pool: @mutable [u8],
+    text_used: u32,
+    callee_name: |model|::TextSlice,
+    operation_id: u64
+) -> |model|::AppendTextOutcome {
+    let start_u64: u64 = text_used as u64;
+    let src_start: u64 = callee_name.offset as u64;
+    let prefix_len: u64 = callee_name.length as u64;
+    mutable digits: [u8; 20];
+    let digit_count: u64 = format_u64_decimal_rev(operation_id, @mutable digits, 0u64);
+    // " (operation " is 12 bytes, ")" is 1 byte.
+    let total_len: u64 = prefix_len +% 12u64 +% digit_count +% 1u64;
+    transition src_start > text_pool.length || start_u64 > text_pool.length {
+        true -> |model|::AppendTextOutcome {
+                ok: false,
+                slice: |model|::empty_text_slice(),
+                next_used: text_used
+            },
+        false -> {
+            transition prefix_len <= text_pool.length - src_start {
+                false -> |model|::AppendTextOutcome {
+                        ok: false,
+                        slice: |model|::empty_text_slice(),
+                        next_used: text_used
+                    },
+                true -> {
+                    transition total_len <= text_pool.length - start_u64 {
+                        false -> |model|::AppendTextOutcome {
+                                ok: false,
+                                slice: |model|::empty_text_slice(),
+                                next_used: text_used
+                            },
+                        true -> {
+                            transition prefix_len <= text_pool.length - start_u64 {
+                                false -> |model|::AppendTextOutcome {
+                                        ok: false,
+                                        slice: |model|::empty_text_slice(),
+                                        next_used: text_used
+                                    },
+                                true -> {
+                                    transition total_len <= 4294967295u64 {
+                                        false -> |model|::AppendTextOutcome {
+                                                ok: false,
+                                                slice: |model|::empty_text_slice(),
+                                                next_used: text_used
+                                            },
+                                        true -> {
+                                            transition start_u64 <= 4294967295u64 - total_len {
+                                                false -> |model|::AppendTextOutcome {
+                                                        ok: false,
+                                                        slice: |model|::empty_text_slice(),
+                                                        next_used: text_used
+                                                    },
+                                                true -> {
+                                                    transition prefix_len <= 4294967295u64 - start_u64 {
+                                                        false ->
+                                                            |model|::AppendTextOutcome {
+                                                                ok: false,
+                                                                slice: |model|::empty_text_slice(),
+                                                                next_used: text_used
+                                                            },
+                                                        true -> {
+                                                            copy_pool_slice_to_pool(text_pool, src_start, start_u64, 0u64, prefix_len);
+                                                            let mid_start: u64 = start_u64 + prefix_len;
+                                                            let label: |model|::AppendTextOutcome = |model|::append_text_bytes(
+                                                                text_pool,
+                                                                mid_start as u32,
+                                                                " (operation "
+                                                            );
+                                                            transition !label.ok {
+                                                                true ->
+                                                                    |model|::AppendTextOutcome {
+                                                                        ok: false,
+                                                                        slice: |model|::empty_text_slice(),
+                                                                        next_used: text_used
+                                                                    },
+                                                                false -> {
+                                                                    let digits_start: u64 = label.next_used as u64;
+                                                                    transition digits_start > text_pool.length {
+                                                                        true ->
+                                                                            |model|::AppendTextOutcome {
+                                                                                ok: false,
+                                                                                slice: |model|::empty_text_slice(),
+                                                                                next_used: text_used
+                                                                            },
+                                                                        false -> {
+                                                                            transition digit_count >= text_pool.length - digits_start {
+                                                                                true ->
+                                                                                    |model|::AppendTextOutcome {
+                                                                                        ok: false,
+                                                                                        slice: |model|::empty_text_slice(),
+                                                                                        next_used: text_used
+                                                                                    },
+                                                                                false -> {
+                                                                                    write_reversed_digits(text_pool, digits_start, @digits, 0u64, digit_count);
+                                                                                    text_pool[digits_start + digit_count] = 41u8;
+                                                                                    let next_used_u64: u64 = start_u64 + total_len;
+                                                                                    transition next_used_u64 <= 4294967295u64 {
+                                                                                        false ->
+                                                                                            |model|::AppendTextOutcome {
+                                                                                                ok: false,
+                                                                                                slice: |model|::empty_text_slice(),
+                                                                                                next_used: text_used
+                                                                                            },
+                                                                                        true ->
+                                                                                            |model|::AppendTextOutcome {
+                                                                                                ok: true,
+                                                                                                slice: |model|::TextSlice {
+                                                                                                    offset: text_used,
+                                                                                                    length: total_len as u32
+                                                                                                },
+                                                                                                next_used: next_used_u64 as u32
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_callee_claims(
+    machine_id: u64,
+    machine_name: |model|::TextSlice,
+    cycle_representative_block_id: u64,
+    checked_rankings: bool,
+    max_visits: |visits|::VisitsBoundOutcome,
+    site: AllocationSiteOp,
+    call_scalar_args: @[u64],
+    literals: @[|visits|::ScalarLiteral],
+    literal_count: u64,
+    claims: @[ActivationClaim],
+    cursor: u64,
+    claim_count: u64,
+    config: |model|::Config,
+    text_pool: @mutable [u8],
+    text_used: u32,
+    findings_out: @mutable [|model|::Finding],
+    finding_count: u32
+) -> AllocationCollectOutcome
+    requires literal_count <= literals.length
+    requires claim_count <= claims.length
+    requires cursor <= claim_count
+    terminates by claim_count - cursor
+{
+    transition cursor == claim_count {
+        true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
+        false -> {
+            let claim: ActivationClaim = claims[cursor];
+            transition claim.machine_id != site.callee_machine_id {
+                true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
+                false -> {
+                    let arg_resolved: bool = !claim.has_requested && claim.has_parameter_ordinal && claim.parameter_ordinal < site.scalar_args_count
+                        && site.scalar_args_start <= call_scalar_args.length && site.scalar_args_count <= call_scalar_args.length - site.scalar_args_start;
+                    let arg_lit: u64 = match arg_resolved {
+                        true -> call_scalar_args[site.scalar_args_start + claim.parameter_ordinal],
+                        _ -> 0u64
+                    };
+                    let has_req: bool = match claim.has_requested {
+                        true -> true,
+                        _ ->
+                            match arg_resolved {
+                                true -> |visits|::lookup_scalar_literal(literals, 0u64, literal_count, arg_lit).present,
+                                _ -> false
+                            }
+                    };
+                    let req_val: u64 = match claim.has_requested {
+                        true -> claim.requested,
+                        _ ->
+                            match arg_resolved {
+                                true -> |visits|::lookup_scalar_literal(literals, 0u64, literal_count, arg_lit).value,
+                                _ -> 0u64
+                            }
+                    };
+                    transition !allocation_eligible(has_req, req_val, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length {
+                        true ->
+                            emit_callee_claims(
+                                machine_id,
+                                machine_name,
+                                cycle_representative_block_id,
+                                checked_rankings,
+                                max_visits,
+                                site,
+                                call_scalar_args,
+                                literals,
+                                literal_count,
+                                claims,
+                                cursor + 1u64,
+                                claim_count,
+                                config,
+                                text_pool,
+                                text_used,
+                                findings_out,
+                                finding_count
+                            ),
+                        false -> {
+                            let via_out: |model|::AppendTextOutcome = format_helper_via(text_pool, text_used, claim.callee_name, claim.operation_id);
+                            let next_text_used: u32 = match via_out.ok {
+                                true -> via_out.next_used,
+                                _ -> text_used
+                            };
+                            let final_lifetime: u8 = match checked_rankings {
+                                true -> |model|::LIFETIME_CALL,
+                                _ -> |model|::LIFETIME_UNKNOWN
+                            };
+                            findings_out[finding_count as u64] = |model|::Finding {
+                                subject_id: machine_id,
+                                subject: machine_name,
+                                has_location: site.has_location,
+                                location: site.location,
+                                observation: |model|::CONFIDENCE_ESTABLISHED,
+                                advice: |model|::CONFIDENCE_HEURISTIC,
+                                rule: |model|::RULE_ALLOCATION,
+                                padding: |model|::empty_padding_evidence(),
+                                sparse: |model|::empty_sparse_evidence(),
+                                allocation: |model|::AllocationEvidence {
+                                    has_max_visits: checked_rankings && max_visits.found,
+                                    max_visits: max_visits.max_visits,
+                                    block: site.block_id,
+                                    operation: site.operation_id,
+                                    cycle: cycle_representative_block_id,
+                                    kind: |model|::ALLOCATION_ACTIVATION,
+                                    has_requested: has_req,
+                                    requested: req_val,
+                                    has_bound: true,
+                                    bound: claim.bound,
+                                    has_via: via_out.ok,
+                                    via: via_out.slice,
+                                    lifetime: final_lifetime
+                                }
+                            };
+                            emit_callee_claims(
+                                machine_id,
+                                machine_name,
+                                cycle_representative_block_id,
+                                checked_rankings,
+                                max_visits,
+                                site,
+                                call_scalar_args,
+                                literals,
+                                literal_count,
+                                claims,
+                                cursor + 1u64,
+                                claim_count,
+                                config,
+                                text_pool,
+                                next_text_used,
+                                findings_out,
+                                finding_count +% 1u32
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_allocation_sites_step(
+    machine_id: u64,
+    machine_name: |model|::TextSlice,
+    cycle_representative_block_id: u64,
+    checked_rankings: bool,
+    max_visits: |visits|::VisitsBoundOutcome,
+    sites: @[AllocationSiteOp],
+    cursor: u64,
+    site_count: u64,
+    call_scalar_args: @[u64],
+    literals: @[|visits|::ScalarLiteral],
+    literal_count: u64,
+    lifetime_blocks: @[|lifetime|::LifetimeBlock],
+    lifetime_block_count: u64,
+    lifetime_ops: @[|lifetime|::LifetimeOp],
+    lifetime_edges: @[|lifetime|::LifetimeEdge],
+    lifetime_edge_args: @[|lifetime|::LifetimeEdgeArg],
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64,
+    claims: @[ActivationClaim],
+    claim_count: u64,
+    config: |model|::Config,
+    text_pool: @mutable [u8],
+    text_used: u32,
+    findings_out: @mutable [|model|::Finding],
+    finding_count: u32
+) -> AllocationCollectOutcome
+    requires site_count <= sites.length
+    requires cursor <= site_count
+    requires literal_count <= literals.length
+    requires lifetime_block_count <= lifetime_blocks.length
+    requires cycle_count <= sorted_cycle_blocks.length
+    requires claim_count <= claims.length
+    terminates by site_count - cursor
+{
+    transition cursor == site_count {
+        true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
+        false -> {
+            let site: AllocationSiteOp = sites[cursor];
+            transition site.site_kind == ALLOC_SITE_ESTABLISH_CLAIM {
+                true -> {
+                    let lit_found: bool = |visits|::lookup_scalar_literal(literals, 0u64, literal_count, site.committed_value_id).present;
+                    let lit_val: u64 = |visits|::lookup_scalar_literal(literals, 0u64, literal_count, site.committed_value_id).value;
+                    transition !allocation_eligible(lit_found, lit_val, true, site.claim_bound, config.min_allocation) || (finding_count as u64) >= findings_out.length {
+                        true ->
+                            collect_allocation_sites_step(
+                                machine_id,
+                                machine_name,
+                                cycle_representative_block_id,
+                                checked_rankings,
+                                max_visits,
+                                sites,
+                                cursor + 1u64,
+                                site_count,
+                                call_scalar_args,
+                                literals,
+                                literal_count,
+                                lifetime_blocks,
+                                lifetime_block_count,
+                                lifetime_ops,
+                                lifetime_edges,
+                                lifetime_edge_args,
+                                sorted_cycle_blocks,
+                                cycle_count,
+                                claims,
+                                claim_count,
+                                config,
+                                text_pool,
+                                text_used,
+                                findings_out,
+                                finding_count
+                            ),
+                        false -> {
+                            let inferred_life: u8 = |lifetime|::classify_activation_lifetime(
+                                lifetime_blocks,
+                                lifetime_block_count,
+                                lifetime_ops,
+                                lifetime_edges,
+                                sorted_cycle_blocks,
+                                cycle_count,
+                                site.block_index,
+                                site.lifetime_op,
+                                site.established_case_id
+                            );
+                            let final_life: u8 = match checked_rankings {
+                                true -> inferred_life,
+                                _ -> |model|::LIFETIME_UNKNOWN
+                            };
+                            findings_out[finding_count as u64] = |model|::Finding {
+                                subject_id: machine_id,
+                                subject: machine_name,
+                                has_location: site.has_location,
+                                location: site.location,
+                                observation: |model|::CONFIDENCE_ESTABLISHED,
+                                advice: |model|::CONFIDENCE_HEURISTIC,
+                                rule: |model|::RULE_ALLOCATION,
+                                padding: |model|::empty_padding_evidence(),
+                                sparse: |model|::empty_sparse_evidence(),
+                                allocation: |model|::AllocationEvidence {
+                                    has_max_visits: checked_rankings && max_visits.found,
+                                    max_visits: max_visits.max_visits,
+                                    block: site.block_id,
+                                    operation: site.operation_id,
+                                    cycle: cycle_representative_block_id,
+                                    kind: |model|::ALLOCATION_ACTIVATION,
+                                    has_requested: lit_found,
+                                    requested: lit_val,
+                                    has_bound: true,
+                                    bound: site.claim_bound,
+                                    has_via: false,
+                                    via: |model|::empty_text_slice(),
+                                    lifetime: final_life
+                                }
+                            };
+                            collect_allocation_sites_step(
+                                machine_id,
+                                machine_name,
+                                cycle_representative_block_id,
+                                checked_rankings,
+                                max_visits,
+                                sites,
+                                cursor + 1u64,
+                                site_count,
+                                call_scalar_args,
+                                literals,
+                                literal_count,
+                                lifetime_blocks,
+                                lifetime_block_count,
+                                lifetime_ops,
+                                lifetime_edges,
+                                lifetime_edge_args,
+                                sorted_cycle_blocks,
+                                cycle_count,
+                                claims,
+                                claim_count,
+                                config,
+                                text_pool,
+                                text_used,
+                                findings_out,
+                                finding_count +% 1u32
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    // Check library request first if it has a structural result and declared path.
+                    let lib_match: LibraryKindMatch = match site.site_kind == ALLOC_SITE_DECLARED_CALL && site.has_structural_result && site.scalar_args_count > 0u64 {
+                        true -> classify_library_kind(@text_pool[..], site.declared_path, site.scalar_args_count, site.structural_args_count),
+                        _ -> LibraryKindMatch { matched: false, allocation_kind: 0u8, element_width: 0u64 }
+                    };
+                    transition lib_match.matched {
+                        true -> {
+                            let has_first_arg: bool = site.scalar_args_start < call_scalar_args.length;
+                            let first_arg_id: u64 = match has_first_arg {
+                                true -> call_scalar_args[site.scalar_args_start],
+                                _ -> 0u64
+                            };
+                            let first_lit_present: bool = has_first_arg && |visits|::lookup_scalar_literal(literals, 0u64, literal_count, first_arg_id).present;
+                            let first_lit_value: u64 = match first_lit_present {
+                                true -> |visits|::lookup_scalar_literal(literals, 0u64, literal_count, first_arg_id).value,
+                                _ -> 0u64
+                            };
+                            let scaled: CheckedMulU64 = match first_lit_present {
+                                true -> checked_mul_u64(first_lit_value, lib_match.element_width),
+                                _ -> CheckedMulU64 { ok: false, value: 0u64 }
+                            };
+                            transition !allocation_eligible(scaled.ok, scaled.value, false, 0u64, config.min_allocation) || (finding_count as u64) >= findings_out.length {
+                                true ->
+                                    collect_allocation_sites_step(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        sites,
+                                        cursor + 1u64,
+                                        site_count,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        lifetime_blocks,
+                                        lifetime_block_count,
+                                        lifetime_ops,
+                                        lifetime_edges,
+                                        lifetime_edge_args,
+                                        sorted_cycle_blocks,
+                                        cycle_count,
+                                        claims,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        text_used,
+                                        findings_out,
+                                        finding_count
+                                    ),
+                                false -> {
+                                    let inferred_life: u8 = |lifetime|::classify_library_lifetime(
+                                        lifetime_blocks,
+                                        lifetime_block_count,
+                                        lifetime_ops,
+                                        lifetime_edges,
+                                        lifetime_edge_args,
+                                        sorted_cycle_blocks,
+                                        cycle_count,
+                                        site.block_index,
+                                        site.lifetime_op
+                                    );
+                                    let final_life: u8 = match checked_rankings {
+                                        true -> inferred_life,
+                                        _ -> |model|::LIFETIME_UNKNOWN
+                                    };
+                                    findings_out[finding_count as u64] = |model|::Finding {
+                                        subject_id: machine_id,
+                                        subject: machine_name,
+                                        has_location: site.has_location,
+                                        location: site.location,
+                                        observation: |model|::CONFIDENCE_HEURISTIC,
+                                        advice: |model|::CONFIDENCE_HEURISTIC,
+                                        rule: |model|::RULE_ALLOCATION,
+                                        padding: |model|::empty_padding_evidence(),
+                                        sparse: |model|::empty_sparse_evidence(),
+                                        allocation: |model|::AllocationEvidence {
+                                            has_max_visits: checked_rankings && max_visits.found,
+                                            max_visits: max_visits.max_visits,
+                                            block: site.block_id,
+                                            operation: site.operation_id,
+                                            cycle: cycle_representative_block_id,
+                                            kind: lib_match.allocation_kind,
+                                            has_requested: scaled.ok,
+                                            requested: scaled.value,
+                                            has_bound: false,
+                                            bound: 0u64,
+                                            has_via: true,
+                                            via: site.declared_path,
+                                            lifetime: final_life
+                                        }
+                                    };
+                                    collect_allocation_sites_step(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        sites,
+                                        cursor + 1u64,
+                                        site_count,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        lifetime_blocks,
+                                        lifetime_block_count,
+                                        lifetime_ops,
+                                        lifetime_edges,
+                                        lifetime_edge_args,
+                                        sorted_cycle_blocks,
+                                        cycle_count,
+                                        claims,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        text_used,
+                                        findings_out,
+                                        finding_count +% 1u32
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition site.site_kind == ALLOC_SITE_MODULE_CALL || site.site_kind == ALLOC_SITE_DECLARED_CALL {
+                                true -> {
+                                    let claim_start: u64 = claim_partition_point(claims, 0u64, claim_count, site.callee_machine_id);
+                                    let emitted: AllocationCollectOutcome = emit_callee_claims(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        site,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        claims,
+                                        claim_start,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        text_used,
+                                        findings_out,
+                                        finding_count
+                                    );
+                                    collect_allocation_sites_step(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        sites,
+                                        cursor + 1u64,
+                                        site_count,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        lifetime_blocks,
+                                        lifetime_block_count,
+                                        lifetime_ops,
+                                        lifetime_edges,
+                                        lifetime_edge_args,
+                                        sorted_cycle_blocks,
+                                        cycle_count,
+                                        claims,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        emitted.text_pool_used,
+                                        findings_out,
+                                        emitted.finding_count
+                                    )
+                                },
+                                false ->
+                                    collect_allocation_sites_step(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        sites,
+                                        cursor + 1u64,
+                                        site_count,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        lifetime_blocks,
+                                        lifetime_block_count,
+                                        lifetime_ops,
+                                        lifetime_edges,
+                                        lifetime_edge_args,
+                                        sorted_cycle_blocks,
+                                        cycle_count,
+                                        claims,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        text_used,
+                                        findings_out,
+                                        finding_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `allocation.rs::AllocationIndex::findings`.
+public machine collect_allocation_findings(
+    machine_id: u64,
+    machine_name: |model|::TextSlice,
+    cycle_representative_block_id: u64,
+    checked_rankings: bool,
+    max_visits: |visits|::VisitsBoundOutcome,
+    sites: @[AllocationSiteOp],
+    site_count: u64,
+    call_scalar_args: @[u64],
+    literals: @[|visits|::ScalarLiteral],
+    literal_count: u64,
+    lifetime_blocks: @[|lifetime|::LifetimeBlock],
+    lifetime_block_count: u64,
+    lifetime_ops: @[|lifetime|::LifetimeOp],
+    lifetime_edges: @[|lifetime|::LifetimeEdge],
+    lifetime_edge_args: @[|lifetime|::LifetimeEdgeArg],
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64,
+    claims: @[ActivationClaim],
+    claim_count: u64,
+    config: |model|::Config,
+    text_pool: @mutable [u8],
+    initial_text_used: u32,
+    findings_out: @mutable [|model|::Finding],
+    initial_finding_count: u32
+) -> AllocationCollectOutcome
+    requires site_count <= sites.length
+    requires literal_count <= literals.length
+    requires lifetime_block_count <= lifetime_blocks.length
+    requires cycle_count <= sorted_cycle_blocks.length
+    requires claim_count <= claims.length
+{
+    collect_allocation_sites_step(
+        machine_id,
+        machine_name,
+        cycle_representative_block_id,
+        checked_rankings,
+        max_visits,
+        sites,
+        0u64,
+        site_count,
+        call_scalar_args,
+        literals,
+        literal_count,
+        lifetime_blocks,
+        lifetime_block_count,
+        lifetime_ops,
+        lifetime_edges,
+        lifetime_edge_args,
+        sorted_cycle_blocks,
+        cycle_count,
+        claims,
+        claim_count,
+        config,
+        text_pool,
+        initial_text_used,
+        findings_out,
+        initial_finding_count
+    )
+}

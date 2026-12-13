@@ -1,0 +1,2188 @@
+// Comprehensive 1:1 Omega unit tests for `source/subsystems/source/analysis/`:
+// ports unit tests from `access.rs`, `access/induction.rs`, `allocation.rs`,
+// `layout/tests.rs`, `wire/tests.rs`, plus coverage for `allocation/lifetime.omg`,
+// `allocation/visits.omg`, `layout/constraints.omg`, `timings.omg`, and `analysis.omg`.
+
+use model.omg;
+use timings.omg;
+use layout/ordering.omg;
+use layout/constraints.omg;
+use layout/layout.omg;
+use access/induction.omg;
+use access/access.omg;
+use allocation/lifetime.omg;
+use allocation/visits.omg;
+use allocation/allocation.omg;
+use wire/wire.omg;
+use wire/encode.omg as wire_encode;
+use wire/decode.omg as wire_decode;
+use analysis.omg;
+
+public trait SourceAnalysisTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> passed(),
+        _ -> failed()
+    }
+    machine passed() {
+    }
+    machine failed()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Helper: append literal bytes to a test text pool, crashing on overflow.
+machine push_text(
+    pool: @mutable [u8],
+    used: @mutable u32,
+    bytes: @[u8]
+) -> |model|::TextSlice
+    crashes? Trap
+{
+    let out: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, $used, bytes);
+    require_true(out.ok);
+    $used = out.next_used;
+    out.slice
+}
+
+machine count_substring_occurrences(
+    haystack: @[u8],
+    haystack_len: u64,
+    needle: @[u8],
+    cursor: u64,
+    found_count: u64
+) -> u64
+    requires haystack_len <= haystack.length
+    requires cursor <= haystack_len
+    terminates by haystack_len - cursor
+{
+    transition cursor == haystack_len {
+        true -> found_count,
+        false -> {
+            transition needle.length == 0u64 {
+                true -> found_count,
+                false -> {
+                    transition needle.length <= haystack_len - cursor {
+                        false -> found_count,
+                        true -> {
+                            let matches: bool = slice_matches_at(haystack, cursor, haystack_len, needle, 0u64);
+                            let next_count: u64 = match matches {
+                                true -> found_count +% 1u64,
+                                _ -> found_count
+                            };
+                            count_substring_occurrences(haystack, haystack_len, needle, cursor + 1u64, next_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_matches_at(
+    haystack: @[u8],
+    start: u64,
+    end_limit: u64,
+    needle: @[u8],
+    offset: u64
+) -> bool
+    requires end_limit <= haystack.length
+    requires start <= end_limit
+    requires needle.length <= end_limit - start
+    requires offset <= needle.length
+    terminates by needle.length - offset
+{
+    transition offset == needle.length {
+        true -> true,
+        false -> {
+            transition haystack[start + offset] != needle[offset] {
+                true -> false,
+                false -> slice_matches_at(haystack, start, end_limit, needle, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine bytes_equal_len(
+    left: @[u8],
+    right: @[u8],
+    cursor: u64,
+    length: u64
+) -> bool
+    requires length <= left.length
+    requires length <= right.length
+    requires cursor <= length
+    terminates by length - cursor
+{
+    transition cursor == length {
+        true -> true,
+        false -> {
+            transition left[cursor] != right[cursor] {
+                true -> false,
+                false -> bytes_equal_len(left, right, cursor + 1u64, length)
+            }
+        }
+    }
+}
+
+machine verify_all_prefix_cuts_rejected(
+    encoded: @[u8],
+    cut_length: u64,
+    full_length: u64
+) -> bool
+    requires full_length <= encoded.length
+    requires cut_length <= full_length
+    terminates by full_length - cut_length
+{
+    transition cut_length == full_length {
+        true -> true,
+        false -> {
+            mutable strings_scratch: [|model|::TextSlice; 32];
+            mutable identities_scratch: [|wire|::WireIdentityEntry; 16];
+            mutable text_pool: [u8; 512];
+            mutable findings: [|model|::Finding; 8];
+            mutable pad_fields: [|model|::Field; 16];
+            mutable pad_orders: [u32; 16];
+            mutable sparse_fields: [|model|::TextSlice; 16];
+            let dec: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                encoded,
+                cut_length,
+                @mutable strings_scratch[..],
+                @mutable identities_scratch[..],
+                @mutable text_pool[..],
+                @mutable findings[..],
+                @mutable pad_fields[..],
+                @mutable pad_orders[..],
+                @mutable sparse_fields[..]
+            );
+            transition dec.status == |wire|::WIRE_OK {
+                true -> false,
+                false -> verify_all_prefix_cuts_rejected(encoded, cut_length + 1u64, full_length)
+            }
+        }
+    }
+}
+
+// Mirrors `wire/tests.rs`: canonical report round-trip, string/identity sharing,
+// every prefix cut rejection, 93-byte golden layout, allocation kind/lifetime
+// matrix, malformed header/table/frame mutations, and duplicate ordinal rejection.
+public machine test_wire_codec_round_trip_and_golden_layout()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    mutable pool_used: u32 = 0u32;
+
+    let s_target: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "linux_x86_64");
+    let s_shape: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "Shape");
+    let s_draw: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "draw");
+    let s_render: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "render");
+    let s_red: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "red");
+    let s_width: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "width");
+    let s_green: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "green");
+    let s_height: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "height");
+    let s_blue: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "blue");
+    let s_details: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "details");
+    // UTF-8 for "形.omg": E5 BD A2 2E 6F 6D 67
+    let kanji_path_bytes: [u8; 7] = [229u8, 189u8, 162u8, 46u8, 111u8, 109u8, 103u8];
+    let s_kanji_path: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, @kanji_path_bytes[..]);
+
+    mutable pad_fields: [|model|::Field; 6] = [
+        |model|::Field { name: s_red, offset: 0u32, size: 1u32, alignment: 1u32 },
+        |model|::Field { name: s_width, offset: 8u32, size: 8u32, alignment: 8u32 },
+        |model|::Field { name: s_green, offset: 16u32, size: 1u32, alignment: 1u32 },
+        |model|::Field { name: s_height, offset: 24u32, size: 8u32, alignment: 8u32 },
+        |model|::Field { name: s_blue, offset: 32u32, size: 1u32, alignment: 1u32 },
+        |model|::Field { name: s_details, offset: 40u32, size: 40u32, alignment: 8u32 }
+    ];
+    let pad_orders: [u32; 6] = [1u32, 3u32, 5u32, 0u32, 2u32, 4u32];
+    let sparse_fields: [|model|::TextSlice; 1] = [s_width];
+
+    let f_padding: |model|::Finding = |model|::Finding {
+        subject_id: 1u64,
+        subject: s_shape,
+        has_location: true,
+        location: |model|::Location { path: s_kanji_path, line: 10u32, column: 1u32 },
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_OPPORTUNITY,
+        rule: |model|::RULE_PADDING,
+        padding: |model|::PaddingEvidence {
+            size: 80u32,
+            alignment: 8u32,
+            storage: 59u32,
+            interior: 21u32,
+            trailing: 0u32,
+            alternative: 64u32,
+            fields_start: 0u32,
+            fields_count: 6u32,
+            order_start: 0u32,
+            order_count: 6u32
+        },
+        sparse: |model|::empty_sparse_evidence(),
+        allocation: |model|::empty_allocation_evidence()
+    };
+    let f_sparse: |model|::Finding = |model|::Finding {
+        subject_id: 1u64,
+        subject: s_draw,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_SPARSE,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::SparseEvidence {
+            element: 1u64,
+            name: s_shape,
+            cycle: 2u64,
+            element_size: 80u32,
+            accessed_bytes: 8u32,
+            fields_start: 0u32,
+            fields_count: 1u32
+        },
+        allocation: |model|::empty_allocation_evidence()
+    };
+    let f_allocation: |model|::Finding = |model|::Finding {
+        subject_id: 1u64,
+        subject: s_draw,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_ALLOCATION,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::empty_sparse_evidence(),
+        allocation: |model|::AllocationEvidence {
+            has_max_visits: false,
+            max_visits: 0u64,
+            block: 3u64,
+            operation: 7u64,
+            cycle: 2u64,
+            kind: |model|::ALLOCATION_ACTIVATION,
+            has_requested: false,
+            requested: 0u64,
+            has_bound: true,
+            bound: 4096u64,
+            has_via: true,
+            via: s_render,
+            lifetime: |model|::LIFETIME_CALL
+        }
+    };
+
+    mutable findings: [|model|::Finding; 3] = [f_padding, f_sparse, f_allocation];
+    let report: |model|::ReportHeader = |model|::ReportHeader {
+        target: s_target,
+        config: |model|::config_default(),
+        types: 1u64,
+        machines: 2u64,
+        cycles: 1u64,
+        has_source_lines: true,
+        source_lines: 20u64,
+        duplicates: 0u64,
+        finding_count: 3u32
+    };
+
+    mutable enc_strings: [|model|::TextSlice; 32];
+    mutable enc_idents: [|wire|::WireIdentityEntry; 16];
+    mutable encoded: [u8; 1024];
+    let enc_out: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+        report,
+        @pool[..],
+        @findings[..],
+        @pad_fields[..],
+        @pad_orders[..],
+        @sparse_fields[..],
+        @mutable enc_strings[..],
+        @mutable enc_idents[..],
+        @mutable encoded[..]
+    );
+    require_true(enc_out.status == |wire|::WIRE_OK && enc_out.bytes_written > 12u64);
+    transition enc_out.bytes_written < 1024u64 {
+        false -> require_true(false),
+        true -> {
+            // 1. Exact header `OMANALY\0\x01\0\0\0` and `"Shape"` deduplicated to 1 occurrence.
+            require_true(|wire|::magic_matches(@encoded[..], 0u64, enc_out.bytes_written));
+            require_true(encoded[8u64] == 1u8 && encoded[9u64] == 0u8 && encoded[10u64] == 0u8 && encoded[11u64] == 0u8);
+            require_true(count_substring_occurrences(@encoded[..], enc_out.bytes_written, "Shape", 0u64, 0u64) == 1u64);
+
+            // 2. Round-trip decode and re-encode bit-for-bit equality.
+            mutable dec_strings: [|model|::TextSlice; 32];
+            mutable dec_idents: [|wire|::WireIdentityEntry; 16];
+            mutable dec_pool: [u8; 512];
+            mutable dec_findings: [|model|::Finding; 8];
+            mutable dec_pad_fields: [|model|::Field; 16];
+            mutable dec_pad_orders: [u32; 16];
+            mutable dec_sparse_fields: [|model|::TextSlice; 16];
+            let dec_out: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                @encoded[..],
+                enc_out.bytes_written,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            );
+            require_true(dec_out.status == |wire|::WIRE_OK && dec_out.report.finding_count == 3u32);
+            require_true(|model|::text_slices_equal(@dec_pool[..], dec_out.report.target, @pool[..], report.target));
+            require_true(|model|::findings_equal(
+                @dec_pool[..],
+                @dec_pad_fields[..],
+                @dec_pad_orders[..],
+                @dec_sparse_fields[..],
+                dec_findings[0u64],
+                @pool[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                findings[0u64]
+            ));
+            require_true(|model|::findings_equal(
+                @dec_pool[..],
+                @dec_pad_fields[..],
+                @dec_pad_orders[..],
+                @dec_sparse_fields[..],
+                dec_findings[1u64],
+                @pool[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                findings[1u64]
+            ));
+            require_true(|model|::findings_equal(
+                @dec_pool[..],
+                @dec_pad_fields[..],
+                @dec_pad_orders[..],
+                @dec_sparse_fields[..],
+                dec_findings[2u64],
+                @pool[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                findings[2u64]
+            ));
+
+            mutable reencoded: [u8; 1024];
+            let reenc_out: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                dec_out.report,
+                @dec_pool[..],
+                @dec_findings[..],
+                @dec_pad_fields[..],
+                @dec_pad_orders[..],
+                @dec_sparse_fields[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable reencoded[..]
+            );
+            require_true(reenc_out.status == |wire|::WIRE_OK && reenc_out.bytes_written == enc_out.bytes_written);
+            require_true(bytes_equal_len(@encoded[..], @reencoded[..], 0u64, enc_out.bytes_written));
+
+            // 3. Reject every truncated prefix `0..bytes_written`.
+            require_true(verify_all_prefix_cuts_rejected(@encoded[..], 0u64, enc_out.bytes_written));
+
+            // 4. Mirrors `wire/tests.rs::independent_empty_report_pins_version_one_layout`.
+            mutable golden: [u8; 93];
+            golden[0u64] = 79u8;
+            golden[1u64] = 77u8;
+            golden[2u64] = 65u8;
+            golden[3u64] = 78u8;
+            golden[4u64] = 65u8;
+            golden[5u64] = 76u8;
+            golden[6u64] = 89u8;
+            golden[7u64] = 0u8;
+            golden[8u64] = 1u8;
+            golden[12u64] = 1u8;
+            golden[16u64] = 1u8;
+            golden[20u64] = 116u8;
+            golden[29u64] = 1u8;
+            golden[32u64] = 8u8;
+            golden[36u64] = 25u8;
+            let g_dec: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                @golden[..],
+                93u64,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            );
+            require_true(g_dec.status == |wire|::WIRE_OK);
+            require_true(|model|::text_slice_equals_bytes(@dec_pool[..], g_dec.report.target, "t"));
+            require_true(g_dec.report.config.min_padding == 8u32 && g_dec.report.config.min_padding_percent == 25u32);
+            let g_enc: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                g_dec.report,
+                @dec_pool[..],
+                @dec_findings[..],
+                @dec_pad_fields[..],
+                @dec_pad_orders[..],
+                @dec_sparse_fields[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable reencoded[..]
+            );
+            require_true(g_enc.status == |wire|::WIRE_OK && g_enc.bytes_written == 93u64);
+            require_true(bytes_equal_len(@golden[..], @reencoded[..], 0u64, 93u64));
+            golden[36u64] = 101u8;
+            require_true(|wire_decode|::decode_report(
+                @golden[..],
+                93u64,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            ).status == |wire|::WIRE_ERR_INVALID_CONFIG);
+            golden[25u64] = 1u8;
+            require_true(|wire_decode|::decode_report(
+                @golden[..],
+                93u64,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            ).status == |wire|::WIRE_ERR_INVALID_REFERENCE);
+
+            // 5. Mirrors `wire/tests.rs::reject_bad_header_count_text_and_trailing_bytes`.
+            mutable mutated: [u8; 1024] = encoded;
+            mutated[enc_out.bytes_written] = 0u8;
+            require_true(|wire_decode|::decode_report(
+                @mutated[..],
+                enc_out.bytes_written + 1u64,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            ).status == |wire|::WIRE_ERR_INVALID_LENGTH);
+            mutated[20u64] = 255u8;
+            require_true(|wire_decode|::decode_report(
+                @mutated[..],
+                enc_out.bytes_written,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            ).status == |wire|::WIRE_ERR_INVALID_TABLE);
+            mutated[12u64] = 255u8;
+            mutated[13u64] = 255u8;
+            mutated[14u64] = 255u8;
+            mutated[15u64] = 255u8;
+            require_true(|wire_decode|::decode_report(
+                @mutated[..],
+                enc_out.bytes_written,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            ).status == |wire|::WIRE_ERR_TRUNCATED);
+            mutated[8u64] = 2u8;
+            let bad_ver: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                @mutated[..],
+                enc_out.bytes_written,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            );
+            require_true(bad_ver.status == |wire|::WIRE_ERR_UNSUPPORTED_VERSION && bad_ver.bad_version == 2u32);
+            mutated[0u64] = 0u8;
+            require_true(|wire_decode|::decode_report(
+                @mutated[..],
+                enc_out.bytes_written,
+                @mutable dec_strings[..],
+                @mutable dec_idents[..],
+                @mutable dec_pool[..],
+                @mutable dec_findings[..],
+                @mutable dec_pad_fields[..],
+                @mutable dec_pad_orders[..],
+                @mutable dec_sparse_fields[..]
+            ).status == |wire|::WIRE_ERR_WRONG_MAGIC);
+
+            // 6. Mirrors `wire/tests.rs::sparse_frame_has_exact_length_and_checked_references`.
+            mutable report_two: |model|::ReportHeader = report;
+            report_two.finding_count = 2u32;
+            let enc_two: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                report_two,
+                @pool[..],
+                @findings[..],
+                @pad_fields[..],
+                @pad_orders[..],
+                @sparse_fields[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable encoded[..]
+            );
+            require_true(enc_two.status == |wire|::WIRE_OK);
+            transition enc_two.bytes_written >= 40u64 {
+                false -> require_true(false),
+                true -> {
+                    transition enc_two.bytes_written < 1024u64 {
+                        false -> require_true(false),
+                        true -> {
+                            let sparse_start: u64 = enc_two.bytes_written - 40u64;
+                            let frame_len_read: |wire|::ReadU32Outcome = |wire|::read_u32_le(@encoded[..], sparse_start, enc_two.bytes_written);
+                            require_true(frame_len_read.ok && frame_len_read.value == 36u32);
+                            require_true(encoded[sparse_start + 4u64] == 2u8 && encoded[sparse_start + 5u64] == 1u8 && encoded[sparse_start + 6u64] == 3u8);
+                            // Test frame length truncation, unknown rule, invalid tag, wrong-kind identity refs, accessed > element_size, bad field ref.
+                            mutable probe: [u8; 1024] = encoded;
+                            probe[sparse_start] = 35u8;
+                            require_true(|wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            ).status == |wire|::WIRE_ERR_TRUNCATED);
+                            probe = encoded;
+                            probe[sparse_start + 4u64] = 255u8;
+                            let unk_rule: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            );
+                            require_true(unk_rule.status == |wire|::WIRE_ERR_UNKNOWN_RULE && unk_rule.bad_tag == 255u8);
+                            probe = encoded;
+                            probe[sparse_start + 5u64] = 5u8;
+                            let bad_conf: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            );
+                            require_true(bad_conf.status == |wire|::WIRE_ERR_INVALID_TAG && bad_conf.bad_tag == 5u8);
+                            probe = encoded;
+                            probe[sparse_start + 7u64] = 0u8;
+                            require_true(|wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            ).status == |wire|::WIRE_ERR_INVALID_REFERENCE);
+                            probe = encoded;
+                            probe[sparse_start + 12u64] = 1u8;
+                            require_true(|wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            ).status == |wire|::WIRE_ERR_INVALID_REFERENCE);
+                            probe = encoded;
+                            probe[sparse_start + 28u64] = 81u8;
+                            require_true(|wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            ).status == |wire|::WIRE_ERR_INVALID_EVIDENCE);
+                            probe = encoded;
+                            probe[sparse_start] = 37u8;
+                            probe[enc_two.bytes_written] = 0u8;
+                            require_true(|wire_decode|::decode_report(
+                                @probe[..],
+                                enc_two.bytes_written + 1u64,
+                                @mutable dec_strings[..],
+                                @mutable dec_idents[..],
+                                @mutable dec_pool[..],
+                                @mutable dec_findings[..],
+                                @mutable dec_pad_fields[..],
+                                @mutable dec_pad_orders[..],
+                                @mutable dec_sparse_fields[..]
+                            ).status == |wire|::WIRE_ERR_INVALID_LENGTH);
+
+                            // 7. Mirrors `wire/tests.rs::reject_duplicate_field_ordinals_and_overflowing_sizes`.
+                            mutable report_one: |model|::ReportHeader = report;
+                            report_one.finding_count = 1u32;
+                            let enc_one: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                                report_one,
+                                @pool[..],
+                                @findings[..],
+                                @pad_fields[..],
+                                @pad_orders[..],
+                                @sparse_fields[..],
+                                @mutable enc_strings[..],
+                                @mutable enc_idents[..],
+                                @mutable encoded[..]
+                            );
+                            require_true(enc_one.status == |wire|::WIRE_OK);
+                            transition enc_one.bytes_written >= 4u64 {
+                                false -> require_true(false),
+                                true -> {
+                                    transition enc_one.bytes_written <= 1024u64 {
+                                        false -> require_true(false),
+                                        true -> {
+                                            let last_ord: u64 = enc_one.bytes_written - 4u64;
+                                            encoded[last_ord] = 0u8;
+                                            encoded[last_ord + 1u64] = 0u8;
+                                            encoded[last_ord + 2u64] = 0u8;
+                                            encoded[last_ord + 3u64] = 0u8;
+                                            require_true(|wire_decode|::decode_report(
+                                                @encoded[..],
+                                                enc_one.bytes_written,
+                                                @mutable dec_strings[..],
+                                                @mutable dec_idents[..],
+                                                @mutable dec_pool[..],
+                                                @mutable dec_findings[..],
+                                                @mutable dec_pad_fields[..],
+                                                @mutable dec_pad_orders[..],
+                                                @mutable dec_sparse_fields[..]
+                                            ).status == |wire|::WIRE_ERR_INVALID_EVIDENCE);
+
+                                            pad_fields[1u64].size = 4294967295u32;
+                                            require_true(|wire_encode|::encode_report(
+                                                report_one,
+                                                @pool[..],
+                                                @findings[..],
+                                                @pad_fields[..],
+                                                @pad_orders[..],
+                                                @sparse_fields[..],
+                                                @mutable enc_strings[..],
+                                                @mutable enc_idents[..],
+                                                @mutable encoded[..]
+                                            ).status == |wire|::WIRE_ERR_INVALID_EVIDENCE);
+
+                                            // 8. Mirrors `wire/tests.rs::preserve_allocation_kind_and_lifetime` (all 8 valid combinations + zero max_visits rejection).
+                                            let kinds: [u8; 8] = [
+                                                |model|::ALLOCATION_ACTIVATION,
+                                                |model|::ALLOCATION_ACTIVATION,
+                                                |model|::ALLOCATION_ACTIVATION,
+                                                |model|::ALLOCATION_ACTIVATION,
+                                                |model|::ALLOCATION_ACTIVATION,
+                                                |model|::ALLOCATION_BUMP,
+                                                |model|::ALLOCATION_COLLECTION_GROWTH,
+                                                |model|::ALLOCATION_VIRTUAL_MEMORY
+                                            ];
+                                            let lifetimes: [u8; 8] = [
+                                                |model|::LIFETIME_ITERATION,
+                                                |model|::LIFETIME_ACTIVATION,
+                                                |model|::LIFETIME_CALL,
+                                                |model|::LIFETIME_UNKNOWN,
+                                                |model|::LIFETIME_UNKNOWN,
+                                                |model|::LIFETIME_CARRIED,
+                                                |model|::LIFETIME_UNKNOWN,
+                                                |model|::LIFETIME_UNKNOWN
+                                            ];
+                                            let has_vias: [bool; 8] = [false, false, true, false, true, true, true, true];
+                                            verify_allocation_wire_matrix(
+                                                0u64,
+                                                @kinds[..],
+                                                @lifetimes[..],
+                                                @has_vias[..],
+                                                s_target,
+                                                s_draw,
+                                                s_render,
+                                                @pool[..]
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_allocation_wire_matrix(
+    index: u64,
+    kinds: @[u8],
+    lifetimes: @[u8],
+    has_vias: @[bool],
+    target: |model|::TextSlice,
+    subject: |model|::TextSlice,
+    via_text: |model|::TextSlice,
+    pool: @[u8]
+)
+    requires kinds.length == 8u64
+    requires lifetimes.length == 8u64
+    requires has_vias.length == 8u64
+    requires index <= 8u64
+    crashes? Trap
+    terminates by 8u64 - index
+{
+    transition index == 8u64 {
+        true -> {},
+        false -> {
+            let kind: u8 = kinds[index];
+            let life: u8 = lifetimes[index];
+            let has_via: bool = has_vias[index];
+            mutable finding: |model|::Finding = |model|::Finding {
+                subject_id: 1u64,
+                subject: subject,
+                has_location: false,
+                location: |model|::empty_location(),
+                observation: |model|::CONFIDENCE_ESTABLISHED,
+                advice: |model|::CONFIDENCE_HEURISTIC,
+                rule: |model|::RULE_ALLOCATION,
+                padding: |model|::empty_padding_evidence(),
+                sparse: |model|::empty_sparse_evidence(),
+                allocation: |model|::AllocationEvidence {
+                    has_max_visits: life != |model|::LIFETIME_UNKNOWN,
+                    max_visits: 18446744073709551615u64,
+                    block: 3u64,
+                    operation: 7u64,
+                    cycle: 2u64,
+                    kind: kind,
+                    has_requested: true,
+                    requested: 512u64,
+                    has_bound: kind == |model|::ALLOCATION_ACTIVATION,
+                    bound: match kind == |model|::ALLOCATION_ACTIVATION {
+                        true -> 4096u64,
+                        _ -> 0u64
+                    },
+                    has_via: has_via,
+                    via: match has_via {
+                        true -> via_text,
+                        _ -> |model|::empty_text_slice()
+                    },
+                    lifetime: life
+                }
+            };
+            mutable single_findings: [|model|::Finding; 1] = [finding];
+            let header: |model|::ReportHeader = |model|::ReportHeader {
+                target: target,
+                config: |model|::config_default(),
+                types: 1u64,
+                machines: 2u64,
+                cycles: 1u64,
+                has_source_lines: false,
+                source_lines: 0u64,
+                duplicates: 0u64,
+                finding_count: 1u32
+            };
+            let empty_fields: [|model|::Field; 1] = [|model|::Field { name: |model|::empty_text_slice(), offset: 0u32, size: 0u32, alignment: 1u32 }];
+            let empty_orders: [u32; 1] = [0u32];
+            let empty_sparse: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+            mutable enc_strings: [|model|::TextSlice; 8];
+            mutable enc_idents: [|wire|::WireIdentityEntry; 4];
+            mutable encoded: [u8; 256];
+            let enc_out: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
+                header,
+                pool,
+                @single_findings[..],
+                @empty_fields[..],
+                @empty_orders[..],
+                @empty_sparse[..],
+                @mutable enc_strings[..],
+                @mutable enc_idents[..],
+                @mutable encoded[..]
+            );
+            require_true(enc_out.status == |wire|::WIRE_OK);
+            transition enc_out.bytes_written <= 256u64 {
+                false -> require_true(false),
+                true -> {
+                    mutable dec_strings: [|model|::TextSlice; 8];
+                    mutable dec_idents: [|wire|::WireIdentityEntry; 4];
+                    mutable dec_pool: [u8; 256];
+                    mutable dec_findings: [|model|::Finding; 2];
+                    mutable dec_fields: [|model|::Field; 2];
+                    mutable dec_orders: [u32; 2];
+                    mutable dec_sparse: [|model|::TextSlice; 2];
+                    let dec_out: |wire_decode|::DecodeOutcome = |wire_decode|::decode_report(
+                        @encoded[..],
+                        enc_out.bytes_written,
+                        @mutable dec_strings[..],
+                        @mutable dec_idents[..],
+                        @mutable dec_pool[..],
+                        @mutable dec_findings[..],
+                        @mutable dec_fields[..],
+                        @mutable dec_orders[..],
+                        @mutable dec_sparse[..]
+                    );
+                    require_true(dec_out.status == |wire|::WIRE_OK);
+                    require_true(|model|::findings_equal(
+                        @dec_pool[..],
+                        @dec_fields[..],
+                        @dec_orders[..],
+                        @dec_sparse[..],
+                        dec_findings[0u64],
+                        pool,
+                        @empty_fields[..],
+                        @empty_orders[..],
+                        @empty_sparse[..],
+                        single_findings[0u64]
+                    ));
+                    // Zero max_visits must fail with InvalidEvidence.
+                    single_findings[0u64].allocation.has_max_visits = true;
+                    single_findings[0u64].allocation.max_visits = 0u64;
+                    require_true(|wire_encode|::encode_report(
+                        header,
+                        pool,
+                        @single_findings[..],
+                        @empty_fields[..],
+                        @empty_orders[..],
+                        @empty_sparse[..],
+                        @mutable enc_strings[..],
+                        @mutable enc_idents[..],
+                        @mutable encoded[..]
+                    ).status == |wire|::WIRE_ERR_INVALID_EVIDENCE);
+                    verify_allocation_wire_matrix(index + 1u64, kinds, lifetimes, has_vias, target, subject, via_text, pool)
+                }
+            }
+        }
+    }
+}
+
+// Independent brute-force permutation evaluator for 4-field records (24 permutations)
+// using Heap's iterative algorithm.
+machine brute_force_min_pack_four(
+    fields: @[|ordering|::Placement],
+    record_alignment: u32
+) -> u32
+    requires fields.length >= 4u64
+{
+    // All 24 permutations of [0, 1, 2, 3].
+    let perms: [[u32; 4]; 24] = [
+        [0u32, 1u32, 2u32, 3u32],
+        [0u32, 1u32, 3u32, 2u32],
+        [0u32, 2u32, 1u32, 3u32],
+        [0u32, 2u32, 3u32, 1u32],
+        [0u32, 3u32, 1u32, 2u32],
+        [0u32, 3u32, 2u32, 1u32],
+        [1u32, 0u32, 2u32, 3u32],
+        [1u32, 0u32, 3u32, 2u32],
+        [1u32, 2u32, 0u32, 3u32],
+        [1u32, 2u32, 3u32, 0u32],
+        [1u32, 3u32, 0u32, 2u32],
+        [1u32, 3u32, 2u32, 0u32],
+        [2u32, 0u32, 1u32, 3u32],
+        [2u32, 0u32, 3u32, 1u32],
+        [2u32, 1u32, 0u32, 3u32],
+        [2u32, 1u32, 3u32, 0u32],
+        [2u32, 3u32, 0u32, 1u32],
+        [2u32, 3u32, 1u32, 0u32],
+        [3u32, 0u32, 1u32, 2u32],
+        [3u32, 0u32, 2u32, 1u32],
+        [3u32, 1u32, 0u32, 2u32],
+        [3u32, 1u32, 2u32, 0u32],
+        [3u32, 2u32, 0u32, 1u32],
+        [3u32, 2u32, 1u32, 0u32]
+    ];
+    min_pack_four_step(fields, @perms[..], 0u64, record_alignment, 4294967295u32)
+}
+
+machine min_pack_four_step(
+    fields: @[|ordering|::Placement],
+    perms: @[[u32; 4]],
+    cursor: u64,
+    record_alignment: u32,
+    best_size: u32
+) -> u32
+    requires cursor <= perms.length
+    terminates by perms.length - cursor
+{
+    transition cursor == perms.length {
+        true -> best_size,
+        false -> {
+            let order: [u32; 4] = perms[cursor];
+            let packed: |ordering|::CheckedU32 = |ordering|::pack_order_size(fields, @order[..], 4u64, record_alignment);
+            let next_best: u32 = match packed.ok && packed.value < best_size {
+                true -> packed.value,
+                _ -> best_size
+            };
+            min_pack_four_step(fields, perms, cursor + 1u64, record_alignment, next_best)
+        }
+    }
+}
+
+machine sweep_all_four_field_shapes(
+    code: u64,
+    total_codes: u64,
+    choice_sizes: @[u32],
+    choice_aligns: @[u32],
+    dp_scratch: @mutable [|ordering|::SubsetBest]
+) -> bool
+    requires choice_sizes.length == 5u64
+    requires choice_aligns.length == 5u64
+    requires code <= total_codes
+    terminates by total_codes - code
+{
+    transition code == total_codes {
+        true -> true,
+        false -> {
+            let idx0: u64 = code % 5u64;
+            let idx1: u64 = (code / 5u64) % 5u64;
+            let idx2: u64 = (code / 25u64) % 5u64;
+            let idx3: u64 = (code / 125u64) % 5u64;
+            let fields: [|ordering|::Placement; 4] = [
+                |ordering|::Placement {
+                    field_id: 1u64,
+                    ordinal: 0u32,
+                    offset: 0u32,
+                    size: choice_sizes[idx0],
+                    alignment: choice_aligns[idx0]
+                },
+                |ordering|::Placement {
+                    field_id: 2u64,
+                    ordinal: 1u32,
+                    offset: 0u32,
+                    size: choice_sizes[idx1],
+                    alignment: choice_aligns[idx1]
+                },
+                |ordering|::Placement {
+                    field_id: 3u64,
+                    ordinal: 2u32,
+                    offset: 0u32,
+                    size: choice_sizes[idx2],
+                    alignment: choice_aligns[idx2]
+                },
+                |ordering|::Placement {
+                    field_id: 4u64,
+                    ordinal: 3u32,
+                    offset: 0u32,
+                    size: choice_sizes[idx3],
+                    alignment: choice_aligns[idx3]
+                }
+            ];
+            let max_a01: u32 = match fields[0u64].alignment >= fields[1u64].alignment {
+                true -> fields[0u64].alignment,
+                _ -> fields[1u64].alignment
+            };
+            let max_a23: u32 = match fields[2u64].alignment >= fields[3u64].alignment {
+                true -> fields[2u64].alignment,
+                _ -> fields[3u64].alignment
+            };
+            let rec_align: u32 = match max_a01 >= max_a23 {
+                true -> max_a01,
+                _ -> max_a23
+            };
+            let storage: u32 = fields[0u64].size +% fields[1u64].size +% fields[2u64].size +% fields[3u64].size;
+            let lb: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(storage, rec_align);
+            mutable order_out: [u32; 4];
+            let cand: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
+                @fields[..],
+                4u64,
+                rec_align,
+                lb.value,
+                @mutable order_out[..],
+                dp_scratch,
+                0u64
+            );
+            let exact_min: u32 = brute_force_min_pack_four(@fields[..], rec_align);
+            let packed_cand: |ordering|::CheckedU32 = |ordering|::pack_order_size(@fields[..], @order_out[..], 4u64, rec_align);
+            let agrees: bool = lb.ok && cand.ok && cand.size == exact_min && packed_cand.ok && packed_cand.value == cand.size;
+            transition !agrees {
+                true -> false,
+                false -> sweep_all_four_field_shapes(code + 1u64, total_codes, choice_sizes, choice_aligns, dp_scratch)
+            }
+        }
+    }
+}
+
+// Mirrors `layout/tests.rs` + `layout/constraints.omg`.
+public machine test_layout_ordering_constraints_and_standalone_padding()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `layout/tests.rs::alignment_sort_alone_misses_gaps_after_two_u24_fields`.
+    let u24_fields: [|ordering|::Placement; 4] = [
+        |ordering|::Placement {
+            field_id: 1u64,
+            ordinal: 0u32,
+            offset: 0u32,
+            size: 3u32,
+            alignment: 4u32
+        },
+        |ordering|::Placement {
+            field_id: 2u64,
+            ordinal: 1u32,
+            offset: 0u32,
+            size: 3u32,
+            alignment: 4u32
+        },
+        |ordering|::Placement {
+            field_id: 3u64,
+            ordinal: 2u32,
+            offset: 0u32,
+            size: 1u32,
+            alignment: 1u32
+        },
+        |ordering|::Placement {
+            field_id: 4u64,
+            ordinal: 3u32,
+            offset: 0u32,
+            size: 1u32,
+            alignment: 1u32
+        }
+    ];
+    let sorted_order: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let naive_pack: |ordering|::CheckedU32 = |ordering|::pack_order_size(@u24_fields[..], @sorted_order[..], 4u64, 4u32);
+    require_true(naive_pack.ok && naive_pack.value == 12u32);
+    mutable order_out: [u32; 4];
+    mutable dp_scratch: [|ordering|::SubsetBest; 64];
+    let cand: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
+        @u24_fields[..],
+        4u64,
+        4u32,
+        8u32,
+        @mutable order_out[..],
+        @mutable dp_scratch[..],
+        0u64
+    );
+    require_true(cand.ok && cand.size == 8u32);
+    require_true(cand.peak_scratch_bytes >= 16u64 * 16u64 + 4u64 * 4u64);
+
+    // 2. Exhaustive agreement across all 5^4 = 625 4-field shapes from [(1,1),(2,2),(3,4),(4,4),(8,8)].
+    let choice_sizes: [u32; 5] = [1u32, 2u32, 3u32, 4u32, 8u32];
+    let choice_aligns: [u32; 5] = [1u32, 2u32, 4u32, 4u32, 8u32];
+    require_true(sweep_all_four_field_shapes(0u64, 625u64, @choice_sizes[..], @choice_aligns[..], @mutable dp_scratch[..]));
+
+    // 3. Mirrors `layout/tests.rs::standalone_psi_preserves_the_field_identity_and_respects_fixed_storage`.
+    mutable pool: [u8; 256];
+    mutable pool_used: u32 = 0u32;
+    let s_target: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "linux_x86_64");
+    let s_frame: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "Frame");
+    let s_m0: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "member0");
+    let s_m1: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "member1");
+    let s_m2: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "member2");
+    let s_m3: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "member3");
+    let s_m4: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "member4");
+    let s_m5: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "member5");
+
+    let field_specs: [|layout|::FieldSpec; 6] = [
+        |layout|::FieldSpec {
+            field_id: 1u64,
+            ordinal: 0u32,
+            name: s_m0,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |layout|::FieldSpec {
+            field_id: 2u64,
+            ordinal: 1u32,
+            name: s_m1,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 1u32,
+            alignment: 1u32
+        },
+        |layout|::FieldSpec {
+            field_id: 3u64,
+            ordinal: 2u32,
+            name: s_m2,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |layout|::FieldSpec {
+            field_id: 4u64,
+            ordinal: 3u32,
+            name: s_m3,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 1u32,
+            alignment: 1u32
+        },
+        |layout|::FieldSpec {
+            field_id: 5u64,
+            ordinal: 4u32,
+            name: s_m4,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |layout|::FieldSpec {
+            field_id: 6u64,
+            ordinal: 5u32,
+            name: s_m5,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 1u32,
+            alignment: 1u32
+        }
+    ];
+    mutable decls: [|layout|::RecordDeclSpec; 1] = [|layout|::RecordDeclSpec { type_id: 41u64, name: s_frame, has_declaration_identity: true, declaration_identity: 1u32, has_location: false, location: |model|::empty_location(), shape_kind: |constraints|::SHAPE_PACKED_RECORD, fields_start: 0u64, fields_count: 6u64 }];
+    mutable c_nodes: [|constraints|::ConstraintNode; 1] = [|constraints|::ConstraintNode { type_id: 41u64, has_declaration_identity: true, declaration_identity: 1u32, is_toolchain_contract: false, shape_kind: |constraints|::SHAPE_PACKED_RECORD, child_type_id: 0u64, fields_start: 0u64, fields_count: 0u64 }];
+    let empty_c_refs: [|constraints|::ConstraintFieldRef; 1] = [|constraints|::ConstraintFieldRef { has_structural_type: false, structural_type_id: 0u64 }];
+    let empty_seeds: [u64; 1] = [0u64];
+    let empty_unique: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+    let empty_metas: [|analysis|::MachineDedupMeta; 1] = [|analysis|::MachineDedupMeta { machine_id: 0u64, has_entry_jump_body: false, entry_jump_target: 0u64, tail_body_hash: 0u64 }];
+    mutable rec_scratch: [|layout|::MeasuredRecord; 4];
+    mutable plc_scratch: [|ordering|::Placement; 16];
+    mutable pend_scratch: [u64; 8];
+    mutable vis_scratch: [bool; 4];
+    mutable con_scratch: [bool; 8];
+    mutable plc_work: [|ordering|::Placement; 16];
+    mutable ord_work: [u32; 16];
+    mutable findings_out: [|model|::Finding; 4];
+    mutable pad_fields_out: [|model|::Field; 16];
+    mutable pad_orders_out: [u32; 16];
+    let empty_sparse_out: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+
+    let res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+        |layout|::TARGET_LINUX,
+        s_target,
+        |model|::config_default(),
+        true,
+        0u64,
+        false,
+        0u64,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @c_nodes[..],
+        @empty_c_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @empty_unique[..],
+        0u64,
+        @empty_metas[..],
+        0u64,
+        @pool[..],
+        pool_used,
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..],
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_scratch[..],
+        @mutable findings_out[..],
+        @mutable pad_fields_out[..],
+        @mutable pad_orders_out[..],
+        @empty_sparse_out[..]
+    );
+    require_true(res.status == |analysis|::ANALYZE_OK && res.report.finding_count == 1u32);
+    require_true(res.timings.layout.calls == 1u64 && res.timings.padding.calls == 1u64 && res.timings.report.calls == 1u64);
+    let f0: |model|::Finding = findings_out[0u64];
+    require_true(|model|::text_slice_equals_bytes(@pool[..], f0.subject, "Frame"));
+    require_true(!f0.has_location);
+    require_true(f0.padding.size == 48u32 && f0.padding.alternative == 32u32 && f0.padding.storage == 27u32);
+    require_true(f0.padding.interior == 14u32 && f0.padding.trailing == 7u32);
+    require_true(pad_orders_out[0u64] == 0u32 && pad_orders_out[1u64] == 2u32 && pad_orders_out[2u64] == 4u32 && pad_orders_out[3u64] == 1u32
+        && pad_orders_out[4u64] == 3u32 && pad_orders_out[5u64] == 5u32);
+    require_true(|model|::text_slice_equals_bytes(@pool[..], pad_fields_out[2u64].name, "member2"));
+    require_true(pad_fields_out[2u64].offset == 16u32);
+
+    // Fixed/authored storage suppresses padding findings.
+    decls[0u64].shape_kind = |constraints|::SHAPE_OTHER_RECORD;
+    c_nodes[0u64].shape_kind = |constraints|::SHAPE_OTHER_RECORD;
+    let fixed_res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+        |layout|::TARGET_LINUX,
+        s_target,
+        |model|::config_default(),
+        false,
+        0u64,
+        false,
+        0u64,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @c_nodes[..],
+        @empty_c_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @empty_unique[..],
+        0u64,
+        @empty_metas[..],
+        0u64,
+        @pool[..],
+        pool_used,
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..],
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_scratch[..],
+        @mutable findings_out[..],
+        @mutable pad_fields_out[..],
+        @mutable pad_orders_out[..],
+        @empty_sparse_out[..]
+    );
+    require_true(fixed_res.status == |analysis|::ANALYZE_OK && fixed_res.report.finding_count == 0u32);
+
+    // Non-hosted Wasm target is rejected.
+    let wasm_res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+        |layout|::TARGET_WASM,
+        s_target,
+        |model|::config_default(),
+        false,
+        0u64,
+        false,
+        0u64,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @c_nodes[..],
+        @empty_c_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @empty_unique[..],
+        0u64,
+        @empty_metas[..],
+        0u64,
+        @pool[..],
+        pool_used,
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..],
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_scratch[..],
+        @mutable findings_out[..],
+        @mutable pad_fields_out[..],
+        @mutable pad_orders_out[..],
+        @empty_sparse_out[..]
+    );
+    require_true(wasm_res.status == |analysis|::ANALYZE_ERR_TARGET);
+
+    // 4. Transitive constraint propagation: seed(10) Reference -> (11) FixedArray -> (12) PackedRecord (decl_id 5); (13) unconstrained (decl_id 6).
+    let prop_nodes: [|constraints|::ConstraintNode; 4] = [
+        |constraints|::ConstraintNode {
+            type_id: 10u64,
+            has_declaration_identity: false,
+            declaration_identity: 0u32,
+            is_toolchain_contract: false,
+            shape_kind: |constraints|::SHAPE_REFERENCE,
+            child_type_id: 11u64,
+            fields_start: 0u64,
+            fields_count: 0u64
+        },
+        |constraints|::ConstraintNode {
+            type_id: 11u64,
+            has_declaration_identity: false,
+            declaration_identity: 0u32,
+            is_toolchain_contract: false,
+            shape_kind: |constraints|::SHAPE_FIXED_ARRAY,
+            child_type_id: 12u64,
+            fields_start: 0u64,
+            fields_count: 0u64
+        },
+        |constraints|::ConstraintNode {
+            type_id: 12u64,
+            has_declaration_identity: true,
+            declaration_identity: 5u32,
+            is_toolchain_contract: false,
+            shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+            child_type_id: 0u64,
+            fields_start: 0u64,
+            fields_count: 0u64
+        },
+        |constraints|::ConstraintNode {
+            type_id: 13u64,
+            has_declaration_identity: true,
+            declaration_identity: 6u32,
+            is_toolchain_contract: false,
+            shape_kind: |constraints|::SHAPE_PACKED_RECORD,
+            child_type_id: 0u64,
+            fields_start: 0u64,
+            fields_count: 0u64
+        }
+    ];
+    let prop_seeds: [u64; 1] = [10u64];
+    let con_out: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+        @prop_nodes[..],
+        4u64,
+        @empty_c_refs[..],
+        @prop_seeds[..],
+        1u64,
+        8u64,
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        0u64
+    );
+    require_true(con_out.ok && con_scratch[5u64] && !con_scratch[6u64]);
+}
+
+// Mirrors `access/induction.rs` exhaustive 3-value witness oracle on a graph code.
+machine direct_forward_exists(
+    edges: @[|induction|::TransferEdge],
+    cursor: u64,
+    edge_count: u64,
+    from_id: u64,
+    to_id: u64
+) -> bool
+    requires edge_count <= edges.length
+    requires cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor == edge_count {
+        true -> false,
+        false -> {
+            let edge: |induction|::TransferEdge = edges[cursor];
+            transition !edge.unit_step && edge.result_value_id == from_id && edge.source_value_id == to_id {
+                true -> true,
+                false -> direct_forward_exists(edges, cursor + 1u64, edge_count, from_id, to_id)
+            }
+        }
+    }
+}
+
+machine forwarded_three_vertex(
+    edges: @[|induction|::TransferEdge],
+    edge_count: u64,
+    from_id: u64,
+    to_id: u64
+) -> bool
+    requires edge_count <= edges.length
+{
+    from_id == to_id || direct_forward_exists(edges, 0u64, edge_count, from_id, to_id) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 1u64)
+        && direct_forward_exists(edges, 0u64, edge_count, 1u64, to_id)) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 2u64) && direct_forward_exists(
+        edges,
+        0u64,
+        edge_count,
+        2u64,
+        to_id
+    )) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 3u64) && direct_forward_exists(edges, 0u64, edge_count, 3u64, to_id))
+}
+
+machine witness_exists_three_vertex(
+    edges: @[|induction|::TransferEdge],
+    cursor: u64,
+    edge_count: u64,
+    index_id: u64
+) -> bool
+    requires edge_count <= edges.length
+    requires cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor == edge_count {
+        true -> false,
+        false -> {
+            let edge: |induction|::TransferEdge = edges[cursor];
+            transition edge.unit_step && forwarded_three_vertex(edges, edge_count, index_id, edge.result_value_id) && forwarded_three_vertex(
+                    edges,
+                    edge_count,
+                    edge.source_value_id,
+                    index_id
+                ) {
+                true -> true,
+                false -> witness_exists_three_vertex(edges, cursor + 1u64, edge_count, index_id)
+            }
+        }
+    }
+}
+
+machine check_three_vertex_graph_sweep(
+    step_index: u64,
+    total_samples: u64,
+    stride: u64
+) -> bool
+    requires step_index <= total_samples
+    terminates by total_samples - step_index
+{
+    transition step_index == total_samples {
+        true -> true,
+        false -> {
+            let graph_code: u64 = (step_index *% stride) % 19683u64;
+            mutable edges: [|induction|::TransferEdge; 9];
+            mutable edge_count: u64 = 0u64;
+            mutable rem_code: u64 = graph_code;
+            // Decode 9 ternary edge slots (result in 1..=3, source in 1..=3), already sorted by result!
+            let d0: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d0 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 1u64,
+                        source_value_id: 1u64,
+                        unit_step: d0 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d1: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d1 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 1u64,
+                        source_value_id: 2u64,
+                        unit_step: d1 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d2: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d2 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 1u64,
+                        source_value_id: 3u64,
+                        unit_step: d2 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d3: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d3 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 2u64,
+                        source_value_id: 1u64,
+                        unit_step: d3 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d4: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d4 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 2u64,
+                        source_value_id: 2u64,
+                        unit_step: d4 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d5: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d5 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 2u64,
+                        source_value_id: 3u64,
+                        unit_step: d5 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d6: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d6 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 3u64,
+                        source_value_id: 1u64,
+                        unit_step: d6 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d7: u64 = rem_code % 3u64;
+            rem_code = rem_code / 3u64;
+            match d7 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 3u64,
+                        source_value_id: 2u64,
+                        unit_step: d7 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+            let d8: u64 = rem_code % 3u64;
+            match d8 != 0u64 && edge_count < 9u64 {
+                true -> {
+                    edges[edge_count] = |induction|::TransferEdge {
+                        result_value_id: 3u64,
+                        source_value_id: 3u64,
+                        unit_step: d8 == 2u64
+                    };
+                    edge_count = edge_count + 1u64;
+                },
+                _ -> {}
+            };
+
+            mutable pending: [|induction|::PendingStep; 32];
+            mutable seen: [|induction|::SeenPair; 9];
+            transition edge_count <= 9u64 {
+                false -> false,
+                true -> {
+                    let ok1: bool = |induction|::transfers_steps(@edges[..], edge_count, 1u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
+                        @edges[..],
+                        0u64,
+                        edge_count,
+                        1u64
+                    );
+                    let ok2: bool = |induction|::transfers_steps(@edges[..], edge_count, 2u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
+                        @edges[..],
+                        0u64,
+                        edge_count,
+                        2u64
+                    );
+                    let ok3: bool = |induction|::transfers_steps(@edges[..], edge_count, 3u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
+                        @edges[..],
+                        0u64,
+                        edge_count,
+                        3u64
+                    );
+                    transition !(ok1 && ok2 && ok3) {
+                        true -> false,
+                        false -> check_three_vertex_graph_sweep(step_index + 1u64, total_samples, stride)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access.rs` and `access/induction.rs` tests.
+public machine test_access_induction_and_sparse_findings()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `access.rs::unknown_boundary_effects_preclude_a_direct_access_summary`.
+    require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_BOUNDARY_CALL, false));
+    require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_BORROW_AT, false));
+    require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_CALL_MACHINE, false));
+    require_true(|access|::operation_is_independent(|access|::ACCESS_OP_PURE, false));
+
+    // 2. Mirrors `access/induction.rs::only_forwarding_cycles_with_one_step_show_an_induction`.
+    mutable cycle_edges: [|induction|::TransferEdge; 3] = [
+        |induction|::TransferEdge {
+            result_value_id: 1u64,
+            source_value_id: 2u64,
+            unit_step: false
+        },
+        |induction|::TransferEdge {
+            result_value_id: 2u64,
+            source_value_id: 3u64,
+            unit_step: false
+        },
+        |induction|::TransferEdge {
+            result_value_id: 3u64,
+            source_value_id: 1u64,
+            unit_step: false
+        }
+    ];
+    mutable pending: [|induction|::PendingStep; 16];
+    mutable seen: [|induction|::SeenPair; 8];
+    require_true(!|induction|::transfers_steps(@cycle_edges[..], 3u64, 2u64, @mutable pending[..], @mutable seen[..], 0u64).found);
+    cycle_edges[0u64].unit_step = true;
+    require_true(|induction|::transfers_steps(@cycle_edges[..], 3u64, 2u64, @mutable pending[..], @mutable seen[..], 0u64).found);
+    cycle_edges[2u64].unit_step = true;
+    require_true(!|induction|::transfers_steps(@cycle_edges[..], 3u64, 2u64, @mutable pending[..], @mutable seen[..], 0u64).found);
+    cycle_edges[2u64].source_value_id = 3u64;
+    require_true(!|induction|::transfers_steps(@cycle_edges[..], 3u64, 1u64, @mutable pending[..], @mutable seen[..], 0u64).found);
+
+    // 3. Coprime-stride sweep across 729 distinct 3-vertex graphs verifying agreement with witness oracle.
+    require_true(check_three_vertex_graph_sweep(0u64, 729u64, 29u64));
+
+    // 4. End-to-end `collect_sparse_findings`: 80-byte Shape record accessed only at 8-byte `width` field via unit-stepped index.
+    mutable pool: [u8; 256];
+    mutable pool_used: u32 = 0u32;
+    let s_draw: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "draw");
+    let s_shape: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "Shape");
+    let s_width: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "width");
+    let s_payload: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "payload");
+
+    let field_specs: [|layout|::FieldSpec; 2] = [
+        |layout|::FieldSpec {
+            field_id: 1u64,
+            ordinal: 0u32,
+            name: s_width,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |layout|::FieldSpec {
+            field_id: 2u64,
+            ordinal: 1u32,
+            name: s_payload,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 72u32,
+            alignment: 8u32
+        }
+    ];
+    let decls: [|layout|::RecordDeclSpec; 1] = [|layout|::RecordDeclSpec { type_id: 1u64, name: s_shape, has_declaration_identity: true, declaration_identity: 1u32, has_location: false, location: |model|::empty_location(), shape_kind: |constraints|::SHAPE_PACKED_RECORD, fields_start: 0u64, fields_count: 2u64 }];
+    mutable records: [|layout|::MeasuredRecord; 2];
+    mutable placements: [|ordering|::Placement; 4];
+    let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        |layout|::TARGET_LINUX,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @mutable records[..],
+        @mutable placements[..]
+    );
+    require_true(built.status == |layout|::LAYOUT_OK);
+
+    let segments: [|access|::PathSegment; 1] = [|access|::PathSegment { kind: |access|::SEGMENT_FIELD, field_identity: 1u32, runtime_index_value_id: 0u64 }];
+    let access_ops: [|access|::CycleAccessOp; 1] = [|access|::CycleAccessOp { operation_id: 5u64, block_id: 2u64, op_kind: |access|::ACCESS_OP_ELEMENT_VIEW_READ, uses_storage: true, source_is_borrowed_descriptor: false, has_collection_element: true, collection_element_type_id: 1u64, collection_is_record: true, has_explicit_index: true, explicit_index_value_id: 10u64, has_explicit_field_id: false, explicit_field_id: 0u64, source_path_start: 0u64, source_path_count: 0u64, access_path_start: 0u64, access_path_count: 1u64, resolved_field_id: 1u64, has_location: false, location: |model|::empty_location() }];
+    let cycle_blocks: [|access|::CycleAccessBlock; 1] = [|access|::CycleAccessBlock { block_id: 2u64, terminator_kind: |access|::ACCESS_TERM_CONDITIONAL, has_nonempty_storage_transfer_path: false, ops_start: 0u64, ops_count: 1u64, has_location: false, location: |model|::empty_location() }];
+    let scalar_ops: [|induction|::CycleScalarOp; 2] = [
+        |induction|::CycleScalarOp {
+            op_kind: |induction|::IND_OP_UNIT_CONST,
+            has_scalar_result: true,
+            result_value_id: 11u64,
+            left_value_id: 0u64,
+            right_value_id: 0u64
+        },
+        |induction|::CycleScalarOp {
+            op_kind: |induction|::IND_OP_EXACT_ADD,
+            has_scalar_result: true,
+            result_value_id: 12u64,
+            left_value_id: 10u64,
+            right_value_id: 11u64
+        }
+    ];
+    let forwards: [|induction|::CycleParamForward; 1] = [|induction|::CycleParamForward { target_block_id: 2u64, parameter_value_id: 10u64, source_value_id: 12u64 }];
+    let sorted_cycle_ids: [u64; 1] = [2u64];
+    mutable accesses_scratch: [|access|::DirectAccess; 8];
+    mutable units_scratch: [u64; 8];
+    mutable transfers_scratch: [|induction|::TransferEdge; 8];
+    mutable findings_out: [|model|::Finding; 4];
+    mutable sparse_fields_out: [|model|::TextSlice; 8];
+
+    transition built.record_count <= 2u64 {
+        false -> require_true(false),
+        true -> {
+            let sp_out: |access|::SparseCollectOutcome = |access|::collect_sparse_findings(
+                7u64,
+                s_draw,
+                2u64,
+                @cycle_blocks[..],
+                1u64,
+                @access_ops[..],
+                @segments[..],
+                @scalar_ops[..],
+                2u64,
+                @forwards[..],
+                1u64,
+                @sorted_cycle_ids[..],
+                1u64,
+                @decls[..],
+                1u64,
+                @field_specs[..],
+                @records[..],
+                built.record_count,
+                built.first_type_id,
+                @placements[..],
+                |model|::config_default(),
+                @mutable accesses_scratch[..],
+                @mutable units_scratch[..],
+                @mutable transfers_scratch[..],
+                @mutable pending[..],
+                @mutable seen[..],
+                @mutable findings_out[..],
+                0u32,
+                @mutable sparse_fields_out[..],
+                0u32
+            );
+            require_true(sp_out.finding_count == 1u32 && sp_out.sparse_fields_used == 1u32);
+            require_true(findings_out[0u64].rule == |model|::RULE_SPARSE && findings_out[0u64].sparse.element_size == 80u32 && findings_out[0u64].sparse.accessed_bytes == 8u32);
+            require_true(|model|::text_slice_equals_bytes(@pool[..], sparse_fields_out[0u64], "width"));
+        }
+    }
+}
+
+// Mirrors `allocation.rs`, `allocation/lifetime.rs`, and `allocation/visits.rs` tests.
+public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `allocation.rs::thresholds_use_the_request_and_exclude_rejected_attempts`.
+    require_true(|allocation|::allocation_eligible(true, 64u64, true, 64u64, 64u64));
+    require_true(!|allocation|::allocation_eligible(true, 63u64, true, 128u64, 64u64));
+    require_true(!|allocation|::allocation_eligible(true, 65u64, true, 64u64, 0u64));
+    require_true(!|allocation|::allocation_eligible(true, 0u64, false, 0u64, 0u64));
+    require_true(!|allocation|::allocation_eligible(false, 0u64, true, 0u64, 0u64));
+    require_true(|allocation|::allocation_eligible(false, 0u64, true, 64u64, 0u64));
+    require_true(!|allocation|::allocation_eligible(false, 0u64, true, 64u64, 1u64));
+
+    // 2. Mirrors `allocation.rs::growth_requires_backing_acquisition_and_the_matching_call_shape`.
+    mutable pool: [u8; 512];
+    mutable pool_used: u32 = 0u32;
+    let p_cont_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "container.omg::try_grow_with_bump");
+    let p_vec_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "vec/vec.omg::try_grow_with_bump");
+    let p_bump_try: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "bump/bump.omg::try_allocate");
+    let p_vm_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "virtual_memory.omg::VirtualMemoryHost::allocate");
+    let p_bump_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "bump/bump.omg::allocate");
+    let p_user_alloc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "user.omg::allocate");
+    let p_vec_grow: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "vec/vec.omg::grow");
+    let p_vec_push: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "vec/vec.omg::push");
+
+    let m1: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_cont_try, 1u64, 2u64);
+    require_true(m1.matched && m1.allocation_kind == |model|::ALLOCATION_COLLECTION_GROWTH && m1.element_width == 4u64);
+    let m2: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_vec_try, 1u64, 2u64);
+    require_true(m2.matched && m2.allocation_kind == |model|::ALLOCATION_COLLECTION_GROWTH && m2.element_width == 1u64);
+    let m3: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_bump_try, 1u64, 1u64);
+    require_true(m3.matched && m3.allocation_kind == |model|::ALLOCATION_BUMP && m3.element_width == 1u64);
+    let m4: |allocation|::LibraryKindMatch = |allocation|::classify_library_kind(@pool[..], p_vm_alloc, 1u64, 0u64);
+    require_true(m4.matched && m4.allocation_kind == |model|::ALLOCATION_VIRTUAL_MEMORY && m4.element_width == 1u64);
+    require_true(!|allocation|::classify_library_kind(@pool[..], p_bump_alloc, 1u64, 1u64).matched);
+    require_true(!|allocation|::classify_library_kind(@pool[..], p_user_alloc, 2u64, 1u64).matched);
+    require_true(!|allocation|::classify_library_kind(@pool[..], p_vec_grow, 0u64, 2u64).matched);
+    require_true(!|allocation|::classify_library_kind(@pool[..], p_vec_push, 0u64, 2u64).matched);
+
+    // 3. Activation lifetime: Iteration when success arm releases claim immediately, Activation when intervening split occurs.
+    let op_est: |lifetime|::LifetimeOp = |lifetime|::LifetimeOp {
+        operation_id: 10u64,
+        kind: |lifetime|::LIFE_OP_ESTABLISH_CLAIM,
+        has_result_place: true,
+        result_place_id: 100u64,
+        source_place_id: 0u64,
+        source_path_empty: true,
+        source_is_owned: false,
+        destination_place_id: 0u64
+    };
+    let op_rel: |lifetime|::LifetimeOp = |lifetime|::LifetimeOp {
+        operation_id: 11u64,
+        kind: |lifetime|::LIFE_OP_RELEASE_CLAIM,
+        has_result_place: false,
+        result_place_id: 0u64,
+        source_place_id: 0u64,
+        source_path_empty: true,
+        source_is_owned: false,
+        destination_place_id: 0u64
+    };
+    let op_split: |lifetime|::LifetimeOp = |lifetime|::LifetimeOp {
+        operation_id: 12u64,
+        kind: |lifetime|::LIFE_OP_SPLIT_CLAIM,
+        has_result_place: false,
+        result_place_id: 0u64,
+        source_place_id: 0u64,
+        source_path_empty: true,
+        source_is_owned: false,
+        destination_place_id: 0u64
+    };
+    let life_ops_iter: [|lifetime|::LifetimeOp; 2] = [op_est, op_rel];
+    let life_ops_act: [|lifetime|::LifetimeOp; 3] = [op_est, op_split, op_rel];
+    let life_edges: [|lifetime|::LifetimeEdge; 1] = [|lifetime|::LifetimeEdge { target_block_id: 3u64, case_id: 1u64, args_start: 0u64, args_count: 0u64 }];
+    let life_blocks_iter: [|lifetime|::LifetimeBlock; 2] = [
+        |lifetime|::LifetimeBlock {
+            block_id: 2u64,
+            ops_start: 0u64,
+            ops_count: 1u64,
+            terminator_kind: |lifetime|::LIFE_TERM_STRUCTURAL_CASE,
+            case_source_place_id: 100u64,
+            case_path_empty: true,
+            edges_start: 0u64,
+            edges_count: 1u64
+        },
+        |lifetime|::LifetimeBlock {
+            block_id: 3u64,
+            ops_start: 1u64,
+            ops_count: 1u64,
+            terminator_kind: |lifetime|::LIFE_TERM_OTHER,
+            case_source_place_id: 0u64,
+            case_path_empty: false,
+            edges_start: 0u64,
+            edges_count: 0u64
+        }
+    ];
+    let life_blocks_act: [|lifetime|::LifetimeBlock; 2] = [
+        |lifetime|::LifetimeBlock {
+            block_id: 2u64,
+            ops_start: 0u64,
+            ops_count: 1u64,
+            terminator_kind: |lifetime|::LIFE_TERM_STRUCTURAL_CASE,
+            case_source_place_id: 100u64,
+            case_path_empty: true,
+            edges_start: 0u64,
+            edges_count: 1u64
+        },
+        |lifetime|::LifetimeBlock {
+            block_id: 3u64,
+            ops_start: 1u64,
+            ops_count: 2u64,
+            terminator_kind: |lifetime|::LIFE_TERM_OTHER,
+            case_source_place_id: 0u64,
+            case_path_empty: false,
+            edges_start: 0u64,
+            edges_count: 0u64
+        }
+    ];
+    let sorted_cycle: [u64; 2] = [2u64, 3u64];
+    require_true(|lifetime|::classify_activation_lifetime(
+        @life_blocks_iter[..],
+        2u64,
+        @life_ops_iter[..],
+        @life_edges[..],
+        @sorted_cycle[..],
+        2u64,
+        0u64,
+        op_est,
+        1u64
+    ) == |model|::LIFETIME_ITERATION);
+    require_true(|lifetime|::classify_activation_lifetime(
+        @life_blocks_act[..],
+        2u64,
+        @life_ops_act[..],
+        @life_edges[..],
+        @sorted_cycle[..],
+        2u64,
+        0u64,
+        op_est,
+        1u64
+    ) == |model|::LIFETIME_ACTIVATION);
+
+    // 4. Library lifetime: Carried across EstablishLocal + StoreVacantWhole + MoveStructuralValue on exit block.
+    let lib_ops: [|lifetime|::LifetimeOp; 4] = [
+        |lifetime|::LifetimeOp {
+            operation_id: 20u64,
+            kind: |lifetime|::LIFE_OP_OTHER,
+            has_result_place: true,
+            result_place_id: 200u64,
+            source_place_id: 0u64,
+            source_path_empty: true,
+            source_is_owned: false,
+            destination_place_id: 0u64
+        },
+        |lifetime|::LifetimeOp {
+            operation_id: 21u64,
+            kind: |lifetime|::LIFE_OP_ESTABLISH_LOCAL,
+            has_result_place: true,
+            result_place_id: 201u64,
+            source_place_id: 0u64,
+            source_path_empty: true,
+            source_is_owned: false,
+            destination_place_id: 0u64
+        },
+        |lifetime|::LifetimeOp {
+            operation_id: 22u64,
+            kind: |lifetime|::LIFE_OP_STORE_VACANT_WHOLE,
+            has_result_place: false,
+            result_place_id: 0u64,
+            source_place_id: 200u64,
+            source_path_empty: true,
+            source_is_owned: true,
+            destination_place_id: 201u64
+        },
+        |lifetime|::LifetimeOp {
+            operation_id: 23u64,
+            kind: |lifetime|::LIFE_OP_MOVE_STRUCTURAL,
+            has_result_place: false,
+            result_place_id: 0u64,
+            source_place_id: 201u64,
+            source_path_empty: true,
+            source_is_owned: true,
+            destination_place_id: 0u64
+        }
+    ];
+    let lib_edges: [|lifetime|::LifetimeEdge; 2] = [
+        |lifetime|::LifetimeEdge {
+            target_block_id: 3u64,
+            case_id: 0u64,
+            args_start: 0u64,
+            args_count: 0u64
+        },
+        |lifetime|::LifetimeEdge {
+            target_block_id: 4u64,
+            case_id: 0u64,
+            args_start: 0u64,
+            args_count: 0u64
+        }
+    ];
+    let lib_edge_args: [|lifetime|::LifetimeEdgeArg; 1] = [|lifetime|::LifetimeEdgeArg { place_id: 0u64, path_empty: true, is_owned: false }];
+    let lib_blocks: [|lifetime|::LifetimeBlock; 3] = [
+        |lifetime|::LifetimeBlock {
+            block_id: 2u64,
+            ops_start: 0u64,
+            ops_count: 1u64,
+            terminator_kind: |lifetime|::LIFE_TERM_JUMP,
+            case_source_place_id: 0u64,
+            case_path_empty: true,
+            edges_start: 0u64,
+            edges_count: 1u64
+        },
+        |lifetime|::LifetimeBlock {
+            block_id: 3u64,
+            ops_start: 1u64,
+            ops_count: 2u64,
+            terminator_kind: |lifetime|::LIFE_TERM_JUMP,
+            case_source_place_id: 0u64,
+            case_path_empty: true,
+            edges_start: 1u64,
+            edges_count: 1u64
+        },
+        |lifetime|::LifetimeBlock {
+            block_id: 4u64,
+            ops_start: 3u64,
+            ops_count: 1u64,
+            terminator_kind: |lifetime|::LIFE_TERM_OTHER,
+            case_source_place_id: 0u64,
+            case_path_empty: true,
+            edges_start: 0u64,
+            edges_count: 0u64
+        }
+    ];
+    require_true(|lifetime|::classify_library_lifetime(
+        @lib_blocks[..],
+        3u64,
+        @lib_ops[..],
+        @lib_edges[..],
+        @lib_edge_args[..],
+        @sorted_cycle[..],
+        2u64,
+        0u64,
+        lib_ops[0u64]
+    ) == |model|::LIFETIME_CARRIED);
+
+    // 5. Visits upper bound: entry-in-cycle returns not found; formal requires bound min(50, 12) + 1 = 13.
+    let components: [|visits|::RankedSccComponent; 1] = [|visits|::RankedSccComponent { rows_start: 0u64, rows_count: 2u64 }];
+    let rank_rows: [|visits|::RankRow; 2] = [
+        |visits|::RankRow {
+            block_id: 2u64,
+            is_unsigned_scalar: true,
+            rank_value_id: 30u64
+        },
+        |visits|::RankRow {
+            block_id: 3u64,
+            is_unsigned_scalar: true,
+            rank_value_id: 31u64
+        }
+    ];
+    let entry_edges: [|visits|::EntryEdge; 1] = [|visits|::EntryEdge { source_block_id: 1u64, target_block_id: 2u64, scalar_args_start: 0u64, scalar_args_count: 1u64 }];
+    let edge_args: [u64; 1] = [9u64];
+    let block_param_ranges: [|visits|::BlockParamRange; 1] = [|visits|::BlockParamRange { block_id: 2u64, params_start: 0u64, params_count: 1u64 }];
+    let block_param_ids: [u64; 1] = [30u64];
+    let literals: [|visits|::ScalarLiteral; 1] = [|visits|::ScalarLiteral { value_id: 99u64, unsigned_value: 16u64 }];
+    let machine_params: [u64; 1] = [9u64];
+    let req_limits: [|visits|::FormalRequiresLimit; 2] = [
+        |visits|::FormalRequiresLimit { parameter_value_id: 9u64, upper_limit: 50u64 },
+        |visits|::FormalRequiresLimit { parameter_value_id: 9u64, upper_limit: 12u64 }
+    ];
+    let v_ok: |visits|::VisitsBoundOutcome = |visits|::visits_upper_bound(
+        1u64,
+        true,
+        @components[..],
+        1u64,
+        @rank_rows[..],
+        @sorted_cycle[..],
+        2u64,
+        @entry_edges[..],
+        1u64,
+        @edge_args[..],
+        @block_param_ranges[..],
+        1u64,
+        @block_param_ids[..],
+        @literals[..],
+        1u64,
+        @machine_params[..],
+        1u64,
+        @req_limits[..],
+        2u64
+    );
+    require_true(v_ok.found && v_ok.max_visits == 13u64);
+    // Entry block inside cycle -> not found.
+    let v_entry_in_cycle: |visits|::VisitsBoundOutcome = |visits|::visits_upper_bound(
+        2u64,
+        true,
+        @components[..],
+        1u64,
+        @rank_rows[..],
+        @sorted_cycle[..],
+        2u64,
+        @entry_edges[..],
+        1u64,
+        @edge_args[..],
+        @block_param_ranges[..],
+        1u64,
+        @block_param_ids[..],
+        @literals[..],
+        1u64,
+        @machine_params[..],
+        1u64,
+        @req_limits[..],
+        2u64
+    );
+    require_true(!v_entry_in_cycle.found);
+
+    // 6. Helper claim emission via AllocationIndex (`helper (operation 42)`, `LIFETIME_CALL`, `max_visits = 13`).
+    let s_caller: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "caller");
+    let s_helper: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "helper");
+    mutable claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 50u64, operation_id: 42u64, bound: 1024u64, has_requested: false, requested: 0u64, has_parameter_ordinal: true, parameter_ordinal: 0u64, callee_name: s_helper }];
+    |allocation|::sort_activation_claims(@mutable claims[..], 0u64, 1u64);
+    let call_args: [u64; 1] = [99u64];
+    let alloc_sites: [|allocation|::AllocationSiteOp; 1] = [|allocation|::AllocationSiteOp { block_id: 2u64, block_index: 0u64, operation_id: 7u64, site_kind: |allocation|::ALLOC_SITE_MODULE_CALL, claim_bound: 0u64, committed_value_id: 0u64, established_case_id: 0u64, has_structural_result: false, callee_machine_id: 50u64, declared_path: |model|::empty_text_slice(), scalar_args_start: 0u64, scalar_args_count: 1u64, structural_args_count: 0u64, lifetime_op: op_est, has_location: false, location: |model|::empty_location() }];
+    mutable findings_out: [|model|::Finding; 4];
+    let alloc_out: |allocation|::AllocationCollectOutcome = |allocation|::collect_allocation_findings(
+        1u64,
+        s_caller,
+        2u64,
+        true,
+        v_ok,
+        @alloc_sites[..],
+        1u64,
+        @call_args[..],
+        @literals[..],
+        1u64,
+        @life_blocks_iter[..],
+        2u64,
+        @life_ops_iter[..],
+        @life_edges[..],
+        @lib_edge_args[..],
+        @sorted_cycle[..],
+        2u64,
+        @claims[..],
+        1u64,
+        |model|::config_default(),
+        @mutable pool[..],
+        pool_used,
+        @mutable findings_out[..],
+        0u32
+    );
+    require_true(alloc_out.finding_count == 1u32);
+    let af: |model|::Finding = findings_out[0u64];
+    require_true(af.allocation.kind == |model|::ALLOCATION_ACTIVATION && af.allocation.lifetime == |model|::LIFETIME_CALL);
+    require_true(af.allocation.has_requested && af.allocation.requested == 16u64 && af.allocation.has_bound && af.allocation.bound == 1024u64);
+    require_true(af.allocation.has_max_visits && af.allocation.max_visits == 13u64);
+    require_true(af.allocation.has_via && |model|::text_slice_equals_bytes(@pool[..], af.allocation.via, "helper (operation 42)"));
+}
+
+// Mirrors `analysis.rs::duplicate` and `timings.rs` behavior.
+public machine test_timings_and_finding_deduplication()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Timings counters only increment when enabled, while peak scratch always updates monotonically.
+    mutable stage: |timings|::StageTiming = |timings|::stage_timing_default();
+    stage = |timings|::stage_record_measurement(stage, false, 100u64, 256u64);
+    require_true(stage.calls == 0u64 && stage.elapsed_nanos == 0u64 && stage.peak_scratch_bytes == 256u64);
+    stage = |timings|::stage_record_measurement(stage, true, 50u64, 128u64);
+    require_true(stage.calls == 1u64 && stage.elapsed_nanos == 50u64 && stage.peak_scratch_bytes == 256u64);
+
+    // 2. Mutually recursive entry-jump family deduplication in `analysis.omg`.
+    mutable pool: [u8; 128];
+    mutable pool_used: u32 = 0u32;
+    let s_m1: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_a");
+    let s_m2: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_b");
+    let f_a: |model|::Finding = |model|::Finding {
+        subject_id: 1u64,
+        subject: s_m1,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_ALLOCATION,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::empty_sparse_evidence(),
+        allocation: |model|::AllocationEvidence {
+            has_max_visits: false,
+            max_visits: 0u64,
+            block: 2u64,
+            operation: 5u64,
+            cycle: 2u64,
+            kind: |model|::ALLOCATION_ACTIVATION,
+            has_requested: true,
+            requested: 32u64,
+            has_bound: true,
+            bound: 64u64,
+            has_via: false,
+            via: |model|::empty_text_slice(),
+            lifetime: |model|::LIFETIME_ACTIVATION
+        }
+    };
+    mutable f_b: |model|::Finding = f_a;
+    f_b.subject_id = 2u64;
+    f_b.subject = s_m2;
+
+    let metas: [|analysis|::MachineDedupMeta; 2] = [
+        |analysis|::MachineDedupMeta {
+            machine_id: 1u64,
+            has_entry_jump_body: true,
+            entry_jump_target: 2u64,
+            tail_body_hash: 777u64
+        },
+        |analysis|::MachineDedupMeta {
+            machine_id: 2u64,
+            has_entry_jump_body: true,
+            entry_jump_target: 3u64,
+            tail_body_hash: 777u64
+        }
+    ];
+    let empty_fields: [|model|::Field; 1] = [|model|::Field { name: |model|::empty_text_slice(), offset: 0u32, size: 0u32, alignment: 1u32 }];
+    let empty_orders: [u32; 1] = [0u32];
+    let empty_sparse: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+    let empty_decls: [|layout|::RecordDeclSpec; 1] = [|layout|::RecordDeclSpec { type_id: 0u64, name: |model|::empty_text_slice(), has_declaration_identity: false, declaration_identity: 0u32, has_location: false, location: |model|::empty_location(), shape_kind: 0u8, fields_start: 0u64, fields_count: 0u64 }];
+    let empty_unique: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+
+    mutable list: [|model|::Finding; 2] = [f_b, f_a];
+    |analysis|::sort_findings_display_order(@pool[..], @empty_fields[..], @empty_orders[..], @empty_sparse[..], @mutable list[..], 0u64, 2u64);
+    require_true(list[0u64].subject_id == 1u64 && list[1u64].subject_id == 2u64);
+    let kept: u64 = |analysis|::dedup_sorted_findings(
+        @pool[..],
+        @empty_fields[..],
+        @empty_orders[..],
+        @empty_sparse[..],
+        @empty_decls[..],
+        0u64,
+        @empty_unique[..],
+        0u64,
+        @metas[..],
+        2u64,
+        @mutable list[..],
+        0u64,
+        0u64,
+        2u64
+    );
+    require_true(kept == 1u64);
+}

@@ -1,0 +1,556 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/access/induction.rs`:
+// identify a possible unit-step (+/- 1) recurrence across cycle-internal
+// operations and block-parameter forwarding edges without inferring a trip count.
+
+use timings.omg;
+
+public const IND_OP_OTHER: u8 = 0u8;
+public const IND_OP_UNIT_CONST: u8 = 1u8;
+public const IND_OP_EXACT_ADD: u8 = 2u8;
+public const IND_OP_EXACT_SUB: u8 = 3u8;
+
+public data TransferEdge [copy] {
+    result_value_id: u64;
+    source_value_id: u64;
+    unit_step: bool;
+}
+
+public data PendingStep [copy] {
+    value_id: u64;
+    stepped: bool;
+}
+
+public data SeenPair [copy] {
+    without_step: bool;
+    with_step: bool;
+}
+
+public data CycleScalarOp [copy] {
+    op_kind: u8;
+    has_scalar_result: bool;
+    result_value_id: u64;
+    left_value_id: u64;
+    right_value_id: u64;
+}
+
+public data CycleParamForward [copy] {
+    target_block_id: u64;
+    parameter_value_id: u64;
+    source_value_id: u64;
+}
+
+public data CollectTransfersOutcome [copy] {
+    edge_count: u64;
+    peak_scratch_bytes: u64;
+}
+
+public data StepsOutcome [copy] {
+    found: bool;
+    peak_scratch_bytes: u64;
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left >= right {
+        true -> left,
+        _ -> right
+    }
+}
+
+public machine binary_search_u64(
+    sorted_values: @[u64],
+    low: u64,
+    high: u64,
+    target: u64
+) -> bool
+    requires low <= high
+    requires high <= sorted_values.length
+    terminates by high - low
+{
+    transition low == high {
+        true -> false,
+        false -> {
+            let middle: u64 = low + (high - low) / 2u64;
+            let value: u64 = sorted_values[middle];
+            transition value == target {
+                true -> true,
+                false -> {
+                    transition value < target {
+                        true -> {
+                            let next_low: u64 = middle + 1u64;
+                            transition high - next_low < high - low {
+                                true -> binary_search_u64(sorted_values, next_low, high, target),
+                                _ -> false
+                            }
+                        },
+                        false -> {
+                            transition middle - low < high - low {
+                                true -> binary_search_u64(sorted_values, low, middle, target),
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_u64_sorted(
+    values: @mutable [u64],
+    slot: u64,
+    candidate: u64
+)
+    requires slot < values.length
+    terminates by slot
+{
+    transition slot == 0u64 {
+        true -> {
+            values[0u64] = candidate;
+        },
+        false -> {
+            let previous: u64 = values[slot - 1u64];
+            transition candidate < previous {
+                true -> {
+                    values[slot] = previous;
+                    insert_u64_sorted(values, slot - 1u64, candidate)
+                },
+                false -> {
+                    values[slot] = candidate;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_slice(
+    values: @mutable [u64],
+    cursor: u64,
+    count: u64
+)
+    requires count <= values.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            let candidate: u64 = values[cursor];
+            insert_u64_sorted(values, cursor, candidate);
+            sort_u64_slice(values, cursor + 1u64, count)
+        }
+    }
+}
+
+machine insert_transfer_sorted(
+    edges: @mutable [TransferEdge],
+    slot: u64,
+    candidate: TransferEdge
+)
+    requires slot < edges.length
+    terminates by slot
+{
+    transition slot == 0u64 {
+        true -> {
+            edges[0u64] = candidate;
+        },
+        false -> {
+            let previous: TransferEdge = edges[slot - 1u64];
+            transition candidate.result_value_id < previous.result_value_id {
+                true -> {
+                    edges[slot] = previous;
+                    insert_transfer_sorted(edges, slot - 1u64, candidate)
+                },
+                false -> {
+                    edges[slot] = candidate;
+                }
+            }
+        }
+    }
+}
+
+public machine sort_transfers_by_result(
+    edges: @mutable [TransferEdge],
+    cursor: u64,
+    count: u64
+)
+    requires count <= edges.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            let candidate: TransferEdge = edges[cursor];
+            insert_transfer_sorted(edges, cursor, candidate);
+            sort_transfers_by_result(edges, cursor + 1u64, count)
+        }
+    }
+}
+
+public machine transfer_partition_point(
+    edges: @[TransferEdge],
+    low: u64,
+    high: u64,
+    target_value_id: u64
+) -> u64
+    requires low <= high
+    requires high <= edges.length
+    ensures result <= high
+    terminates by high - low
+{
+    transition low == high {
+        true -> low,
+        false -> {
+            let middle: u64 = low + (high - low) / 2u64;
+            transition edges[middle].result_value_id < target_value_id {
+                true -> {
+                    let next_low: u64 = middle + 1u64;
+                    transition high - next_low < high - low {
+                        true -> transfer_partition_point(edges, next_low, high, target_value_id),
+                        _ -> high
+                    }
+                },
+                false -> {
+                    transition middle - low < high - low {
+                        true -> transfer_partition_point(edges, low, middle, target_value_id),
+                        _ -> low
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_unit_constants(
+    ops: @[CycleScalarOp],
+    cursor: u64,
+    op_count: u64,
+    units_out: @mutable [u64],
+    unit_count: u64
+) -> u64
+    requires op_count <= ops.length
+    requires cursor <= op_count
+    requires unit_count <= units_out.length
+    ensures result <= units_out.length
+    terminates by op_count - cursor
+{
+    transition cursor == op_count || unit_count >= units_out.length {
+        true -> unit_count,
+        false -> {
+            let operation: CycleScalarOp = ops[cursor];
+            transition operation.op_kind == IND_OP_UNIT_CONST && operation.has_scalar_result {
+                true -> {
+                    units_out[unit_count] = operation.result_value_id;
+                    collect_unit_constants(ops, cursor + 1u64, op_count, units_out, unit_count + 1u64)
+                },
+                false -> collect_unit_constants(ops, cursor + 1u64, op_count, units_out, unit_count)
+            }
+        }
+    }
+}
+
+machine collect_unit_step_edges(
+    ops: @[CycleScalarOp],
+    cursor: u64,
+    op_count: u64,
+    units: @[u64],
+    unit_count: u64,
+    edges_out: @mutable [TransferEdge],
+    edge_count: u64
+) -> u64
+    requires op_count <= ops.length
+    requires cursor <= op_count
+    requires unit_count <= units.length
+    requires edge_count <= edges_out.length
+    ensures result <= edges_out.length
+    terminates by op_count - cursor
+{
+    transition cursor == op_count || edge_count >= edges_out.length {
+        true -> edge_count,
+        false -> {
+            let operation: CycleScalarOp = ops[cursor];
+            let is_add_or_sub: bool = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
+            transition is_add_or_sub && operation.has_scalar_result && binary_search_u64(units, 0u64, unit_count, operation.right_value_id) {
+                true -> {
+                    edges_out[edge_count] = TransferEdge {
+                        result_value_id: operation.result_value_id,
+                        source_value_id: operation.left_value_id,
+                        unit_step: true
+                    };
+                    collect_unit_step_edges(ops, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count + 1u64)
+                },
+                false -> collect_unit_step_edges(ops, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count)
+            }
+        }
+    }
+}
+
+machine collect_forwarding_edges(
+    forwards: @[CycleParamForward],
+    cursor: u64,
+    forward_count: u64,
+    sorted_cycle_blocks: @[u64],
+    cycle_block_count: u64,
+    edges_out: @mutable [TransferEdge],
+    edge_count: u64
+) -> u64
+    requires forward_count <= forwards.length
+    requires cursor <= forward_count
+    requires cycle_block_count <= sorted_cycle_blocks.length
+    requires edge_count <= edges_out.length
+    ensures result <= edges_out.length
+    terminates by forward_count - cursor
+{
+    transition cursor == forward_count || edge_count >= edges_out.length {
+        true -> edge_count,
+        false -> {
+            let transfer: CycleParamForward = forwards[cursor];
+            transition binary_search_u64(sorted_cycle_blocks, 0u64, cycle_block_count, transfer.target_block_id) {
+                true -> {
+                    edges_out[edge_count] = TransferEdge {
+                        result_value_id: transfer.parameter_value_id,
+                        source_value_id: transfer.source_value_id,
+                        unit_step: false
+                    };
+                    collect_forwarding_edges(forwards, cursor + 1u64, forward_count, sorted_cycle_blocks, cycle_block_count, edges_out, edge_count + 1u64)
+                },
+                false -> collect_forwarding_edges(forwards, cursor + 1u64, forward_count, sorted_cycle_blocks, cycle_block_count, edges_out, edge_count)
+            }
+        }
+    }
+}
+
+// Mirrors `access/induction.rs::Transfers::collect`.
+public machine collect_transfers(
+    ops: @[CycleScalarOp],
+    op_count: u64,
+    forwards: @[CycleParamForward],
+    forward_count: u64,
+    sorted_cycle_blocks: @[u64],
+    cycle_block_count: u64,
+    units_scratch: @mutable [u64],
+    edges_out: @mutable [TransferEdge]
+) -> CollectTransfersOutcome
+    requires op_count <= ops.length
+    requires forward_count <= forwards.length
+    requires cycle_block_count <= sorted_cycle_blocks.length
+{
+    let unit_count: u64 = collect_unit_constants(ops, 0u64, op_count, units_scratch, 0u64);
+    sort_u64_slice(units_scratch, 0u64, unit_count);
+    let after_steps: u64 = collect_unit_step_edges(ops, 0u64, op_count, @units_scratch[..], unit_count, edges_out, 0u64);
+    let edge_count: u64 = collect_forwarding_edges(forwards, 0u64, forward_count, sorted_cycle_blocks, cycle_block_count, edges_out, after_steps);
+    sort_transfers_by_result(edges_out, 0u64, edge_count);
+    let peak_bytes: u64 = |timings|::buffer_scratch_bytes(unit_count, 8u64) +% |timings|::buffer_scratch_bytes(edge_count, 24u64);
+    CollectTransfersOutcome { edge_count: edge_count, peak_scratch_bytes: peak_bytes }
+}
+
+machine clear_seen_pairs(
+    seen: @mutable [SeenPair],
+    cursor: u64,
+    count: u64
+)
+    requires count <= seen.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {},
+        false -> {
+            seen[cursor] = SeenPair { without_step: false, with_step: false };
+            clear_seen_pairs(seen, cursor + 1u64, count)
+        }
+    }
+}
+
+data ExpandEdgesOutcome [copy] {
+    found: bool;
+    pending_count: u64;
+}
+
+machine expand_value_edges(
+    edges: @[TransferEdge],
+    cursor: u64,
+    edge_count: u64,
+    target_value_id: u64,
+    stepped: bool,
+    index_value_id: u64,
+    pending: @mutable [PendingStep],
+    pending_count: u64
+) -> ExpandEdgesOutcome
+    requires edge_count <= edges.length
+    requires cursor <= edge_count
+    requires pending_count <= pending.length
+    terminates by edge_count - cursor
+{
+    transition cursor == edge_count {
+        true -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
+        false -> {
+            let edge: TransferEdge = edges[cursor];
+            transition edge.result_value_id != target_value_id {
+                true -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
+                false -> {
+                    transition stepped && edge.unit_step {
+                        true -> expand_value_edges(edges, cursor + 1u64, edge_count, target_value_id, stepped, index_value_id, pending, pending_count),
+                        false -> {
+                            let advanced: bool = stepped || edge.unit_step;
+                            transition advanced && edge.source_value_id == index_value_id {
+                                true -> ExpandEdgesOutcome { found: true, pending_count: pending_count },
+                                false -> {
+                                    transition pending_count < pending.length {
+                                        true -> {
+                                            pending[pending_count] = PendingStep { value_id: edge.source_value_id, stepped: advanced };
+                                            expand_value_edges(
+                                                edges,
+                                                cursor + 1u64,
+                                                edge_count,
+                                                target_value_id,
+                                                stepped,
+                                                index_value_id,
+                                                pending,
+                                                pending_count + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            expand_value_edges(
+                                                edges,
+                                                cursor + 1u64,
+                                                edge_count,
+                                                target_value_id,
+                                                stepped,
+                                                index_value_id,
+                                                pending,
+                                                pending_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data SearchLoopOutcome [copy] {
+    found: bool;
+    peak_pending: u64;
+}
+
+machine search_induction_loop(
+    edges: @[TransferEdge],
+    edge_count: u64,
+    index_value_id: u64,
+    pending: @mutable [PendingStep],
+    pending_count: u64,
+    peak_pending: u64,
+    seen: @mutable [SeenPair],
+    remaining_steps: u64
+) -> SearchLoopOutcome
+    requires edge_count <= edges.length
+    requires edge_count <= seen.length
+    requires pending_count <= pending.length
+    terminates by remaining_steps
+{
+    let updated_peak: u64 = max_u64(peak_pending, pending_count);
+    transition pending_count == 0u64 || remaining_steps == 0u64 {
+        true -> SearchLoopOutcome { found: false, peak_pending: updated_peak },
+        false -> {
+            let top_index: u64 = pending_count - 1u64;
+            let current: PendingStep = pending[top_index];
+            let start: u64 = transfer_partition_point(edges, 0u64, edge_count, current.value_id);
+            transition start >= edge_count {
+                true -> search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
+                false -> {
+                    transition edges[start].result_value_id != current.value_id {
+                        true -> search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
+                        false -> {
+                            let seen_pair: SeenPair = seen[start];
+                            let already_visited: bool = match current.stepped {
+                                true -> seen_pair.with_step,
+                                _ -> seen_pair.without_step
+                            };
+                            transition already_visited {
+                                true -> search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
+                                false -> {
+                                    seen[start] = match current.stepped {
+                                        true -> SeenPair { without_step: seen_pair.without_step, with_step: true },
+                                        _ -> SeenPair { without_step: true, with_step: seen_pair.with_step }
+                                    };
+                                    let expanded: ExpandEdgesOutcome = expand_value_edges(
+                                        edges,
+                                        start,
+                                        edge_count,
+                                        current.value_id,
+                                        current.stepped,
+                                        index_value_id,
+                                        pending,
+                                        top_index
+                                    );
+                                    transition expanded.found {
+                                        true -> SearchLoopOutcome {
+                                                found: true,
+                                                peak_pending: max_u64(updated_peak, expanded.pending_count)
+                                            },
+                                        false -> {
+                                            transition expanded.pending_count <= pending.length {
+                                                false -> SearchLoopOutcome { found: false, peak_pending: updated_peak },
+                                                true ->
+                                                    search_induction_loop(
+                                                        edges,
+                                                        edge_count,
+                                                        index_value_id,
+                                                        pending,
+                                                        expanded.pending_count,
+                                                        max_u64(updated_peak, expanded.pending_count),
+                                                        seen,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access/induction.rs::Transfers::steps`:
+// walk backwards through forwarded arguments; returns `true` iff a path returns
+// to `index_value_id` through exact one +/- 1 unit step.
+public machine transfers_steps(
+    edges: @[TransferEdge],
+    edge_count: u64,
+    index_value_id: u64,
+    pending_scratch: @mutable [PendingStep],
+    seen_scratch: @mutable [SeenPair],
+    initial_peak_bytes: u64
+) -> StepsOutcome
+    requires edge_count <= edges.length
+    requires edge_count <= seen_scratch.length
+{
+    transition pending_scratch.length == 0u64 {
+        true -> StepsOutcome { found: false, peak_scratch_bytes: initial_peak_bytes },
+        false -> {
+            clear_seen_pairs(seen_scratch, 0u64, edge_count);
+            pending_scratch[0u64] = PendingStep { value_id: index_value_id, stepped: false };
+            let step_budget: u64 = edge_count *% 4u64 +% 4u64;
+            let searched: SearchLoopOutcome = search_induction_loop(edges, edge_count, index_value_id, pending_scratch, 1u64, 1u64, seen_scratch, step_budget);
+            let scratch_bytes: u64 = |timings|::buffer_scratch_bytes(edge_count, 24u64) +% |timings|::buffer_scratch_bytes(searched.peak_pending, 16u64) +% |timings|::buffer_scratch_bytes(
+                edge_count,
+                2u64
+            );
+            StepsOutcome {
+                found: searched.found,
+                peak_scratch_bytes: max_u64(initial_peak_bytes, scratch_bytes)
+            }
+        }
+    }
+}

@@ -1,6 +1,7 @@
 use work_algebra.omg as wa;
 use lengths_and_summaries.omg as ls;
 use inputs_and_estimate.omg as ie;
+use paths.omg;
 
 public trait SourceComplexityTests {
     machine run()
@@ -334,4 +335,740 @@ public machine test_inputs_traversals_and_triangular_estimate()
         |wa|::FuelState { remaining: 50u64 }
     );
     require_true(est.status == |wa|::STATUS_OK && est.found && est.limit == 20u64 && est.pairs == 190u64);
+}
+
+machine blank_block_op(
+) -> |ie|::BlockOp {
+    |ie|::BlockOp {
+        op_id: 0u64,
+        kind: |ie|::OP_OTHER,
+        has_unsigned_result: false,
+        result_id: 0u64,
+        left_id: 0u64,
+        right_id: 0u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    }
+}
+
+machine simple_path_op(
+    block_op: |ie|::BlockOp,
+    work_units: u64,
+    has_scalar_result: bool
+) -> |paths|::PathOperation {
+    |paths|::PathOperation {
+        block_op: block_op,
+        work_units: work_units,
+        has_scalar_result: has_scalar_result,
+        call_kind: |paths|::CALL_NONE,
+        callee_machine_id: 0u64,
+        call_args_start: 0u64,
+        call_args_count: 0u64,
+        call_views_start: 0u64,
+        call_views_count: 0u64,
+        sets_length: false,
+        length_slot_id: 0u64,
+        length_has_value: false,
+        length_value: 0u64
+    }
+}
+
+machine empty_path_block(
+    block_id: u64,
+    terminator_kind: u8,
+    terminator_work_units: u64
+) -> |paths|::PathBlock {
+    |paths|::PathBlock {
+        block_id: block_id,
+        params_start: 0u64,
+        params_count: 0u64,
+        structural_params_start: 0u64,
+        structural_params_count: 0u64,
+        ops_start: 0u64,
+        ops_count: 0u64,
+        terminator_kind: terminator_kind,
+        terminator_work_units: terminator_work_units,
+        condition_value_id: 0u64,
+        invoke_callee_id: 0u64,
+        invoke_args_start: 0u64,
+        invoke_args_count: 0u64,
+        invoke_views_start: 0u64,
+        invoke_views_count: 0u64,
+        edges_start: 0u64,
+        edges_count: 0u64,
+        return_cleanup_start: 0u64,
+        return_cleanup_count: 0u64
+    }
+}
+
+machine empty_path_edge(
+    edge_id: u64,
+    target_block_id: u64,
+    is_true_branch: bool
+) -> |paths|::PathEdge {
+    |paths|::PathEdge {
+        edge_id: edge_id,
+        target_block_id: target_block_id,
+        is_true_branch: is_true_branch,
+        scalar_args_start: 0u64,
+        scalar_args_count: 0u64,
+        view_args_start: 0u64,
+        view_args_count: 0u64,
+        cleanup_start: 0u64,
+        cleanup_count: 0u64
+    }
+}
+
+public machine test_paths_diamond_suffix_cache_and_countdown_loop()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. Acyclic diamond CFG: B1 (2u + 1u term) -> B2 (4u + 1u) or B3 (9u + 1u) -> B4 (3u + 1u return).
+    // Expected max path: B1(3) + B3(10) + B4(4) = 17. B4 is reused via suffix cache on second visit.
+    let op_work2: |paths|::PathOperation = simple_path_op(blank_block_op(), 2u64, false);
+    let op_work4: |paths|::PathOperation = simple_path_op(blank_block_op(), 4u64, false);
+    let op_work9: |paths|::PathOperation = simple_path_op(blank_block_op(), 9u64, false);
+    let op_work3: |paths|::PathOperation = simple_path_op(blank_block_op(), 3u64, false);
+    let diamond_ops: [|paths|::PathOperation; 4] = [op_work2, op_work4, op_work9, op_work3];
+
+    let diamond_edges: [|paths|::PathEdge; 4] = [
+        empty_path_edge(1u64, 2u64, true),
+        empty_path_edge(2u64, 3u64, false),
+        empty_path_edge(3u64, 4u64, true),
+        empty_path_edge(4u64, 4u64, true)
+    ];
+
+    mutable block1: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_CONDITIONAL, 1u64);
+    block1.ops_start = 0u64;
+    block1.ops_count = 1u64;
+    block1.edges_start = 0u64;
+    block1.edges_count = 2u64;
+
+    mutable block2: |paths|::PathBlock = empty_path_block(2u64, |paths|::TERM_JUMP, 1u64);
+    block2.ops_start = 1u64;
+    block2.ops_count = 1u64;
+    block2.edges_start = 2u64;
+    block2.edges_count = 1u64;
+
+    mutable block3: |paths|::PathBlock = empty_path_block(3u64, |paths|::TERM_JUMP, 1u64);
+    block3.ops_start = 2u64;
+    block3.ops_count = 1u64;
+    block3.edges_start = 3u64;
+    block3.edges_count = 1u64;
+
+    mutable block4: |paths|::PathBlock = empty_path_block(4u64, |paths|::TERM_RETURN, 1u64);
+    block4.ops_start = 3u64;
+    block4.ops_count = 1u64;
+
+    let diamond_blocks: [|paths|::PathBlock; 4] = [block1, block2, block3, block4];
+    let diamond_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 4u64, cycle_start: 0u64, cycle_count: 0u64 }];
+    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
+    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
+    let empty_scalars: [u64; 1] = [0u64];
+    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { slot_id: 0u64, path_empty: true, access: 0u8 }];
+    let empty_cleanups: [|paths|::CleanupAction; 1] = [|paths|::CleanupAction { has_callee: false, callee_machine_id: 0u64 }];
+    let empty_cycles: [u64; 1] = [0u64];
+    let empty_init_args: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: false, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let empty_init_lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: false, length: 0u64 }];
+    mutable summary_table: [|ls|::SummaryRecord; 16];
+    let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
+
+    let diamond_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @diamond_machines[..],
+        1u64,
+        @diamond_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @diamond_ops[..],
+        @diamond_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    );
+    require_true(diamond_out.status == |wa|::STATUS_OK);
+    let diamond_total: |wa|::BoundOutcome = |wa|::channels_total(diamond_out.channels);
+    require_true(diamond_total.status == |wa|::STATUS_OK && diamond_total.bound.has_maximum && diamond_total.bound.maximum == 17u64);
+
+    // 2. Countdown loop:
+    // Header B1(param v2 = 5): v1 = const 0 (1u), v4 = (0 < v2) (1u), cond term (1u) -> total header 3u.
+    //   True -> B2: v3 = const 1 (1u), v5 = v2 - v3 (2u), jump(v5) to B1 (1u) -> total body 4u.
+    //   False -> B3: return (2u).
+    // Back cost per iteration = 3 + 4 = 7u; exit cost = 3 + 2 = 5u.
+    // Total for 5 iterations = 5 * 7 + 5 = 40u!
+    let header_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 2u64, is_unsigned: true }];
+    let op_const_zero: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 1u64,
+        kind: |ie|::OP_INT_CONST,
+        has_unsigned_result: true,
+        result_id: 1u64,
+        left_id: 0u64,
+        right_id: 0u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_guard_lt: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 2u64,
+        kind: |ie|::OP_INT_LT,
+        has_unsigned_result: false,
+        result_id: 4u64,
+        left_id: 1u64,
+        right_id: 2u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_const_one: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 3u64,
+        kind: |ie|::OP_INT_CONST,
+        has_unsigned_result: true,
+        result_id: 3u64,
+        left_id: 0u64,
+        right_id: 0u64,
+        const_value: 1u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let op_dec_counter: |ie|::BlockOp = |ie|::BlockOp {
+        op_id: 4u64,
+        kind: |ie|::OP_EXACT_SUB,
+        has_unsigned_result: true,
+        result_id: 5u64,
+        left_id: 2u64,
+        right_id: 3u64,
+        const_value: 0u64,
+        seq_slot_id: 0u64,
+        seq_path_empty: false,
+        seq_access: 0u8,
+        seq_shape: 0u8,
+        seq_capacity: 0u64
+    };
+    let loop_ops: [|paths|::PathOperation; 4] = [
+        simple_path_op(op_const_zero, 1u64, true),
+        simple_path_op(op_guard_lt, 1u64, true),
+        simple_path_op(op_const_one, 1u64, true),
+        simple_path_op(op_dec_counter, 2u64, true)
+    ];
+    let backedge_args: [u64; 1] = [5u64];
+    mutable back_edge: |paths|::PathEdge = empty_path_edge(3u64, 1u64, true);
+    back_edge.scalar_args_start = 0u64;
+    back_edge.scalar_args_count = 1u64;
+    let loop_edges: [|paths|::PathEdge; 3] = [
+        empty_path_edge(1u64, 2u64, true),
+        empty_path_edge(2u64, 3u64, false),
+        back_edge
+    ];
+
+    mutable loop_header: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_CONDITIONAL, 1u64);
+    loop_header.params_start = 0u64;
+    loop_header.params_count = 1u64;
+    loop_header.ops_start = 0u64;
+    loop_header.ops_count = 2u64;
+    loop_header.condition_value_id = 4u64;
+    loop_header.edges_start = 0u64;
+    loop_header.edges_count = 2u64;
+
+    mutable loop_body: |paths|::PathBlock = empty_path_block(2u64, |paths|::TERM_JUMP, 1u64);
+    loop_body.ops_start = 2u64;
+    loop_body.ops_count = 2u64;
+    loop_body.edges_start = 2u64;
+    loop_body.edges_count = 1u64;
+
+    let loop_exit: |paths|::PathBlock = empty_path_block(3u64, |paths|::TERM_RETURN, 2u64);
+    let loop_blocks: [|paths|::PathBlock; 3] = [loop_header, loop_body, loop_exit];
+    let loop_cycle_blocks: [u64; 2] = [1u64, 2u64];
+    let loop_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 2u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 3u64, cycle_start: 0u64, cycle_count: 2u64 }];
+    let init_counter_five: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_units(5u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let loop_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @loop_machines[..],
+        1u64,
+        @loop_blocks[..],
+        @header_params[..],
+        @empty_struct_params[..],
+        @loop_ops[..],
+        @loop_edges[..],
+        @backedge_args[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @loop_cycle_blocks[..],
+        2u64,
+        @init_counter_five[..],
+        1u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    );
+    require_true(loop_out.status == |wa|::STATUS_OK && loop_out.serial == 1u64);
+    let loop_total: |wa|::BoundOutcome = |wa|::channels_total(loop_out.channels);
+    require_true(loop_total.status == |wa|::STATUS_OK && loop_total.bound.has_maximum && loop_total.bound.maximum == 40u64);
+
+    // 3. Zero-trip countdown loop (counter = 0): skips body edge entirely, pays only exit cost = 5u!
+    let init_counter_zero: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let zero_trip_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @loop_machines[..],
+        1u64,
+        @loop_blocks[..],
+        @header_params[..],
+        @empty_struct_params[..],
+        @loop_ops[..],
+        @loop_edges[..],
+        @backedge_args[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @loop_cycle_blocks[..],
+        2u64,
+        @init_counter_zero[..],
+        1u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    );
+    require_true(zero_trip_out.status == |wa|::STATUS_OK);
+    let zero_total: |wa|::BoundOutcome = |wa|::channels_total(zero_trip_out.channels);
+    require_true(zero_total.status == |wa|::STATUS_OK && zero_total.bound.has_maximum && zero_total.bound.maximum == 5u64);
+
+    // 4. Compound header op (OP_OTHER inside cycle header) is rejected with STATUS_UNSUPPORTED.
+    let bad_header_ops: [|paths|::PathOperation; 4] = [
+        simple_path_op(blank_block_op(), 1u64, false),
+        simple_path_op(op_guard_lt, 1u64, true),
+        simple_path_op(op_const_one, 1u64, true),
+        simple_path_op(op_dec_counter, 2u64, true)
+    ];
+    let bad_header_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @loop_machines[..],
+        1u64,
+        @loop_blocks[..],
+        @header_params[..],
+        @empty_struct_params[..],
+        @bad_header_ops[..],
+        @loop_edges[..],
+        @backedge_args[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @loop_cycle_blocks[..],
+        2u64,
+        @init_counter_five[..],
+        1u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    );
+    require_true(bad_header_out.status == |wa|::STATUS_UNSUPPORTED);
+}
+
+public machine test_paths_calls_cleanup_terminators_and_limits()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // Machine 10 (caller): calls Machine 11 twice (via op_call), then returns with cleanup calling Machine 12.
+    // Machine 11 (helper): 6u op + 1u return = 7u. Second call hits summary table!
+    // Machine 12 (cleanup): 3u op + 1u return = 4u.
+    // Total for Machine 10 = (1u + 7u) + (1u + 7u) + 1u return + 4u cleanup = 21u, cleanup_call_notes == 1.
+    mutable op_call_helper: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
+    op_call_helper.call_kind = |paths|::CALL_MODULE;
+    op_call_helper.callee_machine_id = 11u64;
+
+    let op_helper_body: |paths|::PathOperation = simple_path_op(blank_block_op(), 6u64, false);
+    let op_cleanup_body: |paths|::PathOperation = simple_path_op(blank_block_op(), 3u64, false);
+
+    mutable op_blocking_boundary: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
+    op_blocking_boundary.call_kind = |paths|::CALL_BOUNDARY_BLOCKING;
+
+    mutable op_pure_boundary: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
+    op_pure_boundary.call_kind = |paths|::CALL_BOUNDARY_PURE;
+
+    mutable op_indirect: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
+    op_indirect.call_kind = |paths|::CALL_INDIRECT;
+
+    mutable op_recursive_self: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
+    op_recursive_self.call_kind = |paths|::CALL_MODULE;
+    op_recursive_self.callee_machine_id = 16u64;
+
+    let all_ops: [|paths|::PathOperation; 8] = [
+        op_call_helper,
+        op_call_helper,
+        op_helper_body,
+        op_cleanup_body,
+        op_blocking_boundary,
+        op_pure_boundary,
+        op_indirect,
+        op_recursive_self
+    ];
+    let cleanups: [|paths|::CleanupAction; 2] = [
+        |paths|::CleanupAction { has_callee: false, callee_machine_id: 0u64 },
+        |paths|::CleanupAction { has_callee: true, callee_machine_id: 12u64 }
+    ];
+
+    // Block 0 (machine 10): 2 calls to 11, return with cleanup 12.
+    mutable m10_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m10_block.ops_start = 0u64;
+    m10_block.ops_count = 2u64;
+    m10_block.return_cleanup_start = 0u64;
+    m10_block.return_cleanup_count = 2u64;
+
+    // Block 1 (machine 11): 6u + 1u return = 7u.
+    mutable m11_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m11_block.ops_start = 2u64;
+    m11_block.ops_count = 1u64;
+
+    // Block 2 (machine 12): 3u + 1u return = 4u.
+    mutable m12_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m12_block.ops_start = 3u64;
+    m12_block.ops_count = 1u64;
+
+    // Block 3 (machine 13): blocking boundary call -> STATUS_EXTERNAL.
+    mutable m13_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m13_block.ops_start = 4u64;
+    m13_block.ops_count = 1u64;
+
+    // Block 4 (machine 14): pure boundary call -> STATUS_MISSING_SUMMARY.
+    mutable m14_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m14_block.ops_start = 5u64;
+    m14_block.ops_count = 1u64;
+
+    // Block 5 (machine 15): indirect call -> STATUS_UNSUPPORTED.
+    mutable m15_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m15_block.ops_start = 6u64;
+    m15_block.ops_count = 1u64;
+
+    // Block 6 (machine 16): recursive self-call -> STATUS_UNSUPPORTED.
+    mutable m16_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+    m16_block.ops_start = 7u64;
+    m16_block.ops_count = 1u64;
+
+    // Block 7 (machine 17): InvokeNoNormal calling machine 11 (7u) + 2u term -> stopped(9u).
+    mutable m17_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_INVOKE_NO_NORMAL, 2u64);
+    m17_block.invoke_callee_id = 11u64;
+
+    // Block 8 (machine 18): ExternalCompletion -> STATUS_MISSING_SUMMARY.
+    let m18_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_EXTERNAL_COMPLETION, 1u64);
+
+    let all_blocks: [|paths|::PathBlock; 9] = [
+        m10_block,
+        m11_block,
+        m12_block,
+        m13_block,
+        m14_block,
+        m15_block,
+        m16_block,
+        m17_block,
+        m18_block
+    ];
+    let all_machines: [|paths|::PathMachine; 9] = [
+        |paths|::PathMachine {
+            machine_id: 10u64,
+            entry_block_id: 1u64,
+            blocks_start: 0u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 11u64,
+            entry_block_id: 1u64,
+            blocks_start: 1u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 12u64,
+            entry_block_id: 1u64,
+            blocks_start: 2u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 13u64,
+            entry_block_id: 1u64,
+            blocks_start: 3u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 14u64,
+            entry_block_id: 1u64,
+            blocks_start: 4u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 15u64,
+            entry_block_id: 1u64,
+            blocks_start: 5u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 16u64,
+            entry_block_id: 1u64,
+            blocks_start: 6u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 17u64,
+            entry_block_id: 1u64,
+            blocks_start: 7u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        },
+        |paths|::PathMachine {
+            machine_id: 18u64,
+            entry_block_id: 1u64,
+            blocks_start: 8u64,
+            blocks_count: 1u64,
+            cycle_start: 0u64,
+            cycle_count: 0u64
+        }
+    ];
+    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
+    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
+    let empty_edges: [|paths|::PathEdge; 1] = [empty_path_edge(0u64, 0u64, false)];
+    let empty_scalars: [u64; 1] = [0u64];
+    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { slot_id: 0u64, path_empty: true, access: 0u8 }];
+    let empty_cycles: [u64; 1] = [0u64];
+    let empty_init_args: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: false, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let empty_init_lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: false, length: 0u64 }];
+    mutable summary_table: [|ls|::SummaryRecord; 16];
+    let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
+
+    // Interprocedural calls + cleanup note.
+    let call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        10u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    );
+    require_true(call_out.status == |wa|::STATUS_OK && call_out.cleanup_call_notes == 1u64);
+    let call_total: |wa|::BoundOutcome = |wa|::channels_total(call_out.channels);
+    require_true(call_total.status == |wa|::STATUS_OK && call_total.bound.has_maximum && call_total.bound.maximum == 21u64);
+
+    // InvokeNoNormal routes callee total into `stopped` channel (no `normal`).
+    let no_normal_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        17u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    );
+    require_true(no_normal_out.status == |wa|::STATUS_OK && !no_normal_out.channels.normal.present && no_normal_out.channels.stopped.present && no_normal_out.channels.stopped.bound.maximum == 9u64);
+
+    // Blocking boundary -> STATUS_EXTERNAL, pure boundary -> STATUS_MISSING_SUMMARY, indirect -> STATUS_UNSUPPORTED, recursion -> STATUS_UNSUPPORTED, ExternalCompletion -> STATUS_MISSING_SUMMARY.
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        13u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    ).status == |wa|::STATUS_EXTERNAL);
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        14u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    ).status == |wa|::STATUS_MISSING_SUMMARY);
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        15u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    ).status == |wa|::STATUS_UNSUPPORTED);
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        16u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    ).status == |wa|::STATUS_UNSUPPORTED);
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        18u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable summary_table[..],
+        config,
+        |wa|::FuelState { remaining: 500u64 }
+    ).status == |wa|::STATUS_MISSING_SUMMARY);
+
+    // Depth limit exhaustion (depth_limit == 0 on machine 10 which invokes machine 11 at depth 1).
+    let tight_depth: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 0u64, max_steps: 200u64 };
+    mutable fresh_summary: [|ls|::SummaryRecord; 16];
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        10u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable fresh_summary[..],
+        tight_depth,
+        |wa|::FuelState { remaining: 500u64 }
+    ).status == |paths|::STATUS_DEPTH);
+
+    // Fuel exhaustion -> STATUS_LIMIT.
+    require_true(|paths|::analyze_machine_paths(
+        @all_machines[..],
+        9u64,
+        @all_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @all_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @cleanups[..],
+        @empty_cycles[..],
+        10u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable fresh_summary[..],
+        config,
+        |wa|::FuelState { remaining: 1u64 }
+    ).status == |wa|::STATUS_LIMIT);
 }

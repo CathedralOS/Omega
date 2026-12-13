@@ -1,0 +1,1059 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/model.rs`:
+// analysis configuration, report summary, source locations, confidence levels,
+// rule identifiers, flat-arena text spans, padding/sparse/allocation evidence,
+// and display ordering comparators.
+
+public const CONFIDENCE_ESTABLISHED: u8 = 1u8;
+public const CONFIDENCE_OPPORTUNITY: u8 = 2u8;
+public const CONFIDENCE_HEURISTIC: u8 = 3u8;
+
+public const RULE_PADDING: u8 = 1u8;
+public const RULE_SPARSE: u8 = 2u8;
+public const RULE_ALLOCATION: u8 = 3u8;
+
+public const ALLOCATION_ACTIVATION: u8 = 1u8;
+public const ALLOCATION_BUMP: u8 = 2u8;
+public const ALLOCATION_COLLECTION_GROWTH: u8 = 3u8;
+public const ALLOCATION_VIRTUAL_MEMORY: u8 = 4u8;
+
+// Ordering matches `model.rs::Lifetime` (`Iteration < Carried < Call < Activation < Unknown`).
+public const LIFETIME_ITERATION: u8 = 0u8;
+public const LIFETIME_CARRIED: u8 = 1u8;
+public const LIFETIME_CALL: u8 = 2u8;
+public const LIFETIME_ACTIVATION: u8 = 3u8;
+public const LIFETIME_UNKNOWN: u8 = 4u8;
+
+public const CONFIG_OK: u8 = 0u8;
+public const CONFIG_ERR_NO_RULES: u8 = 1u8;
+public const CONFIG_ERR_BAD_PERCENT: u8 = 2u8;
+
+public const ORDER_LESS: i8 = -1i8;
+public const ORDER_EQUAL: i8 = 0i8;
+public const ORDER_GREATER: i8 = 1i8;
+
+// Absolute sizes are bytes. Percentages are integers in 0..=100.
+public data Config [copy] {
+    padding: bool;
+    sparse: bool;
+    allocations: bool;
+    min_padding: u32;
+    min_padding_percent: u32;
+    min_element_size: u32;
+    max_access_percent: u32;
+    min_allocation: u64;
+}
+
+// Contiguous UTF-8 slice into a caller-owned flat byte arena.
+public data TextSlice [copy] {
+    offset: u32;
+    length: u32;
+}
+
+// Logical filename with one-based line and Unicode scalar column.
+public data Location [copy] {
+    path: TextSlice;
+    line: u32;
+    column: u32;
+}
+
+public data Field [copy] {
+    name: TextSlice;
+    offset: u32;
+    size: u32;
+    alignment: u32;
+}
+
+public data PaddingEvidence [copy] {
+    size: u32;
+    alignment: u32;
+    storage: u32;
+    interior: u32;
+    trailing: u32;
+    alternative: u32;
+    fields_start: u32;
+    fields_count: u32;
+    order_start: u32;
+    order_count: u32;
+}
+
+public data SparseEvidence [copy] {
+    element: u64;
+    name: TextSlice;
+    cycle: u64;
+    element_size: u32;
+    accessed_bytes: u32;
+    fields_start: u32;
+    fields_count: u32;
+}
+
+public data AllocationEvidence [copy] {
+    has_max_visits: bool;
+    max_visits: u64;
+    block: u64;
+    operation: u64;
+    cycle: u64;
+    kind: u8;
+    has_requested: bool;
+    requested: u64;
+    has_bound: bool;
+    bound: u64;
+    has_via: bool;
+    via: TextSlice;
+    lifetime: u8;
+}
+
+public data Finding [copy] {
+    subject_id: u64;
+    subject: TextSlice;
+    has_location: bool;
+    location: Location;
+    observation: u8;
+    advice: u8;
+    rule: u8;
+    padding: PaddingEvidence;
+    sparse: SparseEvidence;
+    allocation: AllocationEvidence;
+}
+
+// Summary header for a complete report. Finding entries and nested lists live
+// in caller-owned flat slices alongside `text_bytes`.
+public data ReportHeader [copy] {
+    target: TextSlice;
+    config: Config;
+    types: u64;
+    machines: u64;
+    cycles: u64;
+    has_source_lines: bool;
+    source_lines: u64;
+    duplicates: u64;
+    finding_count: u32;
+}
+
+public data AppendTextOutcome [copy] {
+    ok: bool;
+    slice: TextSlice;
+    next_used: u32;
+}
+
+public machine config_default(
+) -> Config {
+    Config {
+        padding: true,
+        sparse: true,
+        allocations: true,
+        min_padding: 16u32,
+        min_padding_percent: 20u32,
+        min_element_size: 64u32,
+        max_access_percent: 25u32,
+        min_allocation: 0u64
+    }
+}
+
+public machine config_validate(
+    config: Config
+) -> u8 {
+    transition !(config.padding || config.sparse || config.allocations) {
+        true -> CONFIG_ERR_NO_RULES,
+        false -> {
+            transition config.min_padding_percent > 100u32 || config.max_access_percent > 100u32 {
+                true -> CONFIG_ERR_BAD_PERCENT,
+                false -> CONFIG_OK
+            }
+        }
+    }
+}
+
+public machine rule_selected(
+    rule: u8,
+    config: Config
+) -> bool {
+    transition rule == RULE_PADDING {
+        true -> config.padding,
+        false -> {
+            transition rule == RULE_SPARSE {
+                true -> config.sparse,
+                false -> {
+                    transition rule == RULE_ALLOCATION {
+                        true -> config.allocations,
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine empty_text_slice(
+) -> TextSlice {
+    TextSlice { offset: 0u32, length: 0u32 }
+}
+
+public machine empty_location(
+) -> Location {
+    Location { path: empty_text_slice(), line: 0u32, column: 0u32 }
+}
+
+public machine empty_padding_evidence(
+) -> PaddingEvidence {
+    PaddingEvidence {
+        size: 0u32,
+        alignment: 0u32,
+        storage: 0u32,
+        interior: 0u32,
+        trailing: 0u32,
+        alternative: 0u32,
+        fields_start: 0u32,
+        fields_count: 0u32,
+        order_start: 0u32,
+        order_count: 0u32
+    }
+}
+
+public machine empty_sparse_evidence(
+) -> SparseEvidence {
+    SparseEvidence {
+        element: 0u64,
+        name: empty_text_slice(),
+        cycle: 0u64,
+        element_size: 0u32,
+        accessed_bytes: 0u32,
+        fields_start: 0u32,
+        fields_count: 0u32
+    }
+}
+
+public machine empty_allocation_evidence(
+) -> AllocationEvidence {
+    AllocationEvidence {
+        has_max_visits: false,
+        max_visits: 0u64,
+        block: 0u64,
+        operation: 0u64,
+        cycle: 0u64,
+        kind: ALLOCATION_ACTIVATION,
+        has_requested: false,
+        requested: 0u64,
+        has_bound: false,
+        bound: 0u64,
+        has_via: false,
+        via: empty_text_slice(),
+        lifetime: LIFETIME_UNKNOWN
+    }
+}
+
+public machine append_text_bytes(
+    text_pool: @mutable [u8],
+    used_bytes: u32,
+    source: @[u8]
+) -> AppendTextOutcome {
+    let used_index: u64 = used_bytes as u64;
+    transition used_index > text_pool.length {
+        true -> AppendTextOutcome { ok: false, slice: empty_text_slice(), next_used: used_bytes },
+        false -> {
+            let remaining_pool: u64 = text_pool.length - used_index;
+            transition source.length > remaining_pool || source.length > 4294967295u64 - used_index {
+                true -> AppendTextOutcome { ok: false, slice: empty_text_slice(), next_used: used_bytes },
+                false -> {
+                    copy_text_bytes(text_pool, used_index, source, 0u64);
+                    let next_used_u64: u64 = used_index + source.length;
+                    AppendTextOutcome {
+                        ok: true,
+                        slice: TextSlice { offset: used_bytes, length: source.length as u32 },
+                        next_used: next_used_u64 as u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_text_bytes(
+    destination: @mutable [u8],
+    dest_start: u64,
+    source: @[u8],
+    byte_index: u64
+)
+    requires dest_start <= destination.length
+    requires source.length <= destination.length - dest_start
+    requires byte_index <= source.length
+    terminates by source.length - byte_index
+{
+    transition byte_index == source.length {
+        true -> {},
+        false -> {
+            destination[dest_start + byte_index] = source[byte_index];
+            copy_text_bytes(destination, dest_start, source, byte_index + 1u64)
+        }
+    }
+}
+
+public machine text_slice_in_bounds(
+    pool_length: u64,
+    slice: TextSlice
+) -> bool {
+    let start: u64 = slice.offset as u64;
+    let length: u64 = slice.length as u64;
+    start <= pool_length && length <= pool_length - start
+}
+
+public machine compare_text_slices(
+    left_pool: @[u8],
+    left: TextSlice,
+    right_pool: @[u8],
+    right: TextSlice
+) -> i8 {
+    let left_start: u64 = left.offset as u64;
+    let left_len: u64 = left.length as u64;
+    let right_start: u64 = right.offset as u64;
+    let right_len: u64 = right.length as u64;
+    transition left_start > left_pool.length || right_start > right_pool.length {
+        true -> ORDER_EQUAL,
+        false -> {
+            let shared_length: u64 = match left.length <= right.length {
+                true -> left_len,
+                _ -> right_len
+            };
+            transition shared_length > left_pool.length - left_start || shared_length > right_pool.length - right_start {
+                true -> ORDER_EQUAL,
+                false -> compare_text_bytes_step(left_pool, left_start, right_pool, right_start, 0u64, shared_length, left.length, right.length)
+            }
+        }
+    }
+}
+
+machine compare_text_bytes_step(
+    left_pool: @[u8],
+    left_start: u64,
+    right_pool: @[u8],
+    right_start: u64,
+    byte_index: u64,
+    shared_length: u64,
+    left_length: u32,
+    right_length: u32
+) -> i8
+    requires left_start <= left_pool.length
+    requires shared_length <= left_pool.length - left_start
+    requires right_start <= right_pool.length
+    requires shared_length <= right_pool.length - right_start
+    requires byte_index <= shared_length
+    terminates by shared_length - byte_index
+{
+    transition byte_index == shared_length {
+        true -> {
+            transition left_length < right_length {
+                true -> ORDER_LESS,
+                false -> {
+                    transition left_length > right_length {
+                        true -> ORDER_GREATER,
+                        false -> ORDER_EQUAL
+                    }
+                }
+            }
+        },
+        false -> {
+            let left_byte: u8 = left_pool[left_start + byte_index];
+            let right_byte: u8 = right_pool[right_start + byte_index];
+            transition left_byte < right_byte {
+                true -> ORDER_LESS,
+                false -> {
+                    transition left_byte > right_byte {
+                        true -> ORDER_GREATER,
+                        false ->
+                            compare_text_bytes_step(left_pool, left_start, right_pool, right_start, byte_index + 1u64, shared_length, left_length, right_length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine text_slices_equal(
+    left_pool: @[u8],
+    left: TextSlice,
+    right_pool: @[u8],
+    right: TextSlice
+) -> bool {
+    left.length == right.length && compare_text_slices(left_pool, left, right_pool, right) == ORDER_EQUAL
+}
+
+public machine text_slice_equals_bytes(
+    pool: @[u8],
+    slice: TextSlice,
+    literal_bytes: @[u8]
+) -> bool {
+    let start: u64 = slice.offset as u64;
+    transition start > pool.length || (slice.length as u64) != literal_bytes.length {
+        true -> false,
+        false -> {
+            transition literal_bytes.length > pool.length - start {
+                true -> false,
+                false -> compare_slice_to_bytes_step(pool, start, literal_bytes, 0u64)
+            }
+        }
+    }
+}
+
+machine compare_slice_to_bytes_step(
+    pool: @[u8],
+    start: u64,
+    literal_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires start <= pool.length
+    requires literal_bytes.length <= pool.length - start
+    requires byte_index <= literal_bytes.length
+    terminates by literal_bytes.length - byte_index
+{
+    transition byte_index == literal_bytes.length {
+        true -> true,
+        false -> {
+            transition pool[start + byte_index] != literal_bytes[byte_index] {
+                true -> false,
+                false -> compare_slice_to_bytes_step(pool, start, literal_bytes, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine text_slice_starts_with(
+    pool: @[u8],
+    slice: TextSlice,
+    prefix: @[u8]
+) -> bool {
+    let start: u64 = slice.offset as u64;
+    transition start > pool.length || (slice.length as u64) < prefix.length {
+        true -> false,
+        false -> {
+            transition prefix.length > pool.length - start {
+                true -> false,
+                false -> compare_slice_to_bytes_step(pool, start, prefix, 0u64)
+            }
+        }
+    }
+}
+
+public machine compare_u8(
+    left: u8,
+    right: u8
+) -> i8 {
+    transition left < right {
+        true -> ORDER_LESS,
+        false -> {
+            transition left > right {
+                true -> ORDER_GREATER,
+                false -> ORDER_EQUAL
+            }
+        }
+    }
+}
+
+public machine compare_u32(
+    left: u32,
+    right: u32
+) -> i8 {
+    transition left < right {
+        true -> ORDER_LESS,
+        false -> {
+            transition left > right {
+                true -> ORDER_GREATER,
+                false -> ORDER_EQUAL
+            }
+        }
+    }
+}
+
+public machine compare_u64(
+    left: u64,
+    right: u64
+) -> i8 {
+    transition left < right {
+        true -> ORDER_LESS,
+        false -> {
+            transition left > right {
+                true -> ORDER_GREATER,
+                false -> ORDER_EQUAL
+            }
+        }
+    }
+}
+
+public machine compare_opt_u64(
+    left_present: bool,
+    left_value: u64,
+    right_present: bool,
+    right_value: u64
+) -> i8 {
+    transition !left_present && !right_present {
+        true -> ORDER_EQUAL,
+        false -> {
+            transition !left_present {
+                true -> ORDER_LESS,
+                false -> {
+                    transition !right_present {
+                        true -> ORDER_GREATER,
+                        false -> compare_u64(left_value, right_value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compare_opt_text(
+    left_pool: @[u8],
+    left_present: bool,
+    left_text: TextSlice,
+    right_pool: @[u8],
+    right_present: bool,
+    right_text: TextSlice
+) -> i8 {
+    transition !left_present && !right_present {
+        true -> ORDER_EQUAL,
+        false -> {
+            transition !left_present {
+                true -> ORDER_LESS,
+                false -> {
+                    transition !right_present {
+                        true -> ORDER_GREATER,
+                        false -> compare_text_slices(left_pool, left_text, right_pool, right_text)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compare_opt_location(
+    left_pool: @[u8],
+    left_present: bool,
+    left_location: Location,
+    right_pool: @[u8],
+    right_present: bool,
+    right_location: Location
+) -> i8 {
+    transition !left_present && !right_present {
+        true -> ORDER_EQUAL,
+        false -> {
+            transition !left_present {
+                true -> ORDER_LESS,
+                false -> {
+                    transition !right_present {
+                        true -> ORDER_GREATER,
+                        false -> {
+                            let path_order: i8 = compare_text_slices(left_pool, left_location.path, right_pool, right_location.path);
+                            transition path_order != ORDER_EQUAL {
+                                true -> path_order,
+                                false -> {
+                                    let line_order: i8 = compare_u32(left_location.line, right_location.line);
+                                    transition line_order != ORDER_EQUAL {
+                                        true -> line_order,
+                                        false -> compare_u32(left_location.column, right_location.column)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finding_savings_bytes(
+    finding: Finding
+) -> u32 {
+    transition finding.rule == RULE_PADDING {
+        true -> {
+            match finding.padding.size >= finding.padding.alternative {
+                true -> finding.padding.size - finding.padding.alternative,
+                _ -> 0u32
+            }
+        },
+        false -> {
+            transition finding.rule == RULE_SPARSE {
+                true -> {
+                    match finding.sparse.element_size >= finding.sparse.accessed_bytes {
+                        true -> finding.sparse.element_size - finding.sparse.accessed_bytes,
+                        _ -> 0u32
+                    }
+                },
+                false -> 0u32
+            }
+        }
+    }
+}
+
+machine compare_padding_fields_step(
+    left_pool: @[u8],
+    left_fields: @[Field],
+    left_start: u64,
+    right_pool: @[u8],
+    right_fields: @[Field],
+    right_start: u64,
+    cursor: u64,
+    shared_count: u64,
+    left_count: u32,
+    right_count: u32
+) -> i8
+    requires left_start <= left_fields.length
+    requires shared_count <= left_fields.length - left_start
+    requires right_start <= right_fields.length
+    requires shared_count <= right_fields.length - right_start
+    requires cursor <= shared_count
+    terminates by shared_count - cursor
+{
+    transition cursor == shared_count {
+        true -> compare_u32(left_count, right_count),
+        false -> {
+            let left_field: Field = left_fields[left_start + cursor];
+            let right_field: Field = right_fields[right_start + cursor];
+            let name_order: i8 = compare_text_slices(left_pool, left_field.name, right_pool, right_field.name);
+            transition name_order != ORDER_EQUAL {
+                true -> name_order,
+                false -> {
+                    let offset_order: i8 = compare_u32(left_field.offset, right_field.offset);
+                    transition offset_order != ORDER_EQUAL {
+                        true -> offset_order,
+                        false -> {
+                            let size_order: i8 = compare_u32(left_field.size, right_field.size);
+                            transition size_order != ORDER_EQUAL {
+                                true -> size_order,
+                                false -> {
+                                    let align_order: i8 = compare_u32(left_field.alignment, right_field.alignment);
+                                    transition align_order != ORDER_EQUAL {
+                                        true -> align_order,
+                                        false ->
+                                            compare_padding_fields_step(
+                                                left_pool,
+                                                left_fields,
+                                                left_start,
+                                                right_pool,
+                                                right_fields,
+                                                right_start,
+                                                cursor + 1u64,
+                                                shared_count,
+                                                left_count,
+                                                right_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_u32_slices_step(
+    left_values: @[u32],
+    left_start: u64,
+    right_values: @[u32],
+    right_start: u64,
+    cursor: u64,
+    shared_count: u64,
+    left_count: u32,
+    right_count: u32
+) -> i8
+    requires left_start <= left_values.length
+    requires shared_count <= left_values.length - left_start
+    requires right_start <= right_values.length
+    requires shared_count <= right_values.length - right_start
+    requires cursor <= shared_count
+    terminates by shared_count - cursor
+{
+    transition cursor == shared_count {
+        true -> compare_u32(left_count, right_count),
+        false -> {
+            let item_order: i8 = compare_u32(left_values[left_start + cursor], right_values[right_start + cursor]);
+            transition item_order != ORDER_EQUAL {
+                true -> item_order,
+                false -> compare_u32_slices_step(left_values, left_start, right_values, right_start, cursor + 1u64, shared_count, left_count, right_count)
+            }
+        }
+    }
+}
+
+machine compare_text_list_step(
+    left_pool: @[u8],
+    left_items: @[TextSlice],
+    left_start: u64,
+    right_pool: @[u8],
+    right_items: @[TextSlice],
+    right_start: u64,
+    cursor: u64,
+    shared_count: u64,
+    left_count: u32,
+    right_count: u32
+) -> i8
+    requires left_start <= left_items.length
+    requires shared_count <= left_items.length - left_start
+    requires right_start <= right_items.length
+    requires shared_count <= right_items.length - right_start
+    requires cursor <= shared_count
+    terminates by shared_count - cursor
+{
+    transition cursor == shared_count {
+        true -> compare_u32(left_count, right_count),
+        false -> {
+            let item_order: i8 = compare_text_slices(left_pool, left_items[left_start + cursor], right_pool, right_items[right_start + cursor]);
+            transition item_order != ORDER_EQUAL {
+                true -> item_order,
+                false ->
+                    compare_text_list_step(
+                        left_pool,
+                        left_items,
+                        left_start,
+                        right_pool,
+                        right_items,
+                        right_start,
+                        cursor + 1u64,
+                        shared_count,
+                        left_count,
+                        right_count
+                    )
+            }
+        }
+    }
+}
+
+public machine compare_evidence(
+    left_pool: @[u8],
+    left_padding_fields: @[Field],
+    left_padding_orders: @[u32],
+    left_sparse_fields: @[TextSlice],
+    left: Finding,
+    right_pool: @[u8],
+    right_padding_fields: @[Field],
+    right_padding_orders: @[u32],
+    right_sparse_fields: @[TextSlice],
+    right: Finding
+) -> i8 {
+    let rule_order: i8 = compare_u8(left.rule, right.rule);
+    transition rule_order != ORDER_EQUAL {
+        true -> rule_order,
+        false -> {
+            transition left.rule == RULE_PADDING {
+                true -> {
+                    let p_left: PaddingEvidence = left.padding;
+                    let p_right: PaddingEvidence = right.padding;
+                    let size_order: i8 = compare_u32(p_left.size, p_right.size);
+                    transition size_order != ORDER_EQUAL {
+                        true -> size_order,
+                        false -> {
+                            let align_order: i8 = compare_u32(p_left.alignment, p_right.alignment);
+                            transition align_order != ORDER_EQUAL {
+                                true -> align_order,
+                                false -> {
+                                    let storage_order: i8 = compare_u32(p_left.storage, p_right.storage);
+                                    transition storage_order != ORDER_EQUAL {
+                                        true -> storage_order,
+                                        false -> {
+                                            let interior_order: i8 = compare_u32(p_left.interior, p_right.interior);
+                                            transition interior_order != ORDER_EQUAL {
+                                                true -> interior_order,
+                                                false -> {
+                                                    let trailing_order: i8 = compare_u32(p_left.trailing, p_right.trailing);
+                                                    transition trailing_order != ORDER_EQUAL {
+                                                        true -> trailing_order,
+                                                        false -> {
+                                                            let alt_order: i8 = compare_u32(p_left.alternative, p_right.alternative);
+                                                            transition alt_order != ORDER_EQUAL {
+                                                                true -> alt_order,
+                                                                false -> {
+                                                                    let shared_fields: u64 = match p_left.fields_count <= p_right.fields_count {
+                                                                        true -> p_left.fields_count as u64,
+                                                                        _ -> p_right.fields_count as u64
+                                                                    };
+                                                                    let left_f_start: u64 = p_left.fields_start as u64;
+                                                                    let right_f_start: u64 = p_right.fields_start as u64;
+                                                                    transition left_f_start > left_padding_fields.length || shared_fields > left_padding_fields.length - left_f_start
+                                                                            || right_f_start > right_padding_fields.length || shared_fields > right_padding_fields.length - right_f_start {
+                                                                        true -> ORDER_EQUAL,
+                                                                        false -> {
+                                                                            let fields_order: i8 = compare_padding_fields_step(
+                                                                                left_pool,
+                                                                                left_padding_fields,
+                                                                                left_f_start,
+                                                                                right_pool,
+                                                                                right_padding_fields,
+                                                                                right_f_start,
+                                                                                0u64,
+                                                                                shared_fields,
+                                                                                p_left.fields_count,
+                                                                                p_right.fields_count
+                                                                            );
+                                                                            transition fields_order != ORDER_EQUAL {
+                                                                                true -> fields_order,
+                                                                                false -> {
+                                                                                    let shared_orders: u64 = match p_left.order_count <= p_right.order_count {
+                                                                                        true -> p_left.order_count as u64,
+                                                                                        _ -> p_right.order_count as u64
+                                                                                    };
+                                                                                    let left_o_start: u64 = p_left.order_start as u64;
+                                                                                    let right_o_start: u64 = p_right.order_start as u64;
+                                                                                    transition left_o_start > left_padding_orders.length || shared_orders > left_padding_orders.length - left_o_start
+                                                                                            || right_o_start > right_padding_orders.length || shared_orders > right_padding_orders.length - right_o_start {
+                                                                                        true -> ORDER_EQUAL,
+                                                                                        false ->
+                                                                                            compare_u32_slices_step(
+                                                                                                left_padding_orders,
+                                                                                                left_o_start,
+                                                                                                right_padding_orders,
+                                                                                                right_o_start,
+                                                                                                0u64,
+                                                                                                shared_orders,
+                                                                                                p_left.order_count,
+                                                                                                p_right.order_count
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition left.rule == RULE_SPARSE {
+                        true -> {
+                            let s_left: SparseEvidence = left.sparse;
+                            let s_right: SparseEvidence = right.sparse;
+                            let elem_order: i8 = compare_u64(s_left.element, s_right.element);
+                            transition elem_order != ORDER_EQUAL {
+                                true -> elem_order,
+                                false -> {
+                                    let name_order: i8 = compare_text_slices(left_pool, s_left.name, right_pool, s_right.name);
+                                    transition name_order != ORDER_EQUAL {
+                                        true -> name_order,
+                                        false -> {
+                                            let cycle_order: i8 = compare_u64(s_left.cycle, s_right.cycle);
+                                            transition cycle_order != ORDER_EQUAL {
+                                                true -> cycle_order,
+                                                false -> {
+                                                    let elem_size_order: i8 = compare_u32(s_left.element_size, s_right.element_size);
+                                                    transition elem_size_order != ORDER_EQUAL {
+                                                        true -> elem_size_order,
+                                                        false -> {
+                                                            let acc_order: i8 = compare_u32(s_left.accessed_bytes, s_right.accessed_bytes);
+                                                            transition acc_order != ORDER_EQUAL {
+                                                                true -> acc_order,
+                                                                false -> {
+                                                                    let shared_names: u64 = match s_left.fields_count <= s_right.fields_count {
+                                                                        true -> s_left.fields_count as u64,
+                                                                        _ -> s_right.fields_count as u64
+                                                                    };
+                                                                    let left_s_start: u64 = s_left.fields_start as u64;
+                                                                    let right_s_start: u64 = s_right.fields_start as u64;
+                                                                    transition left_s_start > left_sparse_fields.length || shared_names > left_sparse_fields.length - left_s_start
+                                                                            || right_s_start > right_sparse_fields.length || shared_names > right_sparse_fields.length - right_s_start {
+                                                                        true -> ORDER_EQUAL,
+                                                                        false ->
+                                                                            compare_text_list_step(
+                                                                                left_pool,
+                                                                                left_sparse_fields,
+                                                                                left_s_start,
+                                                                                right_pool,
+                                                                                right_sparse_fields,
+                                                                                right_s_start,
+                                                                                0u64,
+                                                                                shared_names,
+                                                                                s_left.fields_count,
+                                                                                s_right.fields_count
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            // RULE_ALLOCATION field order matches Rust `struct Allocation` derive(Ord).
+                            let a_left: AllocationEvidence = left.allocation;
+                            let a_right: AllocationEvidence = right.allocation;
+                            let visits_order: i8 = compare_opt_u64(a_left.has_max_visits, a_left.max_visits, a_right.has_max_visits, a_right.max_visits);
+                            transition visits_order != ORDER_EQUAL {
+                                true -> visits_order,
+                                false -> {
+                                    let block_order: i8 = compare_u64(a_left.block, a_right.block);
+                                    transition block_order != ORDER_EQUAL {
+                                        true -> block_order,
+                                        false -> {
+                                            let op_order: i8 = compare_u64(a_left.operation, a_right.operation);
+                                            transition op_order != ORDER_EQUAL {
+                                                true -> op_order,
+                                                false -> {
+                                                    let cycle_order: i8 = compare_u64(a_left.cycle, a_right.cycle);
+                                                    transition cycle_order != ORDER_EQUAL {
+                                                        true -> cycle_order,
+                                                        false -> {
+                                                            let kind_order: i8 = compare_u8(a_left.kind, a_right.kind);
+                                                            transition kind_order != ORDER_EQUAL {
+                                                                true -> kind_order,
+                                                                false -> {
+                                                                    let req_order: i8 = compare_opt_u64(
+                                                                        a_left.has_requested,
+                                                                        a_left.requested,
+                                                                        a_right.has_requested,
+                                                                        a_right.requested
+                                                                    );
+                                                                    transition req_order != ORDER_EQUAL {
+                                                                        true -> req_order,
+                                                                        false -> {
+                                                                            let bound_order: i8 = compare_opt_u64(
+                                                                                a_left.has_bound,
+                                                                                a_left.bound,
+                                                                                a_right.has_bound,
+                                                                                a_right.bound
+                                                                            );
+                                                                            transition bound_order != ORDER_EQUAL {
+                                                                                true -> bound_order,
+                                                                                false -> {
+                                                                                    let via_order: i8 = compare_opt_text(
+                                                                                        left_pool,
+                                                                                        a_left.has_via,
+                                                                                        a_left.via,
+                                                                                        right_pool,
+                                                                                        a_right.has_via,
+                                                                                        a_right.via
+                                                                                    );
+                                                                                    transition via_order != ORDER_EQUAL {
+                                                                                        true -> via_order,
+                                                                                        false -> compare_u8(a_left.lifetime, a_right.lifetime)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `analysis.rs::run` sort comparator:
+// `left.order().cmp(&right.order()).then_with(|| left.evidence.cmp(&right.evidence)).then_with(|| left.cmp(right))`
+public machine compare_findings_display_order(
+    pool: @[u8],
+    padding_fields: @[Field],
+    padding_orders: @[u32],
+    sparse_fields: @[TextSlice],
+    left: Finding,
+    right: Finding
+) -> i8 {
+    let rule_order: i8 = compare_u8(left.rule, right.rule);
+    transition rule_order != ORDER_EQUAL {
+        true -> rule_order,
+        false -> {
+            // Descending savings bytes (`Reverse(bytes)`).
+            let savings_order: i8 = compare_u32(finding_savings_bytes(right), finding_savings_bytes(left));
+            transition savings_order != ORDER_EQUAL {
+                true -> savings_order,
+                false -> {
+                    let loc_order: i8 = compare_opt_location(pool, left.has_location, left.location, pool, right.has_location, right.location);
+                    transition loc_order != ORDER_EQUAL {
+                        true -> loc_order,
+                        false -> {
+                            let ev_order: i8 = compare_evidence(
+                                pool,
+                                padding_fields,
+                                padding_orders,
+                                sparse_fields,
+                                left,
+                                pool,
+                                padding_fields,
+                                padding_orders,
+                                sparse_fields,
+                                right
+                            );
+                            transition ev_order != ORDER_EQUAL {
+                                true -> ev_order,
+                                false -> {
+                                    let id_order: i8 = compare_u64(left.subject_id, right.subject_id);
+                                    transition id_order != ORDER_EQUAL {
+                                        true -> id_order,
+                                        false -> {
+                                            let subj_order: i8 = compare_text_slices(pool, left.subject, pool, right.subject);
+                                            transition subj_order != ORDER_EQUAL {
+                                                true -> subj_order,
+                                                false -> {
+                                                    let obs_order: i8 = compare_u8(left.observation, right.observation);
+                                                    transition obs_order != ORDER_EQUAL {
+                                                        true -> obs_order,
+                                                        false -> compare_u8(left.advice, right.advice)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine findings_equal(
+    left_pool: @[u8],
+    left_padding_fields: @[Field],
+    left_padding_orders: @[u32],
+    left_sparse_fields: @[TextSlice],
+    left: Finding,
+    right_pool: @[u8],
+    right_padding_fields: @[Field],
+    right_padding_orders: @[u32],
+    right_sparse_fields: @[TextSlice],
+    right: Finding
+) -> bool {
+    left.subject_id == right.subject_id && text_slices_equal(left_pool, left.subject, right_pool, right.subject) && compare_opt_location(
+        left_pool,
+        left.has_location,
+        left.location,
+        right_pool,
+        right.has_location,
+        right.location
+    ) == ORDER_EQUAL && left.observation == right.observation && left.advice == right.advice && compare_evidence(
+        left_pool,
+        left_padding_fields,
+        left_padding_orders,
+        left_sparse_fields,
+        left,
+        right_pool,
+        right_padding_fields,
+        right_padding_orders,
+        right_sparse_fields,
+        right
+    ) == ORDER_EQUAL
+}

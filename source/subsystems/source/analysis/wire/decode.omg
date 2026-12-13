@@ -1,0 +1,2160 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/wire/decode.rs`:
+// strict version 1 (`OMANALY\0`) report decoder with sorted UTF-8 string and
+// identity table validation, remaining-bytes count bounds, 64 MiB text limit,
+// exact frame lengths, and structural evidence validation.
+
+use model.omg;
+use wire/wire.omg;
+
+public data DecodeOutcome [copy] {
+    status: u8;
+    bad_version: u32;
+    bad_tag: u8;
+    report: |model|::ReportHeader;
+    text_pool_used: u32;
+    padding_fields_used: u32;
+    padding_orders_used: u32;
+    sparse_fields_used: u32;
+}
+
+data ReadFlagOutcome [copy] {
+    status: u8;
+    bad_tag: u8;
+    value: bool;
+    next_cursor: u64;
+}
+
+data ReadOptU64Outcome [copy] {
+    status: u8;
+    bad_tag: u8;
+    present: bool;
+    value: u64;
+    next_cursor: u64;
+}
+
+data ReadCountedOutcome [copy] {
+    status: u8;
+    count: u64;
+    next_cursor: u64;
+}
+
+data TableReadOutcome [copy] {
+    status: u8;
+    count: u64;
+    next_cursor: u64;
+}
+
+data CopyTextOutcome [copy] {
+    status: u8;
+    slice: |model|::TextSlice;
+    next_text_used: u32;
+    remaining_text: u64;
+    next_cursor: u64;
+}
+
+data ReadIdentityRefOutcome [copy] {
+    status: u8;
+    semantic_id: u64;
+    name_slice: |model|::TextSlice;
+    next_text_used: u32;
+    remaining_text: u64;
+    next_cursor: u64;
+}
+
+machine empty_report_header(
+) -> |model|::ReportHeader {
+    |model|::ReportHeader {
+        target: |model|::empty_text_slice(),
+        config: |model|::config_default(),
+        types: 0u64,
+        machines: 0u64,
+        cycles: 0u64,
+        has_source_lines: false,
+        source_lines: 0u64,
+        duplicates: 0u64,
+        finding_count: 0u32
+    }
+}
+
+machine fail_decode(
+    status: u8,
+    bad_version: u32,
+    bad_tag: u8
+) -> DecodeOutcome {
+    DecodeOutcome {
+        status: status,
+        bad_version: bad_version,
+        bad_tag: bad_tag,
+        report: empty_report_header(),
+        text_pool_used: 0u32,
+        padding_fields_used: 0u32,
+        padding_orders_used: 0u32,
+        sparse_fields_used: 0u32
+    }
+}
+
+machine read_flag(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> ReadFlagOutcome
+    requires end_limit <= input.length
+{
+    let raw: |wire|::ReadByteOutcome = |wire|::read_byte(input, cursor, end_limit);
+    transition !raw.ok {
+        true -> ReadFlagOutcome {
+                status: |wire|::WIRE_ERR_TRUNCATED,
+                bad_tag: 0u8,
+                value: false,
+                next_cursor: cursor
+            },
+        false -> {
+            transition raw.value == 0u8 {
+                true -> ReadFlagOutcome {
+                        status: |wire|::WIRE_OK,
+                        bad_tag: 0u8,
+                        value: false,
+                        next_cursor: raw.next_cursor
+                    },
+                false -> {
+                    transition raw.value == 1u8 {
+                        true -> ReadFlagOutcome {
+                                status: |wire|::WIRE_OK,
+                                bad_tag: 0u8,
+                                value: true,
+                                next_cursor: raw.next_cursor
+                            },
+                        false -> ReadFlagOutcome {
+                                status: |wire|::WIRE_ERR_INVALID_TAG,
+                                bad_tag: raw.value,
+                                value: false,
+                                next_cursor: raw.next_cursor
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_optional_u64(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> ReadOptU64Outcome
+    requires end_limit <= input.length
+{
+    let flag_out: ReadFlagOutcome = read_flag(input, cursor, end_limit);
+    transition flag_out.status != |wire|::WIRE_OK {
+        true -> ReadOptU64Outcome {
+                status: flag_out.status,
+                bad_tag: flag_out.bad_tag,
+                present: false,
+                value: 0u64,
+                next_cursor: flag_out.next_cursor
+            },
+        false -> {
+            transition !flag_out.value {
+                true -> ReadOptU64Outcome {
+                        status: |wire|::WIRE_OK,
+                        bad_tag: 0u8,
+                        present: false,
+                        value: 0u64,
+                        next_cursor: flag_out.next_cursor
+                    },
+                false -> {
+                    let num: |wire|::ReadU64Outcome = |wire|::read_u64_le(input, flag_out.next_cursor, end_limit);
+                    transition !num.ok {
+                        true ->
+                            ReadOptU64Outcome {
+                                status: |wire|::WIRE_ERR_TRUNCATED,
+                                bad_tag: 0u8,
+                                present: false,
+                                value: 0u64,
+                                next_cursor: flag_out.next_cursor
+                            },
+                        false -> ReadOptU64Outcome {
+                                status: |wire|::WIRE_OK,
+                                bad_tag: 0u8,
+                                present: true,
+                                value: num.value,
+                                next_cursor: num.next_cursor
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_counted(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    min_row_width: u64
+) -> ReadCountedOutcome
+    requires end_limit <= input.length
+    requires min_row_width > 0u64
+    ensures result.count <= 4294967295u64
+{
+    let raw: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
+    transition !raw.ok {
+        true -> ReadCountedOutcome {
+                status: |wire|::WIRE_ERR_TRUNCATED,
+                count: 0u64,
+                next_cursor: cursor
+            },
+        false -> {
+            let count: u64 = raw.value as u64;
+            let remaining: u64 = match end_limit >= raw.next_cursor {
+                true -> end_limit - raw.next_cursor,
+                _ -> 0u64
+            };
+            transition count > remaining / min_row_width {
+                true -> ReadCountedOutcome {
+                        status: |wire|::WIRE_ERR_TRUNCATED,
+                        count: 0u64,
+                        next_cursor: raw.next_cursor
+                    },
+                false -> ReadCountedOutcome {
+                        status: |wire|::WIRE_OK,
+                        count: count,
+                        next_cursor: raw.next_cursor
+                    }
+            }
+        }
+    }
+}
+
+machine read_string_table_step(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    index: u64,
+    total_count: u64,
+    strings_out: @mutable [|model|::TextSlice]
+) -> TableReadOutcome
+    requires end_limit <= input.length
+    requires total_count <= strings_out.length
+    requires index <= total_count
+    ensures result.count <= strings_out.length
+    terminates by total_count - index
+{
+    transition index == total_count {
+        true -> TableReadOutcome {
+                status: |wire|::WIRE_OK,
+                count: total_count,
+                next_cursor: cursor
+            },
+        false -> {
+            let len_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
+            transition !len_out.ok {
+                true -> TableReadOutcome {
+                        status: |wire|::WIRE_ERR_TRUNCATED,
+                        count: index,
+                        next_cursor: cursor
+                    },
+                false -> {
+                    let byte_len: u64 = len_out.value as u64;
+                    let text_start: u64 = len_out.next_cursor;
+                    transition text_start > end_limit || byte_len > end_limit - text_start || text_start > 4294967295u64 {
+                        true -> TableReadOutcome {
+                                status: |wire|::WIRE_ERR_TRUNCATED,
+                                count: index,
+                                next_cursor: text_start
+                            },
+                        false -> {
+                            let text_end: u64 = text_start + byte_len;
+                            transition !|wire|::utf8_is_valid(input, text_start, text_end) {
+                                true -> TableReadOutcome {
+                                        status: |wire|::WIRE_ERR_INVALID_TABLE,
+                                        count: index,
+                                        next_cursor: text_start
+                                    },
+                                false -> {
+                                    let entry: |model|::TextSlice = |model|::TextSlice { offset: text_start as u32, length: len_out.value };
+                                    let strictly_greater: bool = index == 0u64 || |model|::compare_text_slices(input, strings_out[index - 1u64], input, entry) == |model|::ORDER_LESS;
+                                    transition !strictly_greater {
+                                        true -> TableReadOutcome {
+                                                status: |wire|::WIRE_ERR_INVALID_TABLE,
+                                                count: index,
+                                                next_cursor: text_start
+                                            },
+                                        false -> {
+                                            strings_out[index] = entry;
+                                            read_string_table_step(input, text_end, end_limit, index + 1u64, total_count, strings_out)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine identity_strictly_less(
+    left: |wire|::WireIdentityEntry,
+    right: |wire|::WireIdentityEntry
+) -> bool {
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
+        _ ->
+            match left.semantic_id != right.semantic_id {
+                true -> left.semantic_id < right.semantic_id,
+                _ -> left.name_string_index < right.name_string_index
+            }
+    }
+}
+
+machine read_identity_table_step(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    strings: @[|model|::TextSlice],
+    string_count: u64,
+    index: u64,
+    total_count: u64,
+    identities_out: @mutable [|wire|::WireIdentityEntry]
+) -> TableReadOutcome
+    requires end_limit <= input.length
+    requires string_count <= strings.length
+    requires total_count <= identities_out.length
+    requires index <= total_count
+    ensures result.count <= identities_out.length
+    terminates by total_count - index
+{
+    transition index == total_count {
+        true -> TableReadOutcome {
+                status: |wire|::WIRE_OK,
+                count: total_count,
+                next_cursor: cursor
+            },
+        false -> {
+            let kind_out: |wire|::ReadByteOutcome = |wire|::read_byte(input, cursor, end_limit);
+            transition !kind_out.ok {
+                true -> TableReadOutcome {
+                        status: |wire|::WIRE_ERR_TRUNCATED,
+                        count: index,
+                        next_cursor: cursor
+                    },
+                false -> {
+                    let id_out: |wire|::ReadU64Outcome = |wire|::read_u64_le(input, kind_out.next_cursor, end_limit);
+                    transition !id_out.ok {
+                        true -> TableReadOutcome {
+                                status: |wire|::WIRE_ERR_TRUNCATED,
+                                count: index,
+                                next_cursor: kind_out.next_cursor
+                            },
+                        false -> {
+                            let valid_kind: bool = kind_out.value == |wire|::IDENTITY_KIND_RECORD || kind_out.value == |wire|::IDENTITY_KIND_MACHINE;
+                            transition !valid_kind || id_out.value == 0u64 {
+                                true -> TableReadOutcome {
+                                        status: |wire|::WIRE_ERR_INVALID_TABLE,
+                                        count: index,
+                                        next_cursor: id_out.next_cursor
+                                    },
+                                false -> {
+                                    let ref_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, id_out.next_cursor, end_limit);
+                                    transition !ref_out.ok {
+                                        true -> TableReadOutcome {
+                                                status: |wire|::WIRE_ERR_TRUNCATED,
+                                                count: index,
+                                                next_cursor: id_out.next_cursor
+                                            },
+                                        false -> {
+                                            let s_idx: u64 = ref_out.value as u64;
+                                            transition s_idx >= string_count {
+                                                true ->
+                                                    TableReadOutcome {
+                                                        status: |wire|::WIRE_ERR_INVALID_REFERENCE,
+                                                        count: index,
+                                                        next_cursor: ref_out.next_cursor
+                                                    },
+                                                false -> {
+                                                    let entry: |wire|::WireIdentityEntry = |wire|::WireIdentityEntry {
+                                                        kind: kind_out.value,
+                                                        semantic_id: id_out.value,
+                                                        name_string_index: ref_out.value,
+                                                        name_slice: strings[s_idx]
+                                                    };
+                                                    let strictly_greater: bool = index == 0u64 || identity_strictly_less(identities_out[index - 1u64], entry);
+                                                    transition !strictly_greater {
+                                                        true ->
+                                                            TableReadOutcome {
+                                                                status: |wire|::WIRE_ERR_INVALID_TABLE,
+                                                                count: index,
+                                                                next_cursor: ref_out.next_cursor
+                                                            },
+                                                        false -> {
+                                                            identities_out[index] = entry;
+                                                            read_identity_table_step(
+                                                                input,
+                                                                ref_out.next_cursor,
+                                                                end_limit,
+                                                                strings,
+                                                                string_count,
+                                                                index + 1u64,
+                                                                total_count,
+                                                                identities_out
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_input_bytes_to_pool(
+    input: @[u8],
+    src_start: u64,
+    text_pool_out: @mutable [u8],
+    dst_start: u64,
+    cursor: u64,
+    length: u64
+)
+    requires src_start <= input.length
+    requires length <= input.length - src_start
+    requires dst_start <= text_pool_out.length
+    requires length <= text_pool_out.length - dst_start
+    requires cursor <= length
+    terminates by length - cursor
+{
+    transition cursor == length {
+        true -> {},
+        false -> {
+            text_pool_out[dst_start + cursor] = input[src_start + cursor];
+            copy_input_bytes_to_pool(input, src_start, text_pool_out, dst_start, cursor + 1u64, length)
+        }
+    }
+}
+
+machine copy_table_text(
+    input: @[u8],
+    raw_slice: |model|::TextSlice,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64,
+    next_cursor: u64
+) -> CopyTextOutcome {
+    let byte_len: u64 = raw_slice.length as u64;
+    transition byte_len > remaining_text {
+        true ->
+            CopyTextOutcome {
+                status: |wire|::WIRE_ERR_LENGTH_OVERFLOW,
+                slice: |model|::empty_text_slice(),
+                next_text_used: text_used,
+                remaining_text: remaining_text,
+                next_cursor: next_cursor
+            },
+        false -> {
+            let src_start: u64 = raw_slice.offset as u64;
+            let dst_start: u64 = text_used as u64;
+            transition src_start > input.length || byte_len > input.length - src_start || dst_start > text_pool_out.length || byte_len > text_pool_out.length - dst_start
+                    || dst_start + byte_len > 4294967295u64 {
+                true ->
+                    CopyTextOutcome {
+                        status: |wire|::WIRE_ERR_CAPACITY,
+                        slice: |model|::empty_text_slice(),
+                        next_text_used: text_used,
+                        remaining_text: remaining_text,
+                        next_cursor: next_cursor
+                    },
+                false -> {
+                    copy_input_bytes_to_pool(input, src_start, text_pool_out, dst_start, 0u64, byte_len);
+                    let next_used_u64: u64 = dst_start + byte_len;
+                    CopyTextOutcome {
+                        status: |wire|::WIRE_OK,
+                        slice: |model|::TextSlice { offset: text_used, length: raw_slice.length },
+                        next_text_used: next_used_u64 as u32,
+                        remaining_text: remaining_text - byte_len,
+                        next_cursor: next_cursor
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_text_ref(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    strings: @[|model|::TextSlice],
+    string_count: u64,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64
+) -> CopyTextOutcome
+    requires end_limit <= input.length
+    requires string_count <= strings.length
+{
+    let ref_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
+    transition !ref_out.ok {
+        true ->
+            CopyTextOutcome {
+                status: |wire|::WIRE_ERR_TRUNCATED,
+                slice: |model|::empty_text_slice(),
+                next_text_used: text_used,
+                remaining_text: remaining_text,
+                next_cursor: cursor
+            },
+        false -> {
+            let s_idx: u64 = ref_out.value as u64;
+            transition s_idx >= string_count {
+                true ->
+                    CopyTextOutcome {
+                        status: |wire|::WIRE_ERR_INVALID_REFERENCE,
+                        slice: |model|::empty_text_slice(),
+                        next_text_used: text_used,
+                        remaining_text: remaining_text,
+                        next_cursor: ref_out.next_cursor
+                    },
+                false -> copy_table_text(input, strings[s_idx], text_pool_out, text_used, remaining_text, ref_out.next_cursor)
+            }
+        }
+    }
+}
+
+machine read_identity_ref(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    expected_kind: u8,
+    identities: @[|wire|::WireIdentityEntry],
+    identity_count: u64,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64
+) -> ReadIdentityRefOutcome
+    requires end_limit <= input.length
+    requires identity_count <= identities.length
+{
+    let ref_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
+    transition !ref_out.ok {
+        true ->
+            ReadIdentityRefOutcome {
+                status: |wire|::WIRE_ERR_TRUNCATED,
+                semantic_id: 0u64,
+                name_slice: |model|::empty_text_slice(),
+                next_text_used: text_used,
+                remaining_text: remaining_text,
+                next_cursor: cursor
+            },
+        false -> {
+            let i_idx: u64 = ref_out.value as u64;
+            transition i_idx >= identity_count {
+                true ->
+                    ReadIdentityRefOutcome {
+                        status: |wire|::WIRE_ERR_INVALID_REFERENCE,
+                        semantic_id: 0u64,
+                        name_slice: |model|::empty_text_slice(),
+                        next_text_used: text_used,
+                        remaining_text: remaining_text,
+                        next_cursor: ref_out.next_cursor
+                    },
+                false -> {
+                    let entry: |wire|::WireIdentityEntry = identities[i_idx];
+                    transition entry.kind != expected_kind {
+                        true ->
+                            ReadIdentityRefOutcome {
+                                status: |wire|::WIRE_ERR_INVALID_REFERENCE,
+                                semantic_id: 0u64,
+                                name_slice: |model|::empty_text_slice(),
+                                next_text_used: text_used,
+                                remaining_text: remaining_text,
+                                next_cursor: ref_out.next_cursor
+                            },
+                        false -> {
+                            let copied: CopyTextOutcome = copy_table_text(
+                                input,
+                                entry.name_slice,
+                                text_pool_out,
+                                text_used,
+                                remaining_text,
+                                ref_out.next_cursor
+                            );
+                            ReadIdentityRefOutcome {
+                                status: copied.status,
+                                semantic_id: entry.semantic_id,
+                                name_slice: copied.slice,
+                                next_text_used: copied.next_text_used,
+                                remaining_text: copied.remaining_text,
+                                next_cursor: copied.next_cursor
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DecodeFieldsLoopOutcome [copy] {
+    status: u8;
+    next_cursor: u64;
+    text_used: u32;
+    remaining_text: u64;
+    fields_used: u32;
+}
+
+machine decode_padding_fields_step(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    strings: @[|model|::TextSlice],
+    string_count: u64,
+    index: u64,
+    count: u64,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64,
+    padding_fields_out: @mutable [|model|::Field],
+    fields_used: u32
+) -> DecodeFieldsLoopOutcome
+    requires end_limit <= input.length
+    requires string_count <= strings.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true ->
+            DecodeFieldsLoopOutcome {
+                status: |wire|::WIRE_OK,
+                next_cursor: cursor,
+                text_used: text_used,
+                remaining_text: remaining_text,
+                fields_used: fields_used
+            },
+        false -> {
+            let name_out: CopyTextOutcome = read_text_ref(input, cursor, end_limit, strings, string_count, text_pool_out, text_used, remaining_text);
+            transition name_out.status != |wire|::WIRE_OK {
+                true ->
+                    DecodeFieldsLoopOutcome {
+                        status: name_out.status,
+                        next_cursor: name_out.next_cursor,
+                        text_used: text_used,
+                        remaining_text: remaining_text,
+                        fields_used: fields_used
+                    },
+                false -> {
+                    let off_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, name_out.next_cursor, end_limit);
+                    let size_out: |wire|::ReadU32Outcome = match off_out.ok {
+                        true -> |wire|::read_u32_le(input, off_out.next_cursor, end_limit),
+                        _ -> off_out
+                    };
+                    let align_out: |wire|::ReadU32Outcome = match size_out.ok {
+                        true -> |wire|::read_u32_le(input, size_out.next_cursor, end_limit),
+                        _ -> size_out
+                    };
+                    transition !align_out.ok {
+                        true ->
+                            DecodeFieldsLoopOutcome {
+                                status: |wire|::WIRE_ERR_TRUNCATED,
+                                next_cursor: align_out.next_cursor,
+                                text_used: name_out.next_text_used,
+                                remaining_text: name_out.remaining_text,
+                                fields_used: fields_used
+                            },
+                        false -> {
+                            let write_pos: u64 = fields_used as u64;
+                            transition write_pos >= padding_fields_out.length {
+                                true ->
+                                    DecodeFieldsLoopOutcome {
+                                        status: |wire|::WIRE_ERR_CAPACITY,
+                                        next_cursor: align_out.next_cursor,
+                                        text_used: name_out.next_text_used,
+                                        remaining_text: name_out.remaining_text,
+                                        fields_used: fields_used
+                                    },
+                                false -> {
+                                    padding_fields_out[write_pos] = |model|::Field {
+                                        name: name_out.slice,
+                                        offset: off_out.value,
+                                        size: size_out.value,
+                                        alignment: align_out.value
+                                    };
+                                    decode_padding_fields_step(
+                                        input,
+                                        align_out.next_cursor,
+                                        end_limit,
+                                        strings,
+                                        string_count,
+                                        index + 1u64,
+                                        count,
+                                        text_pool_out,
+                                        name_out.next_text_used,
+                                        name_out.remaining_text,
+                                        padding_fields_out,
+                                        fields_used +% 1u32
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DecodeOrdersOutcome [copy] {
+    status: u8;
+    next_cursor: u64;
+    orders_used: u32;
+}
+
+machine decode_u32_list_step(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    index: u64,
+    count: u64,
+    orders_out: @mutable [u32],
+    orders_used: u32
+) -> DecodeOrdersOutcome
+    requires end_limit <= input.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> DecodeOrdersOutcome {
+                status: |wire|::WIRE_OK,
+                next_cursor: cursor,
+                orders_used: orders_used
+            },
+        false -> {
+            let val_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
+            transition !val_out.ok {
+                true -> DecodeOrdersOutcome {
+                        status: |wire|::WIRE_ERR_TRUNCATED,
+                        next_cursor: cursor,
+                        orders_used: orders_used
+                    },
+                false -> {
+                    let write_pos: u64 = orders_used as u64;
+                    transition write_pos >= orders_out.length {
+                        true -> DecodeOrdersOutcome {
+                                status: |wire|::WIRE_ERR_CAPACITY,
+                                next_cursor: val_out.next_cursor,
+                                orders_used: orders_used
+                            },
+                        false -> {
+                            orders_out[write_pos] = val_out.value;
+                            decode_u32_list_step(input, val_out.next_cursor, end_limit, index + 1u64, count, orders_out, orders_used +% 1u32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_sparse_fields_step(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    strings: @[|model|::TextSlice],
+    string_count: u64,
+    index: u64,
+    count: u64,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64,
+    sparse_fields_out: @mutable [|model|::TextSlice],
+    fields_used: u32
+) -> DecodeFieldsLoopOutcome
+    requires end_limit <= input.length
+    requires string_count <= strings.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true ->
+            DecodeFieldsLoopOutcome {
+                status: |wire|::WIRE_OK,
+                next_cursor: cursor,
+                text_used: text_used,
+                remaining_text: remaining_text,
+                fields_used: fields_used
+            },
+        false -> {
+            let name_out: CopyTextOutcome = read_text_ref(input, cursor, end_limit, strings, string_count, text_pool_out, text_used, remaining_text);
+            transition name_out.status != |wire|::WIRE_OK {
+                true ->
+                    DecodeFieldsLoopOutcome {
+                        status: name_out.status,
+                        next_cursor: name_out.next_cursor,
+                        text_used: text_used,
+                        remaining_text: remaining_text,
+                        fields_used: fields_used
+                    },
+                false -> {
+                    let write_pos: u64 = fields_used as u64;
+                    transition write_pos >= sparse_fields_out.length {
+                        true ->
+                            DecodeFieldsLoopOutcome {
+                                status: |wire|::WIRE_ERR_CAPACITY,
+                                next_cursor: name_out.next_cursor,
+                                text_used: name_out.next_text_used,
+                                remaining_text: name_out.remaining_text,
+                                fields_used: fields_used
+                            },
+                        false -> {
+                            sparse_fields_out[write_pos] = name_out.slice;
+                            decode_sparse_fields_step(
+                                input,
+                                name_out.next_cursor,
+                                end_limit,
+                                strings,
+                                string_count,
+                                index + 1u64,
+                                count,
+                                text_pool_out,
+                                name_out.next_text_used,
+                                name_out.remaining_text,
+                                sparse_fields_out,
+                                fields_used +% 1u32
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DecodeFindingOutcome [copy] {
+    status: u8;
+    bad_tag: u8;
+    finding: |model|::Finding;
+    next_cursor: u64;
+    text_used: u32;
+    remaining_text: u64;
+    padding_fields_used: u32;
+    padding_orders_used: u32;
+    sparse_fields_used: u32;
+}
+
+machine fail_finding(
+    status: u8,
+    bad_tag: u8,
+    cursor: u64,
+    text_used: u32,
+    remaining_text: u64,
+    padding_fields_used: u32,
+    padding_orders_used: u32,
+    sparse_fields_used: u32
+) -> DecodeFindingOutcome {
+    DecodeFindingOutcome {
+        status: status,
+        bad_tag: bad_tag,
+        finding: |model|::Finding {
+            subject_id: 0u64,
+            subject: |model|::empty_text_slice(),
+            has_location: false,
+            location: |model|::empty_location(),
+            observation: 0u8,
+            advice: 0u8,
+            rule: 0u8,
+            padding: |model|::empty_padding_evidence(),
+            sparse: |model|::empty_sparse_evidence(),
+            allocation: |model|::empty_allocation_evidence()
+        },
+        next_cursor: cursor,
+        text_used: text_used,
+        remaining_text: remaining_text,
+        padding_fields_used: padding_fields_used,
+        padding_orders_used: padding_orders_used,
+        sparse_fields_used: sparse_fields_used
+    }
+}
+
+machine decode_single_finding(
+    input: @[u8],
+    cursor: u64,
+    frame_end: u64,
+    strings: @[|model|::TextSlice],
+    string_count: u64,
+    identities: @[|wire|::WireIdentityEntry],
+    identity_count: u64,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64,
+    padding_fields_out: @mutable [|model|::Field],
+    padding_fields_used: u32,
+    padding_orders_out: @mutable [u32],
+    padding_orders_used: u32,
+    sparse_fields_out: @mutable [|model|::TextSlice],
+    sparse_fields_used: u32
+) -> DecodeFindingOutcome
+    requires frame_end <= input.length
+    requires string_count <= strings.length
+    requires identity_count <= identities.length
+{
+    let b_rule: |wire|::ReadByteOutcome = |wire|::read_byte(input, cursor, frame_end);
+    transition !b_rule.ok {
+        true -> fail_finding(|wire|::WIRE_ERR_TRUNCATED, 0u8, cursor, text_used, remaining_text, padding_fields_used, padding_orders_used, sparse_fields_used),
+        false -> {
+            let rule_dec: |wire|::TagDecodeOutcome = |wire|::rule_from_tag(b_rule.value);
+            transition !rule_dec.ok {
+                true ->
+                    fail_finding(
+                        |wire|::WIRE_ERR_UNKNOWN_RULE,
+                        b_rule.value,
+                        b_rule.next_cursor,
+                        text_used,
+                        remaining_text,
+                        padding_fields_used,
+                        padding_orders_used,
+                        sparse_fields_used
+                    ),
+                false -> {
+                    let b_obs: |wire|::ReadByteOutcome = |wire|::read_byte(input, b_rule.next_cursor, frame_end);
+                    transition !b_obs.ok {
+                        true ->
+                            fail_finding(
+                                |wire|::WIRE_ERR_TRUNCATED,
+                                0u8,
+                                b_rule.next_cursor,
+                                text_used,
+                                remaining_text,
+                                padding_fields_used,
+                                padding_orders_used,
+                                sparse_fields_used
+                            ),
+                        false -> {
+                            let obs_dec: |wire|::TagDecodeOutcome = |wire|::confidence_from_tag(b_obs.value);
+                            transition !obs_dec.ok {
+                                true ->
+                                    fail_finding(
+                                        |wire|::WIRE_ERR_INVALID_TAG,
+                                        b_obs.value,
+                                        b_obs.next_cursor,
+                                        text_used,
+                                        remaining_text,
+                                        padding_fields_used,
+                                        padding_orders_used,
+                                        sparse_fields_used
+                                    ),
+                                false -> {
+                                    let b_adv: |wire|::ReadByteOutcome = |wire|::read_byte(input, b_obs.next_cursor, frame_end);
+                                    transition !b_adv.ok {
+                                        true ->
+                                            fail_finding(
+                                                |wire|::WIRE_ERR_TRUNCATED,
+                                                0u8,
+                                                b_obs.next_cursor,
+                                                text_used,
+                                                remaining_text,
+                                                padding_fields_used,
+                                                padding_orders_used,
+                                                sparse_fields_used
+                                            ),
+                                        false -> {
+                                            let adv_dec: |wire|::TagDecodeOutcome = |wire|::confidence_from_tag(b_adv.value);
+                                            transition !adv_dec.ok {
+                                                true ->
+                                                    fail_finding(
+                                                        |wire|::WIRE_ERR_INVALID_TAG,
+                                                        b_adv.value,
+                                                        b_adv.next_cursor,
+                                                        text_used,
+                                                        remaining_text,
+                                                        padding_fields_used,
+                                                        padding_orders_used,
+                                                        sparse_fields_used
+                                                    ),
+                                                false -> {
+                                                    let subj: ReadIdentityRefOutcome = read_identity_ref(
+                                                        input,
+                                                        b_adv.next_cursor,
+                                                        frame_end,
+                                                        |wire|::rule_subject_kind(rule_dec.value),
+                                                        identities,
+                                                        identity_count,
+                                                        text_pool_out,
+                                                        text_used,
+                                                        remaining_text
+                                                    );
+                                                    transition subj.status != |wire|::WIRE_OK {
+                                                        true ->
+                                                            fail_finding(
+                                                                subj.status,
+                                                                0u8,
+                                                                subj.next_cursor,
+                                                                subj.next_text_used,
+                                                                subj.remaining_text,
+                                                                padding_fields_used,
+                                                                padding_orders_used,
+                                                                sparse_fields_used
+                                                            ),
+                                                        false -> {
+                                                            let has_loc_flag: ReadFlagOutcome = read_flag(input, subj.next_cursor, frame_end);
+                                                            transition has_loc_flag.status != |wire|::WIRE_OK {
+                                                                true ->
+                                                                    fail_finding(
+                                                                        has_loc_flag.status,
+                                                                        has_loc_flag.bad_tag,
+                                                                        has_loc_flag.next_cursor,
+                                                                        subj.next_text_used,
+                                                                        subj.remaining_text,
+                                                                        padding_fields_used,
+                                                                        padding_orders_used,
+                                                                        sparse_fields_used
+                                                                    ),
+                                                                false -> {
+                                                                    let loc_path: CopyTextOutcome = match has_loc_flag.value {
+                                                                        true ->
+                                                                            read_text_ref(
+                                                                                input,
+                                                                                has_loc_flag.next_cursor,
+                                                                                frame_end,
+                                                                                strings,
+                                                                                string_count,
+                                                                                text_pool_out,
+                                                                                subj.next_text_used,
+                                                                                subj.remaining_text
+                                                                            ),
+                                                                        _ ->
+                                                                            CopyTextOutcome {
+                                                                                status: |wire|::WIRE_OK,
+                                                                                slice: |model|::empty_text_slice(),
+                                                                                next_text_used: subj.next_text_used,
+                                                                                remaining_text: subj.remaining_text,
+                                                                                next_cursor: has_loc_flag.next_cursor
+                                                                            }
+                                                                    };
+                                                                    transition loc_path.status != |wire|::WIRE_OK {
+                                                                        true ->
+                                                                            fail_finding(
+                                                                                loc_path.status,
+                                                                                0u8,
+                                                                                loc_path.next_cursor,
+                                                                                loc_path.next_text_used,
+                                                                                loc_path.remaining_text,
+                                                                                padding_fields_used,
+                                                                                padding_orders_used,
+                                                                                sparse_fields_used
+                                                                            ),
+                                                                        false -> {
+                                                                            let line_out: |wire|::ReadU32Outcome = match has_loc_flag.value {
+                                                                                true -> |wire|::read_u32_le(input, loc_path.next_cursor, frame_end),
+                                                                                _ ->
+                                                                                    |wire|::ReadU32Outcome {
+                                                                                        ok: true,
+                                                                                        value: 0u32,
+                                                                                        next_cursor: loc_path.next_cursor
+                                                                                    }
+                                                                            };
+                                                                            let col_out: |wire|::ReadU32Outcome = match has_loc_flag.value && line_out.ok {
+                                                                                true -> |wire|::read_u32_le(input, line_out.next_cursor, frame_end),
+                                                                                _ -> line_out
+                                                                            };
+                                                                            transition !col_out.ok {
+                                                                                true ->
+                                                                                    fail_finding(
+                                                                                        |wire|::WIRE_ERR_TRUNCATED,
+                                                                                        0u8,
+                                                                                        col_out.next_cursor,
+                                                                                        loc_path.next_text_used,
+                                                                                        loc_path.remaining_text,
+                                                                                        padding_fields_used,
+                                                                                        padding_orders_used,
+                                                                                        sparse_fields_used
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let loc: |model|::Location = |model|::Location {
+                                                                                        path: loc_path.slice,
+                                                                                        line: line_out.value,
+                                                                                        column: col_out.value
+                                                                                    };
+                                                                                    transition rule_dec.value == |model|::RULE_PADDING {
+                                                                                        true -> {
+                                                                                            let r_size: |wire|::ReadU32Outcome = |wire|::read_u32_le(
+                                                                                                input,
+                                                                                                col_out.next_cursor,
+                                                                                                frame_end
+                                                                                            );
+                                                                                            let r_align: |wire|::ReadU32Outcome = match r_size.ok {
+                                                                                                true ->
+                                                                                                    |wire|::read_u32_le(input, r_size.next_cursor, frame_end),
+                                                                                                _ -> r_size
+                                                                                            };
+                                                                                            let r_stor: |wire|::ReadU32Outcome = match r_align.ok {
+                                                                                                true ->
+                                                                                                    |wire|::read_u32_le(input, r_align.next_cursor, frame_end),
+                                                                                                _ -> r_align
+                                                                                            };
+                                                                                            let r_int: |wire|::ReadU32Outcome = match r_stor.ok {
+                                                                                                true ->
+                                                                                                    |wire|::read_u32_le(input, r_stor.next_cursor, frame_end),
+                                                                                                _ -> r_stor
+                                                                                            };
+                                                                                            let r_trail: |wire|::ReadU32Outcome = match r_int.ok {
+                                                                                                true -> |wire|::read_u32_le(input, r_int.next_cursor, frame_end),
+                                                                                                _ -> r_int
+                                                                                            };
+                                                                                            let r_alt: |wire|::ReadU32Outcome = match r_trail.ok {
+                                                                                                true ->
+                                                                                                    |wire|::read_u32_le(input, r_trail.next_cursor, frame_end),
+                                                                                                _ -> r_trail
+                                                                                            };
+                                                                                            transition !r_alt.ok {
+                                                                                                true ->
+                                                                                                    fail_finding(
+                                                                                                        |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                        0u8,
+                                                                                                        r_alt.next_cursor,
+                                                                                                        loc_path.next_text_used,
+                                                                                                        loc_path.remaining_text,
+                                                                                                        padding_fields_used,
+                                                                                                        padding_orders_used,
+                                                                                                        sparse_fields_used
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    let f_cnt: ReadCountedOutcome = read_counted(
+                                                                                                        input,
+                                                                                                        r_alt.next_cursor,
+                                                                                                        frame_end,
+                                                                                                        20u64
+                                                                                                    );
+                                                                                                    transition f_cnt.status != |wire|::WIRE_OK {
+                                                                                                        true ->
+                                                                                                            fail_finding(
+                                                                                                                f_cnt.status,
+                                                                                                                0u8,
+                                                                                                                f_cnt.next_cursor,
+                                                                                                                loc_path.next_text_used,
+                                                                                                                loc_path.remaining_text,
+                                                                                                                padding_fields_used,
+                                                                                                                padding_orders_used,
+                                                                                                                sparse_fields_used
+                                                                                                            ),
+                                                                                                        false -> {
+                                                                                                            let fields_start: u32 = padding_fields_used;
+                                                                                                            let f_dec: DecodeFieldsLoopOutcome = decode_padding_fields_step(
+                                                                                                                input,
+                                                                                                                f_cnt.next_cursor,
+                                                                                                                frame_end,
+                                                                                                                strings,
+                                                                                                                string_count,
+                                                                                                                0u64,
+                                                                                                                f_cnt.count,
+                                                                                                                text_pool_out,
+                                                                                                                loc_path.next_text_used,
+                                                                                                                loc_path.remaining_text,
+                                                                                                                padding_fields_out,
+                                                                                                                padding_fields_used
+                                                                                                            );
+                                                                                                            transition f_dec.status != |wire|::WIRE_OK {
+                                                                                                                true ->
+                                                                                                                    fail_finding(
+                                                                                                                        f_dec.status,
+                                                                                                                        0u8,
+                                                                                                                        f_dec.next_cursor,
+                                                                                                                        f_dec.text_used,
+                                                                                                                        f_dec.remaining_text,
+                                                                                                                        f_dec.fields_used,
+                                                                                                                        padding_orders_used,
+                                                                                                                        sparse_fields_used
+                                                                                                                    ),
+                                                                                                                false -> {
+                                                                                                                    let orders_start: u32 = padding_orders_used;
+                                                                                                                    let o_dec: DecodeOrdersOutcome = decode_u32_list_step(
+                                                                                                                        input,
+                                                                                                                        f_dec.next_cursor,
+                                                                                                                        frame_end,
+                                                                                                                        0u64,
+                                                                                                                        f_cnt.count,
+                                                                                                                        padding_orders_out,
+                                                                                                                        padding_orders_used
+                                                                                                                    );
+                                                                                                                    transition o_dec.status != |wire|::WIRE_OK {
+                                                                                                                        true ->
+                                                                                                                            fail_finding(
+                                                                                                                                o_dec.status,
+                                                                                                                                0u8,
+                                                                                                                                o_dec.next_cursor,
+                                                                                                                                f_dec.text_used,
+                                                                                                                                f_dec.remaining_text,
+                                                                                                                                f_dec.fields_used,
+                                                                                                                                o_dec.orders_used,
+                                                                                                                                sparse_fields_used
+                                                                                                                            ),
+                                                                                                                        false -> {
+                                                                                                                            let cnt_u32: u32 = f_cnt.count as u32;
+                                                                                                                            DecodeFindingOutcome {
+                                                                                                                                status: |wire|::WIRE_OK,
+                                                                                                                                bad_tag: 0u8,
+                                                                                                                                finding: |model|::Finding {
+                                                                                                                                    subject_id: subj.semantic_id,
+                                                                                                                                    subject: subj.name_slice,
+                                                                                                                                    has_location: has_loc_flag.value,
+                                                                                                                                    location: loc,
+                                                                                                                                    observation: obs_dec.value,
+                                                                                                                                    advice: adv_dec.value,
+                                                                                                                                    rule: |model|::RULE_PADDING,
+                                                                                                                                    padding: |model|::PaddingEvidence {
+                                                                                                                                        size: r_size.value,
+                                                                                                                                        alignment: r_align.value,
+                                                                                                                                        storage: r_stor.value,
+                                                                                                                                        interior: r_int.value,
+                                                                                                                                        trailing: r_trail.value,
+                                                                                                                                        alternative: r_alt.value,
+                                                                                                                                        fields_start: fields_start,
+                                                                                                                                        fields_count: cnt_u32,
+                                                                                                                                        order_start: orders_start,
+                                                                                                                                        order_count: cnt_u32
+                                                                                                                                    },
+                                                                                                                                    sparse: |model|::empty_sparse_evidence(),
+                                                                                                                                    allocation: |model|::empty_allocation_evidence()
+                                                                                                                                },
+                                                                                                                                next_cursor: o_dec.next_cursor,
+                                                                                                                                text_used: f_dec.text_used,
+                                                                                                                                remaining_text: f_dec.remaining_text,
+                                                                                                                                padding_fields_used: f_dec.fields_used,
+                                                                                                                                padding_orders_used: o_dec.orders_used,
+                                                                                                                                sparse_fields_used: sparse_fields_used
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        },
+                                                                                        false -> {
+                                                                                            transition rule_dec.value == |model|::RULE_SPARSE {
+                                                                                                true -> {
+                                                                                                    let elem: ReadIdentityRefOutcome = read_identity_ref(
+                                                                                                        input,
+                                                                                                        col_out.next_cursor,
+                                                                                                        frame_end,
+                                                                                                        |wire|::IDENTITY_KIND_RECORD,
+                                                                                                        identities,
+                                                                                                        identity_count,
+                                                                                                        text_pool_out,
+                                                                                                        loc_path.next_text_used,
+                                                                                                        loc_path.remaining_text
+                                                                                                    );
+                                                                                                    transition elem.status != |wire|::WIRE_OK {
+                                                                                                        true ->
+                                                                                                            fail_finding(
+                                                                                                                elem.status,
+                                                                                                                0u8,
+                                                                                                                elem.next_cursor,
+                                                                                                                elem.next_text_used,
+                                                                                                                elem.remaining_text,
+                                                                                                                padding_fields_used,
+                                                                                                                padding_orders_used,
+                                                                                                                sparse_fields_used
+                                                                                                            ),
+                                                                                                        false -> {
+                                                                                                            let r_cycle: |wire|::ReadU64Outcome = |wire|::read_u64_le(
+                                                                                                                input,
+                                                                                                                elem.next_cursor,
+                                                                                                                frame_end
+                                                                                                            );
+                                                                                                            let r_esize: |wire|::ReadU32Outcome = match r_cycle.ok {
+                                                                                                                true ->
+                                                                                                                    |wire|::read_u32_le(
+                                                                                                                        input,
+                                                                                                                        r_cycle.next_cursor,
+                                                                                                                        frame_end
+                                                                                                                    ),
+                                                                                                                _ ->
+                                                                                                                    |wire|::ReadU32Outcome {
+                                                                                                                        ok: false,
+                                                                                                                        value: 0u32,
+                                                                                                                        next_cursor: r_cycle.next_cursor
+                                                                                                                    }
+                                                                                                            };
+                                                                                                            let r_acc: |wire|::ReadU32Outcome = match r_esize.ok {
+                                                                                                                true ->
+                                                                                                                    |wire|::read_u32_le(
+                                                                                                                        input,
+                                                                                                                        r_esize.next_cursor,
+                                                                                                                        frame_end
+                                                                                                                    ),
+                                                                                                                _ -> r_esize
+                                                                                                            };
+                                                                                                            transition !r_acc.ok {
+                                                                                                                true ->
+                                                                                                                    fail_finding(
+                                                                                                                        |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                                        0u8,
+                                                                                                                        r_acc.next_cursor,
+                                                                                                                        elem.next_text_used,
+                                                                                                                        elem.remaining_text,
+                                                                                                                        padding_fields_used,
+                                                                                                                        padding_orders_used,
+                                                                                                                        sparse_fields_used
+                                                                                                                    ),
+                                                                                                                false -> {
+                                                                                                                    let sf_cnt: ReadCountedOutcome = read_counted(
+                                                                                                                        input,
+                                                                                                                        r_acc.next_cursor,
+                                                                                                                        frame_end,
+                                                                                                                        4u64
+                                                                                                                    );
+                                                                                                                    transition sf_cnt.status != |wire|::WIRE_OK {
+                                                                                                                        true ->
+                                                                                                                            fail_finding(
+                                                                                                                                sf_cnt.status,
+                                                                                                                                0u8,
+                                                                                                                                sf_cnt.next_cursor,
+                                                                                                                                elem.next_text_used,
+                                                                                                                                elem.remaining_text,
+                                                                                                                                padding_fields_used,
+                                                                                                                                padding_orders_used,
+                                                                                                                                sparse_fields_used
+                                                                                                                            ),
+                                                                                                                        false -> {
+                                                                                                                            let sf_start: u32 = sparse_fields_used;
+                                                                                                                            let sf_dec: DecodeFieldsLoopOutcome = decode_sparse_fields_step(
+                                                                                                                                input,
+                                                                                                                                sf_cnt.next_cursor,
+                                                                                                                                frame_end,
+                                                                                                                                strings,
+                                                                                                                                string_count,
+                                                                                                                                0u64,
+                                                                                                                                sf_cnt.count,
+                                                                                                                                text_pool_out,
+                                                                                                                                elem.next_text_used,
+                                                                                                                                elem.remaining_text,
+                                                                                                                                sparse_fields_out,
+                                                                                                                                sparse_fields_used
+                                                                                                                            );
+                                                                                                                            transition sf_dec.status != |wire|::WIRE_OK {
+                                                                                                                                true ->
+                                                                                                                                    fail_finding(
+                                                                                                                                        sf_dec.status,
+                                                                                                                                        0u8,
+                                                                                                                                        sf_dec.next_cursor,
+                                                                                                                                        sf_dec.text_used,
+                                                                                                                                        sf_dec.remaining_text,
+                                                                                                                                        padding_fields_used,
+                                                                                                                                        padding_orders_used,
+                                                                                                                                        sf_dec.fields_used
+                                                                                                                                    ),
+                                                                                                                                false ->
+                                                                                                                                    DecodeFindingOutcome {
+                                                                                                                                        status: |wire|::WIRE_OK,
+                                                                                                                                        bad_tag: 0u8,
+                                                                                                                                        finding: |model|::Finding {
+                                                                                                                                            subject_id: subj.semantic_id,
+                                                                                                                                            subject: subj.name_slice,
+                                                                                                                                            has_location: has_loc_flag.value,
+                                                                                                                                            location: loc,
+                                                                                                                                            observation: obs_dec.value,
+                                                                                                                                            advice: adv_dec.value,
+                                                                                                                                            rule: |model|::RULE_SPARSE,
+                                                                                                                                            padding: |model|::empty_padding_evidence(),
+                                                                                                                                            sparse: |model|::SparseEvidence {
+                                                                                                                                                element: elem.semantic_id,
+                                                                                                                                                name: elem.name_slice,
+                                                                                                                                                cycle: r_cycle.value,
+                                                                                                                                                element_size: r_esize.value,
+                                                                                                                                                accessed_bytes: r_acc.value,
+                                                                                                                                                fields_start: sf_start,
+                                                                                                                                                fields_count: sf_cnt.count as u32
+                                                                                                                                            },
+                                                                                                                                            allocation: |model|::empty_allocation_evidence()
+                                                                                                                                        },
+                                                                                                                                        next_cursor: sf_dec.next_cursor,
+                                                                                                                                        text_used: sf_dec.text_used,
+                                                                                                                                        remaining_text: sf_dec.remaining_text,
+                                                                                                                                        padding_fields_used: padding_fields_used,
+                                                                                                                                        padding_orders_used: padding_orders_used,
+                                                                                                                                        sparse_fields_used: sf_dec.fields_used
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    // RULE_ALLOCATION
+                                                                                                    let r_blk: |wire|::ReadU64Outcome = |wire|::read_u64_le(
+                                                                                                        input,
+                                                                                                        col_out.next_cursor,
+                                                                                                        frame_end
+                                                                                                    );
+                                                                                                    let r_op: |wire|::ReadU64Outcome = match r_blk.ok {
+                                                                                                        true ->
+                                                                                                            |wire|::read_u64_le(
+                                                                                                                input,
+                                                                                                                r_blk.next_cursor,
+                                                                                                                frame_end
+                                                                                                            ),
+                                                                                                        _ -> r_blk
+                                                                                                    };
+                                                                                                    let r_cyc: |wire|::ReadU64Outcome = match r_op.ok {
+                                                                                                        true ->
+                                                                                                            |wire|::read_u64_le(
+                                                                                                                input,
+                                                                                                                r_op.next_cursor,
+                                                                                                                frame_end
+                                                                                                            ),
+                                                                                                        _ -> r_op
+                                                                                                    };
+                                                                                                    transition !r_cyc.ok {
+                                                                                                        true ->
+                                                                                                            fail_finding(
+                                                                                                                |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                                0u8,
+                                                                                                                r_cyc.next_cursor,
+                                                                                                                loc_path.next_text_used,
+                                                                                                                loc_path.remaining_text,
+                                                                                                                padding_fields_used,
+                                                                                                                padding_orders_used,
+                                                                                                                sparse_fields_used
+                                                                                                            ),
+                                                                                                        false -> {
+                                                                                                            let b_kind: |wire|::ReadByteOutcome = |wire|::read_byte(
+                                                                                                                input,
+                                                                                                                r_cyc.next_cursor,
+                                                                                                                frame_end
+                                                                                                            );
+                                                                                                            transition !b_kind.ok {
+                                                                                                                true ->
+                                                                                                                    fail_finding(
+                                                                                                                        |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                                        0u8,
+                                                                                                                        r_cyc.next_cursor,
+                                                                                                                        loc_path.next_text_used,
+                                                                                                                        loc_path.remaining_text,
+                                                                                                                        padding_fields_used,
+                                                                                                                        padding_orders_used,
+                                                                                                                        sparse_fields_used
+                                                                                                                    ),
+                                                                                                                false -> {
+                                                                                                                    let kind_dec: |wire|::TagDecodeOutcome = |wire|::allocation_kind_from_tag(b_kind.value);
+                                                                                                                    transition !kind_dec.ok {
+                                                                                                                        true ->
+                                                                                                                            fail_finding(
+                                                                                                                                |wire|::WIRE_ERR_INVALID_TAG,
+                                                                                                                                b_kind.value,
+                                                                                                                                b_kind.next_cursor,
+                                                                                                                                loc_path.next_text_used,
+                                                                                                                                loc_path.remaining_text,
+                                                                                                                                padding_fields_used,
+                                                                                                                                padding_orders_used,
+                                                                                                                                sparse_fields_used
+                                                                                                                            ),
+                                                                                                                        false -> {
+                                                                                                                            let b_life: |wire|::ReadByteOutcome = |wire|::read_byte(
+                                                                                                                                input,
+                                                                                                                                b_kind.next_cursor,
+                                                                                                                                frame_end
+                                                                                                                            );
+                                                                                                                            transition !b_life.ok {
+                                                                                                                                true ->
+                                                                                                                                    fail_finding(
+                                                                                                                                        |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                                                        0u8,
+                                                                                                                                        b_kind.next_cursor,
+                                                                                                                                        loc_path.next_text_used,
+                                                                                                                                        loc_path.remaining_text,
+                                                                                                                                        padding_fields_used,
+                                                                                                                                        padding_orders_used,
+                                                                                                                                        sparse_fields_used
+                                                                                                                                    ),
+                                                                                                                                false -> {
+                                                                                                                                    let life_dec: |wire|::TagDecodeOutcome = |wire|::lifetime_from_tag(b_life.value);
+                                                                                                                                    transition !life_dec.ok {
+                                                                                                                                        true ->
+                                                                                                                                            fail_finding(
+                                                                                                                                                |wire|::WIRE_ERR_INVALID_TAG,
+                                                                                                                                                b_life.value,
+                                                                                                                                                b_life.next_cursor,
+                                                                                                                                                loc_path.next_text_used,
+                                                                                                                                                loc_path.remaining_text,
+                                                                                                                                                padding_fields_used,
+                                                                                                                                                padding_orders_used,
+                                                                                                                                                sparse_fields_used
+                                                                                                                                            ),
+                                                                                                                                        false -> {
+                                                                                                                                            let r_req: ReadOptU64Outcome = read_optional_u64(
+                                                                                                                                                input,
+                                                                                                                                                b_life.next_cursor,
+                                                                                                                                                frame_end
+                                                                                                                                            );
+                                                                                                                                            transition r_req.status != |wire|::WIRE_OK {
+                                                                                                                                                true ->
+                                                                                                                                                    fail_finding(
+                                                                                                                                                        r_req.status,
+                                                                                                                                                        r_req.bad_tag,
+                                                                                                                                                        r_req.next_cursor,
+                                                                                                                                                        loc_path.next_text_used,
+                                                                                                                                                        loc_path.remaining_text,
+                                                                                                                                                        padding_fields_used,
+                                                                                                                                                        padding_orders_used,
+                                                                                                                                                        sparse_fields_used
+                                                                                                                                                    ),
+                                                                                                                                                false -> {
+                                                                                                                                                    let r_bnd: ReadOptU64Outcome = read_optional_u64(
+                                                                                                                                                        input,
+                                                                                                                                                        r_req.next_cursor,
+                                                                                                                                                        frame_end
+                                                                                                                                                    );
+                                                                                                                                                    transition r_bnd.status != |wire|::WIRE_OK {
+                                                                                                                                                        true ->
+                                                                                                                                                            fail_finding(
+                                                                                                                                                                r_bnd.status,
+                                                                                                                                                                r_bnd.bad_tag,
+                                                                                                                                                                r_bnd.next_cursor,
+                                                                                                                                                                loc_path.next_text_used,
+                                                                                                                                                                loc_path.remaining_text,
+                                                                                                                                                                padding_fields_used,
+                                                                                                                                                                padding_orders_used,
+                                                                                                                                                                sparse_fields_used
+                                                                                                                                                            ),
+                                                                                                                                                        false -> {
+                                                                                                                                                            let via_flag: ReadFlagOutcome = read_flag(
+                                                                                                                                                                input,
+                                                                                                                                                                r_bnd.next_cursor,
+                                                                                                                                                                frame_end
+                                                                                                                                                            );
+                                                                                                                                                            transition via_flag.status != |wire|::WIRE_OK {
+                                                                                                                                                                true ->
+                                                                                                                                                                    fail_finding(
+                                                                                                                                                                        via_flag.status,
+                                                                                                                                                                        via_flag.bad_tag,
+                                                                                                                                                                        via_flag.next_cursor,
+                                                                                                                                                                        loc_path.next_text_used,
+                                                                                                                                                                        loc_path.remaining_text,
+                                                                                                                                                                        padding_fields_used,
+                                                                                                                                                                        padding_orders_used,
+                                                                                                                                                                        sparse_fields_used
+                                                                                                                                                                    ),
+                                                                                                                                                                false -> {
+                                                                                                                                                                    let via_out: CopyTextOutcome = match via_flag.value {
+                                                                                                                                                                        true ->
+                                                                                                                                                                            read_text_ref(
+                                                                                                                                                                                input,
+                                                                                                                                                                                via_flag.next_cursor,
+                                                                                                                                                                                frame_end,
+                                                                                                                                                                                strings,
+                                                                                                                                                                                string_count,
+                                                                                                                                                                                text_pool_out,
+                                                                                                                                                                                loc_path.next_text_used,
+                                                                                                                                                                                loc_path.remaining_text
+                                                                                                                                                                            ),
+                                                                                                                                                                        _ ->
+                                                                                                                                                                            CopyTextOutcome {
+                                                                                                                                                                                status: |wire|::WIRE_OK,
+                                                                                                                                                                                slice: |model|::empty_text_slice(),
+                                                                                                                                                                                next_text_used: loc_path.next_text_used,
+                                                                                                                                                                                remaining_text: loc_path.remaining_text,
+                                                                                                                                                                                next_cursor: via_flag.next_cursor
+                                                                                                                                                                            }
+                                                                                                                                                                    };
+                                                                                                                                                                    transition via_out.status != |wire|::WIRE_OK {
+                                                                                                                                                                        true ->
+                                                                                                                                                                            fail_finding(
+                                                                                                                                                                                via_out.status,
+                                                                                                                                                                                0u8,
+                                                                                                                                                                                via_out.next_cursor,
+                                                                                                                                                                                via_out.next_text_used,
+                                                                                                                                                                                via_out.remaining_text,
+                                                                                                                                                                                padding_fields_used,
+                                                                                                                                                                                padding_orders_used,
+                                                                                                                                                                                sparse_fields_used
+                                                                                                                                                                            ),
+                                                                                                                                                                        false -> {
+                                                                                                                                                                            let r_vis: ReadOptU64Outcome = read_optional_u64(
+                                                                                                                                                                                input,
+                                                                                                                                                                                via_out.next_cursor,
+                                                                                                                                                                                frame_end
+                                                                                                                                                                            );
+                                                                                                                                                                            transition r_vis.status != |wire|::WIRE_OK {
+                                                                                                                                                                                true ->
+                                                                                                                                                                                    fail_finding(
+                                                                                                                                                                                        r_vis.status,
+                                                                                                                                                                                        r_vis.bad_tag,
+                                                                                                                                                                                        r_vis.next_cursor,
+                                                                                                                                                                                        via_out.next_text_used,
+                                                                                                                                                                                        via_out.remaining_text,
+                                                                                                                                                                                        padding_fields_used,
+                                                                                                                                                                                        padding_orders_used,
+                                                                                                                                                                                        sparse_fields_used
+                                                                                                                                                                                    ),
+                                                                                                                                                                                false ->
+                                                                                                                                                                                    DecodeFindingOutcome {
+                                                                                                                                                                                        status: |wire|::WIRE_OK,
+                                                                                                                                                                                        bad_tag: 0u8,
+                                                                                                                                                                                        finding: |model|::Finding {
+                                                                                                                                                                                            subject_id: subj.semantic_id,
+                                                                                                                                                                                            subject: subj.name_slice,
+                                                                                                                                                                                            has_location: has_loc_flag.value,
+                                                                                                                                                                                            location: loc,
+                                                                                                                                                                                            observation: obs_dec.value,
+                                                                                                                                                                                            advice: adv_dec.value,
+                                                                                                                                                                                            rule: |model|::RULE_ALLOCATION,
+                                                                                                                                                                                            padding: |model|::empty_padding_evidence(),
+                                                                                                                                                                                            sparse: |model|::empty_sparse_evidence(),
+                                                                                                                                                                                            allocation: |model|::AllocationEvidence {
+                                                                                                                                                                                                has_max_visits: r_vis.present,
+                                                                                                                                                                                                max_visits: r_vis.value,
+                                                                                                                                                                                                block: r_blk.value,
+                                                                                                                                                                                                operation: r_op.value,
+                                                                                                                                                                                                cycle: r_cyc.value,
+                                                                                                                                                                                                kind: kind_dec.value,
+                                                                                                                                                                                                has_requested: r_req.present,
+                                                                                                                                                                                                requested: r_req.value,
+                                                                                                                                                                                                has_bound: r_bnd.present,
+                                                                                                                                                                                                bound: r_bnd.value,
+                                                                                                                                                                                                has_via: via_flag.value,
+                                                                                                                                                                                                via: via_out.slice,
+                                                                                                                                                                                                lifetime: life_dec.value
+                                                                                                                                                                                            }
+                                                                                                                                                                                        },
+                                                                                                                                                                                        next_cursor: r_vis.next_cursor,
+                                                                                                                                                                                        text_used: via_out.next_text_used,
+                                                                                                                                                                                        remaining_text: via_out.remaining_text,
+                                                                                                                                                                                        padding_fields_used: padding_fields_used,
+                                                                                                                                                                                        padding_orders_used: padding_orders_used,
+                                                                                                                                                                                        sparse_fields_used: sparse_fields_used
+                                                                                                                                                                                    }
+                                                                                                                                                                            }
+                                                                                                                                                                        }
+                                                                                                                                                                    }
+                                                                                                                                                                }
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_findings_loop(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64,
+    config: |model|::Config,
+    strings: @[|model|::TextSlice],
+    string_count: u64,
+    identities: @[|wire|::WireIdentityEntry],
+    identity_count: u64,
+    index: u64,
+    finding_count: u64,
+    text_pool_out: @mutable [u8],
+    text_used: u32,
+    remaining_text: u64,
+    findings_out: @mutable [|model|::Finding],
+    padding_fields_out: @mutable [|model|::Field],
+    padding_fields_used: u32,
+    padding_orders_out: @mutable [u32],
+    padding_orders_used: u32,
+    sparse_fields_out: @mutable [|model|::TextSlice],
+    sparse_fields_used: u32,
+    header_template: |model|::ReportHeader
+) -> DecodeOutcome
+    requires end_limit <= input.length
+    requires string_count <= strings.length
+    requires identity_count <= identities.length
+    requires finding_count <= findings_out.length
+    requires index <= finding_count
+    terminates by finding_count - index
+{
+    transition index == finding_count {
+        true -> {
+            transition cursor != end_limit {
+                true -> fail_decode(|wire|::WIRE_ERR_INVALID_LENGTH, 0u32, 0u8),
+                false ->
+                    DecodeOutcome {
+                        status: |wire|::WIRE_OK,
+                        bad_version: 0u32,
+                        bad_tag: 0u8,
+                        report: header_template,
+                        text_pool_used: text_used,
+                        padding_fields_used: padding_fields_used,
+                        padding_orders_used: padding_orders_used,
+                        sparse_fields_used: sparse_fields_used
+                    }
+            }
+        },
+        false -> {
+            let flen: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
+            transition !flen.ok {
+                true -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                false -> {
+                    let frame_start: u64 = flen.next_cursor;
+                    let frame_len: u64 = flen.value as u64;
+                    transition frame_start <= end_limit {
+                        false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                        true -> {
+                            transition frame_len <= end_limit - frame_start {
+                                false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                                true -> {
+                                    let frame_end: u64 = frame_start +% frame_len;
+                                    transition frame_end >= frame_start {
+                                        false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                                        true -> {
+                                            transition frame_end <= end_limit {
+                                                false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                                                true -> {
+                                                    transition frame_end <= input.length {
+                                                        false -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                                                        true -> {
+                                                            let decoded: DecodeFindingOutcome = decode_single_finding(
+                                                                input,
+                                                                frame_start,
+                                                                frame_end,
+                                                                strings,
+                                                                string_count,
+                                                                identities,
+                                                                identity_count,
+                                                                text_pool_out,
+                                                                text_used,
+                                                                remaining_text,
+                                                                padding_fields_out,
+                                                                padding_fields_used,
+                                                                padding_orders_out,
+                                                                padding_orders_used,
+                                                                sparse_fields_out,
+                                                                sparse_fields_used
+                                                            );
+                                                            transition decoded.status != |wire|::WIRE_OK {
+                                                                true -> fail_decode(decoded.status, 0u32, decoded.bad_tag),
+                                                                false -> {
+                                                                    let valid_status: u8 = |wire|::validate_finding(
+                                                                        decoded.finding,
+                                                                        config,
+                                                                        @padding_fields_out[..],
+                                                                        @padding_orders_out[..]
+                                                                    );
+                                                                    transition valid_status != |wire|::WIRE_OK {
+                                                                        true -> fail_decode(valid_status, 0u32, 0u8),
+                                                                        false -> {
+                                                                            transition decoded.next_cursor != frame_end {
+                                                                                true -> fail_decode(|wire|::WIRE_ERR_INVALID_LENGTH, 0u32, 0u8),
+                                                                                false -> {
+                                                                                    findings_out[index] = decoded.finding;
+                                                                                    decode_findings_loop(
+                                                                                        input,
+                                                                                        frame_end,
+                                                                                        end_limit,
+                                                                                        config,
+                                                                                        strings,
+                                                                                        string_count,
+                                                                                        identities,
+                                                                                        identity_count,
+                                                                                        index + 1u64,
+                                                                                        finding_count,
+                                                                                        text_pool_out,
+                                                                                        decoded.text_used,
+                                                                                        decoded.remaining_text,
+                                                                                        findings_out,
+                                                                                        padding_fields_out,
+                                                                                        decoded.padding_fields_used,
+                                                                                        padding_orders_out,
+                                                                                        decoded.padding_orders_used,
+                                                                                        sparse_fields_out,
+                                                                                        decoded.sparse_fields_used,
+                                                                                        header_template
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `wire/decode.rs::decode`.
+public machine decode_report(
+    input: @[u8],
+    input_length: u64,
+    strings_scratch: @mutable [|model|::TextSlice],
+    identities_scratch: @mutable [|wire|::WireIdentityEntry],
+    text_pool_out: @mutable [u8],
+    findings_out: @mutable [|model|::Finding],
+    padding_fields_out: @mutable [|model|::Field],
+    padding_orders_out: @mutable [u32],
+    sparse_fields_out: @mutable [|model|::TextSlice]
+) -> DecodeOutcome
+    requires input_length <= input.length
+{
+    transition input_length < 8u64 {
+        true -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+        false -> {
+            transition !|wire|::magic_matches(input, 0u64, input_length) {
+                true -> fail_decode(|wire|::WIRE_ERR_WRONG_MAGIC, 0u32, 0u8),
+                false -> {
+                    let ver_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, 8u64, input_length);
+                    transition !ver_out.ok {
+                        true -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
+                        false -> {
+                            transition ver_out.value != |wire|::WIRE_VERSION {
+                                true -> fail_decode(|wire|::WIRE_ERR_UNSUPPORTED_VERSION, ver_out.value, 0u8),
+                                false -> {
+                                    let s_cnt: ReadCountedOutcome = read_counted(input, ver_out.next_cursor, input_length, 4u64);
+                                    transition s_cnt.status != |wire|::WIRE_OK {
+                                        true -> fail_decode(s_cnt.status, 0u32, 0u8),
+                                        false -> {
+                                            transition s_cnt.count > strings_scratch.length {
+                                                true -> fail_decode(|wire|::WIRE_ERR_CAPACITY, 0u32, 0u8),
+                                                false -> {
+                                                    let s_tab: TableReadOutcome = read_string_table_step(
+                                                        input,
+                                                        s_cnt.next_cursor,
+                                                        input_length,
+                                                        0u64,
+                                                        s_cnt.count,
+                                                        strings_scratch
+                                                    );
+                                                    transition s_tab.status != |wire|::WIRE_OK {
+                                                        true -> fail_decode(s_tab.status, 0u32, 0u8),
+                                                        false -> {
+                                                            let i_cnt: ReadCountedOutcome = read_counted(input, s_tab.next_cursor, input_length, 13u64);
+                                                            transition i_cnt.status != |wire|::WIRE_OK {
+                                                                true -> fail_decode(i_cnt.status, 0u32, 0u8),
+                                                                false -> {
+                                                                    transition i_cnt.count > identities_scratch.length {
+                                                                        true -> fail_decode(|wire|::WIRE_ERR_CAPACITY, 0u32, 0u8),
+                                                                        false -> {
+                                                                            let i_tab: TableReadOutcome = read_identity_table_step(
+                                                                                input,
+                                                                                i_cnt.next_cursor,
+                                                                                input_length,
+                                                                                @strings_scratch[..],
+                                                                                s_tab.count,
+                                                                                0u64,
+                                                                                i_cnt.count,
+                                                                                identities_scratch
+                                                                            );
+                                                                            transition i_tab.status != |wire|::WIRE_OK {
+                                                                                true -> fail_decode(i_tab.status, 0u32, 0u8),
+                                                                                false -> {
+                                                                                    let target_out: CopyTextOutcome = read_text_ref(
+                                                                                        input,
+                                                                                        i_tab.next_cursor,
+                                                                                        input_length,
+                                                                                        @strings_scratch[..],
+                                                                                        s_tab.count,
+                                                                                        text_pool_out,
+                                                                                        0u32,
+                                                                                        |wire|::WIRE_TEXT_LIMIT
+                                                                                    );
+                                                                                    transition target_out.status != |wire|::WIRE_OK {
+                                                                                        true -> fail_decode(target_out.status, 0u32, 0u8),
+                                                                                        false -> {
+                                                                                            let f_pad: ReadFlagOutcome = read_flag(
+                                                                                                input,
+                                                                                                target_out.next_cursor,
+                                                                                                input_length
+                                                                                            );
+                                                                                            transition f_pad.status != |wire|::WIRE_OK {
+                                                                                                true -> fail_decode(f_pad.status, 0u32, f_pad.bad_tag),
+                                                                                                false -> {
+                                                                                                    let f_sparse: ReadFlagOutcome = read_flag(
+                                                                                                        input,
+                                                                                                        f_pad.next_cursor,
+                                                                                                        input_length
+                                                                                                    );
+                                                                                                    transition f_sparse.status != |wire|::WIRE_OK {
+                                                                                                        true ->
+                                                                                                            fail_decode(f_sparse.status, 0u32, f_sparse.bad_tag),
+                                                                                                        false -> {
+                                                                                                            let f_alloc: ReadFlagOutcome = read_flag(
+                                                                                                                input,
+                                                                                                                f_sparse.next_cursor,
+                                                                                                                input_length
+                                                                                                            );
+                                                                                                            transition f_alloc.status != |wire|::WIRE_OK {
+                                                                                                                true ->
+                                                                                                                    fail_decode(
+                                                                                                                        f_alloc.status,
+                                                                                                                        0u32,
+                                                                                                                        f_alloc.bad_tag
+                                                                                                                    ),
+                                                                                                                false -> {
+                                                                                                                    let c_mp: |wire|::ReadU32Outcome = |wire|::read_u32_le(
+                                                                                                                        input,
+                                                                                                                        f_alloc.next_cursor,
+                                                                                                                        input_length
+                                                                                                                    );
+                                                                                                                    let c_mpp: |wire|::ReadU32Outcome = match c_mp.ok {
+                                                                                                                        true ->
+                                                                                                                            |wire|::read_u32_le(
+                                                                                                                                input,
+                                                                                                                                c_mp.next_cursor,
+                                                                                                                                input_length
+                                                                                                                            ),
+                                                                                                                        _ -> c_mp
+                                                                                                                    };
+                                                                                                                    let c_mes: |wire|::ReadU32Outcome = match c_mpp.ok {
+                                                                                                                        true ->
+                                                                                                                            |wire|::read_u32_le(
+                                                                                                                                input,
+                                                                                                                                c_mpp.next_cursor,
+                                                                                                                                input_length
+                                                                                                                            ),
+                                                                                                                        _ -> c_mpp
+                                                                                                                    };
+                                                                                                                    let c_map: |wire|::ReadU32Outcome = match c_mes.ok {
+                                                                                                                        true ->
+                                                                                                                            |wire|::read_u32_le(
+                                                                                                                                input,
+                                                                                                                                c_mes.next_cursor,
+                                                                                                                                input_length
+                                                                                                                            ),
+                                                                                                                        _ -> c_mes
+                                                                                                                    };
+                                                                                                                    let c_ma: |wire|::ReadU64Outcome = match c_map.ok {
+                                                                                                                        true ->
+                                                                                                                            |wire|::read_u64_le(
+                                                                                                                                input,
+                                                                                                                                c_map.next_cursor,
+                                                                                                                                input_length
+                                                                                                                            ),
+                                                                                                                        _ ->
+                                                                                                                            |wire|::ReadU64Outcome {
+                                                                                                                                ok: false,
+                                                                                                                                value: 0u64,
+                                                                                                                                next_cursor: c_map.next_cursor
+                                                                                                                            }
+                                                                                                                    };
+                                                                                                                    transition !c_ma.ok {
+                                                                                                                        true ->
+                                                                                                                            fail_decode(
+                                                                                                                                |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                                                0u32,
+                                                                                                                                0u8
+                                                                                                                            ),
+                                                                                                                        false -> {
+                                                                                                                            let cfg: |model|::Config = |model|::Config {
+                                                                                                                                padding: f_pad.value,
+                                                                                                                                sparse: f_sparse.value,
+                                                                                                                                allocations: f_alloc.value,
+                                                                                                                                min_padding: c_mp.value,
+                                                                                                                                min_padding_percent: c_mpp.value,
+                                                                                                                                min_element_size: c_mes.value,
+                                                                                                                                max_access_percent: c_map.value,
+                                                                                                                                min_allocation: c_ma.value
+                                                                                                                            };
+                                                                                                                            transition |model|::config_validate(cfg) != |model|::CONFIG_OK {
+                                                                                                                                true ->
+                                                                                                                                    fail_decode(
+                                                                                                                                        |wire|::WIRE_ERR_INVALID_CONFIG,
+                                                                                                                                        0u32,
+                                                                                                                                        0u8
+                                                                                                                                    ),
+                                                                                                                                false -> {
+                                                                                                                                    let r_types: |wire|::ReadU64Outcome = |wire|::read_u64_le(
+                                                                                                                                        input,
+                                                                                                                                        c_ma.next_cursor,
+                                                                                                                                        input_length
+                                                                                                                                    );
+                                                                                                                                    let r_machs: |wire|::ReadU64Outcome = match r_types.ok {
+                                                                                                                                        true ->
+                                                                                                                                            |wire|::read_u64_le(
+                                                                                                                                                input,
+                                                                                                                                                r_types.next_cursor,
+                                                                                                                                                input_length
+                                                                                                                                            ),
+                                                                                                                                        _ -> r_types
+                                                                                                                                    };
+                                                                                                                                    let r_cycs: |wire|::ReadU64Outcome = match r_machs.ok {
+                                                                                                                                        true ->
+                                                                                                                                            |wire|::read_u64_le(
+                                                                                                                                                input,
+                                                                                                                                                r_machs.next_cursor,
+                                                                                                                                                input_length
+                                                                                                                                            ),
+                                                                                                                                        _ -> r_machs
+                                                                                                                                    };
+                                                                                                                                    let r_dups: |wire|::ReadU64Outcome = match r_cycs.ok {
+                                                                                                                                        true ->
+                                                                                                                                            |wire|::read_u64_le(
+                                                                                                                                                input,
+                                                                                                                                                r_cycs.next_cursor,
+                                                                                                                                                input_length
+                                                                                                                                            ),
+                                                                                                                                        _ -> r_cycs
+                                                                                                                                    };
+                                                                                                                                    transition !r_dups.ok {
+                                                                                                                                        true ->
+                                                                                                                                            fail_decode(
+                                                                                                                                                |wire|::WIRE_ERR_TRUNCATED,
+                                                                                                                                                0u32,
+                                                                                                                                                0u8
+                                                                                                                                            ),
+                                                                                                                                        false -> {
+                                                                                                                                            let r_lines: ReadOptU64Outcome = read_optional_u64(
+                                                                                                                                                input,
+                                                                                                                                                r_dups.next_cursor,
+                                                                                                                                                input_length
+                                                                                                                                            );
+                                                                                                                                            transition r_lines.status != |wire|::WIRE_OK {
+                                                                                                                                                true ->
+                                                                                                                                                    fail_decode(
+                                                                                                                                                        r_lines.status,
+                                                                                                                                                        0u32,
+                                                                                                                                                        r_lines.bad_tag
+                                                                                                                                                    ),
+                                                                                                                                                false -> {
+                                                                                                                                                    let f_cnt: ReadCountedOutcome = read_counted(
+                                                                                                                                                        input,
+                                                                                                                                                        r_lines.next_cursor,
+                                                                                                                                                        input_length,
+                                                                                                                                                        12u64
+                                                                                                                                                    );
+                                                                                                                                                    transition f_cnt.status != |wire|::WIRE_OK {
+                                                                                                                                                        true ->
+                                                                                                                                                            fail_decode(
+                                                                                                                                                                f_cnt.status,
+                                                                                                                                                                0u32,
+                                                                                                                                                                0u8
+                                                                                                                                                            ),
+                                                                                                                                                        false -> {
+                                                                                                                                                            transition f_cnt.count > findings_out.length {
+                                                                                                                                                                true ->
+                                                                                                                                                                    fail_decode(
+                                                                                                                                                                        |wire|::WIRE_ERR_CAPACITY,
+                                                                                                                                                                        0u32,
+                                                                                                                                                                        0u8
+                                                                                                                                                                    ),
+                                                                                                                                                                false -> {
+                                                                                                                                                                    let header_template: |model|::ReportHeader = |model|::ReportHeader {
+                                                                                                                                                                        target: target_out.slice,
+                                                                                                                                                                        config: cfg,
+                                                                                                                                                                        types: r_types.value,
+                                                                                                                                                                        machines: r_machs.value,
+                                                                                                                                                                        cycles: r_cycs.value,
+                                                                                                                                                                        has_source_lines: r_lines.present,
+                                                                                                                                                                        source_lines: r_lines.value,
+                                                                                                                                                                        duplicates: r_dups.value,
+                                                                                                                                                                        finding_count: f_cnt.count as u32
+                                                                                                                                                                    };
+                                                                                                                                                                    decode_findings_loop(
+                                                                                                                                                                        input,
+                                                                                                                                                                        f_cnt.next_cursor,
+                                                                                                                                                                        input_length,
+                                                                                                                                                                        cfg,
+                                                                                                                                                                        @strings_scratch[..],
+                                                                                                                                                                        s_tab.count,
+                                                                                                                                                                        @identities_scratch[..],
+                                                                                                                                                                        i_tab.count,
+                                                                                                                                                                        0u64,
+                                                                                                                                                                        f_cnt.count,
+                                                                                                                                                                        text_pool_out,
+                                                                                                                                                                        target_out.next_text_used,
+                                                                                                                                                                        target_out.remaining_text,
+                                                                                                                                                                        findings_out,
+                                                                                                                                                                        padding_fields_out,
+                                                                                                                                                                        0u32,
+                                                                                                                                                                        padding_orders_out,
+                                                                                                                                                                        0u32,
+                                                                                                                                                                        sparse_fields_out,
+                                                                                                                                                                        0u32,
+                                                                                                                                                                        header_template
+                                                                                                                                                                    )
+                                                                                                                                                                }
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
