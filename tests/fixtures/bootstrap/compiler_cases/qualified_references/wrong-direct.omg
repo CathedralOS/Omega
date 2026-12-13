@@ -1,0 +1,11 @@
+domain<T> T::A;
+domain<T> T::B;
+machine swap_kind(left: @mutable u8 in A, right: @u8 in B) {
+    $left = $right as -B +A;
+}
+machine main() -> u8 {
+    mutable x: u8 in A = 7 as +A;
+    let y: u8 in B = 42 as +B;
+    swap_kind(@mutable x, @x);
+    x as -A
+}

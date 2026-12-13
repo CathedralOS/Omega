@@ -1,0 +1,4 @@
+use model.omg as model;
+use tags.omg as k;
+public machine read(source: @|model|::Byte in |k|::Id) -> u8 { $source as -|k|::Id }
+public machine update(target: @mutable |model|::Key) { $target = 42 as +|k|::Id; }

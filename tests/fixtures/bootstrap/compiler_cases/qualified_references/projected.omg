@@ -1,0 +1,10 @@
+domain<T> T::Tag;
+data Key = u8 in Tag;
+data Cell { key: Key; }
+machine set_key(dst: @mutable Key) { $dst = 42 as +Tag; }
+machine read(src: @u8 in Tag) -> u8 { $src as -Tag }
+machine main() -> u8 {
+    mutable cell: Cell;
+    set_key(@mutable cell.key);
+    read(@cell.key)
+}

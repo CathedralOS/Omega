@@ -1,0 +1,9 @@
+domain<T> T::Flag;
+data Flagged = bool in Flag;
+machine set(dst: @mutable bool in Flag) { $dst = true as +Flag; }
+machine test_flag(src: @Flagged) -> bool { $src as -Flag }
+machine main() -> u8 {
+    mutable f: Flagged = false as +Flag;
+    set(@mutable f);
+    transition test_flag(@f) { true -> 42, _ -> 7 }
+}

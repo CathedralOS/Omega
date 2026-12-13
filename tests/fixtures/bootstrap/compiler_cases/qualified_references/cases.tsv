@@ -1,0 +1,36 @@
+reborrow	exit	42
+aliases	exit	42
+qualified	exit	42
+shared	exit	42
+implicit	exit	42
+disjoint	exit	42
+projected	exit	42
+boolean	exit	42
+retag	exit	42
+signed	exit	42
+signed-prefix	exit	42
+grouped	exit	42
+complement	exit	42
+outside	exit	42
+nested	exit	42
+keep	exit	42
+write-read-only	refuse	1	0	$value = 42
+missing-add	refuse	1	0	42; }
+missing-remove	refuse	1	0	machine see
+wrong-domain	refuse	1	0	value) }
+wrong-carrier	refuse	1	0	value) }
+erased	refuse	1	0	value) }
+unqualified	refuse	1	0	@mutable value
+indexed-mutable	refuse	2	0	value: @mutable
+indexed-shared	refuse	2	0	value: @Byte
+unknown-mutable	refuse	2	0	value: @mutable
+overlap	refuse	1	0	machine main
+shared-target	refuse	1	0	$dst =
+shared-argument	refuse	1	0	@src
+frozen	refuse	1	0	@mutable value
+wrong-direct	refuse	1	0	@x)
+unknown	refuse	2	0	value: @u8
+grouped-negative	refuse	2	0	machine negative
+grouped-required	refuse	1	0	!$x as -Flag
+imported	exit	42
+same-spelling	refuse	1	0	@mutable value

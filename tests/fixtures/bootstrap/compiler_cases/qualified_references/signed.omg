@@ -1,0 +1,7 @@
+domain<T> T::Tag;
+machine negative(dst: @mutable i32 in Tag) { $dst = (-42i32) as +Tag; }
+machine main() -> u8 {
+    mutable x: i32 in Tag = 0i32 as +Tag;
+    negative(@mutable x);
+    transition (x as -Tag) == -42i32 { true -> 42, _ -> 7 }
+}

@@ -215,6 +215,11 @@ data OmegaAliasResolution {
 data OmegaScalarCompiler {
     aliases_ready: i32;
     aliases: [OmegaAliasResolution; 4096];
+    // Both access modes share the same table of borrowed scalar types.
+    // Only families used behind references need an addressable slot.
+    family_reference_count: i32;
+    family_reference_slots: [i32; 32768];
+    family_referents: [i32; 3904];
     static_bodies: [OmegaStaticBody; 4096];
     build: ConstructionBuildResult;
     // A nonempty site belongs to the independently supplied standalone
@@ -1411,7 +1416,7 @@ machine OmegaScalarCompiler::parameter_type(
     // Referent authority comes from the Reference type, not carrier mutability;
     // rebinding a reference carrier remains unsupported by place checking.
     transition (parameter.is_const == 0) &&
-        ((parameter.is_mutable == 0) || (omega_reference_target(kind) > 0) || (omega_slice_element(kind) > 0)) {
+        ((parameter.is_mutable == 0) || (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0)) {
         true -> retain(kind)
         _ -> return 0
     }
@@ -4912,7 +4917,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         self.parameter_types[slot] = kind;
         transition ((kind > 0) && (kind != 2) && (kind < 400000) &&
             (self.type_copy(source, kind) == 1)) ||
-            (omega_reference_target(kind) > 0) || (omega_slice_element(kind) > 0) {
+            (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0) {
             true -> allocate_parameter(index, offset, slot, kind)
             _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
         }
@@ -5020,6 +5025,7 @@ machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8],
 
 machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.aliases_ready = 0;
+    self.family_reference_count = 0;
     self.names.active = 0;
     self.compile_closed_units(source, entry_unit, entry);
     self.release_unit_syntax();
@@ -7190,15 +7196,48 @@ machine omega_array_reference_row(kind: i32) -> i32 {
         _ -> return -1
     }
 }
-// A reference stores one address. Reserve disjoint payloads for plain scalar
-// carriers, record declarations, fixed-array rows and slice descriptors.
-machine omega_scalar_referent(kind: i32) -> i32 {
+// The final 3904 slots in each access band follow the qualified byte
+// slices. The reverse check makes a count reset sufficient between roots.
+machine OmegaScalarCompiler::family_reference(@mutable self, kind: i32, access: i32) -> i32 {
+    transition omega_family_scalar(kind) {
+        1 -> lookup(self.family_reference_slots[kind - 16384])
+        _ -> return 0
+    }
+    machine lookup(slot: i32) {
+        transition (slot < self.family_reference_count) && (self.family_referents[slot] == kind) {
+            true -> reference(slot)
+            _ -> capacity(self.family_reference_count)
+        }
+    }
+    machine capacity(slot: i32) {
+        transition slot < 3904 {
+            true -> retain(slot)
+            _ -> return 0
+        }
+    }
+    machine retain(slot: i32) {
+        self.family_reference_slots[kind - 16384] = slot;
+        self.family_referents[slot] = kind;
+        self.family_reference_count = slot + 1;
+        transition true { true -> reference(slot) }
+    }
+    machine reference(slot: i32) { return 496096 + access * 100000 + slot; }
+}
+
+// A reference stores one address. Preserve its exact scalar target.
+machine OmegaScalarCompiler::scalar_referent(@mutable self, kind: i32) -> i32 {
     transition ((kind >= 490000) && (kind < 492000)) || ((kind >= 590000) && (kind < 592000)) {
         true -> return kind % 100000 - 90000
-        _ -> return -1
+        _ -> qualified(kind % 100000 - 96096)
+    }
+    machine qualified(slot: i32) {
+        transition (kind >= 400000) && (kind < 600000) && (slot >= 0) && (slot < self.family_reference_count) {
+            true -> return self.family_referents[slot]
+            _ -> return -1
+        }
     }
 }
-machine omega_reference_target(kind: i32) -> i32 {
+machine OmegaScalarCompiler::reference_target(@mutable self, kind: i32) -> i32 {
     let array: i32 = omega_array_reference_row(kind);
     transition array >= 0 {
         true -> return omega_fixed_array_type(array, 0)
@@ -7207,7 +7246,7 @@ machine omega_reference_target(kind: i32) -> i32 {
     machine record() {
         transition ((kind >= 400000) && (kind < 404096)) || ((kind >= 500000) && (kind < 504096)) {
             true -> return 100000 + kind % 100000
-            _ -> return omega_scalar_referent(kind)
+            _ -> return self.scalar_referent(kind)
         }
     }
 }
@@ -7235,7 +7274,7 @@ machine OmegaScalarCompiler::same_parameter_type(@mutable self, source: @[u8], l
     machine arrays() {
         transition (omega_array_reference_row(left) >= 0) && (omega_array_reference_row(right) >= 0) &&
             (left / 100000 == right / 100000) {
-            true -> return self.matches_array_or_value(source, omega_reference_target(left), omega_reference_target(right))
+            true -> return self.matches_array_or_value(source, self.reference_target(left), self.reference_target(right))
             _ -> return self.matches_array_or_value(source, left, right)
         }
     }
@@ -7258,7 +7297,7 @@ machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8],
     machine weaken() {
         transition omega_slice_element(actual) > 0 {
             true -> return omega_slice_element(actual) == omega_slice_element(expected)
-            _ -> referents(omega_reference_target(actual), omega_reference_target(expected))
+            _ -> referents(self.reference_target(actual), self.reference_target(expected))
         }
     }
     machine referents(incoming: i32, outgoing: i32) {
@@ -7473,6 +7512,12 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         }
     }
     machine qualified(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
+        transition self.parser.type_references[target.payload0].kind {
+            OmegaTypeReferenceKind::Named -> return self.family_reference(self.primitive_type(source, row.payload0), row.payload1)
+            _ -> qualified_slice(row, target)
+        }
+    }
+    machine qualified_slice(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition (row.payload1 == 0) && (self.simple_type_domain(target) >= 0) &&
             (self.plain_byte_slice(source, target.payload0) == 1) {
             true -> return self.byte_domain_type(source, self.parser.type_domains[target.payload1].name)
@@ -7498,6 +7543,12 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         let scalar: i32 = self.primitive_type(source, row.payload0);
         transition omega_plain_zero_scalar(scalar) {
             1 -> return 490000 + row.payload1 * 100000 + scalar
+            _ -> alias_or_record(row, target, scalar)
+        }
+    }
+    machine alias_or_record(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax, scalar: i32) {
+        transition omega_family_scalar(scalar) {
+            1 -> return self.family_reference(scalar, row.payload1)
             _ -> record_name(row, self.resolve_data(source, target.payload0, target.payload1))
         }
     }
@@ -7597,7 +7648,7 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
         }
     }
     machine record_reference() {
-        transition omega_reference_target(kind) > 0 {
+        transition self.reference_target(kind) > 0 {
             true -> return 8
             _ -> return 0
         }
@@ -8375,7 +8426,7 @@ machine OmegaScalarCompiler::check_place(
     machine type(row: OmegaExpressionSyntax, kind: i32) {
         transition omega_slice_element(kind) > 0 {
             true -> slice(row, kind)
-            _ -> reference(row, kind, omega_reference_target(kind))
+            _ -> reference(row, kind, self.reference_target(kind))
         }
     }
     machine slice(row: OmegaExpressionSyntax, kind: i32) {
@@ -8587,10 +8638,16 @@ machine OmegaScalarCompiler::check_borrow(
 ) -> i32 {
     // A shared parameter can observe an exclusive loan. Check and retain
     // the caller's actual loan until the argument list is complete.
-    transition (omega_reference_target(expected) > 0) &&
+    transition (self.reference_target(expected) > 0) &&
         ((access == expected / 100000 - 4) || ((access == 1) && (expected / 100000 == 4))) {
         true -> place()
-        _ -> unsupported()
+        _ -> access_mismatch()
+    }
+    machine access_mismatch() {
+        transition (access == 0) && (expected / 100000 == 5) && (self.scalar_referent(expected) > 0) {
+            true -> rejected()
+            _ -> unsupported()
+        }
     }
     machine place() {
         transition self.check_place(source, state_index, before, place_expression, access) {
@@ -8599,7 +8656,7 @@ machine OmegaScalarCompiler::check_borrow(
         }
     }
     machine type() {
-        transition self.matches_array_or_value(source, self.place_types[place_expression], omega_reference_target(expected)) {
+        transition self.matches_array_or_value(source, self.place_types[place_expression], self.reference_target(expected)) {
             true -> permission()
             _ -> rejected()
         }
@@ -8613,14 +8670,14 @@ machine OmegaScalarCompiler::check_borrow(
     machine storage() {
         // A reference to a scalar binding addresses a full Alpha word.
         // Projected elements can be packed or owe their owner an invariant.
-        transition omega_scalar_referent(expected) > 0 {
+        transition self.scalar_referent(expected) > 0 {
             true -> scalar_root(self.view_cell_type(self.place_roots[place_expression]))
             _ -> available()
         }
     }
     machine scalar_root(owner_type: i32) {
-        transition (owner_type == omega_scalar_referent(expected)) ||
-            (omega_scalar_referent(owner_type) == omega_scalar_referent(expected)) {
+        transition (owner_type == self.scalar_referent(expected)) ||
+            (self.scalar_referent(owner_type) == self.scalar_referent(expected)) {
             true -> available()
             _ -> scalar_field_kind(owner_type)
         }
@@ -9390,7 +9447,7 @@ machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], stat
     }
     machine parameter(slot: i32, kind: i32) {
         transition omega_array_reference_row(kind) >= 0 {
-            true -> referent(slot, kind, omega_reference_target(kind))
+            true -> referent(slot, kind, self.reference_target(kind))
             _ -> ordinary()
         }
     }
@@ -9775,7 +9832,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine implicit(name: OmegaRelativeSpan, slot: i32) {
-        transition (slot >= 0) && (expected / 100000 == 4) && (omega_reference_target(expected) > 0) {
+        transition (slot >= 0) && (expected / 100000 == 4) && (self.reference_target(expected) > 0) {
             true -> return self.check_borrow(source, state_index, before, expression, expected,
                 expression, 0, name.start)
             _ -> unsupported()
@@ -9801,8 +9858,9 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine mismatch(actual: i32, at: i32) {
-        transition (omega_array_reference_row(actual) >= 0) && (omega_array_reference_row(expected) >= 0) &&
-            (actual / 100000 == expected / 100000) {
+        transition ((self.scalar_referent(actual) > 0) && (self.scalar_referent(expected) > 0)) ||
+            ((omega_array_reference_row(actual) >= 0) && (omega_array_reference_row(expected) >= 0) &&
+            (actual / 100000 == expected / 100000)) {
             true -> rejected(at)
             _ -> unsupported()
         }
@@ -9828,7 +9886,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine record(slot: i32) {
-        let target: i32 = omega_reference_target(expected);
+        let target: i32 = self.reference_target(expected);
         self.place_extent[expression] = self.type_size(source, target);
         self.place_types[expression] = target;
         self.place_indirect[expression] = 1;

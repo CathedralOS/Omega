@@ -1,0 +1,6 @@
+domain<T> T::Tag;
+machine view(value: @u8 in Tag) -> u8 { ($value as =Tag) as -Tag }
+machine main() -> u8 {
+    let x: u8 in Tag = 42 as +Tag;
+    view(@x)
+}

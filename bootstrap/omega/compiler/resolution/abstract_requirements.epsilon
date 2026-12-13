@@ -48,7 +48,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     // Resolve the exact referent in this file and check its visibility.
     // This does not admit a borrowed result or a record by value.
     machine borrowed(index: i32, row: OmegaMachineParameterSyntax, carrier: i32) {
-        transition omega_reference_target(carrier) > 0 {
+        transition self.reference_target(carrier) > 0 {
             true -> visible(index, row)
             _ -> unsupported(row.name.start)
         }
