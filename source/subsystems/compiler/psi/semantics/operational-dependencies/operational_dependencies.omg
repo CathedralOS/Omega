@@ -419,70 +419,42 @@ machine join_forwarded_binders(
     }
 }
 
-// O(R + P) sorted-subset check matching `validate_body`'s subset check.
-machine advance_published_loop(
-    published: @[u64],
-    pub_start: u64,
-    pub_len: u64,
-    target: u64,
-    pub_off: u64
-) -> u64
-    requires pub_off <= pub_len
-    terminates by pub_len - pub_off
-{
-    match pub_off < pub_len {
-        false -> pub_off,
-        true -> {
-            let pi: u64 = pub_start +% pub_off;
-            match pi < published.length && published[pi] < target {
-                true -> advance_published_loop(published, pub_start, pub_len, target, pub_off + 1u64),
-                false -> pub_off
-            }
-        }
-    }
-}
-
-machine is_sorted_subset_loop(
+// Both slices contain sorted binder positions. Consume each published binder once.
+machine covers_required_binders(
     required: @[u64],
-    req_len: u64,
-    req_idx: u64,
     published: @[u64],
-    pub_start: u64,
-    pub_len: u64,
-    pub_off: u64
+    required_index: u64,
+    published_index: u64
 ) -> bool
-    requires req_idx <= req_len
-    requires pub_off <= pub_len
-    terminates by req_len - req_idx
+    requires required_index <= required.length && published_index <= published.length
+    terminates by published.length - published_index
 {
-    match req_idx >= req_len {
-        true -> true,
-        false ->
-            match req_idx < required.length {
-                false -> false,
-                true -> {
-                    let target: u64 = required[req_idx];
-                    let next_off: u64 = advance_published_loop(published, pub_start, pub_len, target, pub_off);
-                    let pi: u64 = pub_start +% next_off;
-                    match next_off < pub_len && pi < published.length && published[pi] == target {
-                        false -> false,
-                        true -> is_sorted_subset_loop(required, req_len, req_idx + 1u64, published, pub_start, pub_len, next_off + 1u64)
-                    }
-                }
-            }
+    transition {
+        required_index == required.length -> true,
+        published_index == published.length -> false,
+        required.length - required_index > published.length - published_index -> false,
+        published[published_index] > required[required_index] -> false,
+        published[published_index] == required[required_index] -> covers_required_binders(required, published, required_index + 1u64, published_index + 1u64),
+        _ -> covers_required_binders(required, published, required_index, published_index + 1u64)
     }
 }
 
 public machine is_sorted_subset(
     required: @[u64],
-    req_len: u64,
+    required_count: u64,
     published: @[u64],
-    pub_start: u64,
-    pub_len: u64
+    published_start: u64,
+    published_count: u64
 ) -> bool {
-    match req_len > pub_len {
+    transition required_count > required.length || published_start > published.length {
         true -> false,
-        false -> is_sorted_subset_loop(required, req_len, 0u64, published, pub_start, pub_len, 0u64)
+        false -> {
+            let remaining: @[u64] = @published[published_start..];
+            transition published_count <= remaining.length {
+                true -> covers_required_binders(@required[..required_count], @remaining[..published_count], 0u64, 0u64),
+                false -> false
+            }
+        }
     }
 }
 
@@ -747,23 +719,17 @@ public machine compute_axis_dependency(
 }
 
 public machine validate_axis_against_published(
-    req_concrete: bool,
-    req_params: @[u64],
-    req_len: u64,
-    pub_dep: ContractDepSlice,
-    pub_params: @[u64]
+    required_concrete: bool,
+    required_parameters: @[u64],
+    required_count: u64,
+    published: ContractDepSlice,
+    published_parameters: @[u64]
 ) -> u64 {
-    match pub_dep.concrete {
-        true -> STATUS_OK,
-        false ->
-            match req_concrete {
-                true -> STATUS_ERR_OMITTED_EFFECT,
-                false ->
-                    match is_sorted_subset(req_params, req_len, pub_params, pub_dep.start, pub_dep.len) {
-                        true -> STATUS_OK,
-                        false -> STATUS_ERR_OMITTED_EFFECT
-                    }
-            }
+    transition {
+        published.concrete -> STATUS_OK,
+        required_concrete -> STATUS_ERR_OMITTED_EFFECT,
+        is_sorted_subset(required_parameters, required_count, published_parameters, published.start, published.len) -> STATUS_OK,
+        _ -> STATUS_ERR_OMITTED_EFFECT
     }
 }
 

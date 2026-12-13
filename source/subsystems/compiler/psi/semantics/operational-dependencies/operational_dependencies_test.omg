@@ -261,6 +261,28 @@ public machine test_ceilings_crash_routes_and_forwarded_deps()
     require_true(out_len[0u64] == 0u64);
 }
 
+public machine test_published_parameter_window()
+    satisfies OperationalDependenciesTests::run
+    crashes? Trap
+{
+    let required: [u64; 1] = [0u64];
+    let published: [u64; 2] = [7u64, 0u64];
+    let valid: |od|::ContractDepSlice = |od|::ContractDepSlice { start: 1u64, len: 1u64, .. };
+    let truncated: |od|::ContractDepSlice = |od|::ContractDepSlice { start: 1u64, len: 2u64, .. };
+    require_true(|od|::validate_axis_against_published(false, @required[..], 1u64, valid, @published[..]) == |od|::STATUS_OK);
+    require_true(|od|::validate_axis_against_published(false, @required[..], 1u64, truncated, @published[..]) == |od|::STATUS_ERR_OMITTED_EFFECT);
+    require_true(!|od|::is_sorted_subset(@required[..], 1u64, @published[..], 1u64, 18446744073709551615u64));
+    require_true(!|od|::is_sorted_subset(@required[..], 2u64, @published[..], 0u64, 2u64));
+    require_true(|od|::is_sorted_subset(@required[..], 0u64, @published[..], 2u64, 0u64));
+    require_true(!|od|::is_sorted_subset(@required[..], 0u64, @published[..], 3u64, 0u64));
+
+    let sparse: [u64; 2] = [1u64, 5u64];
+    let packed: [u64; 6] = [9u64, 0u64, 1u64, 3u64, 5u64, 7u64];
+    require_true(|od|::is_sorted_subset(@sparse[..], 2u64, @packed[..], 1u64, 4u64));
+    require_true(!|od|::is_sorted_subset(@sparse[..], 2u64, @packed[..], 1u64, 3u64));
+    require_true(!|od|::is_sorted_subset(@sparse[..], 2u64, @packed[..], 3u64, 3u64))
+}
+
 public machine test_normalize_repeated_binders()
     satisfies OperationalDependenciesTests::run
     crashes? Trap
