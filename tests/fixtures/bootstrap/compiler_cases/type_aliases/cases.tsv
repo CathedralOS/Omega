@@ -15,3 +15,14 @@ array-target	refuse	2
 applied-target	refuse	2
 missing-target	refuse	1
 missing-semicolon	refuse	1
+callable-no-args	exit	42
+callable-forward	exit	42
+callable-private	refuse	1
+callable-direct	exit	42
+callable-unknown	refuse	2
+callable-result	refuse	2
+callable-value	refuse	2
+callable-effect	refuse	2
+callable-value-parameter	refuse	2
+callable-shared	refuse	2
+callable-imported	exit	42

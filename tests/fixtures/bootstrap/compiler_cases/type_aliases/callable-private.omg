@@ -1,0 +1,4 @@
+data Cell { value: u8; }
+public data Callback = machine(state: @mutable Cell);
+
+machine main() -> u8 { 42 }

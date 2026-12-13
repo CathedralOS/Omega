@@ -861,8 +861,31 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine alias_body(row: OmegaTypeAliasSyntax) {
-        self.demand_push_type(row.target);
+        let target: OmegaTypeReferenceSyntax = self.parser.type_references[row.target];
+        transition target.kind {
+            OmegaTypeReferenceKind::Callable -> parameters(self.parser.callable_signatures[target.payload0], 0)
+            _ -> alias_type(row.target)
+        }
+    }
+    machine alias_type(index: i32) {
+        self.demand_push_type(index);
         self.demand_drain_stacks(source);
         transition true { true -> pop() }
+    }
+    // Drain each argument separately. The work stack bounds nesting depth,
+    // independently of the number of arguments written in the signature.
+    machine parameters(row: OmegaCallableSignatureSyntax, offset: i32) {
+        transition offset < row.parameter_count {
+            true -> parameter(row, offset)
+            _ -> result(row)
+        }
+    }
+    machine parameter(row: OmegaCallableSignatureSyntax, offset: i32) {
+        self.demand_push_type(self.parser.machine_parameters[row.first_parameter + offset].type_reference);
+        self.demand_drain_stacks(source);
+        transition true { true -> parameters(row, offset + 1) }
+    }
+    machine result(row: OmegaCallableSignatureSyntax) {
+        transition row.has_return_type { 1 -> alias_type(row.return_type) _ -> pop() }
     }
 }

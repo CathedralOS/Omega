@@ -2,6 +2,13 @@
 // retain their checked referent and position. The requirement permits an
 // unguarded Trap or divergence only when it declares that ceiling. A satisfier
 // still has its own checked body and effects.
+machine OmegaScalarCompiler::concrete_unit_signature(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
+    return (row.static_parameter_count == 0) && (row.has_return_type == 0) &&
+        (row.callback_count == 0) && (row.predicate_count == 0) &&
+        (self.unit_requirement_effects(source, row.first_clause, row.clause_count) >= 0) &&
+        (self.mutable_signature_parameters(source, row.first_parameter, row.parameter_count) == 1);
+}
+
 machine OmegaScalarCompiler::check_unit_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
     transition (item.static_parameter_count == 0) &&
         (item.parent_count == 0) && (item.requirement_count == 1) {
@@ -9,9 +16,7 @@ machine OmegaScalarCompiler::check_unit_trait(@mutable self, source: @[u8], item
         _ -> unsupported()
     }
     machine signature(row: OmegaCallableSignatureSyntax) {
-        transition (row.static_parameter_count == 0) && (self.mutable_signature_parameters(source, row.first_parameter, row.parameter_count) == 1) &&
-            (row.has_return_type == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
-            (self.unit_requirement_effects(source, row.first_clause, row.clause_count) >= 0) {
+        transition self.concrete_unit_signature(source, row) {
             true -> name(item.name)
             _ -> unsupported()
         }

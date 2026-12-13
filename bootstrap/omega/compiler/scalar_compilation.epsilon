@@ -201,10 +201,19 @@ data OmegaResultFieldBound {
     strict: i32;
 }
 
+// A callable alias identifies the declaration that owns its signature.
+// It has no numeric carrier and cannot be used as a scalar by the backend.
+data OmegaAliasResolution {
+    case Unresolved;
+    case Carrier(value: i32);
+    case Callable(owner: i32);
+    case Forward(target: i32);
+    case Visiting(target: i32);
+}
+
 data OmegaScalarCompiler {
     aliases_ready: i32;
-    alias_carriers: [i32; 4096];
-    alias_links: [i32; 4096];
+    aliases: [OmegaAliasResolution; 4096];
     build: ConstructionBuildResult;
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
