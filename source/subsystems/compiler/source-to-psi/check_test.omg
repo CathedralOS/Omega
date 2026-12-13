@@ -4473,6 +4473,25 @@ machine check_exact_unsigned_order(
     require_true(!compile_and_check_mono(reversed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_crowded_match_guards(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Earlier record joins fill the guard table. Only the zero fallback
+    // lets a positive vid prove that rp was below 4095.
+    let guarded: @[u8] = "data R [copy] { val_id:u64; type_id:u16; next_tok:u64; } machine lower(x:u64)->R { R { val_id:x, type_id:0, next_tok:x } } machine scan(x:u64)->u64 { match x<4094 { true -> x, _ -> 0 } } machine emit(x:u64,y:u64) -> u64 { x } machine test(x:u64, out_ty:u16)-> R { let a0:R=lower(x); let cm:u64 = match a0.val_id > 0 && a0.next_tok < 4094 { true -> scan(a0.next_tok), _ -> 0 }; let ok_c:bool = cm >= a0.next_tok && cm < 4094 && a0.val_id > 0; let a1:R = match ok_c { true -> lower(cm + 1), _ -> R { val_id:0, type_id:0, next_tok:0 } }; let rp:u64 = scan(x); let vid:u64 = match rp < 4095 { true -> emit(x,x), _ -> 0 }; transition vid > 0 { true -> R { val_id:vid, type_id:out_ty, next_tok:rp+1 }, _ -> R { val_id:0, type_id:0, next_tok:0 } } }";
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+    let ambiguous: @[u8] = "data R [copy] { val_id:u64; type_id:u16; next_tok:u64; } machine lower(x:u64)->R { R { val_id:x, type_id:0, next_tok:x } } machine scan(x:u64)->u64 { match x<4094 { true -> x, _ -> 0 } } machine emit(x:u64,y:u64) -> u64 { x } machine test(x:u64, out_ty:u16)-> R { let a0:R=lower(x); let cm:u64 = match a0.val_id > 0 && a0.next_tok < 4094 { true -> scan(a0.next_tok), _ -> 0 }; let ok_c:bool = cm >= a0.next_tok && cm < 4094 && a0.val_id > 0; let a1:R = match ok_c { true -> lower(cm + 1), _ -> R { val_id:0, type_id:0, next_tok:0 } }; let rp:u64 = scan(x); let vid:u64 = match rp < 4095 { true -> emit(x,x), _ -> 1 }; transition vid > 0 { true -> R { val_id:vid, type_id:out_ty, next_tok:rp+1 }, _ -> R { val_id:0, type_id:0, next_tok:0 } } }";
+    require_true(!compile_and_check_mono(ambiguous, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine check_explicit_result_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

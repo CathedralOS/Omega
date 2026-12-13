@@ -2609,7 +2609,7 @@ public machine copy_cg_witness(
         requires k <= 32
         terminates by 32u64 - k
     {
-        transition k < orig && k < 32 && (cs.cg_cnt as u64) < 32 {
+        transition k < orig && k < 32 {
             true -> {
                 let g: u8 = cs.cg_guard[k];
                 let g2: u8 = cs.cg_guard2[k];
@@ -2627,8 +2627,8 @@ public machine copy_cg_witness(
                 };
                 let changed: bool = (g == src_s || g2 == src_s) && q > 0 && q != dst_s;
                 let cnt8: u8 = cs.cg_cnt;
-                match changed {
-                    true -> {
+                match {
+                    changed && cnt8 < 32 -> {
                         let c: u64 = cnt8 as u64;
                         cs.cg_guard[c] = ng;
                         cs.cg_guard2[c] = ng2;
@@ -2637,6 +2637,12 @@ public machine copy_cg_witness(
                         cs.cg_lo[c] = lo;
                         cs.cg_hi[c] = hi;
                         cs.cg_cnt = cnt8 + 1;
+                    },
+                    // A full table still has room for the binding in place
+                    // of its source. The copy preserves both guard polarities.
+                    changed -> {
+                        cs.cg_guard[k] = ng;
+                        cs.cg_guard2[k] = ng2;
                     },
                     _ -> {}
                 };
