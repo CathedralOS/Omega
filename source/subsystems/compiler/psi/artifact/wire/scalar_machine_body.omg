@@ -10,6 +10,7 @@ use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
 use terminator_wire/terminator_wire.omg as terminator;
 use block_wire/block_wire.omg as blocks;
+use machine_wire/machine_wire.omg as formation;
 
 // Operation tags from the public BlockRow schema. Proof-bearing operations
 // need their obligations and cannot be encoded as ordinary scalar leaves.
@@ -177,6 +178,7 @@ public data ScalarOperation [copy] {
 
 public data ScalarBodyResult [copy] {
     ok: bool;
+    tail_count: u64;
     cyclic: bool;
     termination_guaranteed: bool;
     next_offset: u64;
@@ -1633,6 +1635,7 @@ public machine read(
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
+        tail_count: 0,
         cyclic: false,
         termination_guaranteed: false,
         next_offset: start,
@@ -1645,22 +1648,192 @@ public machine read(
         site_count: 0,
         result: ScalarValue { id: 0, scalar_type: unknown_type() }
     };
+    mutable tails: TailSites;
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
     transition {
         decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> body,
-        // Any target, unattached, unranked, no places, claims, call formations,
-        // loan completions, content identity reshuffles or partition compositions.
-        !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 2) || (!count_is(bytes, @mutable pos, sites.length) || !formations(bytes, @mutable pos, sites, 0)) || !empty_lists(bytes, @mutable pos, 3) ->
-            body,
+        // Any target, unattached, unranked, no places or claims.
+        !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 2) -> body,
+        !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
         !read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || !check_values(table, @body, parameters, operations, arguments, 0) -> body,
+        !validate_tails(table, @body, parameters, @tails, 0, MAX_BLOCKS) -> body,
         _ -> {
+            body.tail_count = tails.count;
             body.ok = true;
             body.next_offset = pos.offset;
             body
         }
     }
+}
+
+data TailSites {
+    count: u64;
+    edges: [u64; 512];
+}
+
+// Formation sites are sorted by kind and identity. Direct operations
+// precede edge sites. Only a folded self call can reuse this frame.
+machine read_formations(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    sites: @[DirectCallSite],
+    owner: u64,
+    tails: @mutable TailSites
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let total: u64 = count.value as u64;
+    transition {
+        !count.ok || total < sites.length || total - sites.length > tails.edges.length -> false,
+        !formations(bytes, pos, sites, 0) -> false,
+        _ -> {
+            tails.count = total - sites.length;
+            edges(bytes, pos, owner, tails, 0, 0)
+        }
+    }
+
+    machine edges(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        owner: u64,
+        tails: @mutable TailSites,
+        index: u64,
+        previous: u64
+    ) -> bool
+        requires index <= MAX_BLOCKS
+        terminates by MAX_BLOCKS - index
+    {
+        transition {
+            index == tails.count -> true,
+            index >= MAX_BLOCKS -> false,
+            _ -> {
+                let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
+                let row: |formation|::CallFormationRecord = decoded.value;
+                pos.offset = decoded.offset;
+                transition {
+                    decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE -> false,
+                    !row.has_tail_callee || row.tail_callee != owner || row.site.id <= previous -> false,
+                    _ -> {
+                        tails.edges[index] = row.site.id;
+                        edges(bytes, pos, owner, tails, index + 1, row.site.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each retained edge must name exactly one jump back to the same loop
+// head. check_values independently checks the incoming argument values.
+machine validate_tails(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    params: @[ScalarValue],
+    tails: @TailSites,
+    index: u64,
+    head: u64
+) -> bool
+    requires index <= MAX_BLOCKS
+    terminates by MAX_BLOCKS - index
+{
+    transition {
+        index == tails.count -> true,
+        !body.cyclic || body.termination_guaranteed || index >= MAX_BLOCKS -> false,
+        _ -> {
+            let source: u64 = jump(table, body, tails.edges[index], 0, MAX_BLOCKS);
+            transition source < MAX_BLOCKS {
+                false -> false,
+                _ -> {
+                    let exit: ScalarExit = table.rows[source].exit;
+                    match exit {
+                        ScalarExit::Jump { successor } -> {
+                            let target: u64 = block_index(table, body, successor.target, body.block_count);
+                            transition {
+                                target >= MAX_BLOCKS || (index != 0 && target != head) || !dominates(table, target, source, body.block_count) -> false,
+                                index == 0 && !signature_matches(table, table.rows[target], params, body.parameter_count, 0) -> false,
+                                _ -> validate_tails(table, body, params, tails, index + 1, target)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine jump(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        edge: u64,
+        i: u64,
+        found: u64
+    ) -> u64
+        requires i <= MAX_BLOCKS
+        terminates by MAX_BLOCKS - i
+    {
+        transition {
+            i == body.block_count -> found,
+            i >= MAX_BLOCKS || body.first_block >= MAX_BLOCKS - i -> MAX_BLOCKS,
+            _ -> {
+                let slot: u64 = body.first_block + i;
+                let exit: ScalarExit = table.rows[slot].exit;
+                let matches: bool = match exit {
+                    ScalarExit::Jump { successor } -> successor.edge == edge,
+                    ScalarExit::Return { edge as id, value as _ } -> id == edge,
+                    ScalarExit::ReturnUnit { edge as id } -> id == edge,
+                    ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge
+                };
+                transition {
+                    !matches -> jump(table, body, edge, i + 1, found),
+                    found != MAX_BLOCKS -> MAX_BLOCKS,
+                    _ -> jump(table, body, edge, i + 1, slot)
+                }
+            }
+        }
+    }
+
+    machine dominates(
+        table: @ScalarBlocks,
+        head: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || slot >= MAX_BLOCKS -> false,
+            slot == head -> true,
+            _ -> dominates(table, head, table.parents[slot], remaining - 1)
+        }
+    }
+
+    machine signature_matches(
+        table: @ScalarBlocks,
+        row: ScalarBlock,
+        params: @[ScalarValue],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires i <= count
+        terminates by count - i
+    {
+        transition {
+            count != row.param_count -> false,
+            i == count -> true,
+            i >= params.length || i >= MAX_BLOCK_PARAMS || row.first_param >= MAX_BLOCK_PARAMS - i -> false,
+            !same_type(table.params[row.first_param + i].scalar_type, params[i].scalar_type) -> false,
+            _ -> signature_matches(table, row, params, count, i + 1)
+        }
+    }
+}
+
+machine local_formation(
+    row: |formation|::CallFormationRecord
+) -> bool {
+    let ack: |formation|::CallAcknowledgementRecord = row.acknowledgement;
+    ack.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && !ack.acknowledges_suspend && !ack.acknowledges_block && ack.suspend_modality == |formation|::TAG_MODALITY_NEVER
+        && ack.block_modality == |formation|::TAG_MODALITY_NEVER
 }
 
 machine formations(
@@ -1672,30 +1845,19 @@ machine formations(
     requires site_index <= sites.length
     terminates by sites.length - site_index
 {
-    transition {
-        site_index == sites.length -> true,
-        !byte_is(bytes, pos, 0) -> false,
+    transition site_index == sites.length {
+        true -> true,
         _ -> {
-            let op: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            // Authored operation. No suspension/blocking acknowledgements,
-            // modalities both Never, boolean suspension position, no tail annotation.
-            transition op.ok && op.value != 0 && op.value == sites[site_index].operation && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(
-                    bytes,
-                    pos,
-                    0
-                ) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && read_bool(bytes, pos) && byte_is(bytes, pos, 0) {
+            let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
+            let row: |formation|::CallFormationRecord = decoded.value;
+            pos.offset = decoded.offset;
+            transition decoded.code == |formation|::OK && local_formation(row) && row.site.tag == |formation|::TAG_CALL_SITE_OPERATION && row.site.id == sites[site_index].operation
+                    && !row.has_tail_callee {
                 true -> formations(bytes, pos, sites, site_index + 1),
                 _ -> false
             }
         }
     }
-}
-machine read_bool(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
-) -> bool {
-    let field: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    field.ok && field.value <= 1
 }
 
 // Bind the runtime call's argument use sites and result to the callee's checked

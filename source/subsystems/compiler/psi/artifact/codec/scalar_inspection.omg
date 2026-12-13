@@ -252,6 +252,9 @@ machine bodies(
                     transition {
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
+                        // Only folded self calls may carry an owner in this
+                        // unranked, unsealed profile. They promise no progress.
+                        machine_row.owns_obligations != (body.tail_count != 0) -> false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 id: machine_row.decl.machine,

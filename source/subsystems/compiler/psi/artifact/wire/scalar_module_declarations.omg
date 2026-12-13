@@ -476,7 +476,9 @@ public machine bind_graph(
     transition {
         count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, graph) -> false,
-        graph.count != count || p.offset != tables.proof_scope_end || graph.has_entry_requirements || graph.obligation_owner_count != 0 -> false,
+        // Keep the owner on each row for inspection to match to a checked
+        // folded call. The roster itself cannot establish progress.
+        graph.count != count || p.offset != tables.proof_scope_end || graph.has_entry_requirements -> false,
         _ -> bind_machines(bytes, tables, graph, 0)
     }
 }
