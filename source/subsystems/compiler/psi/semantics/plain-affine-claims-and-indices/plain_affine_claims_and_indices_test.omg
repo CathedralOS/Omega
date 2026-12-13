@@ -498,3 +498,68 @@ public machine test_claims_plan_site_tables_open_promotion()
     assert_true(!|cpt|::plan_call_is_unreachable(@plan, absent));
     assert_true(!|cpt|::site_rows_at(@transfers, absent).found);
 }
+
+machine fill_value_index_map_loop(
+    map: @mutable |irt|::ValueIndexMap,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let value_id: u64 = step + 1u64;
+            assert_true(|irt|::value_index_map_put(map, value_id, value_id * 10u64, false));
+            assert_true(|irt|::value_index_map_put(map, value_id, 999999u64, false));
+            fill_value_index_map_loop(map, step + 1u64, limit)
+        }
+    }
+}
+
+machine fill_atom_rep_map_loop(
+    map: @mutable |irt|::AtomRepMap,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let var_atom: |irt|::Atom = |irt|::Atom { is_literal: false, val: step + 1u64 };
+            let lit_zero: |irt|::Atom = |irt|::Atom { is_literal: true, val: 0u64 };
+            assert_true(|irt|::atom_rep_map_record_equal(map, var_atom, lit_zero));
+            fill_atom_rep_map_loop(map, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_index_relations_value_and_atom_rep_tables()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    mutable values: |irt|::ValueIndexMap = |irt|::value_index_map_new();
+    fill_value_index_map_loop(@mutable values, 0u64, 16u64);
+    assert_true(!values.promoted && values.entry_count == 16u64);
+    fill_value_index_map_loop(@mutable values, 16u64, 32u64);
+    assert_true(values.promoted && values.entry_count == 32u64);
+    let hit7: |irt|::ValueIndexLookup = |irt|::value_index_map_get(@values, 7u64);
+    assert_true(hit7.found && hit7.payload == 70u64);
+    assert_true(|irt|::value_index_map_put(@mutable values, 7u64, 777u64, true));
+    let updated7: |irt|::ValueIndexLookup = |irt|::value_index_map_get(@values, 7u64);
+    assert_true(updated7.found && updated7.payload == 777u64);
+    assert_true(!|irt|::value_index_map_get(@values, 999u64).found);
+
+    mutable reps: |irt|::AtomRepMap = |irt|::atom_rep_map_new();
+    fill_atom_rep_map_loop(@mutable reps, 0u64, 16u64);
+    assert_true(!reps.promoted && reps.entry_count == 16u64);
+    fill_atom_rep_map_loop(@mutable reps, 16u64, 24u64);
+    assert_true(reps.promoted && reps.entry_count == 24u64);
+    let rep19: |irt|::Atom = |irt|::atom_rep_map_representative(@reps, |irt|::Atom { is_literal: false, val: 19u64 });
+    assert_true(rep19.is_literal && rep19.val == 0u64);
+}

@@ -60,10 +60,244 @@ impl BoolFact {
     }
 }
 
+const INDEX_OPEN_TABLE_INLINE_LIMIT: usize = 16;
+
+fn hash_term(term: &Term) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(term)
+}
+
+fn hash_value_id(id: ValueId) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(id)
+}
+
+#[derive(Clone, Default)]
+struct AtomRepresentativeMap {
+    entries: Vec<(u64, Term, Term)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl AtomRepresentativeMap {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn get(&self, alias: &Term) -> Option<&Term> {
+        let hash = hash_term(alias);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_hash, existing_alias, _)| {
+                    *entry_hash == hash && existing_alias == alias
+                })
+                .map(|(_, _, representative)| representative);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing_alias, representative) = &self.entries[entry_index];
+            if *entry_hash == hash && existing_alias == alias {
+                return Some(representative);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn set(&mut self, alias: Term, representative: Term) -> bool {
+        let hash = hash_term(&alias);
+        if self.slots.is_none() {
+            if let Some((_, _, existing_rep)) =
+                self.entries
+                    .iter_mut()
+                    .find(|(entry_hash, existing_alias, _)| {
+                        *entry_hash == hash && existing_alias == &alias
+                    })
+            {
+                *existing_rep = representative;
+                return false;
+            }
+            self.entries.push((hash, alias, representative));
+            if self.entries.len() > INDEX_OPEN_TABLE_INLINE_LIMIT {
+                self.rebuild_slots((INDEX_OPEN_TABLE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, existing_alias, existing_rep) = &mut self.entries[entry_index];
+                    if *entry_hash == hash && existing_alias == &alias {
+                        *existing_rep = representative;
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, alias, representative));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+struct ValueTable<V> {
+    entries: Vec<(ValueId, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<V> Default for ValueTable<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<V> ValueTable<V> {
+    fn get(&self, key: ValueId) -> Option<&V> {
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_key, _)| *entry_key == key)
+                .map(|(_, value)| value);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_value_id(key) as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_key, value) = &self.entries[entry_index];
+            if *entry_key == key {
+                return Some(value);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: ValueId, value: V) {
+        if self.slots.is_none() {
+            if self.entries.iter().any(|(entry_key, _)| *entry_key == key) {
+                return;
+            }
+            self.entries.push((key, value));
+            if self.entries.len() > INDEX_OPEN_TABLE_INLINE_LIMIT {
+                self.rebuild_slots((INDEX_OPEN_TABLE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_value_id(key) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == key => return,
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, value));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn set(&mut self, key: ValueId, value: V) {
+        if self.slots.is_none() {
+            if let Some((_, existing)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_key, _)| *entry_key == key)
+            {
+                *existing = value;
+                return;
+            }
+            self.entries.push((key, value));
+            if self.entries.len() > INDEX_OPEN_TABLE_INLINE_LIMIT {
+                self.rebuild_slots((INDEX_OPEN_TABLE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_value_id(key) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == key => {
+                    self.entries[entry_index].1 = value;
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, value));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &(ValueId, V)> {
+        self.entries.iter()
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_value_id(entry_key) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct IndexBounds {
-    /// Representative map for atomic terms known equal (`alias -> rep`), sorted by alias.
-    equal: Vec<(Term, Term)>,
+    /// Representative map for atomic terms known equal (`alias -> rep`).
+    equal: AtomRepresentativeMap,
     /// Non-atomic equalities (`lhs == rhs`).
     equations: Vec<(Term, Term)>,
     /// Weak order facts (`a <= b`), sorted unique.
@@ -117,10 +351,10 @@ fn embed_scalar(term: &ScalarTerm) -> Option<Term> {
     within_budget(&embedded, &embedded).then_some(embedded)
 }
 
-fn representative_in<'a>(equal: &'a [(Term, Term)], term: &'a Term) -> &'a Term {
+fn representative_in<'a>(equal: &'a AtomRepresentativeMap, term: &'a Term) -> &'a Term {
     let mut current = term;
     for _ in 0..=equal.len() {
-        match sorted_get(equal, current) {
+        match equal.get(current) {
             Some(next) => current = next,
             None => break,
         }
@@ -128,7 +362,11 @@ fn representative_in<'a>(equal: &'a [(Term, Term)], term: &'a Term) -> &'a Term 
     current
 }
 
-fn record_atom_equal(equal: &mut Vec<(Term, Term)>, left_term: &Term, right_term: &Term) -> bool {
+fn record_atom_equal(
+    equal: &mut AtomRepresentativeMap,
+    left_term: &Term,
+    right_term: &Term,
+) -> bool {
     if !within_budget(left_term, right_term) {
         return false;
     }
@@ -145,9 +383,7 @@ fn record_atom_equal(equal: &mut Vec<(Term, Term)>, left_term: &Term, right_term
         _ if left_rep < right_rep => (left_rep, right_rep),
         _ => (right_rep, left_rep),
     };
-    let before = equal.len();
-    sorted_set(equal, alias, representative);
-    equal.len() != before
+    equal.set(alias, representative)
 }
 
 fn build_out_offsets(pairs: &[(u32, u32)], term_count: usize, offsets: &mut Vec<usize>) {
@@ -663,7 +899,7 @@ fn disequality_from_disjunction(parts: &[Proposition]) -> Option<(Term, Term)> {
 
 fn substitute_call_term(
     term: &Term,
-    bindings: &[(ValueId, Term)],
+    bindings: &ValueTable<Term>,
     result_id: ValueId,
     saw_result: &mut bool,
 ) -> Option<Term> {
@@ -673,14 +909,14 @@ fn substitute_call_term(
             if *value == result_id {
                 *saw_result = true;
             }
-            sorted_get(bindings, value).cloned()
+            bindings.get(*value).cloned()
         }
         Term::Embed(scalar) => match scalar.as_ref() {
             ScalarTerm::Value { id, .. } => {
                 if *id == result_id {
                     *saw_result = true;
                 }
-                sorted_get(bindings, id).cloned()
+                bindings.get(*id).cloned()
             }
             _ => None,
         },
@@ -706,7 +942,7 @@ fn substitute_call_term(
 fn substitute_call_pair(
     left: &Term,
     right: &Term,
-    bindings: &[(ValueId, Term)],
+    bindings: &ValueTable<Term>,
     result_id: ValueId,
 ) -> Option<(Term, Term)> {
     let mut saw_result = false;
@@ -718,7 +954,7 @@ fn substitute_call_pair(
 fn collect_call_ensures_facts(
     proposition: &Proposition,
     depth: usize,
-    bindings: &[(ValueId, Term)],
+    bindings: &ValueTable<Term>,
     result_id: ValueId,
     out: &mut Vec<(BoolFact, bool)>,
 ) {
@@ -826,23 +1062,6 @@ enum ValueDef {
     Block(BlockId),
 }
 
-fn sorted_get<'a, K: Ord, V>(rows: &'a [(K, V)], key: &K) -> Option<&'a V> {
-    rows.binary_search_by_key(&key, |(k, _)| k)
-        .ok()
-        .map(|position| &rows[position].1)
-}
-
-fn sorted_set<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
-    if rows.last().is_some_and(|(last, _)| *last < key) {
-        rows.push((key, value));
-        return;
-    }
-    match rows.binary_search_by_key(&&key, |(k, _)| k) {
-        Ok(position) => rows[position].1 = value,
-        Err(position) => rows.insert(position, (key, value)),
-    }
-}
-
 fn sorted_pair_contains<K: Ord>(rows: &[(K, K)], a: &K, b: &K) -> bool {
     rows.binary_search_by(|(x, y)| x.cmp(a).then_with(|| y.cmp(b)))
         .is_ok()
@@ -867,11 +1086,11 @@ fn sorted_pair_insert<K: Ord>(rows: &mut Vec<(K, K)>, a: K, b: K) -> bool {
 
 pub struct IndexRelations {
     dominators: Option<DominatorTree>,
-    /// Where each scalar `ValueId` is defined (sorted by `ValueId`).
-    definitions: Vec<(ValueId, ValueDef)>,
+    /// Where each scalar `ValueId` is defined.
+    definitions: ValueTable<ValueDef>,
     /// Exact integer term for each integer `ValueId`, expanded through
-    /// checked exact arithmetic in the same machine (sorted by `ValueId`).
-    terms: Vec<(ValueId, Term)>,
+    /// checked exact arithmetic in the same machine.
+    terms: ValueTable<Term>,
     /// Entry-level bounds from `machine.contract.requires`.
     entry_bounds: IndexBounds,
     /// Per-block closed bounds when dominating branch guards add facts beyond
@@ -886,42 +1105,34 @@ impl IndexRelations {
 
     pub fn with_module(machine: &TerminalMachine, module: Option<&TerminalModule>) -> Self {
         let dominators = checked_dominators(machine).ok();
-        let mut definitions = Vec::new();
-        let mut scalar_types = Vec::new();
+        let mut definitions = ValueTable::default();
+        let mut scalar_types = ValueTable::default();
         for value in &machine.parameters {
-            definitions.push((value.id, ValueDef::Parameter));
-            scalar_types.push((value.id, value.scalar_type));
+            definitions.insert_if_absent(value.id, ValueDef::Parameter);
+            scalar_types.insert_if_absent(value.id, value.scalar_type);
         }
         for block in &machine.blocks {
             for value in &block.parameters {
-                definitions.push((value.id, ValueDef::Block(block.id)));
-                scalar_types.push((value.id, value.scalar_type));
+                definitions.insert_if_absent(value.id, ValueDef::Block(block.id));
+                scalar_types.insert_if_absent(value.id, value.scalar_type);
             }
             for operation in &block.operations {
                 if let Some(result) = operation.result.as_scalar() {
-                    definitions.push((result.id, ValueDef::Block(block.id)));
-                    scalar_types.push((result.id, result.scalar_type));
+                    definitions.insert_if_absent(result.id, ValueDef::Block(block.id));
+                    scalar_types.insert_if_absent(result.id, result.scalar_type);
                 }
             }
         }
-        if definitions.len() > 1 {
-            definitions.sort_unstable_by_key(|(id, _)| *id);
-            definitions.dedup_by_key(|(id, _)| *id);
-        }
-        if scalar_types.len() > 1 {
-            scalar_types.sort_unstable_by_key(|(id, _)| *id);
-            scalar_types.dedup_by_key(|(id, _)| *id);
-        }
 
-        let mut terms: Vec<(ValueId, Term)> = Vec::new();
-        for &(id, ty) in &scalar_types {
+        let mut terms: ValueTable<Term> = ValueTable::default();
+        for &(id, ty) in scalar_types.iter() {
             if matches!(ty, ScalarType::Integer(_))
                 && let Some(embedded) = Term::embed(ScalarTerm::value(id, ty))
             {
-                terms.push((id, embedded));
+                terms.set(id, embedded);
             }
         }
-        let mut booleans: Vec<(ValueId, BoolFact)> = Vec::new();
+        let mut booleans: ValueTable<BoolFact> = ValueTable::default();
         for _ in 0..2 {
             for block in &machine.blocks {
                 for operation in &block.operations {
@@ -930,62 +1141,58 @@ impl IndexRelations {
                     };
                     match &operation.kind {
                         Op::IntegerConstant { value } => {
-                            sorted_set(&mut terms, result.id, Term::literal(*value));
+                            terms.set(result.id, Term::literal(*value));
                         }
                         Op::IntegerWiden { operand } | Op::IntegerExactCast { operand, .. } => {
-                            if let Some(term) = sorted_get(&terms, operand).cloned() {
-                                sorted_set(&mut terms, result.id, term);
+                            if let Some(term) = terms.get(*operand).cloned() {
+                                terms.set(result.id, term);
                             }
                         }
                         Op::ExactIntegerAdd { left, right, .. } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&terms, left).cloned(),
-                                sorted_get(&terms, right).cloned(),
-                            ) && within_budget(&a, &b)
+                            if let (Some(a), Some(b)) =
+                                (terms.get(*left).cloned(), terms.get(*right).cloned())
+                                && within_budget(&a, &b)
                             {
                                 let combined = Term::Add(Box::new(a), Box::new(b));
                                 if within_budget(&combined, &combined) {
-                                    sorted_set(&mut terms, result.id, combined);
+                                    terms.set(result.id, combined);
                                 }
                             }
                         }
                         Op::ExactIntegerSubtract { left, right, .. } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&terms, left).cloned(),
-                                sorted_get(&terms, right).cloned(),
-                            ) && within_budget(&a, &b)
+                            if let (Some(a), Some(b)) =
+                                (terms.get(*left).cloned(), terms.get(*right).cloned())
+                                && within_budget(&a, &b)
                             {
                                 let combined = Term::Subtract(Box::new(a), Box::new(b));
                                 if within_budget(&combined, &combined) {
-                                    sorted_set(&mut terms, result.id, combined);
+                                    terms.set(result.id, combined);
                                 }
                             }
                         }
                         Op::ExactIntegerMultiply { left, right, .. } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&terms, left).cloned(),
-                                sorted_get(&terms, right).cloned(),
-                            ) && within_budget(&a, &b)
+                            if let (Some(a), Some(b)) =
+                                (terms.get(*left).cloned(), terms.get(*right).cloned())
+                                && within_budget(&a, &b)
                             {
                                 let combined = Term::Multiply(Box::new(a), Box::new(b));
                                 if within_budget(&combined, &combined) {
-                                    sorted_set(&mut terms, result.id, combined);
+                                    terms.set(result.id, combined);
                                 }
                             }
                         }
                         Op::BooleanConstant { value } => {
-                            sorted_set(&mut booleans, result.id, BoolFact::Literal(*value));
+                            booleans.set(result.id, BoolFact::Literal(*value));
                         }
                         Op::BooleanNot { operand } => {
-                            if let Some(fact) = sorted_get(&booleans, operand).cloned() {
-                                sorted_set(&mut booleans, result.id, fact.negate());
+                            if let Some(fact) = booleans.get(*operand).cloned() {
+                                booleans.set(result.id, fact.negate());
                             }
                         }
                         Op::BooleanEqual { left, right } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&booleans, left).cloned(),
-                                sorted_get(&booleans, right).cloned(),
-                            ) {
+                            if let (Some(a), Some(b)) =
+                                (booleans.get(*left).cloned(), booleans.get(*right).cloned())
+                            {
                                 let combined = match (a, b) {
                                     (BoolFact::Literal(true), other)
                                     | (other, BoolFact::Literal(true)) => Some(other),
@@ -994,32 +1201,29 @@ impl IndexRelations {
                                     _ => None,
                                 };
                                 if let Some(fact) = combined {
-                                    sorted_set(&mut booleans, result.id, fact);
+                                    booleans.set(result.id, fact);
                                 }
                             }
                         }
                         Op::IntegerEqual { left, right } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&terms, left).cloned(),
-                                sorted_get(&terms, right).cloned(),
-                            ) {
-                                sorted_set(&mut booleans, result.id, BoolFact::Equal(a, b));
+                            if let (Some(a), Some(b)) =
+                                (terms.get(*left).cloned(), terms.get(*right).cloned())
+                            {
+                                booleans.set(result.id, BoolFact::Equal(a, b));
                             }
                         }
                         Op::IntegerLessThan { left, right } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&terms, left).cloned(),
-                                sorted_get(&terms, right).cloned(),
-                            ) {
-                                sorted_set(&mut booleans, result.id, BoolFact::Less(a, b));
+                            if let (Some(a), Some(b)) =
+                                (terms.get(*left).cloned(), terms.get(*right).cloned())
+                            {
+                                booleans.set(result.id, BoolFact::Less(a, b));
                             }
                         }
                         Op::IntegerLessOrEqual { left, right } => {
-                            if let (Some(a), Some(b)) = (
-                                sorted_get(&terms, left).cloned(),
-                                sorted_get(&terms, right).cloned(),
-                            ) {
-                                sorted_set(&mut booleans, result.id, BoolFact::AtMost(a, b));
+                            if let (Some(a), Some(b)) =
+                                (terms.get(*left).cloned(), terms.get(*right).cloned())
+                            {
+                                booleans.set(result.id, BoolFact::AtMost(a, b));
                             }
                         }
                         _ => {}
@@ -1096,19 +1300,19 @@ impl IndexRelations {
                     {
                         continue;
                     }
-                    let Some(result_term) = sorted_get(&terms, &result.id).cloned() else {
+                    let Some(result_term) = terms.get(result.id).cloned() else {
                         continue;
                     };
-                    let mut bindings: Vec<(ValueId, Term)> = Vec::new();
-                    sorted_set(&mut bindings, signature.id, result_term);
+                    let mut bindings: ValueTable<Term> = ValueTable::default();
+                    bindings.set(signature.id, result_term);
                     let mut valid = true;
                     for (formal, actual) in callee.parameters.iter().zip(arguments) {
-                        if sorted_get(&scalar_types, actual).copied() != Some(formal.scalar_type) {
+                        if scalar_types.get(*actual).copied() != Some(formal.scalar_type) {
                             valid = false;
                             break;
                         }
-                        if let Some(arg_term) = sorted_get(&terms, actual).cloned() {
-                            sorted_set(&mut bindings, formal.id, arg_term);
+                        if let Some(arg_term) = terms.get(*actual).cloned() {
+                            bindings.set(formal.id, arg_term);
                         }
                     }
                     if !valid {
@@ -1144,8 +1348,8 @@ impl IndexRelations {
             };
             for (parameter, argument) in destination.parameters.iter().zip(arguments) {
                 if let (Some(param_term), Some(arg_term)) = (
-                    sorted_get(&terms, &parameter.id).cloned(),
-                    sorted_get(&terms, argument).cloned(),
+                    terms.get(parameter.id).cloned(),
+                    terms.get(*argument).cloned(),
                 ) {
                     raw_edge_facts.push((slot, BoolFact::Equal(param_term, arg_term), true));
                 }
@@ -1169,7 +1373,7 @@ impl IndexRelations {
                         when_false.target,
                         &when_false.arguments,
                     );
-                    if let Some(fact) = sorted_get(&booleans, condition) {
+                    if let Some(fact) = booleans.get(*condition) {
                         if let Some(slot) = slot_of(when_true.target)
                             && incoming_count[slot] == 1
                         {
@@ -1246,7 +1450,7 @@ impl IndexRelations {
     /// vacancy keyed by `selector` still names the same runtime value after
     /// crossing an edge into `target` (never crossing its own redefinition).
     pub fn survives_into(&self, selector: ValueId, target: BlockId) -> bool {
-        match sorted_get(&self.definitions, &selector) {
+        match self.definitions.get(selector) {
             Some(ValueDef::Parameter) => true,
             Some(ValueDef::Block(def_block)) => {
                 *def_block != target
@@ -1269,7 +1473,7 @@ impl IndexRelations {
         at_b: BlockId,
         crossed: &[bool],
     ) -> bool {
-        match sorted_get(&self.definitions, &selector) {
+        match self.definitions.get(selector) {
             Some(ValueDef::Parameter) => true,
             Some(ValueDef::Block(def_block)) => {
                 let slot = usize::try_from(def_block.get())
@@ -1289,7 +1493,7 @@ impl IndexRelations {
             IndexSelector::Fixed(index) => {
                 Some(Term::literal(IntegerValue::Unsigned(u128::from(index))))
             }
-            IndexSelector::Runtime(id) => sorted_get(&self.terms, &id).cloned(),
+            IndexSelector::Runtime(id) => self.terms.get(id).cloned(),
         }
     }
 
@@ -1407,6 +1611,33 @@ mod tests {
         );
         assert_eq!(
             cycle.compare_terms(&var(11), &var(12)),
+            IndexRelation::Equal
+        );
+    }
+
+    #[test]
+    fn value_table_and_atom_representative_map_promote_past_inline_threshold() {
+        let mut values = ValueTable::default();
+        for step in (1..=36u64).rev() {
+            let id = ValueId::new(step).unwrap();
+            values.insert_if_absent(id, step * 10);
+            values.insert_if_absent(id, 999_999);
+        }
+        assert!(values.slots.is_some());
+        assert_eq!(values.get(ValueId::new(7).unwrap()), Some(&70));
+        values.set(ValueId::new(7).unwrap(), 777);
+        assert_eq!(values.get(ValueId::new(7).unwrap()), Some(&777));
+        assert_eq!(values.get(ValueId::new(999).unwrap()), None);
+
+        let mut bounds = IndexBounds::default();
+        let literal_zero = Term::literal(IntegerValue::Unsigned(0));
+        for step in (1..=24u64).rev() {
+            bounds.add_equal(var(step), literal_zero.clone());
+        }
+        assert!(bounds.equal.slots.is_some());
+        assert_eq!(bounds.representative(&var(19)), &literal_zero);
+        assert_eq!(
+            bounds.compare_terms(&var(3), &var(22)),
             IndexRelation::Equal
         );
     }
