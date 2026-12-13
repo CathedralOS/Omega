@@ -80,11 +80,29 @@ impl Source {
             if transfer.provenance.obligations != expected {
                 return Err("changed parameter obligations");
             }
-            let (kind, key) = if let ScalarType::IeeeFloat(format) = formal.scalar_type
-                && environment
-                    .constraint(keys.copy_i64)
-                    .is_some_and(|row| row.operands[0].class != formal.class)
-            {
+            // A floating-point parameter can occupy a packed register class.
+            // Derive the transfer from the target's constraints independently
+            // of the instructions emitted at this call site.
+            let direct = [
+                (Kind::CopyI64, Some(keys.copy_i64)),
+                (Kind::PackedCopy128Reg, keys.packed_copy_128_reg),
+                (Kind::PackedCopy256Reg, keys.packed_copy_256_reg),
+                (Kind::PackedCopy512Reg, keys.packed_copy_512_reg),
+            ]
+            .into_iter()
+            .find(|(_, key)| {
+                key.and_then(|key| environment.constraint(key))
+                    .is_some_and(|row| {
+                        matches!(row.operands.as_slice(), [source, target]
+                            if source.access == RegisterOperandAccess::Use
+                                && target.access == RegisterOperandAccess::Def
+                                && source.class == formal.class
+                                && target.class == formal.class)
+                    })
+            });
+            let (kind, key) = if let Some(copy) = direct {
+                copy
+            } else if let ScalarType::IeeeFloat(format) = formal.scalar_type {
                 let (to_bits, to_key, from_bits, from_key) = match format {
                     IeeeFloatFormat::Binary32 => (
                         Kind::Float32ToBits,
@@ -141,22 +159,7 @@ impl Source {
                 }
                 (from_bits, from_key)
             } else {
-                [
-                    (Kind::CopyI64, Some(keys.copy_i64)),
-                    (Kind::PackedCopy128Reg, keys.packed_copy_128_reg),
-                    (Kind::PackedCopy256Reg, keys.packed_copy_256_reg),
-                    (Kind::PackedCopy512Reg, keys.packed_copy_512_reg),
-                ]
-                .into_iter()
-                .find(|(_, key)| {
-                    key.and_then(|key| environment.constraint(key))
-                        .is_some_and(|row| {
-                            row.operands
-                                .first()
-                                .is_some_and(|operand| operand.class == formal.class)
-                        })
-                })
-                .ok_or("missing parameter transfer class")?
+                return Err("missing parameter transfer class");
             };
             let position = self.first_register + index;
             let target = VirtualRegisterId(position as u32);
