@@ -7656,6 +7656,31 @@ machine check_indexed_field_shared(
     require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
 }
 
+machine check_literal_field_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let read_last: @[u8] = "data Box { a:[u64;4]; } machine f(){let box:Box;let value:u64=box.a[3];}";
+    require_true(compile_and_check_mono(read_last, ts, prog, mono, ir, cs));
+    let store_last: @[u8] = "data Box { a:[u64;4]; } machine f(){mutable box:Box;box.a[3]=7;}";
+    require_true(compile_and_check_mono(store_last, ts, prog, mono, ir, cs));
+    let read_past: @[u8] = "data Box { a:[u64;4]; } machine f(){let box:Box;let value:u64=box.a[4];}";
+    require_true(!compile_and_check_mono(read_past, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let store_past: @[u8] = "data Box { a:[u64;4]; } machine f(){mutable box:Box;box.a[4]=7;}";
+    require_true(!compile_and_check_mono(store_past, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let shared_past: @[u8] = "data Box { a:[u64;4]; } machine f(box:@Box){let value:u64=box.a[4];}";
+    require_true(!compile_and_check_mono(shared_past, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let mut_past: @[u8] = "data Box { a:[u64;4]; } machine f(box:@mutable Box){box.a[4]=7;}";
+    require_true(!compile_and_check_mono(mut_past, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
 machine check_indexed_field_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
