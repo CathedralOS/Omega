@@ -388,6 +388,59 @@ public machine test_calls_and_control_flow(
     require_ok(cs.valid && cs.place == 200u64 && cs.path_len == 4u64 && cs.access == 3u8);
     require_ok(out_path[0u64] == 8u64 && out_path[1u64] == 9u64 && out_path[2u64] == 11u64 && out_path[3u64] == 12u64);
 
+    // With one parameter, a failed lookup must not select the surplus second argument.
+    out_path[0u64] = 99u64;
+    let missing: |calls|::CallSourceResult = |calls|::call_source(
+        @sparams[0u64..1u64],
+        @sargs[..],
+        @arg_paths[..],
+        formal,
+        @formal_paths[..],
+        @mutable out_path[..]
+    );
+    require_ok(!missing.valid && missing.place == 0u64 && out_path[0u64] == 99u64);
+    let absent: |calls|::CallSourceResult = |calls|::call_source(
+        @sparams[..],
+        @sargs[0u64..1u64],
+        @arg_paths[..],
+        formal,
+        @formal_paths[..],
+        @mutable out_path[..]
+    );
+    require_ok(!absent.valid && out_path[0u64] == 99u64);
+    let short: |calls|::CallSourceResult = |calls|::call_source(
+        @sparams[..],
+        @sargs[..],
+        @arg_paths[..],
+        formal,
+        @formal_paths[..],
+        @mutable out_path[0u64..3u64]
+    );
+    require_ok(!short.valid && out_path[0u64] == 99u64);
+    let truncated: |calls|::CallSourceResult = |calls|::call_source(
+        @sparams[..],
+        @sargs[..],
+        @arg_paths[0u64..2u64],
+        formal,
+        @formal_paths[..],
+        @mutable out_path[..]
+    );
+    require_ok(!truncated.valid && out_path[0u64] == 99u64);
+    let invalid_place: [|calls|::StructuralArgSpan; 1] = [|calls|::StructuralArgSpan { .. }];
+    let invalid: |calls|::CallSourceResult = |calls|::call_source(
+        @sparams[1u64..],
+        @invalid_place[..],
+        @arg_paths[..],
+        formal,
+        @formal_paths[..],
+        @mutable out_path[..]
+    );
+    require_ok(!invalid.valid && invalid.place == 0u64 && out_path[0u64] == 99u64);
+
+    let whole: |calls|::StructuralArgSpan = |calls|::StructuralArgSpan { place: 10u64, path_start: 0u64, path_len: 0u64, access: 1u8 };
+    let first: |calls|::CallSourceResult = |calls|::call_source(@sparams[..], @sargs[..], @arg_paths[..], whole, @formal_paths[..], @mutable out_path[..]);
+    require_ok(first.valid && first.place == 100u64 && first.path_len == 1u64 && first.access == 1u8 && out_path[0u64] == 7u64);
+
     // Dense + fallback lookups on IDs, functions, blocks, and operation count.
     let ids: [|cf|::IdRow; 3] = [
         |cf|::IdRow { id: 1u64 },

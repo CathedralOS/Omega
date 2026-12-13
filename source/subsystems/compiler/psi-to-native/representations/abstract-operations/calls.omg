@@ -172,46 +172,33 @@ public machine call_source(
     formal_path_pool: @[u64],
     out_path: @mutable [u64]
 ) -> CallSourceResult {
-    let pos: u64 = find_structural_param_position(structural_parameters, formal.place);
-    transition pos < arguments.length {
+    let position: u64 = find_structural_param_position(structural_parameters, formal.place);
+    // A missing formal returns the parameter count. A longer argument
+    // roster must never turn that sentinel into a valid position.
+    transition formal.place != 0u64 && position < structural_parameters.length && position < arguments.length {
         true -> {
-            let arg: StructuralArgSpan = arguments[pos];
-            let a_start: u64 = arg.path_start;
-            let a_len: u64 = arg.path_len;
-            let f_start: u64 = formal.path_start;
-            let f_len: u64 = formal.path_len;
-            transition a_start <= arg_path_pool.length && f_start <= formal_path_pool.length {
-                true -> {
-                    transition a_len <= arg_path_pool.length - a_start && f_len <= formal_path_pool.length - f_start {
-                        true -> {
-                            transition a_len <= out_path.length {
-                                true -> {
-                                    transition f_len <= out_path.length - a_len {
-                                        true -> {
-                                            let a_end: u64 = a_start + a_len;
-                                            let f_end: u64 = f_start + f_len;
-                                            copy_slice(@arg_path_pool[a_start..a_end], out_path, 0u64, 0u64);
-                                            copy_slice(@formal_path_pool[f_start..f_end], out_path, a_len, 0u64);
-                                            CallSourceResult {
-                                                valid: true,
-                                                place: arg.place,
-                                                path_len: a_len + f_len,
-                                                access: formal.access
-                                            }
-                                        },
-                                        _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
-                                    }
-                                },
-                                _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
-                            }
-                        },
-                        _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+            let argument: StructuralArgSpan = arguments[position];
+            transition {
+                argument.place == 0u64 -> CallSourceResult { .. },
+                argument.path_start > arg_path_pool.length || formal.path_start > formal_path_pool.length -> CallSourceResult { .. },
+                argument.path_len > arg_path_pool.length - argument.path_start -> CallSourceResult { .. },
+                formal.path_len > formal_path_pool.length - formal.path_start -> CallSourceResult { .. },
+                argument.path_len > out_path.length || formal.path_len > out_path.length - argument.path_len -> CallSourceResult { .. },
+                _ -> {
+                    let argument_end: u64 = argument.path_start + argument.path_len;
+                    let formal_end: u64 = formal.path_start + formal.path_len;
+                    copy_slice(@arg_path_pool[argument.path_start..argument_end], out_path, 0u64, 0u64);
+                    copy_slice(@formal_path_pool[formal.path_start..formal_end], out_path, argument.path_len, 0u64);
+                    CallSourceResult {
+                        valid: true,
+                        place: argument.place,
+                        path_len: argument.path_len + formal.path_len,
+                        access: formal.access
                     }
-                },
-                _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+                }
             }
         },
-        _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+        _ -> CallSourceResult { .. }
     }
 
     machine copy_slice(
@@ -228,8 +215,7 @@ public machine call_source(
                 dst[dst_off + i] = src[i];
                 copy_slice(src, dst, dst_off, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
