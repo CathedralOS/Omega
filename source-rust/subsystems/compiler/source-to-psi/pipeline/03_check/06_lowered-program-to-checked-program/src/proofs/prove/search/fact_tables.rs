@@ -332,6 +332,7 @@ pub(in crate::proofs::prove) struct BoundFacts {
     family: crate::known::ValueFamily,
     by_value: ValueFactCsr,
     disjunctions_by_value: ValueFactCsr,
+    all_disjunctions: Vec<usize>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
 
@@ -353,26 +354,32 @@ impl BoundFacts {
         let mut by_value_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
         let mut disjunction_overflow: Vec<(ValueId, usize)> = Vec::new();
+        let mut all_disjunctions: Vec<usize> = Vec::new();
         let mut fallback = Vec::new();
-        let mut seen_in_fact: Vec<usize> = Vec::new();
+        let mut seen_slot_stamp: Vec<u32> = vec![0; member_count];
+        let mut fact_stamp: u32 = 0;
 
         for (index, fact) in facts.iter().enumerate() {
-            if let Proposition::Disjunction(arms) = fact.proposition()
-                && !arms.is_empty()
-                && arms.len() <= 64
-            {
-                seen_in_fact.clear();
-                for value in unanimous_disjunction_bound_values(arms) {
-                    if !family.contains_in_namespace(value) {
-                        continue;
+            if let Proposition::Disjunction(arms) = fact.proposition() {
+                all_disjunctions.push(index);
+                if !arms.is_empty() && arms.len() <= 64 {
+                    if fact_stamp == u32::MAX {
+                        seen_slot_stamp.fill(0);
+                        fact_stamp = 0;
                     }
-                    if let Some(slot) = family.index(value) {
-                        if !seen_in_fact.contains(&slot) {
-                            seen_in_fact.push(slot);
-                            disjunction_pairs.push((slot, index));
+                    fact_stamp += 1;
+                    for value in unanimous_disjunction_bound_values(arms) {
+                        if !family.contains_in_namespace(value) {
+                            continue;
                         }
-                    } else {
-                        disjunction_overflow.push((value, index));
+                        if let Some(slot) = family.index(value) {
+                            if seen_slot_stamp[slot] != fact_stamp {
+                                seen_slot_stamp[slot] = fact_stamp;
+                                disjunction_pairs.push((slot, index));
+                            }
+                        } else {
+                            disjunction_overflow.push((value, index));
+                        }
                     }
                 }
                 continue;
@@ -406,14 +413,18 @@ impl BoundFacts {
                 }
                 _ => false,
             };
-            seen_in_fact.clear();
+            if fact_stamp == u32::MAX {
+                seen_slot_stamp.fill(0);
+                fact_stamp = 0;
+            }
+            fact_stamp += 1;
             let complete = fact.proposition().visit_value_ids(|value| {
                 if !family.contains_in_namespace(value) {
                     return;
                 }
                 if let Some(slot) = family.index(value) {
-                    if !seen_in_fact.contains(&slot) {
-                        seen_in_fact.push(slot);
+                    if seen_slot_stamp[slot] != fact_stamp {
+                        seen_slot_stamp[slot] = fact_stamp;
                         by_value_pairs.push((slot, index));
                     }
                 } else {
@@ -439,6 +450,7 @@ impl BoundFacts {
                 &disjunction_pairs,
                 disjunction_overflow,
             ),
+            all_disjunctions,
             family,
             fallback,
         }
@@ -459,6 +471,10 @@ impl BoundFacts {
 
     pub(in crate::proofs::prove) fn disjunctions(&self, value: ValueId) -> &[usize] {
         self.disjunctions_by_value.get(&self.family, value)
+    }
+
+    pub(in crate::proofs::prove) fn all_disjunctions(&self) -> &[usize] {
+        &self.all_disjunctions
     }
 
     pub(in crate::proofs::prove) fn next(
@@ -525,59 +541,69 @@ fn direct_scalar_bound_values(
         .flatten()
 }
 
-fn arm_direct_bound_directions<'a>(
-    arm: &'a Proposition,
-    target: ValueId,
-    stack: &mut Vec<&'a Proposition>,
-) -> (bool, bool) {
-    let (mut has_lower, mut has_upper) = (false, false);
-    stack.clear();
-    stack.push(arm);
-    while let Some(current) = stack.pop() {
-        if let Proposition::Conjunction(parts) = current {
-            stack.extend(parts.iter());
-            continue;
-        }
-        for (_, lower, upper) in
-            direct_scalar_bound_values(current).filter(|&(id, _, _)| id == target)
-        {
-            has_lower |= lower;
-            has_upper |= upper;
-            if has_lower && has_upper {
-                return (true, true);
-            }
-        }
-    }
-    (has_lower, has_upper)
-}
-
 fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
-    let mut candidates = Vec::new();
+    struct CandidateBounds {
+        value: ValueId,
+        all_lower: bool,
+        all_upper: bool,
+        arm_lower: bool,
+        arm_upper: bool,
+    }
+
+    let mut candidates: Vec<CandidateBounds> = Vec::new();
     let mut stack = vec![&arms[0]];
     while let Some(current) = stack.pop() {
         if let Proposition::Conjunction(parts) = current {
             stack.extend(parts.iter());
             continue;
         }
-        for (id, _, _) in direct_scalar_bound_values(current) {
-            if !candidates.contains(&id) {
-                candidates.push(id);
+        for (value, lower, upper) in direct_scalar_bound_values(current) {
+            if let Some(entry) = candidates.iter_mut().find(|entry| entry.value == value) {
+                entry.all_lower |= lower;
+                entry.all_upper |= upper;
+            } else {
+                candidates.push(CandidateBounds {
+                    value,
+                    all_lower: lower,
+                    all_upper: upper,
+                    arm_lower: false,
+                    arm_upper: false,
+                });
             }
         }
     }
-    candidates.retain(|&id| {
-        let (mut all_lower, mut all_upper) = (true, true);
-        for arm in arms {
-            let (lower, upper) = arm_direct_bound_directions(arm, id, &mut stack);
-            all_lower &= lower;
-            all_upper &= upper;
-            if !all_lower && !all_upper {
-                return false;
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    for arm in &arms[1..] {
+        for entry in &mut candidates {
+            entry.arm_lower = false;
+            entry.arm_upper = false;
+        }
+        stack.clear();
+        stack.push(arm);
+        while let Some(current) = stack.pop() {
+            if let Proposition::Conjunction(parts) = current {
+                stack.extend(parts.iter());
+                continue;
+            }
+            for (value, lower, upper) in direct_scalar_bound_values(current) {
+                if let Some(entry) = candidates.iter_mut().find(|entry| entry.value == value) {
+                    entry.arm_lower |= lower;
+                    entry.arm_upper |= upper;
+                }
             }
         }
-        true
-    });
-    candidates
+        candidates.retain_mut(|entry| {
+            entry.all_lower &= entry.arm_lower;
+            entry.all_upper &= entry.arm_upper;
+            entry.all_lower || entry.all_upper
+        });
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+    }
+    candidates.into_iter().map(|entry| entry.value).collect()
 }
 
 /// Searches started during one explicit proof invocation. Callers retain the
@@ -833,5 +859,42 @@ mod csr_tests {
         assert_eq!(csr.get(&family, v5), &[3, 8]);
         assert!(csr.get(&family, v6).is_empty());
         assert!(csr.get(&family, out_of_ns).is_empty());
+    }
+
+    #[test]
+    fn unanimous_disjunction_bound_values_tracks_per_side_unanimity() {
+        let integer =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap();
+        let u64_ty = ScalarType::Integer(integer);
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let t1 = ScalarTerm::value(v1, u64_ty);
+        let t2 = ScalarTerm::value(v2, u64_ty);
+        let t3 = ScalarTerm::value(v3, u64_ty);
+        let c0 =
+            ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Unsigned(0)).unwrap();
+        let c5 =
+            ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Unsigned(5)).unwrap();
+        let c10 =
+            ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Unsigned(10)).unwrap();
+
+        // Arm 0 bounds v1 (upper), v2 (lower + upper via Eq), v3 (lower).
+        // Arm 1 bounds v1 (upper), v2 (lower only), v3 (upper only -> drops out).
+        let arms = [
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(t1.clone(), c5.clone()),
+                Proposition::Equal(t2.clone(), c5.clone()),
+                Proposition::LessOrEqual(c0.clone(), t3.clone()),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::LessThan(t1, c10.clone()),
+                Proposition::LessOrEqual(c0, t2),
+                Proposition::LessOrEqual(t3, c10),
+            ]),
+        ];
+        // Stack traversal pops conjunction parts from right to left (v3, v2, v1); v3 drops out.
+        assert_eq!(super::unanimous_disjunction_bound_values(&arms), &[v2, v1]);
     }
 }

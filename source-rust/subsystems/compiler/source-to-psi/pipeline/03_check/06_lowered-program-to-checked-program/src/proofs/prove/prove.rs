@@ -1552,10 +1552,12 @@ impl<'a> Prover<'a> {
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
         let mut compared = Vec::new();
         if try_lower || try_upper {
-            for fact in &self.facts {
-                if matches!(fact.proposition(), Proposition::Disjunction(_)) {
-                    compared_literals(fact.proposition(), &subject, &mut compared);
-                }
+            for &fact_index in self.bound_facts.all_disjunctions() {
+                compared_literals(
+                    self.facts[fact_index].proposition(),
+                    &subject,
+                    &mut compared,
+                );
             }
         }
         let mut candidates = Vec::new();
@@ -1980,10 +1982,7 @@ impl<'a> Prover<'a> {
                 });
         }
         if (!self.branch || self.remaining_case_combinations > 0)
-            && (self
-                .facts
-                .iter()
-                .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
+            && (!self.bound_facts.all_disjunctions().is_empty()
                 || (matches!(goal, Proposition::Falsehood)
                     && self.active_cuts.is_empty()
                     && self.facts.len() >= 6))
