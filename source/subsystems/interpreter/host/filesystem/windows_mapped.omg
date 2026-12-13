@@ -1,0 +1,976 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/windows/mapped.rs`
+// and the guest handle table, readonly record translation, and call argument/result
+// mediation logic of
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/windows/windows.rs`.
+//
+// Implements the isolated guest Windows HANDLE table (lowest-slot reuse and
+// Uncertain close tombstones), UTF-16 WCHAR NUL-terminator validation,
+// `NtOpenFile` `OBJECT_ATTRIBUTES` / `UNICODE_STRING` / operand contract
+// validation and root-handle translation, direct Windows call argument/result/
+// output-scalar mediation, and confined `WindowsFilesystemImport` mapped
+// admission, directory staging byte extents, WideCharToMultiByte bounds,
+// LockFileEx zeroed OVERLAPPED checking, and lockstep sorted UTF-16 extraction.
+
+use filesystem.omg as fs_core;
+use windows_contracts.omg as win_contracts;
+
+public const HANDLE_SLOT_EMPTY: u8 = 0u8;
+public const HANDLE_SLOT_OPEN: u8 = 1u8;
+public const HANDLE_SLOT_UNCERTAIN: u8 = 2u8;
+
+public const FIRST_GUEST_WINDOWS_HANDLE: i64 = 3i64;
+public const MAX_WINDOWS_HANDLE_SLOT_INDEX: u64 = 9223372036854775804u64;
+
+public const HANDLE_TRANSLATE_OK: u8 = 0u8;
+public const HANDLE_TRANSLATE_UNCERTAIN: u8 = 1u8;
+public const HANDLE_TRANSLATE_UNKNOWN: u8 = 2u8;
+
+public const WIN_CALL_OK: u8 = 0u8;
+public const WIN_CALL_ERR_NAMESPACE: u8 = 1u8;
+public const WIN_CALL_ERR_SCALAR_ARGS: u8 = 2u8;
+public const WIN_CALL_ERR_HANDLE_TRANSLATE: u8 = 3u8;
+public const WIN_CALL_ERR_HANDLE_EXHAUSTED: u8 = 4u8;
+public const WIN_CALL_ERR_INVALID_OUTPUT_HANDLE: u8 = 5u8;
+
+public const WIN_MAPPED_ADMIT_NONE: u8 = 0u8;
+public const WIN_MAPPED_ADMIT_OK: u8 = 1u8;
+public const WIN_MAPPED_ADMIT_ERR_PIPE_FORBIDDEN: u8 = 2u8;
+public const WIN_MAPPED_ADMIT_ERR_SERVICES: u8 = 3u8;
+public const WIN_MAPPED_ADMIT_ERR_MISSING_LAYOUT: u8 = 4u8;
+public const WIN_MAPPED_ADMIT_ERR_OPEN_RELATIVE_FIELDS: u8 = 5u8;
+
+public data WindowsHandleSlot [copy] {
+    state: u8;
+    native_handle: i64;
+}
+
+public data WindowsHandleTableState [copy] {
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data WindowsHandleAcquireResult [copy] {
+    succeeded: bool;
+    guest_handle: i64;
+    table_state: WindowsHandleTableState;
+}
+
+public data WindowsHandleTranslateResult [copy] {
+    status: u8;
+    native_handle: i64;
+}
+
+public data UnicodeLengthResult [copy] {
+    is_valid: bool;
+    utf16_unit_count: u64;
+}
+
+public data WindowsCallArgumentResult [copy] {
+    status: u8;
+    has_translated_handle: bool;
+    handle_argument_index: u64;
+    translated_native_handle: i64;
+}
+
+public data WindowsCallResultOutcome [copy] {
+    status: u8;
+    returned_value: i64;
+    table_state: WindowsHandleTableState;
+}
+
+public data WindowsOutputScalarResult [copy] {
+    status: u8;
+    replaced: bool;
+    guest_handle: i64;
+    table_state: WindowsHandleTableState;
+}
+
+public data WindowsMappedAdmissionResult [copy] {
+    status: u8;
+    symbol_id: u8;
+    effect: u8;
+    requires_original_storage: bool;
+    confined: bool;
+}
+
+public data WindowsWideConvertBoundsResult [copy] {
+    is_valid: bool;
+    source_byte_count: u64;
+    destination_byte_count: u64;
+}
+
+public data SortedUtf16Entry [copy] {
+    element_index: u64;
+    code_unit: u16;
+}
+
+// Mirrors `windows/windows.rs::Handles::translate`.
+public machine translate_windows_guest_handle(
+    slots: @[WindowsHandleSlot],
+    active_length: u64,
+    guest_handle: i64
+) -> WindowsHandleTranslateResult
+    requires active_length <= slots.length
+{
+    match guest_handle == 0i64 {
+        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_OK, native_handle: 0i64 },
+        false ->
+            match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+                false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 },
+                true -> {
+                    let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
+                    match slot_index < active_length {
+                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 },
+                        true -> {
+                            let slot: WindowsHandleSlot = slots[slot_index];
+                            match slot.state == HANDLE_SLOT_OPEN {
+                                true -> WindowsHandleTranslateResult {
+                                        status: HANDLE_TRANSLATE_OK,
+                                        native_handle: slot.native_handle
+                                    },
+                                false ->
+                                    match slot.state == HANDLE_SLOT_UNCERTAIN {
+                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 },
+                                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine acquire_windows_handle_scan(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    native_handle: i64,
+    scan_index: u64
+) -> WindowsHandleAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    requires scan_index <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+    terminates by table_state.active_length - scan_index
+{
+    match scan_index < table_state.active_length {
+        true ->
+            match slots[scan_index].state == HANDLE_SLOT_EMPTY {
+                true ->
+                    match scan_index <= MAX_WINDOWS_HANDLE_SLOT_INDEX {
+                        true -> {
+                            slots[scan_index] = WindowsHandleSlot { state: HANDLE_SLOT_OPEN, native_handle: native_handle };
+                            WindowsHandleAcquireResult {
+                                succeeded: true,
+                                guest_handle: (scan_index as i64) + FIRST_GUEST_WINDOWS_HANDLE,
+                                table_state: WindowsHandleTableState {
+                                    active_length: table_state.active_length,
+                                    first_free_slot: scan_index + 1u64
+                                }
+                            }
+                        },
+                        false -> WindowsHandleAcquireResult {
+                                succeeded: false,
+                                guest_handle: -1i64,
+                                table_state: table_state
+                            }
+                    },
+                false -> acquire_windows_handle_scan(slots, table_state, native_handle, scan_index + 1u64)
+            },
+        false ->
+            match table_state.active_length < slots.length && table_state.active_length <= MAX_WINDOWS_HANDLE_SLOT_INDEX {
+                true -> {
+                    let appended_index: u64 = table_state.active_length;
+                    slots[appended_index] = WindowsHandleSlot { state: HANDLE_SLOT_OPEN, native_handle: native_handle };
+                    let next_length: u64 = appended_index + 1u64;
+                    WindowsHandleAcquireResult {
+                        succeeded: true,
+                        guest_handle: (appended_index as i64) + FIRST_GUEST_WINDOWS_HANDLE,
+                        table_state: WindowsHandleTableState { active_length: next_length, first_free_slot: next_length }
+                    }
+                },
+                false -> WindowsHandleAcquireResult {
+                        succeeded: false,
+                        guest_handle: -1i64,
+                        table_state: table_state
+                    }
+            }
+    }
+}
+
+// Mirrors `windows/windows.rs::Handles::acquire`.
+public machine acquire_windows_guest_handle(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    native_handle: i64
+) -> WindowsHandleAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    match native_handle == 0i64 || native_handle == -1i64 {
+        true -> WindowsHandleAcquireResult {
+                succeeded: true,
+                guest_handle: native_handle,
+                table_state: table_state
+            },
+        false -> acquire_windows_handle_scan(slots, table_state, native_handle, table_state.first_free_slot)
+    }
+}
+
+// Mirrors `windows/windows.rs::Handles::close_succeeded`.
+public machine close_windows_handle_succeeded(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    guest_handle: i64
+) -> WindowsHandleTableState
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.active_length <= slots.length
+    ensures result.first_free_slot <= result.active_length
+{
+    match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+        false -> table_state,
+        true -> {
+            let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
+            match slot_index < table_state.active_length {
+                false -> table_state,
+                true -> {
+                    slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_EMPTY, native_handle: 0i64 };
+                    match slot_index < table_state.first_free_slot {
+                        true -> WindowsHandleTableState {
+                                active_length: table_state.active_length,
+                                first_free_slot: slot_index
+                            },
+                        false -> table_state
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `windows/windows.rs::Handles::mark_uncertain`.
+public machine mark_windows_handle_uncertain(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    guest_handle: i64
+) -> WindowsHandleTableState
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.active_length <= slots.length
+    ensures result.first_free_slot <= result.active_length
+{
+    match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+        false -> table_state,
+        true -> {
+            let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
+            match slot_index < slots.length {
+                false -> table_state,
+                true ->
+                    match slot_index < table_state.active_length {
+                        true -> {
+                            slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_UNCERTAIN, native_handle: 0i64 };
+                            table_state
+                        },
+                        false -> {
+                            let previous_length: u64 = table_state.active_length;
+                            clear_gap_slots(slots, previous_length, slot_index);
+                            slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_UNCERTAIN, native_handle: 0i64 };
+                            WindowsHandleTableState {
+                                active_length: slot_index + 1u64,
+                                first_free_slot: table_state.first_free_slot
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine clear_gap_slots(
+        gap_slots: @mutable [WindowsHandleSlot],
+        cursor_index: u64,
+        limit_index: u64
+    )
+        requires limit_index <= gap_slots.length && cursor_index <= limit_index
+        terminates by limit_index - cursor_index
+    {
+        transition cursor_index < limit_index {
+            false -> {},
+            true -> {
+                gap_slots[cursor_index] = WindowsHandleSlot { state: HANDLE_SLOT_EMPTY, native_handle: 0i64 };
+                clear_gap_slots(gap_slots, cursor_index + 1u64, limit_index)
+            }
+        }
+    }
+}
+
+// Mirrors `windows/windows.rs::Call::path_argument`.
+public machine is_windows_path_argument(
+    effect: u8,
+    path_count: u64,
+    argument_index: u64
+) -> bool {
+    match effect == |win_contracts|::WIN_EFFECT_ACQUIRE {
+        true -> argument_index == 0u64,
+        false ->
+            match effect == |win_contracts|::WIN_EFFECT_PATH || effect == |win_contracts|::WIN_EFFECT_HARD_LINK {
+                true -> argument_index < path_count,
+                false -> false
+            }
+    }
+}
+
+// Mirrors `windows/windows.rs::validate_wide_path_bytes`.
+public machine validate_wide_path_bytes(
+    raw_bytes: @[u8]
+) -> bool {
+    match (raw_bytes.length & 1u64) == 0u64 {
+        false -> false,
+        true -> scan_wide_nul_loop(raw_bytes, 0u64)
+    }
+
+    machine scan_wide_nul_loop(
+        bytes: @[u8],
+        pair_offset: u64
+    ) -> bool
+        requires pair_offset <= bytes.length
+        terminates by bytes.length - pair_offset
+    {
+        transition pair_offset < bytes.length {
+            false -> false,
+            true -> {
+                let second_offset: u64 = pair_offset + 1u64;
+                match second_offset < bytes.length {
+                    false -> false,
+                    true ->
+                        match bytes[pair_offset] == 0u8 && bytes[second_offset] == 0u8 {
+                            true -> true,
+                            false -> scan_wide_nul_loop(bytes, second_offset + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `windows/windows.rs::Call::validate_path`.
+public machine validate_windows_call_path(
+    effect: u8,
+    path_count: u64,
+    argument_index: u64,
+    raw_bytes: @[u8]
+) -> bool {
+    match is_windows_path_argument(effect, path_count, argument_index) {
+        false -> true,
+        true -> validate_wide_path_bytes(raw_bytes)
+    }
+}
+
+// Mirrors `windows/windows.rs::Call::readonly_record_argument`.
+public machine is_windows_readonly_record_argument(
+    effect: u8,
+    argument_index: u64
+) -> bool {
+    (effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE && argument_index == 1u64) || (effect == |win_contracts|::WIN_EFFECT_DISPOSITION && argument_index == 0u64)
+}
+
+// Mirrors `windows/windows.rs::Call::prepare_readonly_record` disposition check.
+public machine validate_windows_disposition_bytes(
+    record_bytes: @[u8]
+) -> bool {
+    record_bytes.length == 1u64 && record_bytes[0u64] == 1u8
+}
+
+// Mirrors `windows/windows.rs::validate_open_relative_attributes`.
+public machine validate_open_relative_attributes(
+    record_length: u32,
+    root_guest_handle: i64,
+    attributes_flags: u32,
+    security_descriptor_address: u64,
+    quality_of_service_address: u64
+) -> bool {
+    record_length == 48u32 && root_guest_handle != 0i64 && root_guest_handle != -1i64 && attributes_flags == 4096u32 && security_descriptor_address == 0u64
+        && quality_of_service_address == 0u64
+}
+
+// Mirrors `windows/windows.rs::validate_open_relative_unicode`.
+public machine validate_open_relative_unicode(
+    name_byte_length: u16,
+    name_byte_capacity: u16
+) -> UnicodeLengthResult {
+    match name_byte_length > 0u16 && name_byte_length <= 8190u16 && (name_byte_length & 1u16) == 0u16 && name_byte_capacity == 8192u16 {
+        true -> UnicodeLengthResult {
+                is_valid: true,
+                utf16_unit_count: (name_byte_length / 2u16) as u64
+            },
+        false -> UnicodeLengthResult { is_valid: false, utf16_unit_count: 0u64 }
+    }
+}
+
+// Mirrors `windows/windows.rs::validate_open_relative_operands`.
+public machine validate_open_relative_operands(
+    desired_access: u32,
+    share_access: u32,
+    open_options: u32
+) -> bool {
+    (desired_access == 1114240u32 || desired_access == 1114241u32) && share_access == 7u32 && open_options == 2113568u32
+}
+
+machine read_le_u16(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
+{
+    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    let low_0: u32 = bytes[offset] as u32;
+    let low_1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let high_0: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let high_1: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    low_0 | low_1 | high_0 | high_1
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+{
+    let low_word: u64 = read_le_u32(bytes, offset) as u64;
+    let high_word: u64 = read_le_u32(bytes, offset + 4u64) as u64;
+    low_word | (high_word << 32u64)
+}
+
+machine write_le_u64(
+    bytes: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+{
+    bytes[offset] = (value & 255u64) as u8;
+    bytes[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+    bytes[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+    bytes[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+    bytes[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+    bytes[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+    bytes[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+    bytes[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+machine u64_to_i64_bits(
+    raw_bits: u64
+) -> i64 {
+    match raw_bits <= 9223372036854775807u64 {
+        true -> raw_bits as i64,
+        false -> ((raw_bits - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
+    }
+}
+
+machine i64_to_u64_bits(
+    signed_value: i64
+) -> u64 {
+    match signed_value >= 0i64 {
+        true -> signed_value as u64,
+        false -> (((signed_value + 9223372036854775807i64) + 1i64) as u64) + 9223372036854775808u64
+    }
+}
+
+// Mirrors `windows/windows.rs::translate_attributes`: validates the 16-byte
+// `UNICODE_STRING`, 8192-byte WCHAR buffer length, and 48-byte
+// `OBJECT_ATTRIBUTES`, translates the root guest handle at bytes `[8..16]`,
+// and writes the native handle back in place.
+public machine translate_open_relative_attributes_buffer(
+    unicode_bytes: @[u8],
+    character_buffer_byte_length: u64,
+    attributes_bytes: @mutable [u8],
+    slots: @[WindowsHandleSlot],
+    active_length: u64
+) -> bool
+    requires active_length <= slots.length
+{
+    match unicode_bytes.length != 16u64 || character_buffer_byte_length != 8192u64 || attributes_bytes.length != 48u64 {
+        true -> false,
+        false -> {
+            let name_length: u16 = read_le_u16(unicode_bytes, 0u64);
+            let name_capacity: u16 = read_le_u16(unicode_bytes, 2u64);
+            let unicode_check: UnicodeLengthResult = validate_open_relative_unicode(name_length, name_capacity);
+            match !unicode_check.is_valid {
+                true -> false,
+                false -> {
+                    let record_length: u32 = read_le_u32(@attributes_bytes[..], 0u64);
+                    let guest_bits: u64 = read_le_u64(@attributes_bytes[..], 8u64);
+                    let guest_handle: i64 = u64_to_i64_bits(guest_bits);
+                    let attr_flags: u32 = read_le_u32(@attributes_bytes[..], 24u64);
+                    let security_addr: u64 = read_le_u64(@attributes_bytes[..], 32u64);
+                    let qos_addr: u64 = read_le_u64(@attributes_bytes[..], 40u64);
+                    match !validate_open_relative_attributes(record_length, guest_handle, attr_flags, security_addr, qos_addr) {
+                        true -> false,
+                        false -> {
+                            let translated: WindowsHandleTranslateResult = translate_windows_guest_handle(slots, active_length, guest_handle);
+                            match translated.status != HANDLE_TRANSLATE_OK {
+                                true -> false,
+                                false -> {
+                                    write_le_u64(attributes_bytes, 8u64, i64_to_u64_bits(translated.native_handle));
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `windows/windows.rs::Call::arguments`.
+public machine translate_windows_call_arguments(
+    contract: |win_contracts|::WindowsContractMatch,
+    namespace_status: u8,
+    slots: @[WindowsHandleSlot],
+    active_length: u64,
+    arguments: @[|win_contracts|::WindowsScalarArg]
+) -> WindowsCallArgumentResult
+    requires active_length <= slots.length
+{
+    match namespace_status != |fs_core|::NAMESPACE_STATUS_OK {
+        true ->
+            WindowsCallArgumentResult {
+                status: WIN_CALL_ERR_NAMESPACE,
+                has_translated_handle: false,
+                handle_argument_index: 0u64,
+                translated_native_handle: 0i64
+            },
+        false ->
+            match !|win_contracts|::validate_windows_scalar_arguments(contract, arguments, false) {
+                true ->
+                    WindowsCallArgumentResult {
+                        status: WIN_CALL_ERR_SCALAR_ARGS,
+                        has_translated_handle: false,
+                        handle_argument_index: 0u64,
+                        translated_native_handle: 0i64
+                    },
+                false -> {
+                    let skips_handle: bool = contract.effect == |win_contracts|::WIN_EFFECT_ACQUIRE || contract.effect == |win_contracts|::WIN_EFFECT_PATH
+                        || contract.effect == |win_contracts|::WIN_EFFECT_PIPE || contract.effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE;
+                    match skips_handle {
+                        true ->
+                            WindowsCallArgumentResult {
+                                status: WIN_CALL_OK,
+                                has_translated_handle: false,
+                                handle_argument_index: 0u64,
+                                translated_native_handle: 0i64
+                            },
+                        false -> {
+                            let handle_index: u64 = match contract.effect == |win_contracts|::WIN_EFFECT_DUPLICATE {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            match handle_index < arguments.length && !arguments[handle_index].is_unsigned {
+                                false ->
+                                    WindowsCallArgumentResult {
+                                        status: WIN_CALL_ERR_HANDLE_TRANSLATE,
+                                        has_translated_handle: false,
+                                        handle_argument_index: handle_index,
+                                        translated_native_handle: 0i64
+                                    },
+                                true -> {
+                                    let translated: WindowsHandleTranslateResult = translate_windows_guest_handle(
+                                        slots,
+                                        active_length,
+                                        arguments[handle_index].signed_value
+                                    );
+                                    match translated.status != HANDLE_TRANSLATE_OK {
+                                        true ->
+                                            WindowsCallArgumentResult {
+                                                status: WIN_CALL_ERR_HANDLE_TRANSLATE,
+                                                has_translated_handle: false,
+                                                handle_argument_index: handle_index,
+                                                translated_native_handle: 0i64
+                                            },
+                                        false ->
+                                            WindowsCallArgumentResult {
+                                                status: WIN_CALL_OK,
+                                                has_translated_handle: true,
+                                                handle_argument_index: handle_index,
+                                                translated_native_handle: translated.native_handle
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `windows/windows.rs::Call::result`.
+public machine translate_windows_call_result(
+    effect: u8,
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    closed_guest_handle: i64,
+    native_result_value: i64
+) -> WindowsCallResultOutcome
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    match effect == |win_contracts|::WIN_EFFECT_ACQUIRE || effect == |win_contracts|::WIN_EFFECT_REOPEN {
+        true -> {
+            let acquired: WindowsHandleAcquireResult = acquire_windows_guest_handle(slots, table_state, native_result_value);
+            match acquired.succeeded {
+                true -> WindowsCallResultOutcome {
+                        status: WIN_CALL_OK,
+                        returned_value: acquired.guest_handle,
+                        table_state: acquired.table_state
+                    },
+                false -> WindowsCallResultOutcome {
+                        status: WIN_CALL_ERR_HANDLE_EXHAUSTED,
+                        returned_value: -1i64,
+                        table_state: acquired.table_state
+                    }
+            }
+        },
+        false ->
+            match effect == |win_contracts|::WIN_EFFECT_CLOSE {
+                true ->
+                    match closed_guest_handle == 0i64 {
+                        true -> WindowsCallResultOutcome {
+                                status: WIN_CALL_OK,
+                                returned_value: native_result_value,
+                                table_state: table_state
+                            },
+                        false ->
+                            match native_result_value != 0i64 {
+                                true -> {
+                                    let next_state: WindowsHandleTableState = close_windows_handle_succeeded(slots, table_state, closed_guest_handle);
+                                    WindowsCallResultOutcome {
+                                        status: WIN_CALL_OK,
+                                        returned_value: native_result_value,
+                                        table_state: next_state
+                                    }
+                                },
+                                false -> {
+                                    let next_state: WindowsHandleTableState = mark_windows_handle_uncertain(slots, table_state, closed_guest_handle);
+                                    WindowsCallResultOutcome {
+                                        status: WIN_CALL_OK,
+                                        returned_value: native_result_value,
+                                        table_state: next_state
+                                    }
+                                }
+                            }
+                    },
+                false -> WindowsCallResultOutcome {
+                        status: WIN_CALL_OK,
+                        returned_value: native_result_value,
+                        table_state: table_state
+                    }
+            }
+    }
+}
+
+// Mirrors `windows/windows.rs::Call::output_scalar`.
+public machine translate_windows_output_scalar(
+    effect: u8,
+    argument_index: u64,
+    native_output_handle: i64,
+    completion_status: i64,
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState
+) -> WindowsOutputScalarResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    let nt_open_succeeded: bool = effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE && argument_index == 0u64 && completion_status == 0i64;
+    let win32_acquire_succeeded: bool = ((effect == |win_contracts|::WIN_EFFECT_DUPLICATE && argument_index == 0u64) || (effect == |win_contracts|::WIN_EFFECT_PIPE
+        && argument_index < 2u64)) && completion_status != 0i64;
+    match nt_open_succeeded || win32_acquire_succeeded {
+        false -> WindowsOutputScalarResult {
+                status: WIN_CALL_OK,
+                replaced: false,
+                guest_handle: 0i64,
+                table_state: table_state
+            },
+        true ->
+            match native_output_handle == 0i64 || native_output_handle == -1i64 {
+                true -> WindowsOutputScalarResult {
+                        status: WIN_CALL_ERR_INVALID_OUTPUT_HANDLE,
+                        replaced: false,
+                        guest_handle: 0i64,
+                        table_state: table_state
+                    },
+                false -> {
+                    let acquired: WindowsHandleAcquireResult = acquire_windows_guest_handle(slots, table_state, native_output_handle);
+                    match acquired.succeeded {
+                        true ->
+                            WindowsOutputScalarResult {
+                                status: WIN_CALL_OK,
+                                replaced: true,
+                                guest_handle: acquired.guest_handle,
+                                table_state: acquired.table_state
+                            },
+                        false ->
+                            WindowsOutputScalarResult {
+                                status: WIN_CALL_ERR_HANDLE_EXHAUSTED,
+                                replaced: false,
+                                guest_handle: -1i64,
+                                table_state: acquired.table_state
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `windows/mapped.rs::WindowsFilesystemImport::admit`.
+public machine admit_windows_mapped_import(
+    policy: |fs_core|::FilesystemContextPolicy,
+    target_profile: u8,
+    host_profile: u8,
+    contract: |win_contracts|::WindowsContractMatch,
+    service_admission_status: u8,
+    aggregate_layouts_present: bool,
+    open_relative_fields_valid: bool
+) -> WindowsMappedAdmissionResult {
+    let empty_result: WindowsMappedAdmissionResult = WindowsMappedAdmissionResult {
+        status: WIN_MAPPED_ADMIT_NONE,
+        symbol_id: |win_contracts|::WIN_SYM_NONE,
+        effect: |win_contracts|::WIN_EFFECT_NONE,
+        requires_original_storage: false,
+        confined: |fs_core|::is_context_confined(policy)
+    };
+    match !policy.mapped || !|win_contracts|::matching_windows_host(target_profile, host_profile) || contract.status != |win_contracts|::WIN_CONTRACT_OK {
+        true -> empty_result,
+        false ->
+            match contract.effect == |win_contracts|::WIN_EFFECT_PIPE {
+                true ->
+                    WindowsMappedAdmissionResult {
+                        status: WIN_MAPPED_ADMIT_ERR_PIPE_FORBIDDEN,
+                        symbol_id: contract.symbol_id,
+                        effect: contract.effect,
+                        requires_original_storage: false,
+                        confined: |fs_core|::is_context_confined(policy)
+                    },
+                false ->
+                    match service_admission_status != |fs_core|::NAMESPACE_STATUS_OK {
+                        true ->
+                            WindowsMappedAdmissionResult {
+                                status: WIN_MAPPED_ADMIT_ERR_SERVICES,
+                                symbol_id: contract.symbol_id,
+                                effect: contract.effect,
+                                requires_original_storage: false,
+                                confined: |fs_core|::is_context_confined(policy)
+                            },
+                        false ->
+                            match !aggregate_layouts_present {
+                                true ->
+                                    WindowsMappedAdmissionResult {
+                                        status: WIN_MAPPED_ADMIT_ERR_MISSING_LAYOUT,
+                                        symbol_id: contract.symbol_id,
+                                        effect: contract.effect,
+                                        requires_original_storage: false,
+                                        confined: |fs_core|::is_context_confined(policy)
+                                    },
+                                false -> {
+                                    let is_open_relative: bool = contract.effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE;
+                                    match is_open_relative && !open_relative_fields_valid {
+                                        true ->
+                                            WindowsMappedAdmissionResult {
+                                                status: WIN_MAPPED_ADMIT_ERR_OPEN_RELATIVE_FIELDS,
+                                                symbol_id: contract.symbol_id,
+                                                effect: contract.effect,
+                                                requires_original_storage: true,
+                                                confined: |fs_core|::is_context_confined(policy)
+                                            },
+                                        false ->
+                                            WindowsMappedAdmissionResult {
+                                                status: WIN_MAPPED_ADMIT_OK,
+                                                symbol_id: contract.symbol_id,
+                                                effect: contract.effect,
+                                                requires_original_storage: is_open_relative,
+                                                confined: |fs_core|::is_context_confined(policy)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `windows/mapped.rs::directory_staged_bytes`.
+// `FileNamesInformation` (class 12) has fields covering 8 + 4 + 4096 * 2 = 8204 bytes
+// followed by 4 bytes of trailing alignment padding inside its 8208-byte native buffer.
+public machine windows_directory_staged_bytes(
+    info_class: u32,
+    capacity_bytes: u32
+) -> u64 {
+    match info_class == 12u32 {
+        true -> 8204u64,
+        false -> capacity_bytes as u64
+    }
+}
+
+// Mirrors `windows/mapped.rs::WideCharToMultiByte` source/destination extent validation.
+public machine validate_wide_char_to_multi_byte_bounds(
+    characters_count: i32,
+    capacity_bytes: i32,
+    source_layout_bytes: u64,
+    destination_layout_bytes: u64
+) -> WindowsWideConvertBoundsResult {
+    match characters_count <= 0i32 || capacity_bytes <= 0i32 {
+        true -> WindowsWideConvertBoundsResult {
+                is_valid: false,
+                source_byte_count: 0u64,
+                destination_byte_count: 0u64
+            },
+        false -> {
+            let source_bytes: u64 = (characters_count as u64) * 2u64;
+            let destination_bytes: u64 = capacity_bytes as u64;
+            match source_bytes > source_layout_bytes || destination_bytes > destination_layout_bytes {
+                true -> WindowsWideConvertBoundsResult {
+                        is_valid: false,
+                        source_byte_count: source_bytes,
+                        destination_byte_count: destination_bytes
+                    },
+                false -> WindowsWideConvertBoundsResult {
+                        is_valid: true,
+                        source_byte_count: source_bytes,
+                        destination_byte_count: destination_bytes
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `windows/mapped.rs::LockFileEx` 32-byte zeroed synchronous OVERLAPPED check.
+public machine validate_lock_file_overlapped_zeroed(
+    overlapped_bytes: @[u8]
+) -> bool {
+    match overlapped_bytes.length < 32u64 {
+        true -> false,
+        false -> check_zero_loop(overlapped_bytes, 0u64)
+    }
+
+    machine check_zero_loop(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires bytes.length >= 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> true,
+            true ->
+                match bytes[byte_index] == 0u8 {
+                    true -> check_zero_loop(bytes, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Mirrors `windows/mapped.rs::GetFinalPathNameByHandleW` staged byte count computation.
+public machine compute_final_path_staged_bytes(
+    returned_unit_count: u32,
+    capacity_units: u32
+) -> u64 {
+    match returned_unit_count > 0u32 && returned_unit_count < capacity_units {
+        true -> ((returned_unit_count as u64) + 1u64) * 2u64,
+        false -> 0u64
+    }
+}
+
+// Mirrors `windows/mapped.rs::prepare_open_relative` O(N + M) lockstep sorted
+// UTF-16 code-unit extraction from original storage values.
+machine advance_sorted_utf16_cursor(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    cursor_index: u64,
+    target_element_index: u64
+) -> u64
+    requires entry_count <= sorted_entries.length
+    requires cursor_index <= entry_count
+    ensures result <= entry_count
+    terminates by entry_count - cursor_index
+{
+    match cursor_index < entry_count {
+        false -> cursor_index,
+        true ->
+            match sorted_entries[cursor_index].element_index < target_element_index {
+                true -> advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index + 1u64, target_element_index),
+                false -> cursor_index
+            }
+    }
+}
+
+machine extract_sorted_utf16_loop(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    cursor_index: u64,
+    expected_element_index: u64,
+    unit_count: u64,
+    output_units: @mutable [u16]
+) -> bool
+    requires entry_count <= sorted_entries.length
+    requires cursor_index <= entry_count
+    requires unit_count <= output_units.length
+    requires expected_element_index <= unit_count
+    terminates by unit_count - expected_element_index
+{
+    match expected_element_index < unit_count {
+        false -> true,
+        true -> {
+            let matched_index: u64 = advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index, expected_element_index);
+            match matched_index < entry_count {
+                false -> false,
+                true -> {
+                    let entry: SortedUtf16Entry = sorted_entries[matched_index];
+                    match entry.element_index == expected_element_index {
+                        false -> false,
+                        true -> {
+                            output_units[expected_element_index] = entry.code_unit;
+                            extract_sorted_utf16_loop(
+                                sorted_entries,
+                                entry_count,
+                                matched_index + 1u64,
+                                expected_element_index + 1u64,
+                                unit_count,
+                                output_units
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extract_sorted_utf16_path_units(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    unit_count: u64,
+    output_units: @mutable [u16]
+) -> bool
+    requires entry_count <= sorted_entries.length
+    requires unit_count <= output_units.length
+{
+    extract_sorted_utf16_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)
+}
