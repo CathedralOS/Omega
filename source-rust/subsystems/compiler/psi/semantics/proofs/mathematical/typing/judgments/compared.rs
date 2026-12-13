@@ -26,20 +26,22 @@ pub(super) fn resume_compared<'a>(
             }
 
             let motive = elimination.motive;
+            let ty = elimination.ty;
             pending.push(Pending::MotiveType {
                 motive,
-                scrutinee_type: elimination.ty,
-                use_kind: MotiveUse::Identity(elimination),
+                scrutinee_type: ty,
+                use_kind: Box::new(MotiveUse::Identity(*elimination)),
             });
             Ok(StepOutcome::Next(Operation::Infer(motive)))
         }
-        Compared::IdentityMotive {
-            elimination,
-            proof_domain,
-            motive_codomain,
-            expected_domain,
-            prefix,
-        } => {
+        Compared::IdentityMotive(frame) => {
+            let IdentityMotiveFrame {
+                elimination,
+                proof_domain,
+                motive_codomain,
+                expected_domain,
+                prefix,
+            } = *frame;
             if !equal {
                 return Err(CoreError::TypeMismatch {
                     expected: expected_domain,
@@ -100,7 +102,7 @@ pub(super) fn resume_compared<'a>(
             }
 
             let head = weak_head_normalize(arena, context.signature(), codomain, budget)?;
-            match use_kind {
+            match *use_kind {
                 MotiveUse::Identity(elimination) => {
                     let Term::Pi {
                         domain: proof_domain,
@@ -119,13 +121,15 @@ pub(super) fn resume_compared<'a>(
                         left: shifted_fixed,
                         right: bound,
                     });
-                    pending.push(Pending::IdentityMotiveDomain {
-                        elimination,
-                        proof_domain,
-                        motive_codomain,
-                        expected_domain,
-                        prefix,
-                    });
+                    pending.push(Pending::IdentityMotiveDomain(Box::new(
+                        IdentityMotiveFrame {
+                            elimination,
+                            proof_domain,
+                            motive_codomain,
+                            expected_domain,
+                            prefix,
+                        },
+                    )));
                     Ok(StepOutcome::Next(Operation::Infer(proof_domain)))
                 }
                 MotiveUse::Two {
@@ -143,6 +147,8 @@ pub(super) fn resume_compared<'a>(
                         }
                     }
                     let two = arena.insert(Term::Two);
+                    let type_zero =
+                        arena.insert(Term::Sort(Sort::Type(crate::term::Level::Constant(0))));
                     pending.push(Pending::CaseScrutinee {
                         motive,
                         zero_branch,
@@ -152,7 +158,7 @@ pub(super) fn resume_compared<'a>(
                     Ok(StepOutcome::Next(Operation::CheckFormed {
                         term: scrutinee,
                         expected: two,
-                        sort: Some(Sort::Type(crate::term::Level::Constant(0))),
+                        sort: Some(type_zero),
                     }))
                 }
                 MotiveUse::Box {

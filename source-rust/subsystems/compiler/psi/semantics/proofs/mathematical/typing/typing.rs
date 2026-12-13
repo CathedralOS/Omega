@@ -237,6 +237,7 @@ pub fn infer_sort(
     inferred_sort(arena, context, term, inferred, budget)
 }
 
+#[inline]
 fn inferred_sort(
     arena: &mut TermArena,
     context: &Context,
@@ -244,6 +245,9 @@ fn inferred_sort(
     inferred: TermHandle,
     budget: &mut Budget,
 ) -> Result<Sort, CoreError> {
+    if let Term::Sort(sort) = arena.node(inferred) {
+        return Ok(sort.clone());
+    }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
     match arena.node(head) {
         Term::Sort(sort) => Ok(sort.clone()),
@@ -255,7 +259,32 @@ fn inferred_sort(
 }
 
 /// Checks that `inferred` weak-head normalizes to a universe sort and returns
+/// its `TermHandle` directly, avoiding `Sort` cloning and re-interning.
+#[inline]
+fn inferred_sort_handle(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    inferred: TermHandle,
+    budget: &mut Budget,
+) -> Result<TermHandle, CoreError> {
+    if matches!(arena.node(inferred), Term::Sort(_)) {
+        return Ok(inferred);
+    }
+    let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
+    if matches!(arena.node(head), Term::Sort(_)) {
+        Ok(head)
+    } else {
+        Err(CoreError::NotASort {
+            term,
+            actual_type: head,
+        })
+    }
+}
+
+/// Checks that `inferred` weak-head normalizes to a universe sort and returns
 /// whether that sort is `Strict`, without cloning `Sort` / `Box<Level>`.
+#[inline]
 fn inferred_sort_is_strict(
     arena: &mut TermArena,
     context: &Context,
@@ -263,6 +292,9 @@ fn inferred_sort_is_strict(
     inferred: TermHandle,
     budget: &mut Budget,
 ) -> Result<bool, CoreError> {
+    if let Term::Sort(sort) = arena.node(inferred) {
+        return Ok(sort.is_strict());
+    }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
     match arena.node(head) {
         Term::Sort(sort) => Ok(sort.is_strict()),
@@ -395,7 +427,22 @@ pub(crate) fn convert_retaining(
     judgments::convert(arena, context, left, right, shared_type, budget, retained)
 }
 
+#[inline]
 fn check_level(arity: u32, level: &Level) -> Result<(), CoreError> {
+    match level {
+        Level::Constant(_) => Ok(()),
+        Level::Parameter(index) if *index < arity => Ok(()),
+        Level::Parameter(index) => Err(CoreError::UnboundLevelParameter {
+            index: *index,
+            arity,
+        }),
+        Level::Successor(_) | Level::Maximum(_, _) => check_level_compound(arity, level),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn check_level_compound(arity: u32, level: &Level) -> Result<(), CoreError> {
     let mut pending: Vec<&Level> = Vec::new();
     let mut current = level;
     loop {
@@ -445,8 +492,9 @@ pub(crate) fn box_body_type(
 mod judgments;
 
 pub(crate) use judgments::{
-    InferredTypes, JudgmentStack, check_proof_evidence_context, check_proof_evidence_context_with_cache,
-    check_formed_cached_in, infer_sort_cached_in,
+    InferredTypes, JudgmentStack, VerifyScratch, check_formed_with_stack,
+    check_proof_evidence_context, check_proof_evidence_context_with_stack,
+    infer_sort_handle_with_stack,
 };
 
 pub fn check_type(

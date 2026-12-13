@@ -6,8 +6,11 @@ mod driver;
 mod inferred_frames;
 mod operations;
 
+use std::cell::RefCell;
+
 use super::{
-    Context, CoreError, box_body_type, infer_leaf_type, inferred_sort, inferred_sort_is_strict,
+    Context, CoreError, box_body_type, infer_leaf_type, inferred_sort, inferred_sort_handle,
+    inferred_sort_is_strict,
 };
 use crate::conversion::{Budget, weak_head_normalize};
 use crate::substitution::{instantiate, shift, substitute};
@@ -109,14 +112,71 @@ impl JudgmentStack {
     }
 }
 
-pub(crate) fn infer_sort_cached_in(
+#[derive(Default)]
+pub(crate) struct VerifyScratch {
+    pub(crate) inferred: InferredTypes,
+    pub(crate) stack: JudgmentStack,
+}
+
+std::thread_local! {
+    static VERIFY_SCRATCH_POOL: RefCell<Vec<VerifyScratch>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct PooledVerifyScratch {
+    scratch: Option<VerifyScratch>,
+}
+
+impl PooledVerifyScratch {
+    #[inline]
+    pub(crate) fn acquire(arena: &TermArena) -> Self {
+        let mut scratch = VERIFY_SCRATCH_POOL
+            .with(|pool| pool.borrow_mut().pop())
+            .unwrap_or_default();
+        scratch.inferred.reset_for_arena(arena);
+        scratch.stack.pending.clear();
+        scratch.stack.spines.clear();
+        Self {
+            scratch: Some(scratch),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get_mut(&mut self) -> &mut VerifyScratch {
+        self.scratch
+            .as_mut()
+            .expect("pooled verify scratch stays live until drop")
+    }
+}
+
+impl Drop for PooledVerifyScratch {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(scratch) = self.scratch.take() {
+            let _ = VERIFY_SCRATCH_POOL.try_with(|pool| {
+                let mut pool = pool.borrow_mut();
+                if pool.len() < 4 {
+                    pool.push(scratch);
+                }
+            });
+        }
+    }
+}
+
+impl VerifyScratch {
+    #[inline]
+    pub(crate) fn acquire(arena: &TermArena) -> PooledVerifyScratch {
+        PooledVerifyScratch::acquire(arena)
+    }
+}
+
+pub(crate) fn infer_sort_handle_with_stack(
     arena: &mut TermArena,
     context: &mut Context,
     stack: &mut JudgmentStack,
     term: TermHandle,
     budget: &mut Budget,
     inferred: &mut InferredTypes,
-) -> Result<Sort, CoreError> {
+) -> Result<TermHandle, CoreError> {
     let ty = drive_in_mut_context(
         arena,
         context,
@@ -127,16 +187,16 @@ pub(crate) fn infer_sort_cached_in(
         inferred,
     )?
     .require_inferred();
-    inferred_sort(arena, context, term, ty, budget)
+    inferred_sort_handle(arena, context, term, ty, budget)
 }
 
-pub(crate) fn check_formed_cached_in(
+pub(crate) fn check_formed_with_stack(
     arena: &mut TermArena,
     context: &mut Context,
     stack: &mut JudgmentStack,
     term: TermHandle,
     expected: TermHandle,
-    expected_sort: Sort,
+    expected_sort: TermHandle,
     budget: &mut Budget,
     inferred: &mut InferredTypes,
 ) -> Result<(), CoreError> {
@@ -164,52 +224,54 @@ pub(crate) fn check_proof_evidence_context(
     expected: TermHandle,
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
-    let mut inferred = InferredTypes::under_arena(arena, &context);
-    check_proof_evidence_context_with_cache(
+    let mut pooled = VerifyScratch::acquire(arena);
+    let scratch = pooled.get_mut();
+    check_proof_evidence_context_with_stack(
         arena,
         context,
         bindings,
         term,
         expected,
         budget,
-        &mut inferred,
+        &mut scratch.stack,
+        &mut scratch.inferred,
     )
 }
 
-pub(crate) fn check_proof_evidence_context_with_cache(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_proof_evidence_context_with_stack(
     arena: &mut TermArena,
     mut context: Context,
     bindings: &[TermHandle],
     term: TermHandle,
     expected: TermHandle,
     budget: &mut Budget,
+    stack: &mut JudgmentStack,
     inferred: &mut InferredTypes,
 ) -> Result<(), CoreError> {
     // Each binding and the final proof use the same checked signature.
     // The scope key distinguishes terms under different binder prefixes.
     let checked_sig = context.signature().is_checked();
     context.set_checked_environment(checked_sig);
-    let mut pending = Vec::new();
-    let mut spines = SpineBuffers::default();
     for &binding in bindings {
         let ty = drive_in_mut_context(
             arena,
             &mut context,
-            &mut pending,
-            &mut spines,
+            &mut stack.pending,
+            &mut stack.spines,
             Operation::Infer(binding),
             budget,
             inferred,
         )?
         .require_inferred();
-        inferred_sort(arena, &context, binding, ty, budget)?;
+        inferred_sort_handle(arena, &context, binding, ty, budget)?;
         context.bindings.push(binding);
     }
     drive_in_mut_context(
         arena,
         &mut context,
-        &mut pending,
-        &mut spines,
+        &mut stack.pending,
+        &mut stack.spines,
         Operation::Check { term, expected },
         budget,
         inferred,
@@ -426,6 +488,37 @@ impl InferredTypes {
         self.scopes.clear();
         self.active_bindings.clear();
         self.types.clear();
+    }
+
+    pub(crate) fn reset_for_arena(&mut self, arena: &TermArena) {
+        self.initial_bindings = 0;
+        self.base_len = arena.base_len_u32();
+        self.scopes.clear();
+        self.active_bindings.clear();
+        self.prefix_scope_zero.clear();
+        self.scope_zero.clear();
+        self.types.clear();
+    }
+
+    #[inline]
+    fn is_base_scope(&self, context: &Context) -> bool {
+        context.bindings.len() == self.initial_bindings
+    }
+
+    #[inline]
+    fn scope_for_term(
+        &mut self,
+        arena: &TermArena,
+        context: &Context,
+        term: TermHandle,
+    ) -> InferenceScope {
+        if context.bindings.len() == self.initial_bindings
+            || arena.required_bindings(term) == Some(0)
+        {
+            InferenceScope(0)
+        } else {
+            self.scope(context)
+        }
     }
 
     #[cfg(test)]
@@ -700,24 +793,44 @@ enum MotiveUse {
     },
 }
 
+struct IdentityMotiveFrame {
+    elimination: IdentityElimination,
+    proof_domain: TermHandle,
+    motive_codomain: TermHandle,
+    expected_domain: TermHandle,
+    prefix: usize,
+}
+
+struct ConversionLeftFrame<'a> {
+    query: comparison::Query<'a>,
+    shared_sort: TermHandle,
+}
+
+struct ConversionRightFrame<'a> {
+    query: comparison::Query<'a>,
+    shared_sort: TermHandle,
+}
+
+struct CheckLambdaAnnotationFrame {
+    domain: TermHandle,
+    body: TermHandle,
+    expected_domain: TermHandle,
+    codomain: TermHandle,
+    shared_domain: TermHandle,
+}
+
 enum Compared {
     Endpoint {
-        elimination: IdentityElimination,
+        elimination: Box<IdentityElimination>,
         recorded: TermHandle,
     },
-    IdentityMotive {
-        elimination: IdentityElimination,
-        proof_domain: TermHandle,
-        motive_codomain: TermHandle,
-        expected_domain: TermHandle,
-        prefix: usize,
-    },
+    IdentityMotive(Box<IdentityMotiveFrame>),
     Motive {
         motive: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         scrutinee_type: TermHandle,
-        use_kind: MotiveUse,
+        use_kind: Box<MotiveUse>,
     },
     Argument {
         domain: TermHandle,
@@ -753,16 +866,9 @@ enum Pending<'a> {
         prefix: usize,
     },
     Conversion(comparison::Work<'a>),
-    ConversionType(comparison::Query<'a>),
-    ConversionLeft {
-        query: comparison::Query<'a>,
-        sort: Sort,
-        shared_sort: TermHandle,
-    },
-    ConversionRight {
-        query: comparison::Query<'a>,
-        shared_sort: TermHandle,
-    },
+    ConversionType(Box<comparison::Query<'a>>),
+    ConversionLeft(Box<ConversionLeftFrame<'a>>),
+    ConversionRight(Box<ConversionRightFrame<'a>>),
     IdentityProof {
         motive: TermHandle,
         base: TermHandle,
@@ -770,16 +876,10 @@ enum Pending<'a> {
         proof: TermHandle,
     },
     IdentityEndpoint {
-        elimination: IdentityElimination,
+        elimination: Box<IdentityElimination>,
         recorded: TermHandle,
     },
-    IdentityMotiveDomain {
-        elimination: IdentityElimination,
-        proof_domain: TermHandle,
-        motive_codomain: TermHandle,
-        expected_domain: TermHandle,
-        prefix: usize,
-    },
+    IdentityMotiveDomain(Box<IdentityMotiveFrame>),
     IdentityBase {
         motive: TermHandle,
         endpoint: TermHandle,
@@ -789,14 +889,14 @@ enum Pending<'a> {
     MotiveType {
         motive: TermHandle,
         scrutinee_type: TermHandle,
-        use_kind: MotiveUse,
+        use_kind: Box<MotiveUse>,
     },
     MotiveDomain {
         motive: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         scrutinee_type: TermHandle,
-        use_kind: MotiveUse,
+        use_kind: Box<MotiveUse>,
     },
     CaseScrutinee {
         motive: TermHandle,
@@ -836,10 +936,10 @@ enum Pending<'a> {
     IdentityLeft {
         ty: TermHandle,
         right: TermHandle,
-        sort: Sort,
+        sort: TermHandle,
     },
     IdentityRight {
-        sort: Sort,
+        sort: TermHandle,
     },
     ReflexivityValue {
         ty: TermHandle,
@@ -871,7 +971,7 @@ enum Pending<'a> {
     },
     CheckActual {
         expected: TermHandle,
-        expected_sort: Option<Sort>,
+        expected_sort: Option<TermHandle>,
     },
     CheckActualSort {
         expected: TermHandle,
@@ -889,13 +989,7 @@ enum Pending<'a> {
         expected_domain: TermHandle,
         codomain: TermHandle,
     },
-    CheckLambdaAnnotation {
-        domain: TermHandle,
-        body: TermHandle,
-        expected_domain: TermHandle,
-        codomain: TermHandle,
-        shared_domain: TermHandle,
-    },
+    CheckLambdaAnnotation(Box<CheckLambdaAnnotationFrame>),
     ApplyPair {
         argument: TermHandle,
         codomain: TermHandle,
@@ -913,7 +1007,7 @@ enum Pending<'a> {
     FormationCodomain {
         formation: Formation,
         codomain: TermHandle,
-        domain_sort: Sort,
+        domain_sort: TermHandle,
         prefix: usize,
     },
     Layer {
@@ -969,6 +1063,7 @@ enum Pending<'a> {
     },
 }
 
+#[derive(Clone, Copy)]
 enum Operation<'a> {
     CheckConversion(comparison::Query<'a>),
     Convert(comparison::Query<'a>),
@@ -983,7 +1078,7 @@ enum Operation<'a> {
     CheckFormed {
         term: TermHandle,
         expected: TermHandle,
-        sort: Option<Sort>,
+        sort: Option<TermHandle>,
     },
 }
 

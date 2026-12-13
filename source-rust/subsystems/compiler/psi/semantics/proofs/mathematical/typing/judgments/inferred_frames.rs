@@ -19,7 +19,7 @@ pub(super) fn resume_inferred_frame<'a>(
             domain,
             codomain,
         } => {
-            let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
+            let domain_sort = inferred_sort_handle(arena, context, domain, inferred, budget)?;
             let prefix = context.bindings.len();
             context.bindings.push(domain);
             pending.push(Pending::FormationCodomain {
@@ -36,20 +36,55 @@ pub(super) fn resume_inferred_frame<'a>(
             domain_sort,
             prefix,
         } => {
-            let codomain_sort = inferred_sort(arena, context, codomain, inferred, budget)?;
+            let codomain_sort = inferred_sort_handle(arena, context, codomain, inferred, budget)?;
             context.bindings.truncate(prefix);
-            let level = domain_sort.level().maximum(codomain_sort.level());
-            let sort = match formation {
-                Formation::Pi => match codomain_sort {
-                    Sort::Strict(_) => Sort::Strict(level),
-                    Sort::Type(_) => Sort::Type(level),
-                },
-                Formation::Sigma => match (domain_sort, codomain_sort) {
-                    (Sort::Strict(_), Sort::Strict(_)) => Sort::Strict(level),
-                    _ => Sort::Type(level),
-                },
-            };
-            inferred = arena.insert(Term::Sort(sort));
+            let (domain_sort_val, codomain_sort_val) =
+                match (arena.node(domain_sort), arena.node(codomain_sort)) {
+                    (Term::Sort(ds), Term::Sort(cs)) => (ds, cs),
+                    _ => unreachable!("inferred_sort_handle yields a Sort term"),
+                };
+            if let (
+                Sort::Type(crate::term::Level::Constant(dl))
+                | Sort::Strict(crate::term::Level::Constant(dl)),
+                Sort::Type(crate::term::Level::Constant(cl))
+                | Sort::Strict(crate::term::Level::Constant(cl)),
+            ) = (domain_sort_val, codomain_sort_val)
+            {
+                let max_level = (*dl).max(*cl);
+                let is_strict = match formation {
+                    Formation::Pi => codomain_sort_val.is_strict(),
+                    Formation::Sigma => {
+                        domain_sort_val.is_strict() && codomain_sort_val.is_strict()
+                    }
+                };
+                if max_level == *cl && is_strict == codomain_sort_val.is_strict() {
+                    inferred = codomain_sort;
+                } else if max_level == *dl && is_strict == domain_sort_val.is_strict() {
+                    inferred = domain_sort;
+                } else {
+                    let level = crate::term::Level::Constant(max_level);
+                    let sort = if is_strict {
+                        Sort::Strict(level)
+                    } else {
+                        Sort::Type(level)
+                    };
+                    inferred = arena.insert(Term::Sort(sort));
+                }
+            } else {
+                let domain_strict = domain_sort_val.is_strict();
+                let codomain_strict = codomain_sort_val.is_strict();
+                let level = domain_sort_val.level().maximum(codomain_sort_val.level());
+                let is_strict = match formation {
+                    Formation::Pi => codomain_strict,
+                    Formation::Sigma => domain_strict && codomain_strict,
+                };
+                let sort = if is_strict {
+                    Sort::Strict(level)
+                } else {
+                    Sort::Type(level)
+                };
+                inferred = arena.insert(Term::Sort(sort));
+            }
         }
         Pending::Layer { layer, domain } => {
             let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
@@ -144,13 +179,12 @@ pub(super) fn resume_inferred_frame<'a>(
             argument,
             argument_type,
         } => {
-            let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
+            let shared_type = inferred_sort_handle(arena, context, domain, inferred, budget)?;
             if argument_type == domain {
                 return Ok(StepOutcome::Value(JudgmentValue::Inferred(substitute(
                     arena, codomain, argument,
                 ))));
             }
-            let shared_type = arena.insert(Term::Sort(domain_sort));
             let query = comparison::Query::ordinary(argument_type, domain, shared_type);
             pending.push(Pending::Compared(Compared::Argument {
                 domain,
@@ -204,7 +238,7 @@ pub(super) fn resume_inferred_frame<'a>(
             codomain,
             argument_type,
         } => {
-            let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
+            let shared_type = inferred_sort_handle(arena, context, domain, inferred, budget)?;
             if argument_type == domain {
                 state.next_arg += 1;
                 return advance_apply_spine(
@@ -218,7 +252,6 @@ pub(super) fn resume_inferred_frame<'a>(
                     budget,
                 );
             }
-            let shared_type = arena.insert(Term::Sort(domain_sort));
             let query = comparison::Query::ordinary(argument_type, domain, shared_type);
             pending.push(Pending::Compared(Compared::SpineArgument {
                 state,
@@ -261,14 +294,14 @@ pub(super) fn resume_inferred_frame<'a>(
                     actual_type: head,
                 });
             };
-            let elimination = IdentityElimination {
+            let elimination = Box::new(IdentityElimination {
                 motive,
                 base,
                 endpoint,
                 proof,
                 ty,
                 fixed,
-            };
+            });
             pending.push(Pending::IdentityEndpoint {
                 elimination,
                 recorded,
@@ -279,23 +312,15 @@ pub(super) fn resume_inferred_frame<'a>(
                 sort: None,
             }));
         }
-        Pending::IdentityMotiveDomain {
-            elimination,
-            proof_domain,
-            motive_codomain,
-            expected_domain,
-            prefix,
-        } => {
-            let sort = inferred_sort(arena, context, proof_domain, inferred, budget)?;
-            let shared_domain = arena.insert(Term::Sort(sort));
-            let query = comparison::Query::ordinary(proof_domain, expected_domain, shared_domain);
-            pending.push(Pending::Compared(Compared::IdentityMotive {
-                elimination,
-                proof_domain,
-                motive_codomain,
-                expected_domain,
-                prefix,
-            }));
+        Pending::IdentityMotiveDomain(frame) => {
+            let shared_domain =
+                inferred_sort_handle(arena, context, frame.proof_domain, inferred, budget)?;
+            let query = comparison::Query::ordinary(
+                frame.proof_domain,
+                frame.expected_domain,
+                shared_domain,
+            );
+            pending.push(Pending::Compared(Compared::IdentityMotive(frame)));
             return Ok(StepOutcome::Next(Operation::Convert(query)));
         }
         Pending::MotiveType {
@@ -326,8 +351,7 @@ pub(super) fn resume_inferred_frame<'a>(
             scrutinee_type,
             use_kind,
         } => {
-            let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
-            let shared_domain = arena.insert(Term::Sort(domain_sort));
+            let shared_domain = inferred_sort_handle(arena, context, domain, inferred, budget)?;
             let query = comparison::Query::ordinary(domain, scrutinee_type, shared_domain);
             pending.push(Pending::Compared(Compared::Motive {
                 motive,
@@ -353,11 +377,11 @@ pub(super) fn resume_inferred_frame<'a>(
             pending.push(Pending::MotiveType {
                 motive,
                 scrutinee_type: head,
-                use_kind: MotiveUse::Box {
+                use_kind: Box::new(MotiveUse::Box {
                     payload,
                     body,
                     scrutinee,
-                },
+                }),
             });
             return Ok(StepOutcome::Next(Operation::Infer(motive)));
         }
@@ -400,17 +424,13 @@ pub(super) fn resume_inferred_frame<'a>(
             }));
         }
         Pending::IdentityDomain { ty, use_kind } => {
-            let sort = inferred_sort(arena, context, ty, inferred, budget)?;
-            if sort.is_strict() {
+            let sort = inferred_sort_handle(arena, context, ty, inferred, budget)?;
+            if matches!(arena.node(sort), Term::Sort(Sort::Strict(_))) {
                 return Err(CoreError::StrictIdentityDomain { domain: ty });
             }
             match use_kind {
                 IdentityUse::Formation { left, right } => {
-                    pending.push(Pending::IdentityLeft {
-                        ty,
-                        right,
-                        sort: sort.clone(),
-                    });
+                    pending.push(Pending::IdentityLeft { ty, right, sort });
                     return Ok(StepOutcome::Next(Operation::CheckFormed {
                         term: left,
                         expected: ty,
@@ -428,15 +448,16 @@ pub(super) fn resume_inferred_frame<'a>(
             }
         }
         Pending::LayerDomain { layer, ty, value } => {
-            let sort = inferred_sort(arena, context, ty, inferred, budget)?;
-            match (&layer, &sort) {
-                (Layer::Squash, Sort::Strict(_)) => {
+            let sort = inferred_sort_handle(arena, context, ty, inferred, budget)?;
+            let is_strict = matches!(arena.node(sort), Term::Sort(Sort::Strict(_)));
+            match (&layer, is_strict) {
+                (Layer::Squash, true) => {
                     return Err(CoreError::StrictSquashDomain { domain: ty });
                 }
-                (Layer::Box, Sort::Type(_)) => {
+                (Layer::Box, false) => {
                     return Err(CoreError::NonStrictBoxDomain { domain: ty });
                 }
-                (Layer::Squash, Sort::Type(_)) | (Layer::Box, Sort::Strict(_)) => {}
+                (Layer::Squash, false) | (Layer::Box, true) => {}
             }
             pending.push(Pending::LayerIntroduction { layer, ty });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
@@ -448,15 +469,17 @@ pub(super) fn resume_inferred_frame<'a>(
         Pending::EmptyTarget { ty, scrutinee } => {
             inferred_sort_is_strict(arena, context, ty, inferred, budget)?;
             let empty = arena.insert(Term::Empty);
+            let strict_zero =
+                arena.insert(Term::Sort(Sort::Strict(crate::term::Level::Constant(0))));
             pending.push(Pending::ReturnType { ty });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: scrutinee,
                 expected: empty,
-                sort: Some(Sort::Strict(crate::term::Level::Constant(0))),
+                sort: Some(strict_zero),
             }));
         }
         Pending::CheckExpected { term, expected } => {
-            let sort = inferred_sort(arena, context, expected, inferred, budget)?;
+            let sort = inferred_sort_handle(arena, context, expected, inferred, budget)?;
             return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term,
                 expected,
@@ -469,7 +492,8 @@ pub(super) fn resume_inferred_frame<'a>(
             expected_domain,
             codomain,
         } => {
-            let domain_sort = inferred_sort(arena, context, expected_domain, inferred, budget)?;
+            let shared_domain =
+                inferred_sort_handle(arena, context, expected_domain, inferred, budget)?;
             if domain == expected_domain {
                 context.bindings.push(domain);
                 return Ok(StepOutcome::Next(Operation::Check {
@@ -477,14 +501,15 @@ pub(super) fn resume_inferred_frame<'a>(
                     expected: codomain,
                 }));
             }
-            let shared_domain = arena.insert(Term::Sort(domain_sort));
-            pending.push(Pending::CheckLambdaAnnotation {
-                domain,
-                body,
-                expected_domain,
-                codomain,
-                shared_domain,
-            });
+            pending.push(Pending::CheckLambdaAnnotation(Box::new(
+                CheckLambdaAnnotationFrame {
+                    domain,
+                    body,
+                    expected_domain,
+                    codomain,
+                    shared_domain,
+                },
+            )));
             // The expected domain has already formed. Exact syntax
             // retains that premise; conversion alone cannot form a
             // different annotation whose reduction hides a bad argument.
@@ -503,14 +528,13 @@ pub(super) fn resume_inferred_frame<'a>(
             if inferred == expected {
                 return Ok(StepOutcome::Value(JudgmentValue::Checked));
             }
-            let Some(expected_sort) = expected_sort else {
+            let Some(shared_type) = expected_sort else {
                 pending.push(Pending::CheckActualSort {
                     expected,
                     actual: inferred,
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(expected)));
             };
-            let shared_type = arena.insert(Term::Sort(expected_sort));
             let query = comparison::Query::ordinary(inferred, expected, shared_type);
             pending.push(Pending::Compared(Compared::Check {
                 expected,
@@ -519,8 +543,7 @@ pub(super) fn resume_inferred_frame<'a>(
             return Ok(StepOutcome::Next(Operation::Convert(query)));
         }
         Pending::CheckActualSort { expected, actual } => {
-            let expected_sort = inferred_sort(arena, context, expected, inferred, budget)?;
-            let shared_type = arena.insert(Term::Sort(expected_sort));
+            let shared_type = inferred_sort_handle(arena, context, expected, inferred, budget)?;
             let query = comparison::Query::ordinary(actual, expected, shared_type);
             pending.push(Pending::Compared(Compared::Check { expected, actual }));
             return Ok(StepOutcome::Next(Operation::Convert(query)));
@@ -528,13 +551,13 @@ pub(super) fn resume_inferred_frame<'a>(
         Pending::RememberInference { .. }
         | Pending::Compared(_)
         | Pending::ConversionType(_)
-        | Pending::ConversionLeft { .. }
-        | Pending::ConversionRight { .. }
+        | Pending::ConversionLeft(_)
+        | Pending::ConversionRight(_)
         | Pending::ConversionScope { .. }
         | Pending::Conversion(_)
         | Pending::CheckScope { .. }
         | Pending::CheckPairSecond { .. }
-        | Pending::CheckLambdaAnnotation { .. }
+        | Pending::CheckLambdaAnnotation(_)
         | Pending::ApplyPair { .. }
         | Pending::ApplySpinePair { .. }
         | Pending::IdentityLeft { .. }

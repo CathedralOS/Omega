@@ -53,29 +53,49 @@ pub(super) fn remapped_nodes() -> usize {
     REMAPPED_NODES.get()
 }
 
+#[inline]
 pub fn shift(arena: &mut TermArena, term: TermHandle, cutoff: u32, amount: u32) -> TermHandle {
-    if amount == 0 {
+    if amount == 0
+        || arena
+            .required_bindings(term)
+            .is_some_and(|required| required <= cutoff)
+    {
         return term;
     }
     remap(arena, term, cutoff, Remapping::Shift { amount })
         .expect("a term shift has no universe parameters to refuse")
 }
 
+#[inline]
 pub fn substitute(arena: &mut TermArena, body: TermHandle, argument: TermHandle) -> TermHandle {
+    if arena.required_bindings(body) == Some(0) {
+        return body;
+    }
     remap(arena, body, 0, Remapping::Substitute { argument })
         .expect("a term substitution has no universe parameters to refuse")
 }
 
 /// Replace every free variable of `term` by a term of the caller's context.
 /// `arguments` lists them outermost first, so the last one replaces index 0.
+#[inline]
 pub fn instantiate(
     arena: &mut TermArena,
     term: TermHandle,
     arguments: &[TermHandle],
 ) -> TermHandle {
+    if arguments.is_empty() || arena.required_bindings(term) == Some(0) {
+        return term;
+    }
     match arguments {
-        [] => term,
-        [argument] => substitute(arena, term, *argument),
+        [argument] => remap(
+            arena,
+            term,
+            0,
+            Remapping::Substitute {
+                argument: *argument,
+            },
+        )
+        .expect("a term substitution has no universe parameters to refuse"),
         _ => remap(arena, term, 0, Remapping::Instantiate { arguments })
             .expect("term instantiation has no universe parameters to refuse"),
     }
@@ -633,9 +653,9 @@ impl Drop for PooledScratch {
     }
 }
 
-const SMALL_REMAP_MEMO_CAP: usize = 16;
-const SMALL_REMAP_WORK_CAP: usize = 32;
-const SMALL_REMAP_VALUES_CAP: usize = 32;
+const SMALL_REMAP_MEMO_CAP: usize = 8;
+const SMALL_REMAP_WORK_CAP: usize = 16;
+const SMALL_REMAP_VALUES_CAP: usize = 16;
 
 fn remap(
     arena: &mut TermArena,
@@ -646,12 +666,53 @@ fn remap(
     if operation.preserves(arena, root, scope) {
         return Ok(root);
     }
-    let root_slots = arena.node(root).subterms();
-    if root_slots.is_empty() {
+    let root_node = arena.node(root);
+    if root_node.is_leaf() {
         #[cfg(test)]
         REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
         let mut shifted_arg = [None; 8];
         return operation.leaf_small(arena, root, scope, &mut shifted_arg);
+    }
+    let root_slots = root_node.subterms();
+    // Depth-1 fast path: when every immediate child of `root` is preserved or a
+    // leaf (for example `Apply(f, v0)`, `Id(ty, v1, v0)`, `Pi(closed, v0)`),
+    // remap directly without zero-initializing stack worklist/memo buffers.
+    let mut all_shallow = true;
+    for (child, binders) in root_slots.iter() {
+        let child_scope = operation.child_scope(scope, binders);
+        if !operation.preserves(arena, child, child_scope) && !arena.node(child).is_leaf() {
+            all_shallow = false;
+            break;
+        }
+    }
+    if all_shallow {
+        #[cfg(test)]
+        REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+        let mut shifted_arg = [None; 8];
+        let mut children = [root; MAX_SUBTERMS];
+        let mut changed = false;
+        for (index, (child, binders)) in root_slots.iter().enumerate() {
+            let child_scope = operation.child_scope(scope, binders);
+            let mapped = if operation.preserves(arena, child, child_scope) {
+                child
+            } else {
+                #[cfg(test)]
+                REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                operation.leaf_small(arena, child, child_scope, &mut shifted_arg)?
+            };
+            if mapped != child {
+                changed = true;
+            }
+            children[index] = mapped;
+        }
+        return Ok(if changed {
+            let rebuilt = arena
+                .node(root)
+                .with_children(&children[..root_slots.len()]);
+            arena.insert(rebuilt)
+        } else {
+            root
+        });
     }
     // Small-tree fast path: stay in L1 stack buffers without acquiring the
     // thread-local pool or touching the dense arena-sized stamp table.
@@ -721,8 +782,8 @@ fn remap(
                     values_len += 1;
                     continue;
                 }
-                let slots = arena.node(term).subterms();
-                if slots.is_empty() {
+                let node = arena.node(term);
+                if node.is_leaf() {
                     if values_len >= SMALL_REMAP_VALUES_CAP {
                         pending[pending_len] = work;
                         pending_len += 1;
@@ -741,6 +802,7 @@ fn remap(
                     values[values_len] = result;
                     values_len += 1;
                 } else {
+                    let slots = node.subterms();
                     if pending_len + 1 + slots.len() > SMALL_REMAP_WORK_CAP
                         || memo_len >= SMALL_REMAP_MEMO_CAP
                     {
@@ -845,12 +907,13 @@ fn remap_with_scratch_loop(
                 }
                 #[cfg(test)]
                 REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
-                let slots = arena.node(term).subterms();
-                if slots.is_empty() {
+                let node = arena.node(term);
+                if node.is_leaf() {
                     let result =
                         operation.leaf(arena, term, scope, &mut scratch.shifted_argument)?;
                     scratch.values.push(result);
                 } else {
+                    let slots = node.subterms();
                     scratch.pending.push(Work::Finish { term, scope });
                     scratch
                         .pending
