@@ -141,7 +141,7 @@ fn intrinsic_claim_root(
         return Ok(false);
     }
     let mut child_has_claim = false;
-    try_for_each_child_type(row, |child| {
+    child_types(row).try_for_each(|child| {
         if complete_claims::contains_claim(child, possible)? {
             child_has_claim = true;
         }
@@ -299,47 +299,46 @@ pub fn zero_establishes_linear_claim(
     Ok(false)
 }
 
-pub(super) fn try_for_each_child_type<E>(
-    declaration: &StructuralTypeDeclaration,
-    mut visit: impl FnMut(StructuralTypeId) -> Result<(), E>,
-) -> Result<(), E> {
-    let mut visit_fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| -> Result<(), E> {
-        for field in fields {
-            if !field.relevance.is_erased()
-                && let Some(child) = field.field_type.as_structural()
-            {
-                visit(child)?;
+// A suspended walk needs only its remaining fields and cases. The fixed
+// array element, if present, is visited once regardless of array length.
+struct ChildTypes<'a> {
+    fields: std::slice::Iter<'a, terminal_psi::StructuralFieldDeclaration>,
+    cases: std::slice::Iter<'a, terminal_psi::StructuralCaseDeclaration>,
+    element: Option<StructuralTypeId>,
+}
+
+fn child_types(declaration: &StructuralTypeDeclaration) -> ChildTypes<'_> {
+    let shape = &declaration.shape;
+    ChildTypes {
+        fields: shape.direct_fields().unwrap_or_default().iter(),
+        cases: shape.sum_cases().unwrap_or_default().iter(),
+        element: match shape {
+            StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
+                Some(*element)
             }
-        }
-        Ok(())
-    };
-    match &declaration.shape {
-        StructuralTypeShape::Record { fields: common, .. } => visit_fields(common)?,
-        StructuralTypeShape::Mixed {
-            fields: common,
-            cases,
-        }
-        | StructuralTypeShape::TargetSum {
-            fields: common,
-            cases,
-            ..
-        } => {
-            visit_fields(common)?;
-            for case in cases {
-                visit_fields(&case.fields)?;
-            }
-        }
-        StructuralTypeShape::Sum { cases } => {
-            for case in cases {
-                visit_fields(&case.fields)?;
-            }
-        }
-        StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
-            visit(*element)?;
-        }
-        _ => {}
+            _ => None,
+        },
     }
-    Ok(())
+}
+
+impl Iterator for ChildTypes<'_> {
+    type Item = StructuralTypeId;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(element) = self.element.take() {
+            return Some(element);
+        }
+        loop {
+            for field in self.fields.by_ref() {
+                if !field.relevance.is_erased()
+                    && let Some(child) = field.field_type.as_structural()
+                {
+                    return Some(child);
+                }
+            }
+            self.fields = self.cases.next()?.fields.iter();
+        }
+    }
 }
 
 fn type_row<'a>(
@@ -371,7 +370,7 @@ pub(crate) fn contains_owned_boundary(
     let declaration = type_row(types, structural_type)?;
     active.push(structural_type);
     let mut result = false;
-    let outcome: Result<(), ()> = try_for_each_child_type(declaration, |child| {
+    let outcome: Result<(), ()> = child_types(declaration).try_for_each(|child| {
         let child_has_boundary =
             contains_owned_boundary(types, boundaries, cache, active, child).ok_or(())?;
         result |= child_has_boundary;
@@ -417,7 +416,7 @@ pub fn validate_accounted_descendants(
         }
         active.push(current);
         let mut relevant = false;
-        let relevance_outcome = try_for_each_child_type(declaration, |child| {
+        let relevance_outcome = child_types(declaration).try_for_each(|child| {
             scratch_active.clear();
             let child_relevant =
                 contains_owned_boundary(types, boundaries, cache, scratch_active, child)
@@ -755,6 +754,38 @@ mod zero_claim_tests {
             scalar_restriction: None,
             requires: Vec::new(),
         }
+    }
+
+    #[test]
+    fn claim_roster_walks_deep_arrays_and_rejects_back_edges() {
+        let array = |id, element| {
+            decl(
+                id,
+                false,
+                StructuralTypeShape::FixedArray {
+                    element: StructuralTypeId::new(element).unwrap(),
+                    length: ArrayExtent::Literal(1),
+                },
+            )
+        };
+        let depth = 16_384u64;
+        let mut declarations: Vec<_> = (1..depth).map(|id| array(id, id + 1)).collect();
+        declarations.push(decl(
+            depth,
+            true,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        let types = ClaimTypes::new(&declarations).unwrap();
+        assert!(complete_claims::contains_claim(declarations[0].id, &types).unwrap());
+
+        *declarations.last_mut().unwrap() = array(depth, 1);
+        assert_eq!(
+            ClaimRoster::prepare(&declarations).unwrap_err(),
+            "complete value has a cyclic by-value type"
+        );
     }
 
     #[test]

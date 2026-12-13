@@ -32,6 +32,7 @@ pub fn validate_complete_claim_frontier<'a>(
 enum ClaimState {
     Unknown,
     Active,
+    Intrinsic,
     Absent,
     Present,
 }
@@ -64,12 +65,17 @@ impl ClaimRoster {
         if declarations.windows(2).any(|rows| rows[0].id == rows[1].id) {
             return Err("claim type roster repeats a declaration identity");
         }
-        let mut states = vec![ClaimState::Unknown; declarations.len()];
-        for slot in 0..declarations.len() {
-            if matches!(states[slot], ClaimState::Unknown) {
-                compute_claim_slot(slot, declarations, &mut states)?;
-            }
-        }
+        let mut states: Vec<_> = declarations
+            .iter()
+            .map(|row| {
+                if row.owns_linear_claim || super::unknown_owned_claims(row) {
+                    ClaimState::Intrinsic
+                } else {
+                    ClaimState::Unknown
+                }
+            })
+            .collect();
+        compute_claim_slots(declarations, &mut states)?;
         Ok(Self {
             present: declarations
                 .iter()
@@ -197,39 +203,60 @@ fn lookup_declaration_slot(
         .ok()
 }
 
-fn compute_claim_slot(
+struct ClaimFrame<'a> {
     slot: usize,
+    children: super::ChildTypes<'a>,
+    found: bool,
+}
+
+fn compute_claim_slots(
     declarations: &[&StructuralTypeDeclaration],
     states: &mut [ClaimState],
-) -> Result<bool, &'static str> {
-    let row = declarations[slot];
-    if row.owns_linear_claim || super::unknown_owned_claims(row) {
-        return Ok(true);
-    }
-    match states[slot] {
-        ClaimState::Present => return Ok(true),
-        ClaimState::Absent => return Ok(false),
-        ClaimState::Active => return Err("complete value has a cyclic by-value type"),
-        ClaimState::Unknown => {}
-    }
-    states[slot] = ClaimState::Active;
-    let mut found = false;
-    let outcome = super::try_for_each_child_type(row, |child| {
-        let child_slot =
-            lookup_declaration_slot(declarations, child).ok_or("complete value type is absent")?;
-        found |= compute_claim_slot(child_slot, declarations, states)?;
-        Ok(())
-    });
-    if let Err(error) = outcome {
-        states[slot] = ClaimState::Unknown;
-        return Err(error);
-    }
-    states[slot] = if found {
-        ClaimState::Present
-    } else {
-        ClaimState::Absent
+) -> Result<(), &'static str> {
+    // Only suspend a parent when descending into a new type. Shared children
+    // have a cached result, and wide records never queue a list of siblings.
+    let mut parents: Vec<ClaimFrame<'_>> = Vec::new();
+    let start = |slot: usize| ClaimFrame {
+        slot,
+        children: super::child_types(declarations[slot]),
+        found: false,
     };
-    Ok(found)
+    for root in 0..declarations.len() {
+        if !matches!(states[root], ClaimState::Unknown) {
+            continue;
+        }
+        states[root] = ClaimState::Active;
+        let mut frame = start(root);
+        loop {
+            if let Some(child) = frame.children.next() {
+                let slot = lookup_declaration_slot(declarations, child)
+                    .ok_or("complete value type is absent")?;
+                match states[slot] {
+                    ClaimState::Unknown => {
+                        states[slot] = ClaimState::Active;
+                        parents.push(frame);
+                        frame = start(slot);
+                    }
+                    ClaimState::Active => return Err("complete value has a cyclic by-value type"),
+                    ClaimState::Intrinsic | ClaimState::Present => frame.found = true,
+                    ClaimState::Absent => {}
+                }
+                // Even after finding a claim, later children may be cyclic or missing.
+                continue;
+            }
+            states[frame.slot] = if frame.found {
+                ClaimState::Present
+            } else {
+                ClaimState::Absent
+            };
+            let Some(mut parent) = parents.pop() else {
+                break;
+            };
+            parent.found |= frame.found;
+            frame = parent;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn contains_claim(
