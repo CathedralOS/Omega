@@ -308,3 +308,225 @@ public machine expand_domain_alias(
         }
     }
 }
+
+public data ExpandedMemberKey [copy] {
+    symbol_valid: bool;
+    symbol_index: u32;
+    symbol_generation: u32;
+    has_application: bool;
+    application_id: u64;
+    has_carrier: bool;
+    carrier_index: u32;
+    carrier_generation: u32;
+}
+
+public data IndexedMemberKey [copy] {
+    key: ExpandedMemberKey;
+    original_index: u64;
+}
+
+machine expanded_key_equal(
+    left: ExpandedMemberKey,
+    right: ExpandedMemberKey
+) -> bool {
+    left.symbol_index == right.symbol_index && left.symbol_generation == right.symbol_generation && left.has_application == right.has_application
+        && left.application_id == right.application_id && left.has_carrier == right.has_carrier && left.carrier_index == right.carrier_index && left.carrier_generation == right.carrier_generation
+}
+
+machine expanded_key_less(
+    left: ExpandedMemberKey,
+    right: ExpandedMemberKey
+) -> bool {
+    match left.symbol_index != right.symbol_index {
+        true -> left.symbol_index < right.symbol_index,
+        false ->
+            match left.symbol_generation != right.symbol_generation {
+                true -> left.symbol_generation < right.symbol_generation,
+                false ->
+                    match left.has_application != right.has_application {
+                        true -> !left.has_application && right.has_application,
+                        false ->
+                            match left.application_id != right.application_id {
+                                true -> left.application_id < right.application_id,
+                                false ->
+                                    match left.has_carrier != right.has_carrier {
+                                        true -> !left.has_carrier && right.has_carrier,
+                                        false ->
+                                            match left.carrier_index != right.carrier_index {
+                                                true -> left.carrier_index < right.carrier_index,
+                                                false -> left.carrier_generation < right.carrier_generation
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine indexed_member_key_less(
+    left: IndexedMemberKey,
+    right: IndexedMemberKey
+) -> bool {
+    match expanded_key_less(left.key, right.key) {
+        true -> true,
+        false -> expanded_key_equal(left.key, right.key) && left.original_index < right.original_index
+    }
+}
+
+machine shift_indexed_member_key_down(
+    idx: u64,
+    entry: IndexedMemberKey,
+    indexed_keys: @mutable [IndexedMemberKey]
+)
+    requires idx < indexed_keys.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            indexed_keys[0u64] = entry;
+        },
+        false ->
+            match indexed_member_key_less(entry, indexed_keys[idx - 1u64]) {
+                true -> {
+                    indexed_keys[idx] = indexed_keys[idx - 1u64];
+                    shift_indexed_member_key_down(idx - 1u64, entry, indexed_keys)
+                },
+                false -> {
+                    indexed_keys[idx] = entry;
+                }
+            }
+    }
+}
+
+machine sort_indexed_member_keys(
+    i: u64,
+    key_count: u64,
+    indexed_keys: @mutable [IndexedMemberKey]
+)
+    requires i <= key_count && key_count <= indexed_keys.length
+    terminates by key_count - i
+{
+    match i >= key_count {
+        true -> {},
+        false -> {
+            let entry: IndexedMemberKey = indexed_keys[i];
+            shift_indexed_member_key_down(i, entry, indexed_keys);
+            sort_indexed_member_keys(i + 1u64, key_count, indexed_keys)
+        }
+    }
+}
+
+machine collect_valid_member_keys(
+    member_index: u64,
+    member_count: u64,
+    valid_count: u64,
+    members: @[ExpandedMemberKey],
+    keep: @mutable [bool],
+    indexed_keys: @mutable [IndexedMemberKey]
+) -> u64
+    requires member_index <= member_count
+    requires valid_count <= member_index
+    requires member_count <= members.length
+    requires member_count <= keep.length
+    requires member_count <= indexed_keys.length
+    ensures result <= member_count
+    terminates by member_count - member_index
+{
+    match member_index >= member_count {
+        true -> valid_count,
+        false -> {
+            keep[member_index] = true;
+            let member: ExpandedMemberKey = members[member_index];
+            match member.symbol_valid {
+                false -> collect_valid_member_keys(member_index + 1u64, member_count, valid_count, members, keep, indexed_keys),
+                true -> {
+                    indexed_keys[valid_count] = IndexedMemberKey { key: member, original_index: member_index };
+                    collect_valid_member_keys(member_index + 1u64, member_count, valid_count + 1u64, members, keep, indexed_keys)
+                }
+            }
+        }
+    }
+}
+
+machine mark_duplicate_member_keys(
+    key_index: u64,
+    key_count: u64,
+    member_count: u64,
+    indexed_keys: @[IndexedMemberKey],
+    keep: @mutable [bool]
+)
+    requires key_index <= key_count && key_count <= indexed_keys.length
+    requires member_count <= keep.length
+    requires key_index > 0u64
+    terminates by key_count - key_index
+{
+    match key_index >= key_count {
+        true -> {},
+        false -> {
+            let prev: IndexedMemberKey = indexed_keys[key_index - 1u64];
+            let curr: IndexedMemberKey = indexed_keys[key_index];
+            match expanded_key_equal(prev.key, curr.key) && curr.original_index < member_count {
+                true -> {
+                    keep[curr.original_index] = false;
+                },
+                false -> {}
+            };
+            mark_duplicate_member_keys(key_index + 1u64, key_count, member_count, indexed_keys, keep)
+        }
+    }
+}
+
+machine compact_kept_members(
+    read_index: u64,
+    write_index: u64,
+    member_count: u64,
+    keep: @[bool],
+    members: @mutable [ExpandedMemberKey]
+) -> u64
+    requires write_index <= read_index && read_index <= member_count
+    requires member_count <= keep.length && member_count <= members.length
+    ensures result <= member_count
+    terminates by member_count - read_index
+{
+    match read_index >= member_count {
+        true -> write_index,
+        false ->
+            match keep[read_index] {
+                false -> compact_kept_members(read_index + 1u64, write_index, member_count, keep, members),
+                true -> {
+                    members[write_index] = members[read_index];
+                    compact_kept_members(read_index + 1u64, write_index + 1u64, member_count, keep, members)
+                }
+            }
+    }
+}
+
+// Mirrors `domain_aliases.rs::deduplicate_expanded_members`: deduplicates valid
+// expanded domain references while preserving first-occurrence order and always
+// retaining invalid-symbol entries.
+public machine deduplicate_expanded_members_ordered(
+    members: @mutable [ExpandedMemberKey],
+    member_count: u64,
+    keep: @mutable [bool],
+    indexed_keys: @mutable [IndexedMemberKey]
+) -> u64
+    requires member_count <= members.length
+    requires member_count <= keep.length
+    requires member_count <= indexed_keys.length
+    ensures result <= member_count
+{
+    match member_count <= 1u64 {
+        true -> member_count,
+        false -> {
+            let valid_count: u64 = collect_valid_member_keys(0u64, member_count, 0u64, members, keep, indexed_keys);
+            match valid_count <= 1u64 {
+                true -> member_count,
+                false -> {
+                    sort_indexed_member_keys(1u64, valid_count, indexed_keys);
+                    mark_duplicate_member_keys(1u64, valid_count, member_count, indexed_keys, keep);
+                    compact_kept_members(0u64, 0u64, member_count, keep, members)
+                }
+            }
+        }
+    }
+}
