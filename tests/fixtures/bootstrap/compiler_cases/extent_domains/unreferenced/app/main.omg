@@ -1,0 +1,2 @@
+use {ranges}/range.omg;
+machine main() -> u8 { 42 }

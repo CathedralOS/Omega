@@ -384,6 +384,7 @@ data OmegaScalarCompiler {
     field_extents: [i32; 32768];
     field_upper_bounds: [i32; 32768];
     extent_peers: [i32; 16384];
+    extent_domains: [OmegaExtentDomain; 4096];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
     // Every region is word aligned; array elements retain their own stride.
@@ -1346,6 +1347,7 @@ machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u
         transition (self.core_policy_domain(source, index) == 1) ||
             (self.carrier_family(source, index) == 1) ||
             (self.no_nul_domain(source, index) == 1) ||
+            (self.extent_domain_candidate(self.parser.domains[index]) == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(self.parser.domains[index].keyword_start)) == 0) {
             true -> scan(index + 1)
             _ -> return index
@@ -5470,7 +5472,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine layouts(index: i32) {
         transition index < self.parser.data_count + self.application_count {
             true -> layout_demanded(index)
-            _ -> reset_machine_layouts(0)
+            _ -> domain_predicates()
+        }
+    }
+    machine domain_predicates() {
+        transition self.check_extent_domains(source) {
+            1 -> reset_machine_layouts(0)
+            _ -> return
         }
     }
     machine layout_demanded(index: i32) {
@@ -8453,7 +8461,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine geometry(offset: i32, size: i32, expression: i32) {
-        transition self.record_extent_requirement(source, index, expression) {
+        transition self.record_extent_requirement(source, index, expression, -1) {
             1 -> requirements(offset + 1, size)
             _ -> unsupported()
         }

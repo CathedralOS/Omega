@@ -703,6 +703,17 @@ An immutable record or shared loan preserves the relation for calls
 when both fields come from the same complete parent location.
 [Record invariants](../../../tests/fixtures/bootstrap/compiler_cases/extent_invariants/cases.tsv)
 
+An unprotected record domain can name the same address and length
+condition. A machine may require membership of an immutable value
+parameter using the domain name, the carrier and domain, or an import
+qualified name. D resolves the predicate in the declaring file and
+requires the exact carrier. Calls must prove the condition for the
+actual parameter. Plain instances of the record remain unconstrained.
+Only referenced domains in dependencies enter the demand queue.
+Indexed predicates, protected issuance and casts into these domains
+remain outside this subset.
+[Record domain preconditions](../../../tests/fixtures/bootstrap/compiler_cases/extent_domains/cases.tsv)
+
 The emitted subset retains a nullary `u8` program entry. Free and nested
 machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,

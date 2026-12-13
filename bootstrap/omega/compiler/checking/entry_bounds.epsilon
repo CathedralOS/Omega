@@ -75,11 +75,15 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
         OmegaExpressionKind::Boolean -> truth(value.payload0)
+        OmegaExpressionKind::Membership -> membership(value)
         OmegaExpressionKind::Call -> application(self.parser.call_expressions[value.payload0])
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[value.payload0])
         _ -> unsupported()
     }
     machine truth(value: i32) { transition value == 1 { true -> return 1 _ -> unsupported() } }
+    machine membership(item: OmegaExpressionSyntax) {
+        transition self.extent_membership(source, state_index, item) { 1 -> return 1 _ -> unsupported() }
+    }
     machine application(call: OmegaCallExpressionSyntax) {
         transition call.argument_count {
             2 -> predicate_call(call)

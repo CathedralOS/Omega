@@ -1,0 +1,56 @@
+base	exit	42
+scoped	exit	42
+bad	refuse	2	0	check(Region { base: 2
+scoped-overflow	refuse	2	0	check(Region { base: 2
+plain	exit	42
+missing	refuse	2	0	use_range(r.base, r.length)
+relay	exit	42
+split	refuse	2	0	check(Region { base: s.base
+inline-caller	exit	42
+different-field	refuse	2	0	use_range(r.base, r.spare)
+different-domain	refuse	2	0	check(s)
+wrong-carrier	refuse	2	0	requires r in
+wrong-owner	refuse	2	0	requires r in
+unknown-owner	refuse	2	0	requires r in
+unknown-domain	refuse	2	0	requires r in
+unknown-field	refuse	2	0	domain Region::Bounded
+unknown-cover	refuse	2	0	domain Missing::Bounded
+unchecked	refuse	2	0	domain Region::Bounded
+private	refuse	2	0	domain Region::Bounded
+public	exit	42
+duplicate	refuse	2	0	domain Region::Bounded
+strict	refuse	2	0	domain Region::Bounded
+protected	refuse	2	0	domain Region::Bounded
+indexed	refuse	1	0	<u8>
+template	refuse	2	0	domain<T>
+extra	refuse	2	0	domain Region::Bounded
+bad-cast	refuse	2	0	Bounded; 42
+qualify	refuse	2	0	r: Region in Bounded
+mismatch	refuse	2	0	use_range(r.base, r.length)
+mut-loan	refuse	2	0	requires r in
+false	refuse	2	0	domain Region::Bounded
+true	refuse	2	0	domain Region::Bounded
+forward-decl	exit	42
+zero	exit	42
+named-base	exit	42
+named-scoped	exit	42
+named-bad	refuse	2	0	check(Region { base: 2
+named-relay	exit	42
+named-plain	exit	42
+named-split	refuse	2	0	check(Region { base: s.base
+named-protected	refuse	2	0	domain Region::Bounded
+named-duplicate	refuse	2	0	domain Region::Bounded
+named-wrong-carrier	refuse	2	0	requires r in
+imported	exit	42
+imported-over	refuse	2	0	check(|ranges|::Region { base: 2
+private-domain	refuse	2	0	requires r in
+external-scope	refuse	2	0	requires r in
+unqualified-import	exit	42
+wrong-file	refuse	2	0	requires r in
+unreferenced	exit	42
+invalid-definition	refuse	2	1	domain Region::Bounded
+protected-import	refuse	2	0	requires r in
+duplicate-import	refuse	2	0	requires r in
+shadowed	refuse	2	0	domain Local::Bounded
+unproven	refuse	2	0	use_range(r.base, r.length)
+private-import	refuse	2	0	r: |ranges|::Region
