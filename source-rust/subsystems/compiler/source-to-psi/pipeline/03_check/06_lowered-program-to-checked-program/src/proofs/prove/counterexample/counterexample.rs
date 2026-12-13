@@ -478,7 +478,10 @@ impl Prover<'_> {
             // fail both all-lower (`0 <= 0 && 5 <= 0`) and all-upper (`MAX <= 0`).
             // Flipping one seed at a time to its interior or upper endpoint catches
             // these mixed corners without slowing down provable obligations.
-            if matches!(goal, Proposition::Falsehood) && seeds.len() >= 2 {
+            if self.active_cuts.is_empty()
+                && matches!(goal, Proposition::Falsehood)
+                && seeds.len() >= 2
+            {
                 let limit = seeds.len().min(8);
                 for flip in 0..limit {
                     let flip_choice = if seeds[flip].endpoints[2].is_some() {
@@ -517,10 +520,21 @@ impl Prover<'_> {
         {
             return true;
         }
+        if !self.active_cuts.is_empty() {
+            return false;
+        }
         self.find_guided_scalar_counterexample(&prep, &seeds, goal)
     }
 
     pub(super) fn has_any_scalar_counterexample(&self, goals: &[&Proposition]) -> bool {
+        if self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .any(is_uninterpretable_top_level_premise)
+        {
+            return false;
+        }
         let prep = self.prepare_assignment();
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             goals
@@ -542,7 +556,7 @@ impl Prover<'_> {
             return true;
         }
         let seeds = self.integer_seeds();
-        !seeds.is_empty()
+        if !seeds.is_empty()
             && [false, true].into_iter().any(|upper| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
@@ -554,6 +568,57 @@ impl Prover<'_> {
                 )
                 .is_some()
             })
+        {
+            return true;
+        }
+        if !self.active_cuts.is_empty() {
+            return false;
+        }
+        let mut endpoint_tries = 0usize;
+        for &goal in goals {
+            let Some(endpoint) = goal_violating_endpoint(goal) else {
+                continue;
+            };
+            endpoint_tries += 1;
+            if [false, true].into_iter().any(|upper| {
+                self.observe_scalar_assignment_with_prep(
+                    &prep,
+                    upper,
+                    &seeds,
+                    |_| usize::from(upper),
+                    std::slice::from_ref(&endpoint),
+                    falsifies,
+                )
+                .is_some()
+            }) {
+                return true;
+            }
+            if endpoint_tries >= 6 {
+                break;
+            }
+        }
+        if self.speculative_step_limit.is_some() {
+            let mut guided_tries = 0usize;
+            for &goal in goals {
+                if !matches!(
+                    goal,
+                    Proposition::LessOrEqual(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::Equal(..)
+                        | Proposition::Disjunction(_)
+                ) {
+                    continue;
+                }
+                guided_tries += 1;
+                if self.find_guided_scalar_counterexample(&prep, &seeds, goal) {
+                    return true;
+                }
+                if guided_tries >= 4 {
+                    break;
+                }
+            }
+        }
+        false
     }
 
     /// An input assignment can refute an obligation when every value it observes

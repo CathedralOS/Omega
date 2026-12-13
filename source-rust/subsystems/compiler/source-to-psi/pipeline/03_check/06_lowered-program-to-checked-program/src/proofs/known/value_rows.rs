@@ -24,15 +24,36 @@ use semantic_vocabulary::{Proposition, ValueId};
 
 use super::ProofValues;
 
+const DENSE_INDEX_MAX_SPAN: usize = 2048;
+const INDEX_MIN_MEMBERS: usize = 9;
+const EMPTY_SLOT: u32 = u32::MAX;
+
+#[inline]
+fn family_value_hash(value: ValueId) -> usize {
+    (value.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize
+}
+
+#[derive(Clone, Debug, Default)]
+enum FamilyIndex {
+    #[default]
+    None,
+    /// `members` is strictly contiguous `[base..base + members.len())`.
+    Contiguous(u64),
+    /// Direct lookup table indexed by `value.get() - base` for compact sparse
+    /// spans (`span <= DENSE_INDEX_MAX_SPAN`); `EMPTY_SLOT` marks absent ids.
+    Dense { base: u64, slots: Arc<[u32]> },
+    /// Open-addressed hash table for wide sparse spans; `EMPTY_SLOT` marks
+    /// empty slots and each occupied entry stores the member index in `members`.
+    Hashed { slots: Arc<[u32]> },
+}
+
 /// The values a context's facts name, sorted and without repeats, inside
 /// the namespace of values the proof owner supplies.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ValueFamily {
     namespace: Range<u64>,
     members: Arc<[ValueId]>,
-    /// When `Some(base)`, `members` is strictly contiguous `[base..base + members.len())`,
-    /// enabling O(1) direct indexing without binary search or dereferencing `members`.
-    contiguous_base: Option<u64>,
+    index: FamilyIndex,
 }
 
 impl ValueFamily {
@@ -59,29 +80,81 @@ impl ValueFamily {
             members.sort_unstable();
             members.dedup();
         }
-        let contiguous_base = if !members.is_empty() {
+        let index = if members.is_empty() {
+            FamilyIndex::None
+        } else {
             let first = members[0].get();
             let last = members[members.len() - 1].get();
-            (last - first == (members.len() - 1) as u64).then_some(first)
-        } else {
-            None
+            let span_minus_one = last - first;
+            if span_minus_one == (members.len() - 1) as u64 {
+                FamilyIndex::Contiguous(first)
+            } else if members.len() < INDEX_MIN_MEMBERS || members.len() >= EMPTY_SLOT as usize {
+                FamilyIndex::None
+            } else if let Ok(span) = usize::try_from(span_minus_one.saturating_add(1))
+                && span <= DENSE_INDEX_MAX_SPAN
+            {
+                let mut slots = vec![EMPTY_SLOT; span];
+                for (pos, member) in members.iter().enumerate() {
+                    slots[(member.get() - first) as usize] = pos as u32;
+                }
+                FamilyIndex::Dense {
+                    base: first,
+                    slots: slots.into(),
+                }
+            } else {
+                let capacity = members.len().saturating_mul(2).max(16).next_power_of_two();
+                let mask = capacity - 1;
+                let mut slots = vec![EMPTY_SLOT; capacity];
+                for (pos, &member) in members.iter().enumerate() {
+                    let mut slot = family_value_hash(member) & mask;
+                    while slots[slot] != EMPTY_SLOT {
+                        slot = (slot + 1) & mask;
+                    }
+                    slots[slot] = pos as u32;
+                }
+                FamilyIndex::Hashed {
+                    slots: slots.into(),
+                }
+            }
         };
         Self {
             namespace,
             members: members.into(),
-            contiguous_base,
+            index,
         }
     }
 
     #[inline]
     pub(crate) fn index(&self, value: ValueId) -> Option<usize> {
-        if let Some(base) = self.contiguous_base {
-            let offset = value.get().checked_sub(base)?;
-            return usize::try_from(offset)
-                .ok()
-                .filter(|&idx| idx < self.members.len());
+        match &self.index {
+            FamilyIndex::Contiguous(base) => {
+                let offset = value.get().checked_sub(*base)?;
+                usize::try_from(offset)
+                    .ok()
+                    .filter(|&idx| idx < self.members.len())
+            }
+            FamilyIndex::Dense { base, slots } => {
+                let offset = value.get().checked_sub(*base)?;
+                let idx = usize::try_from(offset).ok()?;
+                let pos = *slots.get(idx)?;
+                (pos != EMPTY_SLOT).then_some(pos as usize)
+            }
+            FamilyIndex::Hashed { slots } => {
+                let mask = slots.len() - 1;
+                let mut slot = family_value_hash(value) & mask;
+                loop {
+                    let pos = slots[slot];
+                    if pos == EMPTY_SLOT {
+                        return None;
+                    }
+                    if self.members[pos as usize] == value {
+                        return Some(pos as usize);
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+            FamilyIndex::None => self.members.binary_search(&value).ok(),
         }
-        self.members.binary_search(&value).ok()
     }
 
     #[inline]
@@ -320,7 +393,7 @@ mod tests {
     fn contiguous_family_uses_direct_index_and_handles_overflow() {
         let facts = [named(12), named(10), named(11), named(11)];
         let family = ValueFamily::of(&Namespace(1..=100), &facts);
-        assert_eq!(family.contiguous_base, Some(10));
+        assert!(matches!(family.index, FamilyIndex::Contiguous(10)));
         assert_eq!(family.index(value(10)), Some(0));
         assert_eq!(family.index(value(12)), Some(2));
         assert_eq!(family.index(value(9)), None);
@@ -331,6 +404,33 @@ mod tests {
         assert_eq!(rows.get(value(50)), Some(&0));
         *rows.get_mut(value(50)).unwrap() = 99;
         assert_eq!(rows.get(value(50)), Some(&99));
+    }
+
+    #[test]
+    fn sparse_families_use_dense_or_hashed_indexes_accurately() {
+        // Compact sparse span (`span <= 2048`) selects `FamilyIndex::Dense`.
+        let dense_ids: Vec<u64> = (0..12).map(|i| 10 + i * 7).collect();
+        let dense_facts: Vec<_> = dense_ids.iter().map(|&id| named(id)).collect();
+        let dense = ValueFamily::of(&Namespace(1..=10_000), &dense_facts);
+        assert!(matches!(dense.index, FamilyIndex::Dense { base: 10, .. }));
+        for (pos, &id) in dense_ids.iter().enumerate() {
+            assert_eq!(dense.index(value(id)), Some(pos));
+            assert_eq!(dense.index(value(id + 1)), None);
+        }
+        assert_eq!(dense.index(value(9)), None);
+        assert_eq!(dense.index(value(500)), None);
+
+        // Wide sparse span (`span > 2048`) selects `FamilyIndex::Hashed`.
+        let hashed_ids: Vec<u64> = (0..12).map(|i| 5 + i * 500).collect();
+        let hashed_facts: Vec<_> = hashed_ids.iter().map(|&id| named(id)).collect();
+        let hashed = ValueFamily::of(&Namespace(1..=100_000), &hashed_facts);
+        assert!(matches!(hashed.index, FamilyIndex::Hashed { .. }));
+        for (pos, &id) in hashed_ids.iter().enumerate() {
+            assert_eq!(hashed.index(value(id)), Some(pos));
+            assert_eq!(hashed.index(value(id + 1)), None);
+        }
+        assert_eq!(hashed.index(value(4)), None);
+        assert_eq!(hashed.index(value(99_999)), None);
     }
 
     #[test]
