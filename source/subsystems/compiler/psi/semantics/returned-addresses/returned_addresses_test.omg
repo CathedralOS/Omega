@@ -158,3 +158,75 @@ machine test_exact_forward_storage_projection_and_local_expiry()
     let r4: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c4);
     require_true(r4.opaque && !r4.exact);
 }
+
+machine insert_return_summaries_reverse_step(
+    sources: @mutable |ra|::ReturnSources,
+    remaining: u64
+)
+    requires remaining <= 24u64
+    terminates by remaining
+    crashes? Trap
+    reaches none
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            mutable summary: |ra|::ReturnInputs;
+            summary.parameter_count = 1u64;
+            summary.parameters[0u64] = remaining;
+            summary.exact = true;
+            require_true(|ra|::upsert_summary(sources, remaining, summary));
+            // Idempotent re-insert reports unchanged (false).
+            require_true(!|ra|::upsert_summary(sources, remaining, summary));
+            insert_return_summaries_reverse_step(sources, remaining - 1u64)
+        }
+    }
+}
+
+machine verify_return_summaries_step(
+    sources: @|ra|::ReturnSources,
+    machine_id: u64,
+    limit: u64
+)
+    requires limit <= 24u64
+    requires machine_id <= limit + 1u64
+    terminates by ((limit + 1u64) - machine_id)
+    crashes? Trap
+    reaches none
+{
+    transition machine_id > limit {
+        true -> {},
+        false -> {
+            let slot: u64 = |ra|::find_summary_slot(sources, machine_id);
+            match slot < |ra|::MAX_SUMMARIES {
+                false -> require_true(false),
+                true -> {
+                    let expected_param: u64 = match machine_id == 7u64 {
+                        true -> 77u64,
+                        false -> machine_id
+                    };
+                    require_true(sources.summaries[slot].inputs.parameters[0u64] == expected_param);
+                }
+            };
+            verify_return_summaries_step(sources, machine_id + 1u64, limit)
+        }
+    }
+}
+
+machine test_return_sources_open_table_promotion()
+    satisfies ReturnedAddressesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable sources: |ra|::ReturnSources;
+    insert_return_summaries_reverse_step(@mutable sources, 24u64);
+    require_true(sources.summary_count == 24u64 && sources.using_open_slots);
+
+    mutable updated: |ra|::ReturnInputs;
+    updated.parameter_count = 1u64;
+    updated.parameters[0u64] = 77u64;
+    updated.expired = true;
+    require_true(|ra|::upsert_summary(@mutable sources, 7u64, updated));
+    verify_return_summaries_step(@sources, 1u64, 24u64);
+    require_true(|ra|::find_summary_slot(@sources, 99u64) == |ra|::MAX_SUMMARIES);
+}

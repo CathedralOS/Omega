@@ -193,18 +193,89 @@ impl ReturnInputs {
     }
 }
 
+const RETURN_SUMMARY_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn return_machine_hash(machine: MachineId) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(machine.get())
+}
+
 #[derive(Default)]
 pub(super) struct ReturnSources {
     summaries: Vec<(MachineId, ReturnInputs)>,
+    slots: Option<Box<[Option<usize>]>>,
 }
 
 impl ReturnSources {
+    fn find_summary_position(&self, machine: MachineId) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (return_machine_hash(machine) as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                if self.summaries[row_position].0 == machine {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.summaries
+                .iter()
+                .position(|(candidate, _)| *candidate == machine)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (candidate, _)) in self.summaries.iter().enumerate() {
+            let mut slot_position = (return_machine_hash(*candidate) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_summary(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.summaries.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position =
+                (return_machine_hash(self.summaries[row_position].0) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.summaries.len() > RETURN_SUMMARY_INLINE_LIMIT {
+            let initial_slot_count = (self.summaries.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+
     fn summary(&self, machine: MachineId) -> Option<&ReturnInputs> {
-        let row = self
-            .summaries
-            .binary_search_by_key(&machine, |&(id, _)| id)
-            .ok()?;
-        Some(&self.summaries[row].1)
+        let row_position = self.find_summary_position(machine)?;
+        Some(&self.summaries[row_position].1)
+    }
+
+    fn upsert_summary(&mut self, machine: MachineId, summary: ReturnInputs) -> bool {
+        if let Some(row_position) = self.find_summary_position(machine) {
+            if self.summaries[row_position].1 == summary {
+                return false;
+            }
+            self.summaries[row_position].1 = summary;
+            return true;
+        }
+        let row_position = self.summaries.len();
+        self.summaries.push((machine, summary));
+        self.index_new_summary(row_position);
+        true
     }
 
     pub(super) fn actuals(
@@ -240,31 +311,48 @@ impl ReturnSources {
                 edges.sort_unstable();
                 edges.dedup();
             }
+            // Pre-index caller body rows per callee body row in a flat CSR so
+            // fixpoint propagation avoids binary searching `bodies` on each revisit.
+            let body_count = bodies.len();
+            let mut caller_offsets = vec![0usize; body_count + 1];
+            let mut resolved_edges = Vec::with_capacity(edges.len());
+            for &(target_id, caller_id) in &edges {
+                if let (Ok(target_row), Ok(caller_row)) = (
+                    bodies.binary_search_by_key(&target_id, |&(key, _)| key),
+                    bodies.binary_search_by_key(&caller_id, |&(key, _)| key),
+                ) {
+                    caller_offsets[target_row + 1] += 1;
+                    resolved_edges.push((target_row, caller_row));
+                }
+            }
+            for row_index in 0..body_count {
+                caller_offsets[row_index + 1] += caller_offsets[row_index];
+            }
+            let mut caller_rows = vec![0usize; resolved_edges.len()];
+            let mut write_cursors = caller_offsets[..body_count].to_vec();
+            for (target_row, caller_row) in resolved_edges {
+                let write_index = write_cursors[target_row];
+                caller_rows[write_index] = caller_row;
+                write_cursors[target_row] = write_index + 1;
+            }
             // Revisit callers when a return reveals another formal. Recursive
             // components start with an opaque alternative and retain every
             // known input they can contribute, including permuted arguments.
-            let mut work: VecDeque<_> = (0..bodies.len()).collect();
-            let mut in_work = vec![true; bodies.len()];
+            let mut work: VecDeque<_> = (0..body_count).collect();
+            let mut in_work = vec![true; body_count];
             while let Some(row) = work.pop_front() {
                 in_work[row] = false;
                 let (id, machine) = &bodies[row];
                 let summary = machine.inputs(self);
-                if self.summaries.last().is_some_and(|(key, _)| key < id) {
-                    self.summaries.push((*id, summary));
-                } else {
-                    match self.summaries.binary_search_by_key(id, |&(key, _)| key) {
-                        Ok(i) if self.summaries[i].1 == summary => continue,
-                        Ok(i) => self.summaries[i].1 = summary,
-                        Err(i) => self.summaries.insert(i, (*id, summary)),
-                    }
+                if !self.upsert_summary(*id, summary) {
+                    continue;
                 }
-                let first = edges.partition_point(|(target, _)| target < id);
-                for (_, caller) in edges[first..].iter().take_while(|(target, _)| target == id) {
-                    if let Ok(row) = bodies.binary_search_by_key(caller, |&(key, _)| key)
-                        && !in_work[row]
-                    {
-                        in_work[row] = true;
-                        work.push_back(row);
+                let start = caller_offsets[row];
+                let end = caller_offsets[row + 1];
+                for &caller_row in &caller_rows[start..end] {
+                    if !in_work[caller_row] {
+                        in_work[caller_row] = true;
+                        work.push_back(caller_row);
                     }
                 }
             }
@@ -314,5 +402,43 @@ mod tests {
         });
         assert_eq!(reached.values, [left, right]);
         assert!(!reached.exact);
+    }
+
+    #[test]
+    fn return_sources_promotes_to_open_table_past_inline_threshold() {
+        let mut sources = ReturnSources::default();
+        for raw_id in (1u64..=32u64).rev() {
+            let machine = MachineId::new(raw_id).unwrap();
+            let summary = ReturnInputs {
+                storage: Vec::new(),
+                expired: false,
+                parameters: vec![usize::try_from(raw_id).unwrap()],
+                exact: true,
+                opaque: false,
+            };
+            assert!(sources.upsert_summary(machine, summary.clone()));
+            // Idempotent update reports no change.
+            assert!(!sources.upsert_summary(machine, summary));
+        }
+        assert!(sources.slots.is_some());
+        for raw_id in 1u64..=32u64 {
+            let machine = MachineId::new(raw_id).unwrap();
+            let found = sources.summary(machine).expect("summary present");
+            assert_eq!(found.parameters, vec![usize::try_from(raw_id).unwrap()]);
+            assert!(found.exact);
+        }
+        let target = MachineId::new(7).unwrap();
+        let updated = ReturnInputs {
+            storage: Vec::new(),
+            expired: true,
+            parameters: vec![77],
+            exact: false,
+            opaque: false,
+        };
+        assert!(sources.upsert_summary(target, updated));
+        let found_target = sources.summary(target).expect("updated target present");
+        assert!(found_target.expired);
+        assert_eq!(found_target.parameters, vec![77]);
+        assert!(sources.summary(MachineId::new(99).unwrap()).is_none());
     }
 }
