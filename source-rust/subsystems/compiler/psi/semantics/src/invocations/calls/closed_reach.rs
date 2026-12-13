@@ -293,44 +293,100 @@ fn binder_occurrences_share_words_and_reset_between_applications() {
     assert!((0..129).all(|binder| !occurrences.contains(binder)));
 }
 
+// Published declarations are in identity order. Only unfinished modules
+// need a separate index, and that index borrows the original rows.
+struct DeclarationIndex<'module, Row, Key> {
+    rows: &'module [Row],
+    sorted: Box<[&'module Row]>,
+    identity: Key,
+}
+
+impl<'module, Row, Key, Identity> DeclarationIndex<'module, Row, Key>
+where
+    Key: Fn(&Row) -> Identity,
+    Identity: arena::NumericId,
+{
+    fn new(rows: &'module [Row], identity: Key) -> Option<Self> {
+        let mut sorted: Box<[&Row]> = Box::default();
+        if !rows
+            .windows(2)
+            .all(|pair| identity(&pair[0]) < identity(&pair[1]))
+        {
+            sorted = rows.iter().collect();
+            sorted.sort_unstable_by_key(|row| identity(row));
+            if sorted
+                .windows(2)
+                .any(|pair| identity(pair[0]) == identity(pair[1]))
+            {
+                return None;
+            }
+        }
+        Some(Self {
+            rows,
+            sorted,
+            identity,
+        })
+    }
+
+    fn find(&self, target: Identity) -> Option<&'module Row> {
+        if let Some(position) = target
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(row) = self.rows.get(position)
+            && (self.identity)(row) == target
+        {
+            return Some(row);
+        }
+        if self.sorted.is_empty() {
+            let position = self
+                .rows
+                .binary_search_by_key(&target, &self.identity)
+                .ok()?;
+            Some(&self.rows[position])
+        } else {
+            let position = self
+                .sorted
+                .binary_search_by_key(&target, |row| (self.identity)(row))
+                .ok()?;
+            Some(self.sorted[position])
+        }
+    }
+}
+
+#[test]
+fn declaration_index_borrows_ordered_rows_and_rejects_ambiguous_ids() {
+    use semantic_vocabulary::ServiceId;
+
+    let service = |number| ServiceId::new(number).unwrap();
+    let declarations = [service(1), service(3), service(17)];
+    let ordered = DeclarationIndex::new(&declarations, |&id| id).unwrap();
+    assert!(ordered.sorted.is_empty());
+    assert_eq!(ordered.find(service(1)), Some(&declarations[0]));
+    assert_eq!(ordered.find(service(3)), Some(&declarations[1]));
+    assert_eq!(ordered.find(service(17)), Some(&declarations[2]));
+    assert_eq!(ordered.find(service(2)), None);
+
+    let shuffled = [service(17), service(1), service(3)];
+    let indexed = DeclarationIndex::new(&shuffled, |&id| id).unwrap();
+    for declaration in &shuffled {
+        assert!(std::ptr::eq(
+            indexed.find(*declaration).unwrap(),
+            declaration
+        ));
+    }
+    assert_eq!(indexed.find(service(2)), None);
+    assert!(DeclarationIndex::new(&[service(1), service(1)], |&id| id).is_none());
+    assert!(DeclarationIndex::new(&[service(3), service(1), service(3)], |&id| id).is_none());
+}
+
 pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(), &'static str> {
     use terminal_psi::{ClosedReachArgument, TerminalIdentityIndex};
 
-    let mut machines: Vec<_> = module
-        .machines
-        .iter()
-        .map(|machine| (machine.id, machine))
-        .collect();
-    if machines.len() > 1 && !machines.is_sorted_by_key(|(id, _)| *id) {
-        machines.sort_unstable_by_key(|(id, _)| *id);
-    }
-    if machines.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("closed reach machine identities are ambiguous");
-    }
-    let find_machine = |id| {
-        machines
-            .binary_search_by_key(&id, |(key, _)| *key)
-            .ok()
-            .map(|pos| machines[pos].1)
-    };
-    let mut services: Vec<_> = module
-        .interfaces
-        .services
-        .iter()
-        .map(|service| (service.id, service))
-        .collect();
-    if services.len() > 1 && !services.is_sorted_by_key(|(id, _)| *id) {
-        services.sort_unstable_by_key(|(id, _)| *id);
-    }
-    if services.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("closed reach service identities are ambiguous");
-    }
-    let find_service = |id| {
-        services
-            .binary_search_by_key(&id, |(key, _)| *key)
-            .ok()
-            .map(|pos| services[pos].1)
-    };
+    let machines = DeclarationIndex::new(&module.machines, |machine| machine.id)
+        .ok_or("closed reach machine identities are ambiguous")?;
+    let services = DeclarationIndex::new(&module.interfaces.services, |service| service.id)
+        .ok_or("closed reach service identities are ambiguous")?;
     let identity = |coordinate: TerminalIdentityIndex| {
         module
             .identities
@@ -338,13 +394,15 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             .filter(|text| !text.is_empty())
             .ok_or("closed reach has an invalid or empty identity")
     };
-    let service_identity = |service| identity(find_service(service)?.identity).ok();
+    let service_identity = |service| identity(services.find(service)?.identity).ok();
     let row = |row: &[semantic_vocabulary::ServiceId]| -> Result<(), &'static str> {
         if row.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("closed reach service row is not strictly ordered");
         }
         for &service in row {
-            let declaration = find_service(service).ok_or("closed reach has an unknown service")?;
+            let declaration = services
+                .find(service)
+                .ok_or("closed reach has an unknown service")?;
             if declaration
                 .parents
                 .iter()
@@ -584,8 +642,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         }
                     }
                     if let Some(callee) = binding.callee {
-                        let callee =
-                            find_machine(callee).ok_or("closed reach selected callee is absent")?;
+                        let callee = machines
+                            .find(callee)
+                            .ok_or("closed reach selected callee is absent")?;
                         if callee.declaration.as_ref().is_none_or(|decl| {
                             !decl.matches_selection(
                                 binding.selected_identity,
@@ -667,8 +726,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             if !valid_site {
                 return Err("closed forwarded call has no exact owner invocation");
             }
-            let callee =
-                find_machine(call.callee).ok_or("closed forwarded call callee is absent")?;
+            let callee = machines
+                .find(call.callee)
+                .ok_or("closed forwarded call callee is absent")?;
             let callee_app = callee
                 .closed_reach_application
                 .as_ref()
@@ -734,8 +794,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             match (&binding.schema, &call.application) {
                 (None, None) if binding.callee == Some(callee) => {}
                 (Some(schema), Some(expected)) if expected.callee == callee => {
-                    let selected =
-                        find_machine(callee).ok_or("closed reach schema callee is absent")?;
+                    let selected = machines
+                        .find(callee)
+                        .ok_or("closed reach schema callee is absent")?;
                     let selected = selected
                         .closed_reach_application
                         .as_ref()

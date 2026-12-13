@@ -99,6 +99,31 @@ public machine test_telescope_rows_and_bindings()
     require_true(u_miss.status == |cr|::CR_MISSING_OCCURRENCE);
 }
 
+public machine test_service_declaration_order()
+    satisfies ClosedReachTests::run
+    crashes? Trap
+{
+    let root: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 3u64, .. };
+    let child: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 17u64, parents_start: 1u64, parents_len: 1u64 };
+    let other: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 9u64, .. };
+    let ordered: [|cr|::ServiceDecl; 3] = [root, other, child];
+    let shuffled: [|cr|::ServiceDecl; 3] = [child, root, other];
+    let ambiguous: [|cr|::ServiceDecl; 3] = [root, child, root];
+    let adjacent: [|cr|::ServiceDecl; 3] = [root, child, child];
+    let parents: [u64; 2] = [99u64, 3u64];
+    let packed: [u64; 4] = [99u64, 3u64, 17u64, 9u64];
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 1u64, 2u64) == |cr|::CR_OK);
+    require_true(|cr|::validate_service_row(@shuffled[..], @parents[..], @packed[..], 1u64, 2u64) == |cr|::CR_OK);
+    require_true(|cr|::validate_service_row(@ambiguous[..], @parents[..], @packed[..], 1u64, 2u64) == |cr|::CR_AMBIGUOUS_SERVICE);
+    require_true(|cr|::validate_service_row(@adjacent[..], @parents[..], @packed[..], 1u64, 1u64) == |cr|::CR_AMBIGUOUS_SERVICE);
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 2u64, 1u64) == |cr|::CR_MISSING_PARENT);
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..1u64], @packed[..], 1u64, 2u64) == |cr|::CR_MISSING_PARENT);
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 2u64, 2u64) == |cr|::CR_ROW_UNORDERED);
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 0u64, 1u64) == |cr|::CR_UNKNOWN_SERVICE);
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 4u64, 0u64) == |cr|::CR_OK);
+    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 5u64, 0u64) == |cr|::CR_UNKNOWN_SERVICE)
+}
+
 public machine test_packed_binder_occurrences()
     satisfies ClosedReachTests::run
     crashes? Trap
