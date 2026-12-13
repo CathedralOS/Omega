@@ -12,8 +12,7 @@ machine require_true(
     reaches none
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -100,4 +99,63 @@ machine test_payload_classification_and_cow_guards()
     require_true(!|copies|::needs_contract_writeback(false, 1u64, 2u64, 3u64, 4u64));
     require_true(!|copies|::needs_contract_writeback(true, 1u64, 1u64, 3u64, 3u64));
     require_true(|copies|::needs_contract_writeback(true, 1u64, 2u64, 3u64, 3u64));
+}
+
+machine fill_handle_tables_loop(
+    copy_map: @mutable |copies|::HandleCopyMap,
+    visit_set: @mutable |copies|::HandleVisitSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let source_key: |copies|::HandleKey = |copies|::HandleKey { index: 48u64 - step, generation: (step % 3u64) + 1u64 };
+            let copied_key: |copies|::HandleKey = |copies|::HandleKey { index: 148u64 - step, generation: 1u64 };
+            require_true(|copies|::handle_copy_map_insert(copy_map, source_key, copied_key));
+            require_true(|copies|::handle_visit_set_insert(visit_set, source_key));
+            require_true(!|copies|::handle_visit_set_insert(visit_set, source_key));
+            fill_handle_tables_loop(copy_map, visit_set, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_handle_tables_loop(
+    copy_map: @|copies|::HandleCopyMap,
+    visit_set: @mutable |copies|::HandleVisitSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let source_key: |copies|::HandleKey = |copies|::HandleKey { index: 48u64 - step, generation: (step % 3u64) + 1u64 };
+            let hit: |copies|::HandleCopyLookup = |copies|::handle_copy_map_get(copy_map, source_key);
+            require_true(hit.found && hit.destination.index == 148u64 - step && hit.destination.generation == 1u64);
+            require_true(!|copies|::handle_visit_set_insert(visit_set, source_key));
+            verify_handle_tables_loop(copy_map, visit_set, step + 1u64, limit)
+        }
+    }
+}
+
+machine test_handle_copy_map_and_visit_set_rehash()
+    satisfies CallableCopiesTests::run
+    crashes? Trap
+{
+    mutable copy_map: |copies|::HandleCopyMap = |copies|::handle_copy_map_empty();
+    mutable visit_set: |copies|::HandleVisitSet = |copies|::handle_visit_set_empty();
+    fill_handle_tables_loop(@mutable copy_map, @mutable visit_set, 0u64, 30u64);
+    require_true(copy_map.use_slots && copy_map.entry_count == 30u64);
+    require_true(visit_set.use_slots && visit_set.entry_count == 30u64);
+    verify_handle_tables_loop(@copy_map, @mutable visit_set, 0u64, 30u64);
+    let absent: |copies|::HandleKey = |copies|::HandleKey { index: 999u64, generation: 1u64 };
+    require_true(!|copies|::handle_copy_map_get(@copy_map, absent).found);
 }

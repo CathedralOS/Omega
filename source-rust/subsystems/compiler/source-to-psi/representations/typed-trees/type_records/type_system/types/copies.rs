@@ -14,14 +14,14 @@ impl TypeCopy<'_, '_, '_> {
         if !reference.is_valid() {
             return reference;
         }
-        if let Some((_, copied)) = self.types.iter().find(|(source, _)| *source == reference) {
-            return *copied;
+        if let Some(copied) = self.types.get(reference) {
+            return copied;
         }
         let copied = self
             .target
             .type_reference_table
             .insert(TypeReferenceNode::Unit);
-        self.types.push((reference, copied));
+        self.types.insert(reference, copied);
         let node = match self
             .source
             .type_reference_table
@@ -233,10 +233,9 @@ impl TypeCopy<'_, '_, '_> {
 
 impl TypeRemap<'_, '_> {
     pub(crate) fn ty(&mut self, reference: TypeReferenceHandle) {
-        if !reference.is_valid() || self.types.contains(&reference) {
+        if !reference.is_valid() || !self.types.insert(reference) {
             return;
         }
-        self.types.push(reference);
         let lifetimes = self
             .target
             .type_reference_table
