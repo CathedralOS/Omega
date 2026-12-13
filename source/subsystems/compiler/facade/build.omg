@@ -1,0 +1,8 @@
+use compiler_facade_test.omg as facade_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_facade" };
+    _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
+}

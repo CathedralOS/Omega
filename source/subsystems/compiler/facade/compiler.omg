@@ -1,0 +1,1613 @@
+// 1:1 Omega port of the cross-pipeline compiler facade from
+// `source-rust/subsystems/compiler/compiler.rs`.
+//
+// Owns cross-pipeline orchestration (`compile`, `compile_with_timings`,
+// `compile_runtime_cohort`, `compile_native_cohort`, `check_target`),
+// in-process host producer authorization (`authorize_current_compilation`),
+// and package review handoff (`review_package_source`, `review_package_providers`,
+// `review_checked_package`, `review_package`).
+
+use request_outcome.omg as outcome;
+use runtime_consent.omg as consent;
+
+public const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3u32;
+
+public const MAX_IMPORTED_PACKAGES: u64 = 16u64;
+public const MAX_PENDING_PACKAGES: u64 = 32u64;
+public const MAX_DIRECT_SUPPLIERS: u64 = 16u64;
+public const MAX_VALIDATION_ROWS: u64 = 16u64;
+public const MAX_COHORT_ENTRIES: u64 = 16u64;
+
+public const COMPILE_REQUEST_PSI: u8 = 0u8;
+public const COMPILE_REQUEST_RUNTIME: u8 = 1u8;
+public const COMPILE_REQUEST_NATIVE: u8 = 2u8;
+
+public const PROGRAM_KIND_SOURCE: u8 = 0u8;
+public const PROGRAM_KIND_CHECKED_SOURCE: u8 = 1u8;
+public const PROGRAM_KIND_PSI: u8 = 2u8;
+public const PROGRAM_KIND_CONTAINED_PSI: u8 = 3u8;
+
+public const ARTIFACT_KIND_NONE: u8 = 0u8;
+public const ARTIFACT_KIND_PSI: u8 = 1u8;
+public const ARTIFACT_KIND_RUNTIME: u8 = 2u8;
+public const ARTIFACT_KIND_NATIVE: u8 = 3u8;
+
+public const VALIDATION_STATUS_PASSED: u8 = 0u8;
+public const VALIDATION_STATUS_NOT_PRODUCED: u8 = 1u8;
+public const VALIDATION_STATUS_UNAVAILABLE: u8 = 2u8;
+public const VALIDATION_STATUS_FAILED: u8 = 3u8;
+
+public const STAGE_NOT_PRODUCED_NONE: u8 = 0u8;
+public const STAGE_NOT_PRODUCED_PSI_BEFORE_TARGET: u8 = 1u8;
+public const STAGE_NOT_PRODUCED_RUNTIME_BEFORE_LOWERING: u8 = 2u8;
+
+public const TARGET_PREP_OK: u8 = 0u8;
+public const TARGET_PREP_INCOMPLETE_SUPPLY: u8 = 1u8;
+public const TARGET_PREP_INVALID: u8 = 2u8;
+
+public const COMPILER_OK: u32 = 0u32;
+public const COMPILER_ERROR_SUBJECT_MISMATCH: u32 = 201u32;
+public const COMPILER_ERROR_INDEPENDENT_PACKAGES_INVALID: u32 = 202u32;
+public const COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION: u32 = 203u32;
+public const COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED: u32 = 204u32;
+public const COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED: u32 = 205u32;
+public const COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED: u32 = 206u32;
+public const COMPILER_ERROR_CONTAINED_NATIVE_REFUSED: u32 = 207u32;
+public const COMPILER_ERROR_CONTAINED_COHORT_REFUSED: u32 = 208u32;
+public const COMPILER_ERROR_LOST_NATIVE_PROGRAM: u32 = 209u32;
+public const COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION: u32 = 210u32;
+public const COMPILER_ERROR_SOURCE_COMPILE_FAILED: u32 = 211u32;
+public const COMPILER_ERROR_RUNTIME_ADMISSION_FAILED: u32 = 212u32;
+public const COMPILER_ERROR_NATIVE_EMISSION_FAILED: u32 = 213u32;
+public const COMPILER_ERROR_COHORT_CALLBACK_FAILED: u32 = 214u32;
+public const COMPILER_ERROR_MISSING_TARGET_SUPPLIES: u32 = 215u32;
+
+public data PackageSearchResult [copy] {
+    found: bool;
+    slot_index: u64;
+}
+
+public data ImportedPackageEntry [copy] {
+    package_identity: |consent|::Digest32;
+    description_index: u64;
+}
+
+public data ImportedPackageTable {
+    entries: [ImportedPackageEntry; 16];
+    entry_count: u64;
+}
+
+public data PendingPackageStack {
+    packages: [|consent|::Digest32; 32];
+    package_count: u64;
+}
+
+data GatheredAssumptionInputs {
+    rows: [|consent|::ComponentAssumptionInput; 32];
+    row_count: u64;
+}
+
+public data ExportedComponentDescription [copy] {
+    package_identity: |consent|::Digest32;
+    expected_subject: |consent|::Digest32;
+    actual_subject: |consent|::Digest32;
+    schema_version: u32;
+    verification_valid: bool;
+    independent_supplier_count: u64;
+    independent_suppliers: [|consent|::Digest32; 16];
+    assumption_offset: u64;
+    assumption_count: u64;
+}
+
+public data CheckedPackageSource [copy] {
+    has_subject: bool;
+    subject: |consent|::Digest32;
+    declarations_id: u64;
+    published_artifact_id: u64;
+    artifact_producer_trusted: bool;
+    independent_packages_valid: bool;
+    direct_supplier_count: u64;
+    direct_suppliers: [|consent|::Digest32; 16];
+    emits_component_description: bool;
+}
+
+public data ReviewedPackageProviders {
+    ok: bool;
+    provider_selection_id: u64;
+    direct_imported_count: u64;
+    direct_imported: [ImportedPackageEntry; 16];
+    has_component_description: bool;
+    component_root: |consent|::Digest32;
+    component_subject: |consent|::Digest32;
+    component_assumptions: |consent|::ComponentAssumptionList;
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
+public data ReviewedPackage {
+    ok: bool;
+    declarations_id: u64;
+    provider_selection_id: u64;
+    direct_imported_count: u64;
+    has_component_description: bool;
+    component_assumptions: |consent|::ComponentAssumptionList;
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
+public data CompileTimingsRecorder [copy] {
+    enabled: bool;
+    source_compile_microseconds: u64;
+    source_compile_measurements: u64;
+    prepare_target_microseconds: u64;
+    prepare_target_measurements: u64;
+    emit_target_microseconds: u64;
+    emit_target_measurements: u64;
+}
+
+public data StageValidationRow [copy] {
+    target_id: u64;
+    stage_id: u32;
+    status: u8;
+    reason_code: u8;
+}
+
+public data StageValidatorRequest [copy] {
+    stage_count: u64;
+    requested_stages: [u32; 8];
+    validator_available: bool;
+    validator_passes: bool;
+    failing_stage_id: u32;
+}
+
+public data ProgramDescriptor [copy] {
+    kind: u8;
+    target_profile_id: u64;
+    application_metadata_id: u64;
+    source_compile_ok: bool;
+    source_compile_error: |outcome|::DiagnosticRecord;
+    source_compile_duration_us: u64;
+    artifact_producer_trusted: bool;
+    target_prepare_status: u8;
+    target_prepare_error: |outcome|::DiagnosticRecord;
+    missing_supply_count: u64;
+    prepare_duration_us: u64;
+    runtime_admit_ok: bool;
+    native_emit_ok: bool;
+    emit_duration_us: u64;
+    program_id: u64;
+    advisory_count: u64;
+    has_runtime_consent: bool;
+    consent_check_ok: bool;
+    consent_error: |outcome|::DiagnosticRecord;
+    unaccepted_assumption_count: u64;
+}
+
+public data CompileOutput {
+    ok: bool;
+    validation_error_kind: u8;
+    artifact_kind: u8;
+    artifact_id: u64;
+    application_metadata_id: u64;
+    validation_count: u64;
+    validations: [StageValidationRow; 16];
+    diagnostic_count: u64;
+    diagnostics: [|outcome|::DiagnosticRecord; 8];
+}
+
+public data CheckedTargetRow [copy] {
+    ok: bool;
+    advisory_count: u64;
+    has_program: bool;
+    program_id: u64;
+    has_missing_supplies: bool;
+    missing_supply_count: u64;
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
+public data CheckedRowCompletion [copy] {
+    ok: bool;
+    advisory_count: u64;
+    program_id: u64;
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
+public data CohortCompileOutput [copy] {
+    ok: bool;
+    artifact_kind: u8;
+    retained_terminal_id: u64;
+    retained_runtime_id: u64;
+    extra_root_count: u64;
+    emitted_image_count: u64;
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
+machine orchestration_error(
+    message_code: u32
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    |outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(message_code), |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED)
+}
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    let maximum_u64: u64 = 18446744073709551615u64;
+    match right <= maximum_u64 - left {
+        true -> left + right,
+        false -> maximum_u64
+    }
+}
+
+public machine timings_recorder_new(
+    enabled: bool
+) -> CompileTimingsRecorder
+    reaches none
+{
+    CompileTimingsRecorder {
+        enabled: enabled,
+        source_compile_microseconds: 0u64,
+        source_compile_measurements: 0u64,
+        prepare_target_microseconds: 0u64,
+        prepare_target_measurements: 0u64,
+        emit_target_microseconds: 0u64,
+        emit_target_measurements: 0u64
+    }
+}
+
+public machine timings_record_source_compile(
+    timings: @mutable CompileTimingsRecorder,
+    duration_us: u64
+)
+    reaches none
+{
+    match timings.enabled {
+        false -> {},
+        true -> {
+            timings.source_compile_microseconds = saturating_add_u64(timings.source_compile_microseconds, duration_us);
+            timings.source_compile_measurements = saturating_add_u64(timings.source_compile_measurements, 1u64);
+        }
+    }
+}
+
+public machine timings_record_prepare_target(
+    timings: @mutable CompileTimingsRecorder,
+    duration_us: u64
+)
+    reaches none
+{
+    match timings.enabled {
+        false -> {},
+        true -> {
+            timings.prepare_target_microseconds = saturating_add_u64(timings.prepare_target_microseconds, duration_us);
+            timings.prepare_target_measurements = saturating_add_u64(timings.prepare_target_measurements, 1u64);
+        }
+    }
+}
+
+public machine timings_record_emit_target(
+    timings: @mutable CompileTimingsRecorder,
+    duration_us: u64
+)
+    reaches none
+{
+    match timings.enabled {
+        false -> {},
+        true -> {
+            timings.emit_target_microseconds = saturating_add_u64(timings.emit_target_microseconds, duration_us);
+            timings.emit_target_measurements = saturating_add_u64(timings.emit_target_measurements, 1u64);
+        }
+    }
+}
+
+// 1:1 port of `search_imported_package`: checks first, last, then binary
+// searches the interior slice, returning either the existing index or insertion slot.
+public machine search_imported_package(
+    imported: @ImportedPackageTable,
+    target_package: |consent|::Digest32
+) -> PackageSearchResult
+    reaches none
+{
+    let count: u64 = imported.entry_count;
+    match count == 0u64 || count > MAX_IMPORTED_PACKAGES {
+        true -> PackageSearchResult { found: false, slot_index: 0u64 },
+        false -> {
+            let first_order: u8 = |consent|::compare_digest32(target_package, imported.entries[0u64].package_identity);
+            match first_order == |consent|::ORDERING_LESS {
+                true -> PackageSearchResult { found: false, slot_index: 0u64 },
+                false ->
+                    match first_order == |consent|::ORDERING_EQUAL {
+                        true -> PackageSearchResult { found: true, slot_index: 0u64 },
+                        false ->
+                            match count == 1u64 {
+                                true -> PackageSearchResult { found: false, slot_index: 1u64 },
+                                false -> {
+                                    let last_index: u64 = count - 1u64;
+                                    let last_order: u8 = |consent|::compare_digest32(target_package, imported.entries[last_index].package_identity);
+                                    match last_order == |consent|::ORDERING_GREATER {
+                                        true -> PackageSearchResult { found: false, slot_index: count },
+                                        false ->
+                                            match last_order == |consent|::ORDERING_EQUAL {
+                                                true -> PackageSearchResult { found: true, slot_index: last_index },
+                                                false -> binary_search_interior(imported, target_package, 1u64, last_index, count)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine binary_search_interior(
+        table: @ImportedPackageTable,
+        key: |consent|::Digest32,
+        lower_bound: u64,
+        upper_bound: u64,
+        remaining_steps: u64
+    ) -> PackageSearchResult
+        reaches none
+        requires lower_bound <= upper_bound && upper_bound < MAX_IMPORTED_PACKAGES
+        terminates by remaining_steps
+    {
+        match lower_bound < upper_bound && remaining_steps > 0u64 {
+            false -> PackageSearchResult { found: false, slot_index: lower_bound },
+            true -> {
+                let middle_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+                match middle_index >= lower_bound && middle_index < upper_bound {
+                    false -> PackageSearchResult { found: false, slot_index: lower_bound },
+                    true -> {
+                        let middle_order: u8 = |consent|::compare_digest32(key, table.entries[middle_index].package_identity);
+                        match middle_order == |consent|::ORDERING_EQUAL {
+                            true -> PackageSearchResult { found: true, slot_index: middle_index },
+                            false ->
+                                match middle_order == |consent|::ORDERING_GREATER {
+                                    true -> binary_search_interior(table, key, middle_index + 1u64, upper_bound, remaining_steps - 1u64),
+                                    false -> binary_search_interior(table, key, lower_bound, middle_index, remaining_steps - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `authorize_current_compilation`.
+public machine authorize_current_compilation(
+    producer_trusted: bool
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    match producer_trusted {
+        true -> |outcome|::diagnostic_note(COMPILER_OK),
+        false -> orchestration_error(COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED)
+    }
+}
+
+// 1:1 port of `review_package_source`: verifies the publication subject matches
+// the deployment root before returning CheckedPackageSource.
+public machine review_package_source(
+    publication: CheckedPackageSource,
+    root_package: |consent|::Digest32
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    match publication.has_subject && |consent|::digest32_equals(publication.subject, root_package) {
+        true -> |outcome|::diagnostic_note(COMPILER_OK),
+        false -> orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)
+    }
+}
+
+// 1:1 port of `review_publication_providers` / `review_package_providers`:
+// walks transitive suppliers via a reverse-sorted worklist, verifies V3 schemas
+// and expected subjects, projects component assumptions across the full closure,
+// then retains only immediate direct suppliers for native provider review.
+public machine review_package_providers(
+    checked: CheckedPackageSource,
+    root_package: |consent|::Digest32,
+    descriptions: @[ExportedComponentDescription],
+    assumption_pool: @[|consent|::ComponentAssumptionInput],
+    provider_selection_id: u64,
+    output: @mutable ReviewedPackageProviders
+)
+    reaches none
+{
+    output.ok = false;
+    output.provider_selection_id = 0u64;
+    output.direct_imported_count = 0u64;
+    output.has_component_description = false;
+    output.component_root = |consent|::digest32_zero();
+    output.component_subject = |consent|::digest32_zero();
+    output.component_assumptions.row_count = 0u64;
+    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
+
+    let subject_check: |outcome|::DiagnosticRecord = review_package_source(checked, root_package);
+    match |outcome|::diagnostic_is_error(subject_check) {
+        true -> {
+            output.diagnostic = subject_check;
+        },
+        false ->
+            match checked.independent_packages_valid && checked.direct_supplier_count <= MAX_DIRECT_SUPPLIERS {
+                false -> {
+                    output.diagnostic = orchestration_error(COMPILER_ERROR_INDEPENDENT_PACKAGES_INVALID);
+                },
+                true -> {
+                    mutable pending: PendingPackageStack;
+                    pending.package_count = 0u64;
+                    seed_reverse_pending(checked, checked.direct_supplier_count, @mutable pending);
+
+                    mutable imported: ImportedPackageTable;
+                    imported.entry_count = 0u64;
+
+                    let closure_status: u32 = expand_closure(descriptions, @mutable pending, @mutable imported, MAX_PENDING_PACKAGES * 2u64);
+                    match closure_status == COMPILER_OK {
+                        false -> {
+                            output.diagnostic = orchestration_error(closure_status);
+                        },
+                        true -> {
+                            let assumption_diag: |outcome|::DiagnosticRecord = collect_closure_assumptions(
+                                @imported,
+                                descriptions,
+                                assumption_pool,
+                                @mutable output.component_assumptions
+                            );
+                            match |outcome|::diagnostic_is_error(assumption_diag) {
+                                true -> {
+                                    output.diagnostic = assumption_diag;
+                                },
+                                false -> {
+                                    let auth_diag: |outcome|::DiagnosticRecord = authorize_current_compilation(checked.artifact_producer_trusted);
+                                    match |outcome|::diagnostic_is_error(auth_diag) {
+                                        true -> {
+                                            output.diagnostic = auth_diag;
+                                        },
+                                        false -> {
+                                            let imported_count: u64 = imported.entry_count;
+                                            let direct_count: u64 = checked.direct_supplier_count;
+                                            match imported_count <= MAX_IMPORTED_PACKAGES && direct_count <= MAX_DIRECT_SUPPLIERS {
+                                                true ->
+                                                    retain_direct_suppliers(
+                                                        @imported,
+                                                        checked,
+                                                        imported_count,
+                                                        direct_count,
+                                                        0u64,
+                                                        0u64,
+                                                        imported_count + direct_count,
+                                                        output
+                                                    ),
+                                                false -> {}
+                                            };
+                                            output.ok = true;
+                                            output.provider_selection_id = provider_selection_id;
+                                            output.has_component_description = checked.emits_component_description;
+                                            output.component_root = root_package;
+                                            output.component_subject = checked.subject;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine seed_reverse_pending(
+        source_checked: CheckedPackageSource,
+        remaining: u64,
+        stack: @mutable PendingPackageStack
+    )
+        reaches none
+        requires remaining <= source_checked.direct_supplier_count && source_checked.direct_supplier_count <= MAX_DIRECT_SUPPLIERS
+        requires stack.package_count <= MAX_PENDING_PACKAGES
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let supplier_index: u64 = remaining - 1u64;
+                let write_slot: u64 = stack.package_count;
+                match write_slot < MAX_PENDING_PACKAGES {
+                    true -> {
+                        stack.packages[write_slot] = source_checked.direct_suppliers[supplier_index];
+                        stack.package_count = write_slot + 1u64;
+                        seed_reverse_pending(source_checked, supplier_index, stack)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine find_description(
+        catalog: @[ExportedComponentDescription],
+        target_package: |consent|::Digest32,
+        description_index: u64
+    ) -> u64
+        reaches none
+        requires description_index <= catalog.length
+        terminates by catalog.length - description_index
+    {
+        match description_index < catalog.length {
+            false -> catalog.length,
+            true ->
+                match |consent|::digest32_equals(catalog[description_index].package_identity, target_package) {
+                    true -> description_index,
+                    false -> find_description(catalog, target_package, description_index + 1u64)
+                }
+        }
+    }
+
+    machine insert_imported_entry(
+        table: @mutable ImportedPackageTable,
+        insert_slot: u64,
+        entry: ImportedPackageEntry
+    ) -> bool
+        reaches none
+    {
+        let current_count: u64 = table.entry_count;
+        match current_count < MAX_IMPORTED_PACKAGES && insert_slot <= current_count {
+            false -> false,
+            true -> {
+                shift_right(table, current_count, insert_slot);
+                table.entries[insert_slot] = entry;
+                table.entry_count = current_count + 1u64;
+                true
+            }
+        }
+
+        machine shift_right(
+            target_table: @mutable ImportedPackageTable,
+            cursor: u64,
+            stop_index: u64
+        )
+            reaches none
+            requires stop_index <= cursor && cursor < MAX_IMPORTED_PACKAGES
+            terminates by cursor - stop_index
+        {
+            match cursor > stop_index {
+                false -> {},
+                true -> {
+                    let previous: u64 = cursor - 1u64;
+                    target_table.entries[cursor] = target_table.entries[previous];
+                    shift_right(target_table, previous, stop_index)
+                }
+            }
+        }
+    }
+
+    machine sort_pending_descending(
+        stack: @mutable PendingPackageStack,
+        sorted_count: u64,
+        total_count: u64
+    )
+        reaches none
+        requires sorted_count <= total_count && total_count <= MAX_PENDING_PACKAGES
+        terminates by total_count - sorted_count
+    {
+        match sorted_count < total_count {
+            false -> {},
+            true -> {
+                sift_descending(stack, sorted_count);
+                sort_pending_descending(stack, sorted_count + 1u64, total_count)
+            }
+        }
+    }
+
+    machine sift_descending(
+        stack: @mutable PendingPackageStack,
+        cursor: u64
+    )
+        reaches none
+        requires cursor < MAX_PENDING_PACKAGES
+        terminates by cursor
+    {
+        match cursor > 0u64 {
+            false -> {},
+            true -> {
+                let previous_index: u64 = cursor - 1u64;
+                let previous_pkg: |consent|::Digest32 = stack.packages[previous_index];
+                let current_pkg: |consent|::Digest32 = stack.packages[cursor];
+                // Descending order so `pop` visits ascending PackageKeyIdentity order.
+                match |consent|::compare_digest32(previous_pkg, current_pkg) == |consent|::ORDERING_LESS {
+                    false -> {},
+                    true -> {
+                        stack.packages[previous_index] = current_pkg;
+                        stack.packages[cursor] = previous_pkg;
+                        sift_descending(stack, previous_index)
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_sorted_pending(
+        stack: @mutable PendingPackageStack,
+        read_index: u64,
+        write_index: u64,
+        total_count: u64
+    )
+        reaches none
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_PENDING_PACKAGES
+        terminates by total_count - read_index
+    {
+        match read_index < total_count {
+            false -> {
+                stack.package_count = write_index;
+            },
+            true -> {
+                let previous_written: |consent|::Digest32 = stack.packages[write_index - 1u64];
+                let candidate: |consent|::Digest32 = stack.packages[read_index];
+                match |consent|::digest32_equals(previous_written, candidate) {
+                    true -> dedup_sorted_pending(stack, read_index + 1u64, write_index, total_count),
+                    false -> {
+                        stack.packages[write_index] = candidate;
+                        dedup_sorted_pending(stack, read_index + 1u64, write_index + 1u64, total_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_suppliers(
+        description: ExportedComponentDescription,
+        supplier_count: u64,
+        imported_table: @ImportedPackageTable,
+        stack: @mutable PendingPackageStack,
+        supplier_index: u64,
+        added_any: bool
+    ) -> u32
+        reaches none
+        requires supplier_count <= MAX_DIRECT_SUPPLIERS
+        requires supplier_index <= supplier_count
+        terminates by supplier_count - supplier_index
+    {
+        match supplier_index < supplier_count {
+            false -> {
+                match added_any && stack.package_count > 1u64 && stack.package_count <= MAX_PENDING_PACKAGES {
+                    true -> {
+                        let stack_len: u64 = stack.package_count;
+                        sort_pending_descending(stack, 1u64, stack_len);
+                        dedup_sorted_pending(stack, 1u64, 1u64, stack_len);
+                    },
+                    false -> {}
+                };
+                COMPILER_OK
+            },
+            true -> {
+                let supplier: |consent|::Digest32 = description.independent_suppliers[supplier_index];
+                let lookup: PackageSearchResult = search_imported_package(imported_table, supplier);
+                match lookup.found {
+                    true -> enqueue_suppliers(description, supplier_count, imported_table, stack, supplier_index + 1u64, added_any),
+                    false -> {
+                        let write_slot: u64 = stack.package_count;
+                        match write_slot < MAX_PENDING_PACKAGES {
+                            false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                            true -> {
+                                stack.packages[write_slot] = supplier;
+                                stack.package_count = write_slot + 1u64;
+                                enqueue_suppliers(description, supplier_count, imported_table, stack, supplier_index + 1u64, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_closure(
+        catalog: @[ExportedComponentDescription],
+        stack: @mutable PendingPackageStack,
+        imported_table: @mutable ImportedPackageTable,
+        step_budget: u64
+    ) -> u32
+        reaches none
+        terminates by step_budget
+    {
+        match stack.package_count == 0u64 {
+            true -> COMPILER_OK,
+            false ->
+                match step_budget == 0u64 || stack.package_count > MAX_PENDING_PACKAGES {
+                    true -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                    false -> {
+                        let pop_index: u64 = stack.package_count - 1u64;
+                        let package_id: |consent|::Digest32 = stack.packages[pop_index];
+                        stack.package_count = pop_index;
+
+                        let search: PackageSearchResult = search_imported_package(imported_table, package_id);
+                        match search.found {
+                            true -> expand_closure(catalog, stack, imported_table, step_budget - 1u64),
+                            false -> {
+                                let desc_slot: u64 = find_description(catalog, package_id, 0u64);
+                                match desc_slot < catalog.length {
+                                    false -> COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION,
+                                    true -> {
+                                        let description: ExportedComponentDescription = catalog[desc_slot];
+                                        let supplier_count: u64 = description.independent_supplier_count;
+                                        let verified_ok: bool = description.schema_version == COMPONENT_DESCRIPTION_SCHEMA_V3 && description.verification_valid
+                                            && |consent|::digest32_equals(description.expected_subject, description.actual_subject) && supplier_count <= MAX_DIRECT_SUPPLIERS;
+                                        match verified_ok {
+                                            false -> COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
+                                            true -> {
+                                                let enqueue_status: u32 = enqueue_suppliers(description, supplier_count, imported_table, stack, 0u64, false);
+                                                match enqueue_status == COMPILER_OK {
+                                                    false -> enqueue_status,
+                                                    true -> {
+                                                        let inserted: bool = insert_imported_entry(
+                                                            imported_table,
+                                                            search.slot_index,
+                                                            ImportedPackageEntry { package_identity: package_id, description_index: desc_slot }
+                                                        );
+                                                        match inserted {
+                                                            false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                                                            true -> expand_closure(catalog, stack, imported_table, step_budget - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine collect_closure_assumptions(
+        imported_table: @ImportedPackageTable,
+        catalog: @[ExportedComponentDescription],
+        pool: @[|consent|::ComponentAssumptionInput],
+        destination: @mutable |consent|::ComponentAssumptionList
+    ) -> |outcome|::DiagnosticRecord
+        reaches none
+    {
+        mutable gathered: GatheredAssumptionInputs;
+        gathered.row_count = 0u64;
+        let gather_ok: bool = match imported_table.entry_count <= MAX_IMPORTED_PACKAGES {
+            false -> false,
+            true -> gather_from_imported(imported_table, catalog, pool, 0u64, imported_table.entry_count, @mutable gathered)
+        };
+        let count: u64 = gathered.row_count;
+        match gather_ok && count <= |consent|::MAX_COMPONENT_ASSUMPTIONS {
+            false -> orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED),
+            true -> |consent|::collect_component_assumptions(gathered.rows[0u64..count], destination)
+        }
+    }
+
+    machine gather_from_imported(
+        imported_table: @ImportedPackageTable,
+        catalog: @[ExportedComponentDescription],
+        pool: @[|consent|::ComponentAssumptionInput],
+        entry_index: u64,
+        entry_count: u64,
+        gathered: @mutable GatheredAssumptionInputs
+    ) -> bool
+        reaches none
+        requires entry_index <= entry_count && entry_count <= MAX_IMPORTED_PACKAGES
+        terminates by entry_count - entry_index
+    {
+        match entry_index < entry_count {
+            false -> true,
+            true -> {
+                let entry: ImportedPackageEntry = imported_table.entries[entry_index];
+                match entry.description_index < catalog.length {
+                    false -> false,
+                    true -> {
+                        let description: ExportedComponentDescription = catalog[entry.description_index];
+                        let copied: bool = copy_component_slice(pool, description.assumption_offset, description.assumption_count, 0u64, gathered);
+                        match copied {
+                            false -> false,
+                            true -> gather_from_imported(imported_table, catalog, pool, entry_index + 1u64, entry_count, gathered)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_component_slice(
+        pool: @[|consent|::ComponentAssumptionInput],
+        base_offset: u64,
+        slice_count: u64,
+        row_offset: u64,
+        gathered: @mutable GatheredAssumptionInputs
+    ) -> bool
+        reaches none
+        requires row_offset <= slice_count
+        terminates by slice_count - row_offset
+    {
+        match row_offset < slice_count {
+            false -> true,
+            true ->
+                match base_offset <= pool.length && row_offset < pool.length - base_offset {
+                    false -> false,
+                    true -> {
+                        let write_slot: u64 = gathered.row_count;
+                        match write_slot < |consent|::MAX_COMPONENT_ASSUMPTIONS {
+                            false -> false,
+                            true -> {
+                                gathered.rows[write_slot] = pool[base_offset + row_offset];
+                                gathered.row_count = write_slot + 1u64;
+                                copy_component_slice(pool, base_offset, slice_count, row_offset + 1u64, gathered)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    // Two-pointer sorted merge filter matching Rust lines 245-251:
+    // keep only immediate direct suppliers for this Product's provider slots.
+    machine retain_direct_suppliers(
+        imported_table: @ImportedPackageTable,
+        source_checked: CheckedPackageSource,
+        imported_count: u64,
+        direct_count: u64,
+        imported_index: u64,
+        direct_index: u64,
+        remaining_steps: u64,
+        destination: @mutable ReviewedPackageProviders
+    )
+        reaches none
+        requires imported_count <= MAX_IMPORTED_PACKAGES
+        requires direct_count <= MAX_DIRECT_SUPPLIERS
+        requires imported_index <= imported_count
+        requires direct_index <= direct_count
+        terminates by remaining_steps
+    {
+        match imported_index < imported_count && remaining_steps > 0u64 {
+            false -> {},
+            true -> {
+                let entry: ImportedPackageEntry = imported_table.entries[imported_index];
+                match direct_index < direct_count {
+                    false -> {},
+                    true -> {
+                        let order: u8 = |consent|::compare_digest32(source_checked.direct_suppliers[direct_index], entry.package_identity);
+                        match order == |consent|::ORDERING_LESS {
+                            true ->
+                                retain_direct_suppliers(
+                                    imported_table,
+                                    source_checked,
+                                    imported_count,
+                                    direct_count,
+                                    imported_index,
+                                    direct_index + 1u64,
+                                    remaining_steps - 1u64,
+                                    destination
+                                ),
+                            false -> {
+                                match order == |consent|::ORDERING_EQUAL {
+                                    true -> {
+                                        let write_slot: u64 = destination.direct_imported_count;
+                                        match write_slot < MAX_IMPORTED_PACKAGES {
+                                            true -> {
+                                                destination.direct_imported[write_slot] = entry;
+                                                destination.direct_imported_count = write_slot + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                retain_direct_suppliers(
+                                    imported_table,
+                                    source_checked,
+                                    imported_count,
+                                    direct_count,
+                                    imported_index + 1u64,
+                                    direct_index,
+                                    remaining_steps - 1u64,
+                                    destination
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `review_checked_package`.
+public machine review_checked_package(
+    checked: CheckedPackageSource,
+    root_package: |consent|::Digest32,
+    descriptions: @[ExportedComponentDescription],
+    assumption_pool: @[|consent|::ComponentAssumptionInput],
+    provider_selection_id: u64,
+    output: @mutable ReviewedPackage
+)
+    reaches none
+{
+    mutable reviewed_providers: ReviewedPackageProviders;
+    review_package_providers(checked, root_package, descriptions, assumption_pool, provider_selection_id, @mutable reviewed_providers);
+    output.ok = reviewed_providers.ok;
+    output.declarations_id = checked.declarations_id;
+    output.provider_selection_id = reviewed_providers.provider_selection_id;
+    output.direct_imported_count = reviewed_providers.direct_imported_count;
+    output.has_component_description = reviewed_providers.has_component_description;
+    output.component_assumptions.row_count = 0u64;
+    let total_assumptions: u64 = reviewed_providers.component_assumptions.row_count;
+    match total_assumptions <= |consent|::MAX_COMPONENT_ASSUMPTIONS {
+        true -> copy_assumption_rows(@reviewed_providers.component_assumptions, @mutable output.component_assumptions, 0u64, total_assumptions),
+        false -> {}
+    };
+    output.diagnostic = reviewed_providers.diagnostic;
+
+    machine copy_assumption_rows(
+        source: @|consent|::ComponentAssumptionList,
+        destination: @mutable |consent|::ComponentAssumptionList,
+        row_index: u64,
+        row_count: u64
+    )
+        reaches none
+        requires row_index <= row_count && row_count <= |consent|::MAX_COMPONENT_ASSUMPTIONS
+        terminates by row_count - row_index
+    {
+        match row_index < row_count {
+            false -> {
+                destination.row_count = row_count;
+            },
+            true -> {
+                destination.rows[row_index] = source.rows[row_index];
+                copy_assumption_rows(source, destination, row_index + 1u64, row_count)
+            }
+        }
+    }
+}
+
+// 1:1 port of `CheckedTargetRow::require_complete`.
+public machine checked_target_row_require_complete(
+    row: CheckedTargetRow
+) -> CheckedRowCompletion
+    reaches none
+{
+    match row.has_missing_supplies {
+        true ->
+            CheckedRowCompletion {
+                ok: false,
+                advisory_count: 0u64,
+                program_id: 0u64,
+                diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_MISSING_TARGET_SUPPLIES)
+            },
+        false ->
+            CheckedRowCompletion {
+                ok: true,
+                advisory_count: row.advisory_count,
+                program_id: row.program_id,
+                diagnostic: |outcome|::diagnostic_note(COMPILER_OK)
+            }
+    }
+}
+
+// 1:1 port of `CheckedTargetRow::into_complete`.
+public machine checked_target_row_into_complete(
+    row: CheckedTargetRow
+) -> CheckedRowCompletion
+    reaches none
+{
+    match row.has_missing_supplies {
+        true ->
+            CheckedRowCompletion {
+                ok: false,
+                advisory_count: 0u64,
+                program_id: 0u64,
+                diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_MISSING_TARGET_SUPPLIES)
+            },
+        false ->
+            match row.has_program {
+                false ->
+                    CheckedRowCompletion {
+                        ok: false,
+                        advisory_count: 0u64,
+                        program_id: 0u64,
+                        diagnostic: orchestration_error(COMPILER_ERROR_LOST_NATIVE_PROGRAM)
+                    },
+                true ->
+                    CheckedRowCompletion {
+                        ok: true,
+                        advisory_count: row.advisory_count,
+                        program_id: row.program_id,
+                        diagnostic: |outcome|::diagnostic_note(COMPILER_OK)
+                    }
+            }
+    }
+}
+
+// 1:1 port of the source/checked-source consent policy gate in `Program::prepare_cohort`:
+// - With accepted runtime consent: compares runtime permissions & assumptions against lock.
+// - Without consent and zero assumptions: succeeds.
+// - Without consent and non-empty assumptions: refuses with CompilerOrchestrationFailed.
+public machine evaluate_source_consent_policy(
+    has_runtime_consent: bool,
+    consent_check_ok: bool,
+    consent_error: |outcome|::DiagnosticRecord,
+    unaccepted_assumption_count: u64
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    match has_runtime_consent {
+        true ->
+            match consent_check_ok {
+                true -> |outcome|::diagnostic_note(COMPILER_OK),
+                false -> consent_error
+            },
+        false ->
+            match unaccepted_assumption_count == 0u64 {
+                true -> |outcome|::diagnostic_note(COMPILER_OK),
+                false -> orchestration_error(COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION)
+            }
+    }
+}
+
+// 1:1 port of `Program::check_target`.
+public machine check_target_program(
+    program: ProgramDescriptor,
+    timings: @mutable CompileTimingsRecorder
+) -> CheckedTargetRow
+    reaches none
+{
+    let prepared: CheckedTargetRow = prepare_program_internal(program, timings);
+    match !prepared.ok || prepared.has_missing_supplies {
+        true -> prepared,
+        false -> prepared
+    }
+}
+
+machine prepare_program_internal(
+    program: ProgramDescriptor,
+    timings: @mutable CompileTimingsRecorder
+) -> CheckedTargetRow
+    reaches none
+{
+    match program.kind == PROGRAM_KIND_SOURCE {
+        true -> {
+            timings_record_source_compile(timings, program.source_compile_duration_us);
+            match program.source_compile_ok {
+                false ->
+                    CheckedTargetRow {
+                        ok: false,
+                        advisory_count: 0u64,
+                        has_program: false,
+                        program_id: 0u64,
+                        has_missing_supplies: false,
+                        missing_supply_count: 0u64,
+                        diagnostic: program.source_compile_error
+                    },
+                true -> prepare_checked_source_or_saved(program)
+            }
+        },
+        false -> prepare_checked_source_or_saved(program)
+    }
+
+    machine prepare_checked_source_or_saved(
+        descriptor: ProgramDescriptor
+    ) -> CheckedTargetRow
+        reaches none
+    {
+        let needs_authorization: bool = descriptor.kind == PROGRAM_KIND_SOURCE || descriptor.kind == PROGRAM_KIND_CHECKED_SOURCE;
+        let auth_diag: |outcome|::DiagnosticRecord = match needs_authorization {
+            true -> authorize_current_compilation(descriptor.artifact_producer_trusted),
+            false -> |outcome|::diagnostic_note(COMPILER_OK)
+        };
+        match |outcome|::diagnostic_is_error(auth_diag) {
+            true ->
+                CheckedTargetRow {
+                    ok: false,
+                    advisory_count: 0u64,
+                    has_program: false,
+                    program_id: 0u64,
+                    has_missing_supplies: false,
+                    missing_supply_count: 0u64,
+                    diagnostic: auth_diag
+                },
+            false -> {
+                let consent_diag: |outcome|::DiagnosticRecord = match needs_authorization {
+                    true ->
+                        evaluate_source_consent_policy(
+                            descriptor.has_runtime_consent,
+                            descriptor.consent_check_ok,
+                            descriptor.consent_error,
+                            descriptor.unaccepted_assumption_count
+                        ),
+                    false -> |outcome|::diagnostic_note(COMPILER_OK)
+                };
+                match |outcome|::diagnostic_is_error(consent_diag) {
+                    true ->
+                        CheckedTargetRow {
+                            ok: false,
+                            advisory_count: 0u64,
+                            has_program: false,
+                            program_id: 0u64,
+                            has_missing_supplies: false,
+                            missing_supply_count: 0u64,
+                            diagnostic: consent_diag
+                        },
+                    false ->
+                        match descriptor.target_prepare_status == TARGET_PREP_OK {
+                            true ->
+                                CheckedTargetRow {
+                                    ok: true,
+                                    advisory_count: descriptor.advisory_count,
+                                    has_program: true,
+                                    program_id: descriptor.program_id,
+                                    has_missing_supplies: false,
+                                    missing_supply_count: 0u64,
+                                    diagnostic: |outcome|::diagnostic_note(COMPILER_OK)
+                                },
+                            false ->
+                                match descriptor.target_prepare_status == TARGET_PREP_INCOMPLETE_SUPPLY {
+                                    true ->
+                                        CheckedTargetRow {
+                                            ok: true,
+                                            advisory_count: descriptor.advisory_count,
+                                            has_program: false,
+                                            program_id: 0u64,
+                                            has_missing_supplies: true,
+                                            missing_supply_count: descriptor.missing_supply_count,
+                                            diagnostic: |outcome|::diagnostic_note(COMPILER_OK)
+                                        },
+                                    false ->
+                                        CheckedTargetRow {
+                                            ok: false,
+                                            advisory_count: 0u64,
+                                            has_program: false,
+                                            program_id: 0u64,
+                                            has_missing_supplies: false,
+                                            missing_supply_count: 0u64,
+                                            diagnostic: descriptor.target_prepare_error
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `compile_with_timings`: handles Psi, Runtime, and Native requests,
+// stages-not-produced reporting for earlier stopping points, ContainedPsi refusal
+// on Native, timing scopes, and independent stage validator failure classification.
+public machine compile_with_timings(
+    request_kind: u8,
+    calling_targets: @[u64],
+    program: ProgramDescriptor,
+    validators: StageValidatorRequest,
+    timings: @mutable CompileTimingsRecorder,
+    output: @mutable CompileOutput
+)
+    reaches none
+{
+    output.ok = false;
+    output.validation_error_kind = |outcome|::NATIVE_VALIDATION_ERROR_COMPILATION;
+    output.artifact_kind = ARTIFACT_KIND_NONE;
+    output.artifact_id = 0u64;
+    output.application_metadata_id = 0u64;
+    output.validation_count = 0u64;
+    output.diagnostic_count = 0u64;
+
+    match request_kind == COMPILE_REQUEST_PSI {
+        true -> {
+            record_not_produced_for_targets(calling_targets, validators, STAGE_NOT_PRODUCED_PSI_BEFORE_TARGET, 0u64, output);
+            timings_record_source_compile(timings, program.source_compile_duration_us);
+            match program.source_compile_ok {
+                false -> {
+                    output.diagnostics[0u64] = program.source_compile_error;
+                    output.diagnostic_count = 1u64;
+                },
+                true -> {
+                    output.ok = true;
+                    output.artifact_kind = ARTIFACT_KIND_PSI;
+                    output.artifact_id = program.program_id;
+                }
+            }
+        },
+        false ->
+            match request_kind == COMPILE_REQUEST_RUNTIME {
+                true -> {
+                    let runtime_targets: [u64; 1] = [program.target_profile_id];
+                    record_not_produced_for_targets(runtime_targets[0u64..1u64], validators, STAGE_NOT_PRODUCED_RUNTIME_BEFORE_LOWERING, 0u64, output);
+                    let prepared: CheckedTargetRow = prepare_program_internal(program, timings);
+                    match !prepared.ok {
+                        true -> {
+                            output.diagnostics[0u64] = prepared.diagnostic;
+                            output.diagnostic_count = 1u64;
+                        },
+                        false ->
+                            match prepared.has_missing_supplies {
+                                true -> {
+                                    output.diagnostics[0u64] = |outcome|::diagnostic_error(COMPILER_ERROR_MISSING_TARGET_SUPPLIES);
+                                    output.diagnostic_count = 1u64;
+                                },
+                                false ->
+                                    match program.runtime_admit_ok {
+                                        false -> {
+                                            output.diagnostics[0u64] = |outcome|::diagnostic_error(COMPILER_ERROR_RUNTIME_ADMISSION_FAILED);
+                                            output.diagnostic_count = 1u64;
+                                        },
+                                        true -> {
+                                            output.ok = true;
+                                            output.artifact_kind = ARTIFACT_KIND_RUNTIME;
+                                            output.artifact_id = prepared.program_id;
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false -> {
+                    // CompileRequest::Native
+                    match program.kind == PROGRAM_KIND_CONTAINED_PSI {
+                        true -> {
+                            output.diagnostics[0u64] = orchestration_error(COMPILER_ERROR_CONTAINED_NATIVE_REFUSED);
+                            output.diagnostic_count = 1u64;
+                        },
+                        false -> {
+                            timings_record_prepare_target(timings, program.prepare_duration_us);
+                            let prepared: CheckedTargetRow = prepare_program_internal(program, timings);
+                            match !prepared.ok {
+                                true -> {
+                                    output.diagnostics[0u64] = prepared.diagnostic;
+                                    output.diagnostic_count = 1u64;
+                                },
+                                false ->
+                                    match prepared.has_missing_supplies {
+                                        true -> {
+                                            output.diagnostics[0u64] = |outcome|::diagnostic_error(COMPILER_ERROR_MISSING_TARGET_SUPPLIES);
+                                            output.diagnostic_count = 1u64;
+                                        },
+                                        false -> {
+                                            timings_record_emit_target(timings, program.emit_duration_us);
+                                            match program.native_emit_ok {
+                                                false -> {
+                                                    output.diagnostics[0u64] = |outcome|::diagnostic_error(COMPILER_ERROR_NATIVE_EMISSION_FAILED);
+                                                    output.diagnostic_count = 1u64;
+                                                },
+                                                true -> evaluate_native_validators(program, validators, output)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine record_not_produced_for_targets(
+        targets: @[u64],
+        request: StageValidatorRequest,
+        reason_code: u8,
+        target_index: u64,
+        destination: @mutable CompileOutput
+    )
+        reaches none
+        requires target_index <= targets.length
+        terminates by targets.length - target_index
+    {
+        match target_index < targets.length {
+            false -> {},
+            true -> {
+                match request.stage_count <= 8u64 {
+                    true -> record_stages_for_target(targets[target_index], request, reason_code, 0u64, destination),
+                    false -> {}
+                };
+                record_not_produced_for_targets(targets, request, reason_code, target_index + 1u64, destination)
+            }
+        }
+    }
+
+    machine record_stages_for_target(
+        target_id: u64,
+        request: StageValidatorRequest,
+        reason_code: u8,
+        stage_index: u64,
+        destination: @mutable CompileOutput
+    )
+        reaches none
+        requires request.stage_count <= 8u64 && stage_index <= request.stage_count
+        terminates by request.stage_count - stage_index
+    {
+        match stage_index < request.stage_count {
+            false -> {},
+            true -> {
+                let write_slot: u64 = destination.validation_count;
+                match write_slot < MAX_VALIDATION_ROWS {
+                    true -> {
+                        destination.validations[write_slot] = StageValidationRow {
+                            target_id: target_id,
+                            stage_id: request.requested_stages[stage_index],
+                            status: VALIDATION_STATUS_NOT_PRODUCED,
+                            reason_code: reason_code
+                        };
+                        destination.validation_count = write_slot + 1u64;
+                    },
+                    false -> {}
+                };
+                record_stages_for_target(target_id, request, reason_code, stage_index + 1u64, destination)
+            }
+        }
+    }
+
+    machine evaluate_native_validators(
+        descriptor: ProgramDescriptor,
+        request: StageValidatorRequest,
+        destination: @mutable CompileOutput
+    )
+        reaches none
+    {
+        match request.stage_count == 0u64 {
+            true -> {
+                destination.ok = true;
+                destination.artifact_kind = ARTIFACT_KIND_NATIVE;
+                destination.artifact_id = descriptor.program_id;
+                destination.application_metadata_id = descriptor.application_metadata_id;
+            },
+            false ->
+                match !request.validator_available {
+                    true -> {
+                        destination.ok = false;
+                        destination.validation_error_kind = |outcome|::NATIVE_VALIDATION_ERROR_UNAVAILABLE;
+                    },
+                    false ->
+                        match !request.validator_passes {
+                            true -> {
+                                destination.ok = false;
+                                destination.validation_error_kind = |outcome|::NATIVE_VALIDATION_ERROR_FAILED;
+                            },
+                            false -> {
+                                match request.stage_count <= 8u64 {
+                                    true -> record_passed_stages(descriptor.target_profile_id, request, 0u64, destination),
+                                    false -> {}
+                                };
+                                destination.ok = true;
+                                destination.artifact_kind = ARTIFACT_KIND_NATIVE;
+                                destination.artifact_id = descriptor.program_id;
+                                destination.application_metadata_id = descriptor.application_metadata_id;
+                            }
+                        }
+                }
+        }
+    }
+
+    machine record_passed_stages(
+        target_id: u64,
+        request: StageValidatorRequest,
+        stage_index: u64,
+        destination: @mutable CompileOutput
+    )
+        reaches none
+        requires request.stage_count <= 8u64 && stage_index <= request.stage_count
+        terminates by request.stage_count - stage_index
+    {
+        match stage_index < request.stage_count {
+            false -> {},
+            true -> {
+                let write_slot: u64 = destination.validation_count;
+                match write_slot < MAX_VALIDATION_ROWS {
+                    true -> {
+                        destination.validations[write_slot] = StageValidationRow {
+                            target_id: target_id,
+                            stage_id: request.requested_stages[stage_index],
+                            status: VALIDATION_STATUS_PASSED,
+                            reason_code: STAGE_NOT_PRODUCED_NONE
+                        };
+                        destination.validation_count = write_slot + 1u64;
+                    },
+                    false -> {}
+                };
+                record_passed_stages(target_id, request, stage_index + 1u64, destination)
+            }
+        }
+    }
+}
+
+// Convenience wrapper mirroring `compiler::compile` (disabled default timings).
+public machine compile(
+    request_kind: u8,
+    calling_targets: @[u64],
+    program: ProgramDescriptor,
+    validators: StageValidatorRequest,
+    output: @mutable CompileOutput
+)
+    reaches none
+{
+    mutable unused_timings: CompileTimingsRecorder = timings_recorder_new(false);
+    compile_with_timings(request_kind, calling_targets, program, validators, @mutable unused_timings, output);
+}
+
+// 1:1 port of `compile_runtime_cohort`.
+public machine compile_runtime_cohort(
+    program: ProgramDescriptor,
+    cohort_entries: @[u64],
+    timings: @mutable CompileTimingsRecorder
+) -> CohortCompileOutput
+    reaches none
+{
+    match program.kind == PROGRAM_KIND_CONTAINED_PSI {
+        true ->
+            CohortCompileOutput {
+                ok: false,
+                artifact_kind: ARTIFACT_KIND_NONE,
+                retained_terminal_id: 0u64,
+                retained_runtime_id: 0u64,
+                extra_root_count: 0u64,
+                emitted_image_count: 0u64,
+                diagnostic: orchestration_error(COMPILER_ERROR_CONTAINED_COHORT_REFUSED)
+            },
+        false -> {
+            let extra_root_count: u64 = match cohort_entries.length > 0u64 {
+                true -> cohort_entries.length - 1u64,
+                false -> 0u64
+            };
+            let prepared: CheckedTargetRow = prepare_program_internal(program, timings);
+            match !prepared.ok {
+                true ->
+                    CohortCompileOutput {
+                        ok: false,
+                        artifact_kind: ARTIFACT_KIND_NONE,
+                        retained_terminal_id: 0u64,
+                        retained_runtime_id: 0u64,
+                        extra_root_count: extra_root_count,
+                        emitted_image_count: 0u64,
+                        diagnostic: prepared.diagnostic
+                    },
+                false ->
+                    match prepared.has_missing_supplies {
+                        true ->
+                            CohortCompileOutput {
+                                ok: false,
+                                artifact_kind: ARTIFACT_KIND_NONE,
+                                retained_terminal_id: 0u64,
+                                retained_runtime_id: 0u64,
+                                extra_root_count: extra_root_count,
+                                emitted_image_count: 0u64,
+                                diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_MISSING_TARGET_SUPPLIES)
+                            },
+                        false ->
+                            match program.runtime_admit_ok {
+                                false ->
+                                    CohortCompileOutput {
+                                        ok: false,
+                                        artifact_kind: ARTIFACT_KIND_NONE,
+                                        retained_terminal_id: 0u64,
+                                        retained_runtime_id: 0u64,
+                                        extra_root_count: extra_root_count,
+                                        emitted_image_count: 0u64,
+                                        diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_RUNTIME_ADMISSION_FAILED)
+                                    },
+                                true ->
+                                    CohortCompileOutput {
+                                        ok: true,
+                                        artifact_kind: ARTIFACT_KIND_RUNTIME,
+                                        retained_terminal_id: prepared.program_id,
+                                        retained_runtime_id: prepared.program_id,
+                                        extra_root_count: extra_root_count,
+                                        emitted_image_count: 0u64,
+                                        diagnostic: |outcome|::diagnostic_note(COMPILER_OK)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `compile_native_cohort`.
+public machine compile_native_cohort(
+    program: ProgramDescriptor,
+    cohort_entries: @[u64],
+    image_callback_ok: bool,
+    failing_callback_index: u64,
+    timings: @mutable CompileTimingsRecorder
+) -> CohortCompileOutput
+    reaches none
+{
+    match program.kind == PROGRAM_KIND_CONTAINED_PSI {
+        true ->
+            CohortCompileOutput {
+                ok: false,
+                artifact_kind: ARTIFACT_KIND_NONE,
+                retained_terminal_id: 0u64,
+                retained_runtime_id: 0u64,
+                extra_root_count: 0u64,
+                emitted_image_count: 0u64,
+                diagnostic: orchestration_error(COMPILER_ERROR_CONTAINED_NATIVE_REFUSED)
+            },
+        false -> {
+            let extra_root_count: u64 = match cohort_entries.length > 0u64 {
+                true -> cohort_entries.length - 1u64,
+                false -> 0u64
+            };
+            timings_record_prepare_target(timings, program.prepare_duration_us);
+            let prepared: CheckedTargetRow = prepare_program_internal(program, timings);
+            match !prepared.ok {
+                true ->
+                    CohortCompileOutput {
+                        ok: false,
+                        artifact_kind: ARTIFACT_KIND_NONE,
+                        retained_terminal_id: 0u64,
+                        retained_runtime_id: 0u64,
+                        extra_root_count: extra_root_count,
+                        emitted_image_count: 0u64,
+                        diagnostic: prepared.diagnostic
+                    },
+                false ->
+                    match prepared.has_missing_supplies {
+                        true ->
+                            CohortCompileOutput {
+                                ok: false,
+                                artifact_kind: ARTIFACT_KIND_NONE,
+                                retained_terminal_id: 0u64,
+                                retained_runtime_id: 0u64,
+                                extra_root_count: extra_root_count,
+                                emitted_image_count: 0u64,
+                                diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_MISSING_TARGET_SUPPLIES)
+                            },
+                        false -> {
+                            timings_record_emit_target(timings, program.emit_duration_us);
+                            match program.native_emit_ok {
+                                false ->
+                                    CohortCompileOutput {
+                                        ok: false,
+                                        artifact_kind: ARTIFACT_KIND_NONE,
+                                        retained_terminal_id: 0u64,
+                                        retained_runtime_id: 0u64,
+                                        extra_root_count: extra_root_count,
+                                        emitted_image_count: 0u64,
+                                        diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_NATIVE_EMISSION_FAILED)
+                                    },
+                                true ->
+                                    emit_cohort_images(prepared.program_id, cohort_entries, extra_root_count, image_callback_ok, failing_callback_index, 0u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine emit_cohort_images(
+        program_id: u64,
+        entries: @[u64],
+        extra_roots: u64,
+        callback_ok: bool,
+        fail_index: u64,
+        entry_index: u64
+    ) -> CohortCompileOutput
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false ->
+                CohortCompileOutput {
+                    ok: true,
+                    artifact_kind: ARTIFACT_KIND_NATIVE,
+                    retained_terminal_id: program_id,
+                    retained_runtime_id: program_id,
+                    extra_root_count: extra_roots,
+                    emitted_image_count: entries.length,
+                    diagnostic: |outcome|::diagnostic_note(COMPILER_OK)
+                },
+            true ->
+                match !callback_ok && entry_index == fail_index {
+                    true ->
+                        CohortCompileOutput {
+                            ok: false,
+                            artifact_kind: ARTIFACT_KIND_NONE,
+                            retained_terminal_id: 0u64,
+                            retained_runtime_id: 0u64,
+                            extra_root_count: extra_roots,
+                            emitted_image_count: entry_index,
+                            diagnostic: |outcome|::diagnostic_error(COMPILER_ERROR_COHORT_CALLBACK_FAILED)
+                        },
+                    false -> emit_cohort_images(program_id, entries, extra_roots, callback_ok, fail_index, entry_index + 1u64)
+                }
+        }
+    }
+}

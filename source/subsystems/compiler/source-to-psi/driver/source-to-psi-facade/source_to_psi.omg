@@ -1,0 +1,1065 @@
+// 1:1 Omega port of the source-to-psi facade from
+// `source-rust/subsystems/compiler/source-to-psi/source_to_psi.rs`.
+
+public const MAX_TARGETS: u64 = 16u64;
+public const MAX_DECLARATION_USAGE: u64 = 32u64;
+public const MAX_SUPPLIED_DECLARATIONS: u64 = 32u64;
+
+public const PRODUCT_ENTRY_BUILD_BINDINGS: u8 = 0u8;
+public const PRODUCT_ENTRY_PACKAGE_REVIEW: u8 = 1u8;
+public const PRODUCT_ENTRY_INSPECTION: u8 = 2u8;
+
+public const CHECK_OUTCOME_CHECKED: u8 = 0u8;
+public const CHECK_OUTCOME_FULL: u8 = 1u8;
+
+public const PROVIDER_USE_DEFAULT: u8 = 0u8;
+public const PROVIDER_USE_SELECTION: u8 = 1u8;
+
+public const SCHEMA_INPUT_BOUNDARY_TRAIT: u8 = 0u8;
+public const SCHEMA_INPUT_BOUNDARY_OPERATOR: u8 = 1u8;
+public const SCHEMA_INPUT_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public const S2P_REFUSAL_NONE: u8 = 0u8;
+public const S2P_REFUSAL_MISSING_NAMED_PACKAGE: u8 = 1u8;
+public const S2P_REFUSAL_UNSELECTED_DEPLOYMENT_TARGET: u8 = 2u8;
+public const S2P_REFUSAL_PROVIDER_SELECTION_INVALID: u8 = 3u8;
+public const S2P_REFUSAL_DEPENDENCY_USE_DENIED: u8 = 4u8;
+public const S2P_REFUSAL_SOURCE_CHECKING_FAILED: u8 = 5u8;
+
+public const S2P_OK: u32 = 0u32;
+public const S2P_ERROR_MISSING_NAMED_PACKAGE: u32 = 301u32;
+public const S2P_ERROR_UNSELECTED_DEPLOYMENT_TARGET: u32 = 302u32;
+public const S2P_ERROR_DEPENDENCY_USE_DENIED: u32 = 303u32;
+public const S2P_ERROR_RESOLVE_FAILED: u32 = 304u32;
+public const S2P_ERROR_CHECK_PRODUCT_FAILED: u32 = 305u32;
+public const S2P_ERROR_PUBLICATION_CHECK_FAILED: u32 = 306u32;
+public const S2P_ERROR_PUBLISH_STAGE_FAILED: u32 = 307u32;
+public const S2P_ERROR_RETAIN_REVIEW_BINDINGS_FAILED: u32 = 308u32;
+public const S2P_ERROR_LOST_SOURCE_SCHEMA: u32 = 309u32;
+public const S2P_ERROR_LOST_SERVICE_APPLICATION_IDENTITY: u32 = 310u32;
+public const S2P_ERROR_PROVIDER_APPLICATION_IDENTITY_FAILED: u32 = 311u32;
+public const S2P_ERROR_CAPACITY_EXCEEDED: u32 = 312u32;
+public const S2P_ERROR_DEPLOYMENT_UNAVAILABLE: u32 = 313u32;
+
+public data SourceStatus [copy] {
+    ok: bool;
+    error_code: u32;
+    refusal_kind: u8;
+}
+
+public data RetainedProductTyping [copy] {
+    checkpoint_id: u64;
+    resolved_declaration_count: u64;
+}
+
+public data DeclarationUsageAdvisories {
+    observed_ids: [u64; 32];
+    observed_count: u64;
+}
+
+public data DeploymentAvailability [copy] {
+    target_id: u64;
+    available: bool;
+    error_code: u32;
+}
+
+public data UnavailableDeployment [copy] {
+    target_id: u64;
+    error_code: u32;
+}
+
+public data SourceCompileTimings [copy] {
+    enabled: bool;
+    total_microseconds: u64;
+    measurement_count: u64;
+}
+
+public data StageSourceInput [copy] {
+    has_subject: bool;
+    subject_package_id: u64;
+    calling_target_count: u64;
+    calling_targets: [u64; 16];
+    realization_target_count: u64;
+    realization_targets: [u64; 16];
+    has_declaration_scope: bool;
+    declaration_scope_id: u64;
+    resolve_ok: bool;
+    check_outcome_kind: u8;
+    check_product_ok: bool;
+    dependency_uses_admitted: bool;
+    publication_check_ok: bool;
+    publish_stage_ok: bool;
+    retain_review_bindings_ok: bool;
+    artifact_id: u64;
+    advisory_count: u64;
+    observed_usage_id: u64;
+    has_observed_usage: bool;
+    duration_microseconds: u64;
+    explicit_provider_count: u64;
+    native_supply_count: u64;
+    service_audit_count: u64;
+    root_grant_count: u64;
+}
+
+public data CheckProductResult [copy] {
+    status: SourceStatus;
+    advisory_count: u64;
+    used_retained_typing: bool;
+    checked_declaration_scope: bool;
+}
+
+public data PublishedProductSource [copy] {
+    status: SourceStatus;
+    artifact_id: u64;
+    has_subject: bool;
+    subject_package_id: u64;
+    entry_kind: u8;
+    dependency_uses_admitted: bool;
+    available_calling_count: u64;
+    available_calling_targets: [u64; 16];
+    available_realization_count: u64;
+    available_realization_targets: [u64; 16];
+    unavailable_count: u64;
+    unavailable: [UnavailableDeployment; 16];
+    advisory_count: u64;
+}
+
+public data PublishedTargetProgram [copy] {
+    status: SourceStatus;
+    artifact_id: u64;
+    target_id: u64;
+    has_subject: bool;
+    subject_package_id: u64;
+}
+
+public data CheckedPackageDeclarations [copy] {
+    published_program_id: u64;
+    explicit_provider_count: u64;
+    native_supply_count: u64;
+    service_audit_count: u64;
+    root_grant_count: u64;
+    roster_available: bool;
+}
+
+public data PackageReviewResult [copy] {
+    status: SourceStatus;
+    declarations: CheckedPackageDeclarations;
+    target_program: PublishedTargetProgram;
+}
+
+public data RosterSupplyRow [copy] {
+    slot_symbol: u64;
+    slot_type_param_count: u64;
+    slot_lifetime_param_count: u64;
+    provider_symbol: u64;
+    provider_type_param_count: u64;
+    provider_lifetime_param_count: u64;
+}
+
+public data NormalizationProviderRow [copy] {
+    use_as: u8;
+    selected_target_id: u64;
+    schema_kind: u8;
+    has_schema_scope: bool;
+    slot_symbol: u64;
+    slot_type_param_count: u64;
+    slot_lifetime_param_count: u64;
+    has_portable_application_identity: bool;
+    slot_application_id: u64;
+    provider_symbol: u64;
+    has_provider_application_handle: bool;
+    provider_application_handle: u64;
+    provider_application_identity_ok: bool;
+    has_provider_application_identity: bool;
+    provider_application_id: u64;
+}
+
+public data SuppliedProviderDeclaration [copy] {
+    slot_symbol: u64;
+    has_slot_application: bool;
+    slot_application_id: u64;
+    provider_symbol: u64;
+    has_provider_application: bool;
+    provider_application_id: u64;
+    has_provider_application_handle: bool;
+    provider_application_handle: u64;
+}
+
+public data SuppliedDeclarationsList {
+    status: SourceStatus;
+    rows: [SuppliedProviderDeclaration; 32];
+    row_count: u64;
+}
+
+public machine status_ok(
+) -> SourceStatus
+    reaches none
+{
+    SourceStatus { ok: true, error_code: S2P_OK, refusal_kind: S2P_REFUSAL_NONE }
+}
+
+public machine status_error(
+    error_code: u32,
+    refusal_kind: u8
+) -> SourceStatus
+    reaches none
+{
+    SourceStatus {
+        ok: false,
+        error_code: error_code,
+        refusal_kind: refusal_kind
+    }
+}
+
+public machine timings_new(
+    enabled: bool
+) -> SourceCompileTimings
+    reaches none
+{
+    SourceCompileTimings {
+        enabled: enabled,
+        total_microseconds: 0u64,
+        measurement_count: 0u64
+    }
+}
+
+machine record_source_timing(
+    timings: @mutable SourceCompileTimings,
+    duration_microseconds: u64
+)
+    reaches none
+{
+    match timings.enabled {
+        false -> {},
+        true -> {
+            let maximum_u64: u64 = 18446744073709551615u64;
+            match duration_microseconds <= maximum_u64 - timings.total_microseconds {
+                true -> {
+                    timings.total_microseconds = timings.total_microseconds + duration_microseconds;
+                },
+                false -> {
+                    timings.total_microseconds = maximum_u64;
+                }
+            };
+            match 1u64 <= maximum_u64 - timings.measurement_count {
+                true -> {
+                    timings.measurement_count = timings.measurement_count + 1u64;
+                },
+                false -> {
+                    timings.measurement_count = maximum_u64;
+                }
+            };
+        }
+    }
+}
+
+public machine declaration_usage_init(
+    usage: @mutable DeclarationUsageAdvisories
+)
+    reaches none
+{
+    usage.observed_count = 0u64;
+}
+
+public machine declaration_usage_record(
+    usage: @mutable DeclarationUsageAdvisories,
+    declaration_id: u64
+)
+    reaches none
+{
+    let count: u64 = usage.observed_count;
+    match count <= MAX_DECLARATION_USAGE && !contains_id(usage, declaration_id, 0u64, count) {
+        false -> {},
+        true ->
+            match count < MAX_DECLARATION_USAGE {
+                true -> {
+                    usage.observed_ids[count] = declaration_id;
+                    usage.observed_count = count + 1u64;
+                },
+                false -> {}
+            }
+    }
+
+    machine contains_id(
+        table: @DeclarationUsageAdvisories,
+        target_id: u64,
+        entry_index: u64,
+        total_count: u64
+    ) -> bool
+        reaches none
+        requires entry_index <= total_count && total_count <= MAX_DECLARATION_USAGE
+        terminates by total_count - entry_index
+    {
+        match entry_index < total_count {
+            false -> false,
+            true ->
+                match table.observed_ids[entry_index] == target_id {
+                    true -> true,
+                    false -> contains_id(table, target_id, entry_index + 1u64, total_count)
+                }
+        }
+    }
+}
+
+public machine target_in_list(
+    targets: @[u64],
+    target_id: u64
+) -> bool
+    reaches none
+{
+    scan_targets(targets, target_id, 0u64)
+
+    machine scan_targets(
+        entries: @[u64],
+        wanted: u64,
+        target_index: u64
+    ) -> bool
+        reaches none
+        requires target_index <= entries.length
+        terminates by entries.length - target_index
+    {
+        match target_index < entries.length {
+            false -> false,
+            true ->
+                match entries[target_index] == wanted {
+                    true -> true,
+                    false -> scan_targets(entries, wanted, target_index + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of `verify_deployment`.
+public machine verify_deployment(
+    source: StageSourceInput,
+    target_id: u64
+) -> SourceStatus
+    reaches none
+{
+    match source.calling_target_count <= MAX_TARGETS {
+        false -> status_error(S2P_ERROR_CAPACITY_EXCEEDED, S2P_REFUSAL_UNSELECTED_DEPLOYMENT_TARGET),
+        true ->
+            match target_in_list(source.calling_targets[0u64..source.calling_target_count], target_id) {
+                true -> status_ok(),
+                false -> status_error(S2P_ERROR_UNSELECTED_DEPLOYMENT_TARGET, S2P_REFUSAL_UNSELECTED_DEPLOYMENT_TARGET)
+            }
+    }
+}
+
+// 1:1 port of `admit_portable`: refuses if any deployment was unavailable or if
+// dependency uses fail admission.
+public machine admit_portable(
+    published: PublishedProductSource
+) -> SourceStatus
+    reaches none
+{
+    match published.unavailable_count > 0u64 && published.unavailable_count <= MAX_TARGETS {
+        true -> status_error(published.unavailable[0u64].error_code, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+        false ->
+            match published.dependency_uses_admitted {
+                true -> status_ok(),
+                false -> status_error(S2P_ERROR_DEPENDENCY_USE_DENIED, S2P_REFUSAL_DEPENDENCY_USE_DENIED)
+            }
+    }
+}
+
+// 1:1 port of `check_with_retained_typing_and_declaration_usage`.
+public machine check_with_retained_typing_and_declaration_usage(
+    source: StageSourceInput,
+    has_retained: bool,
+    retained: RetainedProductTyping,
+    record_declaration_usage: bool,
+    declaration_usage: @mutable DeclarationUsageAdvisories,
+    timings: @mutable SourceCompileTimings
+) -> CheckProductResult
+    reaches none
+{
+    let used_retained: bool = has_retained && retained.checkpoint_id > 0u64;
+    let resolved_ok: bool = match used_retained {
+        true -> true,
+        false -> source.resolve_ok
+    };
+    record_source_timing(timings, source.duration_microseconds);
+    match resolved_ok {
+        false ->
+            CheckProductResult {
+                status: status_error(S2P_ERROR_RESOLVE_FAILED, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+                advisory_count: 0u64,
+                used_retained_typing: used_retained,
+                checked_declaration_scope: false
+            },
+        true ->
+            match source.check_product_ok {
+                false ->
+                    CheckProductResult {
+                        status: status_error(S2P_ERROR_CHECK_PRODUCT_FAILED, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+                        advisory_count: 0u64,
+                        used_retained_typing: used_retained,
+                        checked_declaration_scope: false
+                    },
+                true ->
+                    match source.check_outcome_kind == CHECK_OUTCOME_CHECKED {
+                        true -> {
+                            match record_declaration_usage && source.has_observed_usage {
+                                true -> declaration_usage_record(declaration_usage, source.observed_usage_id),
+                                false -> {}
+                            };
+                            CheckProductResult {
+                                status: status_ok(),
+                                advisory_count: source.advisory_count,
+                                used_retained_typing: used_retained,
+                                checked_declaration_scope: false
+                            }
+                        },
+                        false ->
+                            // Full outcome: must admit dependency uses before extending usage or checking publication.
+                            match source.dependency_uses_admitted {
+                                false ->
+                                    CheckProductResult {
+                                        status: status_error(S2P_ERROR_DEPENDENCY_USE_DENIED, S2P_REFUSAL_DEPENDENCY_USE_DENIED),
+                                        advisory_count: 0u64,
+                                        used_retained_typing: used_retained,
+                                        checked_declaration_scope: false
+                                    },
+                                true -> {
+                                    match record_declaration_usage && source.has_observed_usage {
+                                        true -> declaration_usage_record(declaration_usage, source.observed_usage_id),
+                                        false -> {}
+                                    };
+                                    match source.publication_check_ok {
+                                        false ->
+                                            CheckProductResult {
+                                                status: status_error(S2P_ERROR_PUBLICATION_CHECK_FAILED, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+                                                advisory_count: 0u64,
+                                                used_retained_typing: used_retained,
+                                                checked_declaration_scope: source.has_declaration_scope
+                                            },
+                                        true ->
+                                            CheckProductResult {
+                                                status: status_ok(),
+                                                advisory_count: source.advisory_count,
+                                                used_retained_typing: used_retained,
+                                                checked_declaration_scope: source.has_declaration_scope
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `check_with_declaration_usage`.
+public machine check_with_declaration_usage(
+    source: StageSourceInput,
+    record_declaration_usage: bool,
+    declaration_usage: @mutable DeclarationUsageAdvisories,
+    timings: @mutable SourceCompileTimings
+) -> CheckProductResult
+    reaches none
+{
+    let empty_retained: RetainedProductTyping = RetainedProductTyping { checkpoint_id: 0u64, resolved_declaration_count: 0u64 };
+    check_with_retained_typing_and_declaration_usage(source, false, empty_retained, record_declaration_usage, declaration_usage, timings)
+}
+
+// 1:1 port of `check`.
+public machine check_source(
+    source: StageSourceInput,
+    timings: @mutable SourceCompileTimings
+) -> CheckProductResult
+    reaches none
+{
+    mutable unused_usage: DeclarationUsageAdvisories;
+    declaration_usage_init(@mutable unused_usage);
+    check_with_declaration_usage(source, false, @mutable unused_usage, timings)
+}
+
+// 1:1 port of `publish_product_source_with_retained_typing`:
+// partitions `calling_targets` into available vs unavailable deployments and
+// filters `realization_targets` to only those present in available calling targets.
+public machine publish_product_source_with_retained_typing(
+    source: StageSourceInput,
+    deployment_entries: @[DeploymentAvailability],
+    has_retained: bool,
+    retained: RetainedProductTyping,
+    record_declaration_usage: bool,
+    declaration_usage: @mutable DeclarationUsageAdvisories,
+    timings: @mutable SourceCompileTimings,
+    output: @mutable PublishedProductSource
+)
+    reaches none
+{
+    output.status = status_ok();
+    output.artifact_id = 0u64;
+    output.has_subject = source.has_subject;
+    output.subject_package_id = source.subject_package_id;
+    output.entry_kind = PRODUCT_ENTRY_BUILD_BINDINGS;
+    output.dependency_uses_admitted = source.dependency_uses_admitted;
+    output.available_calling_count = 0u64;
+    output.available_realization_count = 0u64;
+    output.unavailable_count = 0u64;
+    output.advisory_count = 0u64;
+
+    match source.calling_target_count <= MAX_TARGETS && source.realization_target_count <= MAX_TARGETS {
+        false -> {
+            output.status = status_error(S2P_ERROR_CAPACITY_EXCEEDED, S2P_REFUSAL_SOURCE_CHECKING_FAILED);
+        },
+        true -> {
+            partition_calling_targets(source, deployment_entries, 0u64, output);
+            filter_realization_targets(source, 0u64, output);
+            record_source_timing(timings, source.duration_microseconds);
+            let typing_ready: bool = match has_retained && retained.checkpoint_id > 0u64 {
+                true -> true,
+                false -> source.resolve_ok
+            };
+            match typing_ready && source.publish_stage_ok {
+                false -> {
+                    output.status = status_error(S2P_ERROR_PUBLISH_STAGE_FAILED, S2P_REFUSAL_SOURCE_CHECKING_FAILED);
+                },
+                true -> {
+                    match record_declaration_usage && source.has_observed_usage {
+                        true -> declaration_usage_record(declaration_usage, source.observed_usage_id),
+                        false -> {}
+                    };
+                    output.artifact_id = source.artifact_id;
+                    output.advisory_count = source.advisory_count;
+                }
+            }
+        }
+    }
+
+    machine lookup_availability(
+        entries: @[DeploymentAvailability],
+        target_id: u64,
+        entry_index: u64
+    ) -> DeploymentAvailability
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> DeploymentAvailability { target_id: target_id, available: true, error_code: S2P_OK },
+            true ->
+                match entries[entry_index].target_id == target_id {
+                    true -> entries[entry_index],
+                    false -> lookup_availability(entries, target_id, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine partition_calling_targets(
+        input: StageSourceInput,
+        entries: @[DeploymentAvailability],
+        target_index: u64,
+        destination: @mutable PublishedProductSource
+    )
+        reaches none
+        requires input.calling_target_count <= MAX_TARGETS
+        requires target_index <= input.calling_target_count
+        terminates by input.calling_target_count - target_index
+    {
+        match target_index < input.calling_target_count {
+            false -> {},
+            true -> {
+                let target_id: u64 = input.calling_targets[target_index];
+                let availability: DeploymentAvailability = lookup_availability(entries, target_id, 0u64);
+                match availability.available {
+                    true -> {
+                        let slot: u64 = destination.available_calling_count;
+                        match slot < MAX_TARGETS {
+                            true -> {
+                                destination.available_calling_targets[slot] = target_id;
+                                destination.available_calling_count = slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {
+                        let slot: u64 = destination.unavailable_count;
+                        match slot < MAX_TARGETS {
+                            true -> {
+                                let code: u32 = match availability.error_code == S2P_OK {
+                                    true -> S2P_ERROR_DEPLOYMENT_UNAVAILABLE,
+                                    false -> availability.error_code
+                                };
+                                destination.unavailable[slot] = UnavailableDeployment { target_id: target_id, error_code: code };
+                                destination.unavailable_count = slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                partition_calling_targets(input, entries, target_index + 1u64, destination)
+            }
+        }
+    }
+
+    machine filter_realization_targets(
+        input: StageSourceInput,
+        target_index: u64,
+        destination: @mutable PublishedProductSource
+    )
+        reaches none
+        requires input.realization_target_count <= MAX_TARGETS
+        requires target_index <= input.realization_target_count
+        terminates by input.realization_target_count - target_index
+    {
+        match target_index < input.realization_target_count {
+            false -> {},
+            true -> {
+                let target_id: u64 = input.realization_targets[target_index];
+                let available_count: u64 = destination.available_calling_count;
+                match available_count <= MAX_TARGETS && target_in_list(destination.available_calling_targets[0u64..available_count], target_id) {
+                    true -> {
+                        let slot: u64 = destination.available_realization_count;
+                        match slot < MAX_TARGETS {
+                            true -> {
+                                destination.available_realization_targets[slot] = target_id;
+                                destination.available_realization_count = slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                filter_realization_targets(input, target_index + 1u64, destination)
+            }
+        }
+    }
+}
+
+// 1:1 port of `PublishedProductSource::for_target`.
+public machine published_product_for_target(
+    published: PublishedProductSource,
+    target_id: u64
+) -> PublishedTargetProgram
+    reaches none
+{
+    match !published.status.ok {
+        true -> PublishedTargetProgram {
+                status: published.status,
+                artifact_id: 0u64,
+                target_id: target_id,
+                has_subject: false,
+                subject_package_id: 0u64
+            },
+        false ->
+            match published.unavailable_count <= MAX_TARGETS {
+                false ->
+                    PublishedTargetProgram {
+                        status: status_error(S2P_ERROR_CAPACITY_EXCEEDED, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+                        artifact_id: 0u64,
+                        target_id: target_id,
+                        has_subject: false,
+                        subject_package_id: 0u64
+                    },
+                true -> check_unavailable(published, target_id, 0u64)
+            }
+    }
+
+    machine check_unavailable(
+        source_pub: PublishedProductSource,
+        wanted_target: u64,
+        unavailable_index: u64
+    ) -> PublishedTargetProgram
+        reaches none
+        requires source_pub.unavailable_count <= MAX_TARGETS
+        requires unavailable_index <= source_pub.unavailable_count
+        terminates by source_pub.unavailable_count - unavailable_index
+    {
+        match unavailable_index < source_pub.unavailable_count {
+            false ->
+                PublishedTargetProgram {
+                    status: status_ok(),
+                    artifact_id: source_pub.artifact_id,
+                    target_id: wanted_target,
+                    has_subject: source_pub.has_subject,
+                    subject_package_id: source_pub.subject_package_id
+                },
+            true -> {
+                let row: UnavailableDeployment = source_pub.unavailable[unavailable_index];
+                match row.target_id == wanted_target {
+                    true ->
+                        PublishedTargetProgram {
+                            status: status_error(row.error_code, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+                            artifact_id: 0u64,
+                            target_id: wanted_target,
+                            has_subject: false,
+                            subject_package_id: 0u64
+                        },
+                    false -> check_unavailable(source_pub, wanted_target, unavailable_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `compile_with_timings`.
+public machine compile_with_timings(
+    source: StageSourceInput,
+    deployment_entries: @[DeploymentAvailability],
+    record_declaration_usage: bool,
+    declaration_usage: @mutable DeclarationUsageAdvisories,
+    timings: @mutable SourceCompileTimings
+) -> PublishedTargetProgram
+    reaches none
+{
+    let empty_retained: RetainedProductTyping = RetainedProductTyping { checkpoint_id: 0u64, resolved_declaration_count: 0u64 };
+    mutable published: PublishedProductSource;
+    publish_product_source_with_retained_typing(
+        source,
+        deployment_entries,
+        false,
+        empty_retained,
+        record_declaration_usage,
+        declaration_usage,
+        timings,
+        @mutable published
+    );
+    match !published.status.ok {
+        true -> PublishedTargetProgram {
+                status: published.status,
+                artifact_id: 0u64,
+                target_id: 0u64,
+                has_subject: false,
+                subject_package_id: 0u64
+            },
+        false -> {
+            let portable_status: SourceStatus = admit_portable(published);
+            match portable_status.ok {
+                false -> PublishedTargetProgram {
+                        status: portable_status,
+                        artifact_id: 0u64,
+                        target_id: 0u64,
+                        has_subject: false,
+                        subject_package_id: 0u64
+                    },
+                true ->
+                    PublishedTargetProgram {
+                        status: status_ok(),
+                        artifact_id: published.artifact_id,
+                        target_id: 0u64,
+                        has_subject: published.has_subject,
+                        subject_package_id: published.subject_package_id
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `compile_for_target_with_advisories`.
+public machine compile_for_target_with_advisories(
+    source: StageSourceInput,
+    deployment_entries: @[DeploymentAvailability],
+    target_id: u64,
+    record_declaration_usage: bool,
+    declaration_usage: @mutable DeclarationUsageAdvisories,
+    timings: @mutable SourceCompileTimings
+) -> PublishedTargetProgram
+    reaches none
+{
+    let deployment_check: SourceStatus = verify_deployment(source, target_id);
+    match deployment_check.ok {
+        false -> PublishedTargetProgram {
+                status: deployment_check,
+                artifact_id: 0u64,
+                target_id: target_id,
+                has_subject: false,
+                subject_package_id: 0u64
+            },
+        true -> {
+            let empty_retained: RetainedProductTyping = RetainedProductTyping { checkpoint_id: 0u64, resolved_declaration_count: 0u64 };
+            mutable published: PublishedProductSource;
+            publish_product_source_with_retained_typing(
+                source,
+                deployment_entries,
+                false,
+                empty_retained,
+                record_declaration_usage,
+                declaration_usage,
+                timings,
+                @mutable published
+            );
+            published_product_for_target(published, target_id)
+        }
+    }
+}
+
+// 1:1 port of `review_package`.
+public machine review_package(
+    source: StageSourceInput,
+    target_id: u64
+) -> PackageReviewResult
+    reaches none
+{
+    let empty_declarations: CheckedPackageDeclarations = CheckedPackageDeclarations {
+        published_program_id: 0u64,
+        explicit_provider_count: 0u64,
+        native_supply_count: 0u64,
+        service_audit_count: 0u64,
+        root_grant_count: 0u64,
+        roster_available: false
+    };
+    let empty_target: PublishedTargetProgram = PublishedTargetProgram {
+        status: status_error(S2P_ERROR_MISSING_NAMED_PACKAGE, S2P_REFUSAL_MISSING_NAMED_PACKAGE),
+        artifact_id: 0u64,
+        target_id: target_id,
+        has_subject: false,
+        subject_package_id: 0u64
+    };
+    match source.has_subject {
+        false ->
+            PackageReviewResult {
+                status: status_error(S2P_ERROR_MISSING_NAMED_PACKAGE, S2P_REFUSAL_MISSING_NAMED_PACKAGE),
+                declarations: empty_declarations,
+                target_program: empty_target
+            },
+        true -> {
+            let deployment_check: SourceStatus = verify_deployment(source, target_id);
+            match deployment_check.ok {
+                false ->
+                    PackageReviewResult {
+                        status: deployment_check,
+                        declarations: empty_declarations,
+                        target_program: PublishedTargetProgram {
+                            status: deployment_check,
+                            artifact_id: 0u64,
+                            target_id: target_id,
+                            has_subject: false,
+                            subject_package_id: 0u64
+                        }
+                    },
+                true ->
+                    match source.resolve_ok && source.publish_stage_ok {
+                        false -> {
+                            let publish_err: SourceStatus = status_error(S2P_ERROR_PUBLISH_STAGE_FAILED, S2P_REFUSAL_SOURCE_CHECKING_FAILED);
+                            PackageReviewResult {
+                                status: publish_err,
+                                declarations: empty_declarations,
+                                target_program: PublishedTargetProgram {
+                                    status: publish_err,
+                                    artifact_id: 0u64,
+                                    target_id: target_id,
+                                    has_subject: false,
+                                    subject_package_id: 0u64
+                                }
+                            }
+                        },
+                        true ->
+                            match source.retain_review_bindings_ok {
+                                false -> {
+                                    let retain_err: SourceStatus = status_error(S2P_ERROR_RETAIN_REVIEW_BINDINGS_FAILED, S2P_REFUSAL_PROVIDER_SELECTION_INVALID);
+                                    PackageReviewResult {
+                                        status: retain_err,
+                                        declarations: empty_declarations,
+                                        target_program: PublishedTargetProgram {
+                                            status: retain_err,
+                                            artifact_id: 0u64,
+                                            target_id: target_id,
+                                            has_subject: false,
+                                            subject_package_id: 0u64
+                                        }
+                                    }
+                                },
+                                true ->
+                                    PackageReviewResult {
+                                        status: status_ok(),
+                                        declarations: CheckedPackageDeclarations {
+                                            published_program_id: source.artifact_id,
+                                            explicit_provider_count: source.explicit_provider_count,
+                                            native_supply_count: source.native_supply_count,
+                                            service_audit_count: source.service_audit_count,
+                                            root_grant_count: source.root_grant_count,
+                                            roster_available: true
+                                        },
+                                        target_program: PublishedTargetProgram {
+                                            status: status_ok(),
+                                            artifact_id: source.artifact_id,
+                                            target_id: target_id,
+                                            has_subject: true,
+                                            subject_package_id: source.subject_package_id
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `CheckedPackageDeclarations::supplied_declarations`.
+public machine collect_supplied_declarations(
+    declarations: CheckedPackageDeclarations,
+    supplies: @[RosterSupplyRow],
+    normalization_providers: @[NormalizationProviderRow],
+    target_id: u64,
+    output: @mutable SuppliedDeclarationsList
+)
+    reaches none
+{
+    output.status = status_ok();
+    output.row_count = 0u64;
+    match declarations.roster_available {
+        false -> {
+            output.status = status_error(S2P_ERROR_LOST_SOURCE_SCHEMA, S2P_REFUSAL_PROVIDER_SELECTION_INVALID);
+        },
+        true -> {
+            let supply_status: SourceStatus = walk_unparameterized_supplies(supplies, 0u64, output);
+            match supply_status.ok {
+                false -> {
+                    output.status = supply_status;
+                },
+                true -> {
+                    output.status = walk_normalization_providers(normalization_providers, target_id, 0u64, output);
+                }
+            }
+        }
+    }
+
+    machine walk_unparameterized_supplies(
+        rows: @[RosterSupplyRow],
+        supply_index: u64,
+        destination: @mutable SuppliedDeclarationsList
+    ) -> SourceStatus
+        reaches none
+        requires supply_index <= rows.length
+        terminates by rows.length - supply_index
+    {
+        match supply_index < rows.length {
+            false -> status_ok(),
+            true -> {
+                let supply: RosterSupplyRow = rows[supply_index];
+                let slot_parameterized: bool = supply.slot_type_param_count > 0u64 || supply.slot_lifetime_param_count > 0u64;
+                let provider_parameterized: bool = supply.provider_type_param_count > 0u64 || supply.provider_lifetime_param_count > 0u64;
+                match !slot_parameterized && !provider_parameterized {
+                    false -> walk_unparameterized_supplies(rows, supply_index + 1u64, destination),
+                    true -> {
+                        let write_slot: u64 = destination.row_count;
+                        match write_slot < MAX_SUPPLIED_DECLARATIONS {
+                            false -> status_error(S2P_ERROR_CAPACITY_EXCEEDED, S2P_REFUSAL_PROVIDER_SELECTION_INVALID),
+                            true -> {
+                                destination.rows[write_slot] = SuppliedProviderDeclaration {
+                                    slot_symbol: supply.slot_symbol,
+                                    has_slot_application: false,
+                                    slot_application_id: 0u64,
+                                    provider_symbol: supply.provider_symbol,
+                                    has_provider_application: false,
+                                    provider_application_id: 0u64,
+                                    has_provider_application_handle: false,
+                                    provider_application_handle: 0u64
+                                };
+                                destination.row_count = write_slot + 1u64;
+                                walk_unparameterized_supplies(rows, supply_index + 1u64, destination)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_normalization_providers(
+        rows: @[NormalizationProviderRow],
+        wanted_target: u64,
+        provider_index: u64,
+        destination: @mutable SuppliedDeclarationsList
+    ) -> SourceStatus
+        reaches none
+        requires provider_index <= rows.length
+        terminates by rows.length - provider_index
+    {
+        match provider_index < rows.length {
+            false -> status_ok(),
+            true -> {
+                let choice: NormalizationProviderRow = rows[provider_index];
+                match choice.use_as == PROVIDER_USE_SELECTION && choice.selected_target_id == wanted_target {
+                    false -> walk_normalization_providers(rows, wanted_target, provider_index + 1u64, destination),
+                    true -> {
+                        let is_boundary_trait: bool = choice.schema_kind == SCHEMA_INPUT_BOUNDARY_TRAIT;
+                        match is_boundary_trait && !choice.has_schema_scope {
+                            true -> status_error(S2P_ERROR_LOST_SOURCE_SCHEMA, S2P_REFUSAL_PROVIDER_SELECTION_INVALID),
+                            false -> {
+                                let trait_parameterized: bool = is_boundary_trait && (choice.slot_type_param_count > 0u64 || choice.slot_lifetime_param_count > 0u64);
+                                match trait_parameterized && !choice.has_portable_application_identity {
+                                    true -> status_error(S2P_ERROR_LOST_SERVICE_APPLICATION_IDENTITY, S2P_REFUSAL_PROVIDER_SELECTION_INVALID),
+                                    false ->
+                                        match choice.has_provider_application_handle && !choice.provider_application_identity_ok {
+                                            true -> status_error(S2P_ERROR_PROVIDER_APPLICATION_IDENTITY_FAILED, S2P_REFUSAL_PROVIDER_SELECTION_INVALID),
+                                            false -> {
+                                                let write_slot: u64 = destination.row_count;
+                                                match write_slot < MAX_SUPPLIED_DECLARATIONS {
+                                                    false -> status_error(S2P_ERROR_CAPACITY_EXCEEDED, S2P_REFUSAL_PROVIDER_SELECTION_INVALID),
+                                                    true -> {
+                                                        let has_slot_app: bool = trait_parameterized;
+                                                        let slot_app_id: u64 = match has_slot_app {
+                                                            true -> choice.slot_application_id,
+                                                            false -> 0u64
+                                                        };
+                                                        let has_provider_app: bool = choice.has_provider_application_handle && choice.has_provider_application_identity;
+                                                        let provider_app_id: u64 = match has_provider_app {
+                                                            true -> choice.provider_application_id,
+                                                            false -> 0u64
+                                                        };
+                                                        destination.rows[write_slot] = SuppliedProviderDeclaration {
+                                                            slot_symbol: choice.slot_symbol,
+                                                            has_slot_application: has_slot_app,
+                                                            slot_application_id: slot_app_id,
+                                                            provider_symbol: choice.provider_symbol,
+                                                            has_provider_application: has_provider_app,
+                                                            provider_application_id: provider_app_id,
+                                                            has_provider_application_handle: choice.has_provider_application_handle,
+                                                            provider_application_handle: choice.provider_application_handle
+                                                        };
+                                                        destination.row_count = write_slot + 1u64;
+                                                        walk_normalization_providers(rows, wanted_target, provider_index + 1u64, destination)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `source_to_psi::inspect`: publishes for a named inspection machine
+// and enforces dependency-use admission before returning the artifact.
+public machine inspect_machine(
+    source: StageSourceInput
+) -> PublishedTargetProgram
+    reaches none
+{
+    match source.resolve_ok && source.publish_stage_ok {
+        false ->
+            PublishedTargetProgram {
+                status: status_error(S2P_ERROR_PUBLISH_STAGE_FAILED, S2P_REFUSAL_SOURCE_CHECKING_FAILED),
+                artifact_id: 0u64,
+                target_id: 0u64,
+                has_subject: false,
+                subject_package_id: 0u64
+            },
+        true ->
+            match source.dependency_uses_admitted {
+                false ->
+                    PublishedTargetProgram {
+                        status: status_error(S2P_ERROR_DEPENDENCY_USE_DENIED, S2P_REFUSAL_DEPENDENCY_USE_DENIED),
+                        artifact_id: 0u64,
+                        target_id: 0u64,
+                        has_subject: false,
+                        subject_package_id: 0u64
+                    },
+                true ->
+                    PublishedTargetProgram {
+                        status: status_ok(),
+                        artifact_id: source.artifact_id,
+                        target_id: 0u64,
+                        has_subject: source.has_subject,
+                        subject_package_id: source.subject_package_id
+                    }
+            }
+    }
+}
