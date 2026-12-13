@@ -1435,6 +1435,27 @@ machine closed_guard(
     }
 }
 
+// The last arm may have a comma. The dispatch must still finish the body
+// before its closing brace or any trailing local machine declarations.
+machine ends_transition(
+    ts: @|lex|::TokenStream,
+    end: u64
+) -> bool
+    terminates?
+{
+    let close: u64 = match end < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA {
+        true -> end + 1,
+        _ -> end
+    };
+    transition close < |lex|::TOK_LAST && |lcor|::tok_kind(ts, close) == |lex|::TOK_RBRACE {
+        true -> {
+            let after: u16 = |lcor|::tok_kind(ts, close + 1);
+            (close + 1 == ts.count && after == |lex|::TOK_RBRACE) || after == |lex|::TOK_MACHINE
+        },
+        _ -> false
+    }
+}
+
 // Lower subjectless multi-arm `transition { g1 -> e1, g2 -> e2, ..., _ -> eN }`.
 machine lower_multi_transition(
     src: @[u8],
@@ -1775,9 +1796,7 @@ machine lower_multi_transition(
                 ),
             _ -> 0
         };
-        let close_ok: bool = end_i < 4094 && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_RBRACE && ((end_i + 1 == ts.count && |lcor|::tok_kind(ts, end_i + 1) == |lex|::TOK_RBRACE)
-            || |lcor|::tok_kind(ts, end_i + 1) == |lex|::TOK_MACHINE);
-        transition ret_id > 0 && close_ok {
+        transition ret_id > 0 && ends_transition(ts, end_i) {
             true -> |psi|::close_block(ir, ret_id, pos),
             _ -> |psi|::fail_machine_diagnostic(ir, 180, pos)
         }
@@ -2163,12 +2182,7 @@ public machine lower_transition(
             true -> 0,
             _ -> vid
         };
-        let after_k: u16 = match end_i < |lex|::TOK_LAST {
-            true -> |lcor|::tok_kind(ts, end_i + 1),
-            _ -> |lex|::TOK_EOF
-        };
-        transition end_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_RBRACE && ((end_i + 1 == ts.count && after_k == |lex|::TOK_RBRACE)
-                || after_k == |lex|::TOK_MACHINE) {
+        transition ends_transition(ts, end_i) {
             true -> close_arm2(src, prog, ret_v, rty, arm_ty, pos, ir),
             _ -> |psi|::fail_machine_diagnostic(ir, 181, pos)
         }
