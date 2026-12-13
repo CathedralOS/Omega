@@ -220,117 +220,14 @@ public machine scan_one_gparam(
         let s: u64 = ts.tokens[i].start;
         let l: u64 = ts.tokens[i].len;
         let nk: u16 = |icor|::tok_kind(ts, i + 1);
-        // Reject colon property bounds (`T: copy`/`T: linear`) per ownership.md; allow `Step: CallableAlias`, `Limit: u32`, and
-        // positional/named conformance evidence binders `Order satisfies Trait<...>`.
+        // Implementation parameters use the same const binder as other
+        // static arguments. A conformance declaration may still use satisfies.
         transition {
-            nk == |lex|::TOK_SATISFIES && i < 4091 -> parse_sat_gp(src, ts, i, i + 2, prog),
             nk == |lex|::TOK_SATISFIES -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, i + 1)),
             nk == |lex|::TOK_COLON && i < 4091 -> parse_callable_gp(src, ts, i, s, l, prog),
             nk == |lex|::TOK_COLON -> fail_gp(prog, |icor|::tok_start(ts, i + 1)),
             nk == |lex|::TOK_LBRACKET && i < 4091 -> parse_bound(src, ts, i, s, l, prog),
             _ -> push_tp(i + 1, |arena|::BOUND_NONE, s, l, prog)
-        }
-    }
-
-    machine parse_sat_gp(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        n_i: u64,
-        t_start_i: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> |icor|::OneGParamRes
-        requires n_i < 4091, t_start_i < 4093
-    {
-        let is_qual: bool = t_start_i < 4088 && |icor|::tok_kind(ts, t_start_i) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, t_start_i + 1) == |lex|::TOK_IDENT
-            && |icor|::tok_kind(ts, t_start_i + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, t_start_i + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(
-            ts,
-            t_start_i + 4
-        ) == |lex|::TOK_IDENT;
-        transition {
-            is_qual -> scan_sat_ty(src, ts, n_i, t_start_i, t_start_i + 4, t_start_i + 5, 0, 0, prog),
-            |icor|::tok_kind(ts, t_start_i) == |lex|::TOK_IDENT -> scan_sat_ty(src, ts, n_i, t_start_i, t_start_i, t_start_i + 1, 0, 0, prog),
-            _ -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, t_start_i))
-        }
-    }
-
-    machine scan_sat_ty(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        n_i: u64,
-        t_start_i: u64,
-        nm_i: u64,
-        cur: u64,
-        depth: u64,
-        seen_non_lt: u8,
-        prog: @mutable |pops|::ProgramArena
-    ) -> |icor|::OneGParamRes
-        requires n_i < 4091, t_start_i < 4093, nm_i < 4095, cur <= |lex|::TOK_LAST
-        terminates by |lex|::TOK_LAST - cur
-    {
-        let k: u16 = |icor|::tok_kind(ts, cur);
-        let is_inline_call: bool = |icor|::is_inline_callable_type(ts, cur);
-        transition {
-            is_inline_call -> fail_gp_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
-            depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_GT) && cur > t_start_i && cur < |lex|::TOK_CAP ->
-                push_sat_gp(src, ts, n_i, t_start_i, cur, 0, prog),
-            depth == 0 && k == |lex|::TOK_LT && cur == nm_i + 1 && cur < |lex|::TOK_LAST -> scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, 1, 0, prog),
-            depth == 0 -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, cur)),
-            depth == 1 && k == |lex|::TOK_SHR && cur > nm_i + 1 && cur > t_start_i && cur < |lex|::TOK_LAST ->
-                push_sat_gp(src, ts, n_i, t_start_i, cur, 1, prog),
-            depth == 1 && k == |lex|::TOK_GT && cur > nm_i + 1 && cur < |lex|::TOK_LAST -> scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, 0, 0, prog),
-            depth == 1 && k == |lex|::TOK_TICK_IDENT && seen_non_lt != 0 -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, cur)),
-            depth == 1 && k == |lex|::TOK_TICK_IDENT && cur < |lex|::TOK_LAST -> scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, 1, 0, prog),
-            depth == 1 && k == |lex|::TOK_COMMA && cur < |lex|::TOK_LAST -> scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, 1, seen_non_lt, prog),
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 8 && cur < |lex|::TOK_LAST ->
-                scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, depth + 1, 1, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 1 && cur < |lex|::TOK_LAST ->
-                scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, depth - 1, 1, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST -> scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, depth - 2, 1, prog),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST -> scan_sat_ty(src, ts, n_i, t_start_i, nm_i, cur + 1, depth, 1, prog),
-            _ -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, n_i))
-        }
-    }
-
-    machine push_sat_gp(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        n_i: u64,
-        t_start_i: u64,
-        end_i: u64,
-        split_shr: u8,
-        prog: @mutable |pops|::ProgramArena
-    ) -> |icor|::OneGParamRes
-        requires n_i < 4091, t_start_i < 4093, end_i > t_start_i, end_i < |lex|::TOK_CAP
-    {
-        let ns: u64 = ts.tokens[n_i].start;
-        let nl: u64 = ts.tokens[n_i].len;
-        let ts_s: u64 = |icor|::tok_start(ts, t_start_i);
-        let end_s: u64 = |icor|::tok_start(ts, end_i);
-        let ts_e: u64 = match split_shr != 0 && end_s < 1000000000 {
-            true -> end_s + 1,
-            _ -> |icor|::tok_end(ts, end_i - 1)
-        };
-        let t_len: u64 = match ts_e >= ts_s {
-            true -> ts_e - ts_s,
-            _ -> 0
-        };
-        let next_i: u64 = match split_shr != 0 {
-            true -> end_i + 1,
-            _ -> end_i
-        };
-        let gp: |ptab|::GenericParam = |ptab|::GenericParam {
-            kind: |arena|::GPARAM_TRAIT_IMPL,
-            prop_bound: 0,
-            const_ty_id: 0,
-            name_start: ns,
-            name_len: nl,
-            trait_decl_id: 0,
-            trait_args_start: ts_s,
-            trait_args_len: t_len
-        };
-        transition |arena|::push_gparam(prog, gp, ns) {
-            true -> |icor|::OneGParamRes { next_tok: next_i, pending_gt: split_shr, is_lt: 0 },
-            _ -> |icor|::OneGParamRes { next_tok: 0, pending_gt: 0, is_lt: 0 }
         }
     }
 
