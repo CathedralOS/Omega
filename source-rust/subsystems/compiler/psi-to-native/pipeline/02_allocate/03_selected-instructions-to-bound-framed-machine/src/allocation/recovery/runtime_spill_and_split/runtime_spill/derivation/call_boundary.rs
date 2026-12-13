@@ -92,19 +92,6 @@ fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegiste
     )
 }
 
-fn insert_sorted_retained(
-    retained: &mut Vec<(SelectedInstructionId, u16)>,
-    key: (SelectedInstructionId, u16),
-) {
-    if retained.last().is_none_or(|&last_key| last_key < key) {
-        retained.push(key);
-        return;
-    }
-    if let Err(idx) = retained.binary_search(&key) {
-        retained.insert(idx, key);
-    }
-}
-
 fn block_has_fixed_or_structural_end_use(
     block: &selected_instructions::SelectedBlock,
     register: VirtualRegisterId,
@@ -470,7 +457,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                     }
                     if all_ok && !ops.is_empty() {
                         for &op_idx in &ops {
-                            insert_sorted_retained(retained_uses, (inst.id, op_idx));
+                            retained_uses.push((inst.id, op_idx));
                         }
                         retained_indices.push(inst_idx);
                         remaining -= 1;
@@ -500,6 +487,10 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                 }
             }
         }
+    }
+    if retained_uses.len() > 1 && !retained_uses.windows(2).all(|pair| pair[0] < pair[1]) {
+        retained_uses.sort_unstable();
+        retained_uses.dedup();
     }
 
     // --- Part B: Call-Free Natural-Loop Preheader Reload Hoisting (Case 2) ---

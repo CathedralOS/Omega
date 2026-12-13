@@ -493,16 +493,8 @@ fn retain_immediate_post_def_uses(
         return;
     }
 
-    let insert_sorted_retained =
-        |retained: &mut Vec<(SelectedInstructionId, u16)>, key: (SelectedInstructionId, u16)| {
-            if retained.last().is_none_or(|&last_key| last_key < key) {
-                retained.push(key);
-                return;
-            }
-            if let Err(insert_index) = retained.binary_search(&key) {
-                retained.insert(insert_index, key);
-            }
-        };
+    let mut added_retained = RetainedUseSet::default();
+    let existing_retained: &[(SelectedInstructionId, u16)] = retained_uses;
 
     let mut ops_buf: Vec<u16> = Vec::new();
     let mut retained_indices: Vec<usize> = Vec::new();
@@ -510,7 +502,7 @@ fn retain_immediate_post_def_uses(
     let collect_retainable_ops = |block_index: usize,
                                   idx: usize,
                                   def_is_fixed: bool,
-                                  retained: &[(SelectedInstructionId, u16)],
+                                  added: &RetainedUseSet,
                                   ops: &mut Vec<u16>|
      -> Option<SelectedInstructionId> {
         ops.clear();
@@ -555,7 +547,10 @@ fn retain_immediate_post_def_uses(
                 || block_dedicated_ties
                     .binary_search(&(idx, op.operand))
                     .is_ok()
-                || retained.binary_search(&(inst.id, op.operand)).is_ok()
+                || existing_retained
+                    .binary_search(&(inst.id, op.operand))
+                    .is_ok()
+                || added.contains((inst.id, op.operand))
                 || inst
                     .operands
                     .iter()
@@ -613,7 +608,7 @@ fn retain_immediate_post_def_uses(
             block_index,
             use_idx,
             def_is_fixed,
-            retained_uses,
+            &added_retained,
             &mut ops_buf,
         ) else {
             continue;
@@ -624,7 +619,7 @@ fn retain_immediate_post_def_uses(
         retained_indices.clear();
         retained_indices.push(use_idx);
         for &op in &ops_buf {
-            insert_sorted_retained(retained_uses, (first_id, op));
+            added_retained.insert((first_id, op));
             remaining_reloaded -= 1;
         }
 
@@ -659,7 +654,7 @@ fn retain_immediate_post_def_uses(
                     block_index,
                     next_idx,
                     false,
-                    retained_uses,
+                    &added_retained,
                     &mut ops_buf,
                 ) else {
                     break;
@@ -669,7 +664,7 @@ fn retain_immediate_post_def_uses(
                 }
                 retained_indices.push(next_idx);
                 for &op in &ops_buf {
-                    insert_sorted_retained(retained_uses, (next_id, op));
+                    added_retained.insert((next_id, op));
                     remaining_reloaded -= 1;
                 }
                 prev_idx = next_idx;
@@ -677,6 +672,99 @@ fn retain_immediate_post_def_uses(
         }
         retain_sorted_excluding(&mut use_positions[block_index].unpinned, &retained_indices);
     }
+
+    if !added_retained.entries.is_empty() {
+        retained_uses.extend_from_slice(&added_retained.entries);
+        if !retained_uses.windows(2).all(|pair| pair[0] < pair[1]) {
+            retained_uses.sort_unstable();
+            retained_uses.dedup();
+        }
+    }
+}
+
+const RETAINED_USE_INLINE_LIMIT: usize = 16;
+
+#[derive(Default)]
+struct RetainedUseSet {
+    entries: Vec<(SelectedInstructionId, u16)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl RetainedUseSet {
+    #[inline]
+    fn contains(&self, key: (SelectedInstructionId, u16)) -> bool {
+        let Some(slots) = &self.slots else {
+            return self.entries.contains(&key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.entries[entry_index] == key {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, key: (SelectedInstructionId, u16)) -> bool {
+        if self.slots.is_none() {
+            if self.entries.contains(&key) {
+                return false;
+            }
+            if self.entries.len() < RETAINED_USE_INLINE_LIMIT {
+                self.entries.push(key);
+                return true;
+            }
+            self.rebuild_slots(64);
+        } else if (self.entries.len() + 1) * 4
+            >= self.slots.as_ref().map_or(0, |slots| slots.len()) * 3
+        {
+            let next_capacity = self.slots.as_ref().map_or(64, |slots| slots.len() * 2);
+            self.rebuild_slots(next_capacity);
+        }
+        let slots = self
+            .slots
+            .as_mut()
+            .expect("open-addressed retained use table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(key);
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+                Some(entry_index) if self.entries[entry_index] == key => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot_position = (mix_retained_use_key(entry_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[inline]
+fn mix_retained_use_key((instruction, operand): (SelectedInstructionId, u16)) -> u64 {
+    let mut state = (u64::from(instruction.0) << 16) ^ u64::from(operand);
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58476d1ce4e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d049bb133111eb);
+    state ^ (state >> 31)
 }
 
 /// Advances `cursor` over ascending `sorted` to check whether any element lies in `[lo, hi)`.
@@ -791,5 +879,29 @@ mod derivation_helper_tests {
         let mut unpinned = vec![1, 3, 4, 7, 10, 12];
         retain_sorted_excluding(&mut unpinned, &[0, 3, 7, 12, 99]);
         assert_eq!(unpinned, vec![1, 4, 10]);
+    }
+
+    #[test]
+    fn retained_use_set_promotes_and_deduplicates_keys() {
+        let mut set = super::RetainedUseSet::default();
+        for inst_index in (0..48u32).rev() {
+            let key = (
+                super::SelectedInstructionId(inst_index),
+                (inst_index % 4) as u16,
+            );
+            assert!(!set.contains(key));
+            assert!(set.insert(key));
+            assert!(set.contains(key));
+        }
+        assert!(set.slots.is_some());
+        for inst_index in [0u32, 15, 16, 31, 47] {
+            let key = (
+                super::SelectedInstructionId(inst_index),
+                (inst_index % 4) as u16,
+            );
+            assert!(set.contains(key));
+            assert!(!set.insert(key));
+        }
+        assert!(!set.contains((super::SelectedInstructionId(999), 0)));
     }
 }
