@@ -1115,6 +1115,31 @@ machine main() blocks? {
     );
 }
 
+/// A generic caller of a bodyless run operation names its prepared
+/// specialization. Its template supplies the contract, including the
+/// arguments that are no longer present on the closed header.
+#[test]
+fn vector_push_lowers_calls_to_specialized_run_operations() {
+    const VECTOR: &str =
+        include_str!("../../../../../../../../../source/library/core/collections/vec.omg");
+    let source = r#"
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/collections/vec.omg;
+data Cell { value: u16; }
+machine append(cells: |vec|::Vec<Cell>, value: Cell) -> |vec|::PushOutcome<Cell>
+    requires cells.live.count < 18446744073709551615
+{
+    |vec|::push::<Cell, Cell>(move cells, value)
+}
+"#;
+    Program::try_of(&[
+        ("core/collections/vec.omg", VECTOR),
+        ("product/main.omg", source),
+    ])
+    .expect("the specialized vector insertion lowers through its selected run boundaries");
+}
+
 /// Receiver-style method syntax in a transition arm takes the expression route
 /// and is rejected cleanly rather than reaching an unserved transition refusal.
 #[test]
