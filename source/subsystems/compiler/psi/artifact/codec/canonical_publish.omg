@@ -503,7 +503,7 @@ machine count_calls_in_block(
     transition op_offset == count {
         true -> acc,
         _ -> {
-            let next_acc: u64 = match input.ops[first_op + op_offset].kind == |scalar|::SCALAR_CALL && acc < CANONICAL_MAX_OPS {
+            let next_acc: u64 = match |scalar|::direct_call(input.ops[first_op + op_offset].kind) && acc < CANONICAL_MAX_OPS {
                 true -> acc + 1u64,
                 _ -> acc
             };
@@ -1078,7 +1078,7 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-                transition op.kind != |scalar|::SCALAR_CALL {
+                transition !|scalar|::direct_call(op.kind) {
                     true -> write_summary_calls(input, out, offset, first_op, count, op_offset + 1u64),
                     _ -> {
                         transition op.callee == 0u64 || op.callee > CANONICAL_MAX_MACHINES {
@@ -1157,7 +1157,7 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-                transition op.kind != |scalar|::SCALAR_CALL {
+                transition !|scalar|::direct_call(op.kind) {
                     true -> write_behavior_rows(input, out, offset, entry_block, first_op, count, op_offset + 1u64),
                     _ -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 0u8);
@@ -1301,7 +1301,7 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-                transition op.kind != |scalar|::SCALAR_CALL {
+                transition !|scalar|::direct_call(op.kind) {
                     true -> write_call_formations(input, out, offset, first_op, count, op_offset + 1u64),
                     _ -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 0u8);
