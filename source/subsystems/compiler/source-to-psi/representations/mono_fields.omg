@@ -574,8 +574,7 @@ public machine tws_step_sum_fields(
         {
             transition slot < |arena|::MAX_MEMBERS {
                 true -> req_vf(prog, stk, top, slot),
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -813,8 +812,7 @@ public machine tws_step_sum_fields(
         };
         match max_sz > 0 && p_base <= 64 && nvf <= |arena|::MAX_VARIANTS && vc <= 64 && nvf + vc <= |arena|::MAX_VARIANTS {
             true -> rebase_all_v(prog, nvf, vc, 0, p_base),
-            _ -> {
-            }
+            _ -> {}
         };
         prog.decls[new_did].first_member = nvf;
         prog.decls[new_did].member_count = vc;
@@ -872,13 +870,11 @@ public machine tws_step_sum_fields(
                 let v: |ptab|::Variant = prog.variants[fv + vk];
                 match v.first_field <= |arena|::MAX_MEMBERS && v.field_count <= |arena|::MAX_MEMBERS && v.first_field + v.field_count <= |arena|::MAX_MEMBERS {
                     true -> rb_fields(prog, v.first_field, v.field_count, 0, base_off),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rebase_all_v(prog, fv, vc, vk + 1, base_off)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine rb_fields(
             prog: @mutable |pops|::ProgramArena,
@@ -900,8 +896,7 @@ public machine tws_step_sum_fields(
                     };
                     rb_fields(prog, ff, fc, fk + 1, base_off)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }

@@ -2491,7 +2491,16 @@ machine trait_matches_or_inherits(
             true -> {
                 let owner: u64 = anc.argument_owner[head];
                 mutable applied: |mcor|::TypeSubst = |mcor|::empty_subst();
-                let bound: bool = anc.did[head] == want_trait && owner < head && bind_trait_path(src, prog, mono, anc, owner, act_subst, depth, @mutable applied);
+                let bound: bool = anc.did[head] == want_trait && owner < head && bind_trait_path(
+                    src,
+                    prog,
+                    mono,
+                    anc,
+                    owner,
+                    act_subst,
+                    depth,
+                    @mutable applied
+                );
                 transition {
                     anc.did[head] == want_trait && owner == 8 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst, depth) ->
                         true,
@@ -2515,9 +2524,7 @@ machine bind_trait_path(
     enclosing: @|mcor|::TypeSubst,
     depth: u64,
     result_substitution: @mutable |mcor|::TypeSubst
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable path: [u64; 8];
     let length: u64 = collect(ancestors, owner, @mutable path, 0);
     transition length > 0 && length <= 8 {
@@ -2530,7 +2537,7 @@ machine bind_trait_path(
         path: @mutable [u64; 8],
         count: u64
     ) -> u64
-        terminates?
+        terminates by slot
     {
         transition slot < 8 && count < 8 {
             true -> {
@@ -2557,7 +2564,7 @@ machine bind_trait_path(
         result_substitution: @mutable |mcor|::TypeSubst
     ) -> bool
         requires remaining > 0, remaining <= 8
-        terminates?
+        terminates by remaining * 2
     {
         let slot: u64 = path[remaining - 1];
         transition slot < 8 {
@@ -2589,8 +2596,8 @@ machine bind_trait_path(
         start: u64,
         end: u64
     ) -> bool
-        requires template < |arena|::MAX_DECLS, end <= src.length, remaining > 0, remaining <= 8
-        terminates?
+        requires template < |arena|::MAX_DECLS, start <= end, end <= src.length, remaining > 0, remaining <= 8
+        terminates by remaining * 2 - 1
     {
         let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
         transition count <= 16 {

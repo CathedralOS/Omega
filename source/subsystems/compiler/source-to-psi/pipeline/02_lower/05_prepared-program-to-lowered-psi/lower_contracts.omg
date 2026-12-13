@@ -712,7 +712,17 @@ machine reduce_operand(
 {
     let previous: |lcor|::ExprResult = group.previous;
     let value: |lcor|::ExprResult = match previous.val_id > 0 && operand.val_id > 0 {
-        true -> reduce_arithmetic(prog, ts, @mutable group.pending, previous, operand, |lcor|::ctok_kind(ts, previous.next_tok), |lcor|::ctok_abs_start(ts, previous.next_tok, base), ir),
+        true ->
+            reduce_arithmetic(
+                prog,
+                ts,
+                @mutable group.pending,
+                previous,
+                operand,
+                |lcor|::ctok_kind(ts, previous.next_tok),
+                |lcor|::ctok_abs_start(ts, previous.next_tok, base),
+                ir
+            ),
         _ -> operand
     };
     group.previous = value;

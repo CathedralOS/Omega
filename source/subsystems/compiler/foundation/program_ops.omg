@@ -963,8 +963,7 @@ public machine reset_effects(
     eff.dirty = 0;
     match was_dirty != 0 {
         true -> clear_eff(eff, 1, prev_decls),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_eff(
@@ -977,8 +976,7 @@ public machine reset_effects(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_e(eff, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(
@@ -1015,8 +1013,7 @@ public machine copy_decl_effects(
 ) {
     transition src_did > 0 && src_did < |ptab|::MAX_DECLS && dst_did > 0 && dst_did < |ptab|::MAX_DECLS {
         true -> do_copy(prog, src_did, dst_did),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_copy(
         prog: @mutable ProgramArena,
@@ -1074,8 +1071,7 @@ public machine reset_term(
     term.topo_count = 0;
     match was_dirty != 0 {
         true -> clear_all(term, prev_decls, prev_edges, prev_sccs),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_all(
@@ -1099,8 +1095,7 @@ public machine reset_term(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_d(term, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -1136,8 +1131,7 @@ public machine reset_term(
     {
         transition i <= lim && i < |ptab|::MAX_CALL_EDGES {
             true -> step_e(term, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(
@@ -1167,8 +1161,7 @@ public machine reset_term(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_s(term, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_s(
@@ -1193,8 +1186,7 @@ public machine copy_decl_term(
 ) {
     transition src_did > 0 && src_did < |ptab|::MAX_DECLS && dst_did > 0 && dst_did < |ptab|::MAX_DECLS {
         true -> do_copy(prog, src_did, dst_did),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_copy(
         prog: @mutable ProgramArena,
@@ -1214,8 +1206,7 @@ public machine copy_decl_term(
                 prog.term.rank_view[dst_did] = prog.term.rank_view[src_did];
                 prog.term.rank_comp_first[dst_did] = prog.term.rank_comp_first[src_did];
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1456,8 +1447,7 @@ public machine reset_work(
     wk.dirty = 0;
     match was_dirty != 0 {
         true -> clear_wk(wk, 1, prev_decls),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_wk(
@@ -1470,8 +1460,7 @@ public machine reset_work(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_w(wk, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_w(
@@ -1505,8 +1494,7 @@ public machine reset_layout_plans(
     lp.entry_count = 0;
     match was_dirty != 0 {
         true -> clear_all(lp, prev_plans, prev_entries, prev_decls, prev_members),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_all(
@@ -1531,8 +1519,7 @@ public machine reset_layout_plans(
     {
         transition i <= lim && i < 64 {
             true -> step_p(lp, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -1568,8 +1555,7 @@ public machine reset_layout_plans(
     {
         transition i <= lim && i < 256 {
             true -> step_e(lp, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(
@@ -1599,8 +1585,7 @@ public machine reset_layout_plans(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_d(lp, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -1627,8 +1612,7 @@ public machine reset_layout_plans(
     {
         transition i <= lim && i < |ptab|::MAX_MEMBERS {
             true -> step_m(lp, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_m(
@@ -1655,8 +1639,7 @@ public machine reset_callables(
     ct.dirty = 0;
     match was_dirty != 0 {
         true -> clear_c(ct, 1, prev_decls),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_c(
         ct: @mutable |ptab|::CallableTable,
@@ -1668,8 +1651,7 @@ public machine reset_callables(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_c(ct, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_c(
@@ -1696,8 +1678,7 @@ public machine reset_some_members(
 ) {
     match st.dirty != 0 {
         true -> clear_sm(st, 1, prev_members),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_sm(
         st: @mutable |ptab|::SomeTable,
@@ -1709,8 +1690,7 @@ public machine reset_some_members(
     {
         transition i <= lim && i < |ptab|::MAX_MEMBERS {
             true -> step_sm(st, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_sm(
@@ -1737,8 +1717,7 @@ public machine reset_some_table(
     st.dirty = 0;
     match was_dirty != 0 {
         true -> clear_s(st, 1, prev_decls),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_s(
         st: @mutable |ptab|::SomeTable,
@@ -1750,8 +1729,7 @@ public machine reset_some_table(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_s(st, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_s(
@@ -1780,8 +1758,7 @@ public machine reset_const_eval(
     ce.dirty = 0;
     match was_dirty != 0 {
         true -> clear_ce(ce, 1, prev_decls),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_ce(
         ce: @mutable |ptab|::ConstEvalTable,
@@ -1793,8 +1770,7 @@ public machine reset_const_eval(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_ce(ce, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_ce(
@@ -1823,8 +1799,7 @@ public machine reset_write_frames(
     wf.dirty = 0;
     match was_dirty != 0 {
         true -> clear_wf(wf, 1, prev_decls),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_wf(
         wf: @mutable |ptab|::WriteFrameTable,
@@ -1836,8 +1811,7 @@ public machine reset_write_frames(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_wf(wf, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_wf(
@@ -2023,8 +1997,7 @@ public machine reset_foreign_binds(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_fb(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_fb(
         t: @mutable |ptab|::ForeignBindTable,
@@ -2036,8 +2009,7 @@ public machine reset_foreign_binds(
     {
         transition i <= lim && i < 64 {
             true -> step_fb(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_fb(
@@ -2071,8 +2043,7 @@ public machine reset_opaques(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_op(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_op(
         t: @mutable |ptab|::OpaqueTable,
@@ -2084,8 +2055,7 @@ public machine reset_opaques(
     {
         transition i <= lim && i < 64 {
             true -> step_op(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_op(
@@ -2117,8 +2087,7 @@ public machine reset_callbacks(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_cb(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_cb(
         t: @mutable |ptab|::CallbackTable,
@@ -2130,8 +2099,7 @@ public machine reset_callbacks(
     {
         transition i <= lim && i < 64 {
             true -> step_cb(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cb(
@@ -2164,8 +2132,7 @@ public machine reset_ext_roots(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_er(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_er(
         t: @mutable |ptab|::ExternalRootTable,
@@ -2177,8 +2144,7 @@ public machine reset_ext_roots(
     {
         transition i <= lim && i < 64 {
             true -> step_er(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_er(
@@ -2373,8 +2339,7 @@ public machine reset_quotients(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_q(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_q(
         t: @mutable |ptab|::QuotientTable,
@@ -2386,8 +2351,7 @@ public machine reset_quotients(
     {
         transition i <= lim && i < 16 {
             true -> step_q(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_q(
@@ -2417,8 +2381,7 @@ public machine reset_preopt(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_p(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_p(
         t: @mutable |ptab|::PreOptSummary,
@@ -2430,8 +2393,7 @@ public machine reset_preopt(
     {
         transition i <= lim && i < 16 {
             true -> step_p(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -2463,8 +2425,7 @@ public machine reset_struct_preds(
     t.count = 0;
     match was != 0 && lim > 0 {
         true -> clear_sp(t, 1, lim),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_sp(
         t: @mutable |ptab|::StructPredTable,
@@ -2476,8 +2437,7 @@ public machine reset_struct_preds(
     {
         transition i <= lim && i < 16 {
             true -> step_sp(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_sp(
@@ -2516,13 +2476,11 @@ public machine reset_modules(
         true -> {
             m.dep_count = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match was != 0 {
         true -> clear_all(m, prev_files, prev_imps, prev_deps, keep_deps),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_all(
@@ -2536,8 +2494,7 @@ public machine reset_modules(
         clear_i(m, 1, pi);
         match !keep_deps {
             true -> clear_d(m, 1, pd),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine clear_f(
@@ -2550,8 +2507,7 @@ public machine reset_modules(
     {
         transition i <= lim && i < |ptab|::MAX_FILES {
             true -> step_f(m, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_f(
@@ -2578,8 +2534,7 @@ public machine reset_modules(
     {
         transition i <= lim && i < |ptab|::MAX_IMPORTS {
             true -> step_i(m, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_i(
@@ -2610,8 +2565,7 @@ public machine reset_modules(
     {
         transition i <= lim && i < |ptab|::MAX_PACKAGE_EDGES {
             true -> step_d(m, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -2640,8 +2594,7 @@ public machine set_file_meta(
 ) {
     match fid > 0 && fid < |ptab|::MAX_FILES {
         true -> wr(prog, fid, pkg_id, is_gen),
-        _ -> {
-        }
+        _ -> {}
     };
     machine wr(
         prog: @mutable ProgramArena,
@@ -2669,8 +2622,7 @@ public machine set_import_meta(
 ) {
     match imp_id > 0 && imp_id < |ptab|::MAX_IMPORTS {
         true -> wr(prog, imp_id, root_s, root_l, rel_s, rel_l, eff_s, eff_l),
-        _ -> {
-        }
+        _ -> {}
     };
     machine wr(
         prog: @mutable ProgramArena,
@@ -3000,8 +2952,7 @@ public machine reset_deadlock_graph(
     g.sig_reset_mask = 0;
     match was_dirty != 0 {
         true -> clear_all(g),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_all(
@@ -3019,8 +2970,7 @@ public machine reset_deadlock_graph(
     {
         transition i < 16 {
             true -> step_16(g, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_16(
@@ -3047,8 +2997,7 @@ public machine reset_deadlock_graph(
     {
         transition i < 32 {
             true -> step_32(g, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_32(
@@ -3194,12 +3143,10 @@ public machine set_decl_parent(
                 true -> {
                     prog.first_child_start[parent_did] = ns;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -3231,8 +3178,7 @@ public machine reset_providers(
     prov.ok = true;
     match was_edge_dirty != 0 {
         true -> clear_edges(prov, 0),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_edges(
@@ -3244,8 +3190,7 @@ public machine reset_providers(
     {
         transition i < 64 {
             true -> step_e(prov, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(
@@ -3465,8 +3410,7 @@ public machine append_direct_parents(
     let tdid: u64 = out.did[head];
     transition tdid > 0 && tdid < |ptab|::MAX_DECLS {
         true -> start_p(prog, tdid, head, out),
-        _ -> {
-        }
+        _ -> {}
     }
     machine start_p(
         prog: @ProgramArena,
@@ -3492,8 +3436,7 @@ public machine append_direct_parents(
     {
         transition k < pc && fp <= |ptab|::MAX_TRAIT_PARENTS && k < |ptab|::MAX_TRAIT_PARENTS && fp + k < |ptab|::MAX_TRAIT_PARENTS && out.count < 8 {
             true -> step_p(prog, fp, pc, head, k, fp + k, out),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -3734,8 +3677,7 @@ public machine reset_stream_decl_index(
     sidx.cur_pkg_id = 0;
     match was != 0 {
         true -> clear_b(sidx, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_b(
         sidx: @mutable StreamDeclIndex,
@@ -3746,8 +3688,7 @@ public machine reset_stream_decl_index(
     {
         transition i < |ptab|::STREAM_DECL_BUCKETS {
             true -> step_b(sidx, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_b(
@@ -3850,8 +3791,7 @@ public machine collect_nl_gparam_hashes(
             true -> {
                 out[seen] = nh;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let nseen: u64 = match is_nl && seen < 1000 {
             true -> seen + 1,
@@ -4166,8 +4106,7 @@ public machine stream_decl_refresh_data(
     {
         transition did <= lim && did < |ptab|::MAX_DECLS {
             true -> step_d(src, prog, pkg_id, fhash, lim, did, sidx),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -4186,8 +4125,7 @@ public machine stream_decl_refresh_data(
         match d.kind == |ptab|::DECL_DATA && d.mono_origin_decl == 0 && (d.flags & |ptab|::FLAG_IS_SUM) == 0 && d.name_len > 0 && d.byte_size > 0
                 && d.member_count > 0 {
             true -> find_entry(src, prog, d, |ptab|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, sidx),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk_d(src, prog, pkg_id, fhash, lim, did + 1, sidx)
@@ -4220,8 +4158,7 @@ public machine stream_decl_refresh_data(
         {
             transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && hops < |ptab|::MAX_STREAM_DECLS {
                 true -> chk_b(src, prog, d, nh, pkg_id, fhash, cur, hops, sidx),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine chk_b(
@@ -4249,8 +4186,7 @@ public machine stream_decl_refresh_data(
                     };
                     match (e.sub_count as u64) == d.member_count {
                         true -> refresh_fields(src, prog, d.first_member, d.member_count, e.first_sub as u64, 0, sidx),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
                 _ -> walk_b(src, prog, d, nh, pkg_id, fhash, nxt, hops + 1, sidx)
@@ -4271,8 +4207,7 @@ public machine stream_decl_refresh_data(
     {
         transition k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && fstart < |ptab|::MAX_STREAM_FIELDS && fstart + k < |ptab|::MAX_STREAM_FIELDS {
             true -> step_rf(src, prog, fm, mc, fstart, k, fm + k, fstart + k, sidx),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_rf(
@@ -4323,8 +4258,7 @@ public machine stream_decl_refresh_data(
             true -> {
                 sidx.fields[fslot] = sf;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> refresh_fields(src, prog, fm, mc, fstart, k + 1, sidx)
