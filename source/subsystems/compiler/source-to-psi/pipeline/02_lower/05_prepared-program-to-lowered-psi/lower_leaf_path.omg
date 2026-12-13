@@ -2407,11 +2407,6 @@ public machine lower_leaf_slice(
         },
         2 -> lower_int_lit(src, i, pos, len, 0, int_leaf_ty, ir),
         5 -> lower_float_lit(src, i, pos, len, 0, leaf_ty, ir),
-        1 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
-        11 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
-        16 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
-        31 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
-        34 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
         22 -> lower_bool_lit(i, pos, 1, leaf_ty, ir),
         23 -> lower_bool_lit(i, pos, 0, leaf_ty, ir),
         53 ->
@@ -2425,17 +2420,23 @@ public machine lower_leaf_slice(
                     }
             },
         32 ->
-            match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
+            match i < 4094 && |lcor|::local_name_token(|lcor|::stok_kind(toks, tcnt, i + 1)) {
                 true -> lower_ident_move(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), leaf_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             },
         64 ->
-            match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
+            match i < 4094 && |lcor|::local_name_token(|lcor|::stok_kind(toks, tcnt, i + 1)) {
                 true ->
                     lower_deref_read_leaf(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), leaf_ty, take, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             },
-        _ -> |lcor|::err_expr_d(ir, 123, pos)
+        // Resolve contextual names only after literals and prefix operators.
+        // The spelling must still identify an in-scope, correctly typed place.
+        _ ->
+            match |lcor|::local_name_token(k) {
+                true -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+                _ -> |lcor|::err_expr_d(ir, 123, pos)
+            }
     }
 
     machine lower_shared_leaf(
@@ -2450,7 +2451,7 @@ public machine lower_leaf_slice(
         terminates?
     {
         let pos: u64 = |lcor|::stok_abs_start(toks, tcnt, i, base);
-        transition i < 4090 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
+        transition i < 4090 && |lcor|::local_name_token(|lcor|::stok_kind(toks, tcnt, i + 1)) {
             true -> {
                 let name: u64 = |lcor|::stok_abs_start(toks, tcnt, i + 1, base);
                 let len: u64 = |lcor|::stok_len(toks, tcnt, i + 1);
