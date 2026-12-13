@@ -1,8 +1,10 @@
 use proof_reuse_and_oracle_test.omg;
+use specialization_and_transport_test.omg as specialization_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_reuse_and_oracle" };
     _ = builder.tests.group::<|proof_reuse_and_oracle_test|::ProofReuseAndOracleTests::run, |proof_reuse_and_oracle_test|::with_proof_reuse_oracle_workspace>();
+    _ = builder.tests.group::<|specialization_test_mod|::SpecializationAndTransportTests::run>();
 }
