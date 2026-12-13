@@ -448,10 +448,9 @@ public machine scalar_shape(
         && c.proposition_declaration_count == 0 && c.scalar_predicate_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
         && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.closed_conformance_count == 0
         && c.suspension_call_plan_declared_count == 0 && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.scalar_block_invariant_count == 0
-        && c.operation_crash_contract_count == 0 && c.declaration_contract_count == 0 && c.machine_count == 0 && c.target_layout_application_count == 0
-        && c.native_layout_record_count == 0 && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0
-        && c.boundary_candidate_count == 0 && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0
-        && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
+        && c.operation_crash_contract_count == 0 && c.declaration_contract_count == 0 && c.target_layout_application_count == 0 && c.native_layout_record_count == 0
+        && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0 && c.boundary_candidate_count == 0
+        && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0 && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
 }
 
 // Check the scalar commitments inside the catalog's proof scope. Neither a
