@@ -52,14 +52,16 @@ public const CAP_SCALAR_MULTIPLY: u8 = 7u8;
 
 // --- Postorder term-table stack verifier (`terms/table.rs`) ---
 
-public const TERM_STACK_CAP: u64 = 64u64;
+// Static bindings and contract terms share the same pending-handle budget.
+// Width counts live children, not the total number of postorder rows.
+public const TERM_STACK_CAP: u64 = 256u64;
 
 // Tracks unconsumed row handles during postorder decoding with zero heap allocation.
 public data TermTableStack [copy] {
     row_count: u32;
     current_row: u32;
     len: u64;
-    handles: [u32; 64];
+    handles: [u32; 256];
 }
 
 public data TermTableBeginResult [copy] {

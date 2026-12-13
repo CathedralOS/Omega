@@ -1,0 +1,203 @@
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/digest_encoder.omg as digest;
+use loading_and_sections.omg as loading;
+use operation_evidence.omg as evidence;
+
+public trait OperationEvidenceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read(
+    data: @[u8]
+) -> |evidence|::Receipt {
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143,
+        program_fingerprint: |loading|::bytes32_zero()
+    };
+    |evidence|::read(data, module)
+}
+
+machine invalid(
+    data: @[u8]
+) -> bool {
+    match read(data) {
+        |evidence|::Receipt::Invalid -> true,
+        _ -> false
+    }
+}
+
+machine intact(
+    data: @[u8],
+    count: u64
+) -> bool {
+    match read(data) {
+        |evidence|::Receipt::Intact { seal_count } -> {
+            seal_count == count
+        },
+        _ -> false
+    }
+}
+
+machine seal_parts(
+    data: @mutable [u8],
+    start: u64,
+    obligation: u64
+)
+    requires start <= 140
+    crashes? Trap
+{
+    require_true(|bytes|::write_u64(data, start, 1).ok);
+    require_true(|bytes|::write_u64(data, start + 8, obligation).ok);
+    require_true(|bytes|::write_bytes(data, start + 16, "\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(data, start + 21, "\x01\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(data, start + 30, "\x01\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_u64(data, start + 39, 3).ok);
+    require_true(|bytes|::write_bytes(data, start + 47, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+}
+
+// Two seals on machine 1, with distinct obligations. Each has a Truth
+// goal, one assumption, one axiom and a one-row Primitive(Truth) proof.
+// Keep the fingerprints fixed so changing the framing breaks this test.
+machine companion(
+    data: @mutable [u8]
+)
+    crashes? Trap
+{
+    require_true(|bytes|::write_bytes(data, 0, "PSIOEVD\0\x01\0\x8f\0").ok);
+    require_true(|bytes|::write_u32(data, 44, 2).ok);
+    seal_parts(data, 48, 2);
+    require_true(|bytes|::write_bytes(
+        data,
+        108,
+        "\x9d\x12\xee\x02\x1c\x99\x1f\xe0\x1b\xe6\xb2\xa2\x1d\xeb\x83\xd1\x07\x17\x85\xd2\x8b\x86\x3e\x92\xdd\x68\x22\x8a\x79\xd1\xed\x07"
+    ).ok);
+    seal_parts(data, 140, 4);
+    require_true(|bytes|::write_bytes(
+        data,
+        200,
+        "\xd6\xc4\x45\x35\x09\xb8\xd1\xb5\xf1\x10\x37\x81\x69\xce\xd5\x9f\xa8\xb9\xb5\x5b\xf2\xfc\xbf\xc5\x81\xec\x87\xdc\x46\x66\xc1\x7e"
+    ).ok);
+}
+
+public machine test_seal_framing_and_module()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 233];
+    companion(@mutable data [..]);
+    require_true(intact(@data [0..232], 2));
+    require_true(invalid(@data [0..231]));
+    require_true(invalid(@data [..]));
+    data [44] = 1;
+    require_true(intact(@data [0..140], 1));
+    require_true(invalid(@data [0..232]));
+    data [44] = 0;
+    require_true(intact(@data [0..48], 0));
+    require_true(invalid(@data [0..140]));
+    data [43] = 1;
+    require_true(invalid(@data [0..48]));
+}
+
+public machine test_every_seal_binds_parts_and_all_digest_bytes()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 232];
+    companion(@mutable data [..]);
+    require_true(intact(@data [..], 2));
+    data [231] = 0;
+    require_true(invalid(@data [..]));
+    data [231] = 0x7e;
+    data [108] = 0;
+    require_true(invalid(@data [..]));
+    data [108] = 0x9d;
+    require_true(intact(@data [..], 2));
+    data [148] = 5;
+    require_true(invalid(@data [..]));
+}
+
+// Replace the first seal's assumption with a conjunction of Truth leaves.
+// Seal the modified bytes even for the negative case so the term table
+// itself has to reject a duplicate handle.
+machine wide_assumption(
+    data: @mutable [u8],
+    width: u64,
+    duplicate: bool
+)
+    requires width > 0 && width <= 257 && data.length == 144 + width * 5
+    crashes? Trap
+{
+    mutable seed: [u8; 232];
+    companion(@mutable seed[..]);
+    require_true(|bytes|::write_bytes(data, 0, @seed[0..73]).ok);
+    require_true(|bytes|::write_u32(data, 44, 1).ok);
+    require_true(|bytes|::write_u32(data, 73, (width + 1) as u32).ok);
+    require_true(|bytes|::write_byte(data, 77 + width, 7).ok);
+    require_true(|bytes|::write_u32(data, 78 + width, width as u32).ok);
+    children(data, width, 0);
+    match duplicate {
+        true -> {
+            require_true(|bytes|::write_u32(data, 82 + width, 1).ok);
+        },
+        false -> {}
+    };
+    let end: u64 = data.length - 32;
+    require_true(|bytes|::write_bytes(data, end - 30, @seed[78..108]).ok);
+    mutable enc: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
+    |digest|::dde_bytes(@mutable enc, @data [48..end]);
+    let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
+    require_true(|bytes|::write_bytes(data, end, @fingerprint[..]).ok);
+
+    machine children(
+        data: @mutable [u8],
+        width: u64,
+        i: u64
+    )
+        requires i <= width && width <= 257
+        terminates by width - i
+        crashes? Trap
+    {
+        match i == width {
+            true -> {},
+            false -> {
+                require_true(|bytes|::write_byte(data, 77 + i, 1).ok);
+                require_true(|bytes|::write_u32(data, 82 + width + i * 4, i as u32).ok);
+                children(data, width, i + 1)
+            }
+        }
+    }
+}
+
+public machine test_wide_assumption_still_requires_ordered_children()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 589];
+    wide_assumption(@mutable data [..], 89, false);
+    require_true(intact(@data [..], 1));
+    wide_assumption(@mutable data [..], 89, true);
+    require_true(invalid(@data [..]));
+    mutable large: [u8; 1429];
+    wide_assumption(@mutable large[..], 257, false);
+    require_true(
+        match read(@large[..]) {
+            |evidence|::Receipt::ResourceLimit -> true,
+            _ -> false
+        }
+    );
+}
