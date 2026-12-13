@@ -66,6 +66,33 @@ machine insert_sorted_unique_loop(
     }
 }
 
+machine contains_sorted_u64_loop(
+    arr: @[u64],
+    low_index: u64,
+    high_index: u64,
+    target: u64,
+    steps_remaining: u64
+) -> bool
+    requires low_index <= high_index && high_index <= arr.length
+    terminates by steps_remaining
+{
+    transition low_index < high_index && steps_remaining > 0u64 {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let mid_value: u64 = arr[mid_index];
+            match mid_value == target {
+                true -> true,
+                false ->
+                    match mid_value < target {
+                        true -> contains_sorted_u64_loop(arr, mid_index + 1u64, high_index, target, steps_remaining - 1u64),
+                        false -> contains_sorted_u64_loop(arr, low_index, mid_index, target, steps_remaining - 1u64)
+                    }
+            }
+        },
+        false -> false
+    }
+}
+
 machine push_unique_term(
     out: @mutable [u64],
     out_len: u64,
@@ -74,17 +101,27 @@ machine push_unique_term(
     requires out_len <= out.length
     ensures result <= out.length
 {
-    transition (contains_u64_loop(out, out_len, 0u64, term)) {
-        true -> out_len,
-        false -> {
-            transition (out_len >= out.length) {
-                true -> out_len,
-                false -> {
-                    insert_sorted_unique_loop(out, out_len, term);
+    match out_len > 0u64 && term > out[out_len - 1u64] {
+        true ->
+            match out_len < out.length {
+                true -> {
+                    out[out_len] = term;
                     out_len + 1u64
-                }
+                },
+                false -> out_len
+            },
+        false ->
+            match contains_sorted_u64_loop(@out[..], 0u64, out_len, term, 64u64) {
+                true -> out_len,
+                false ->
+                    match out_len >= out.length {
+                        true -> out_len,
+                        false -> {
+                            insert_sorted_unique_loop(out, out_len, term);
+                            out_len + 1u64
+                        }
+                    }
             }
-        }
     }
 }
 

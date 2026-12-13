@@ -1146,48 +1146,101 @@ machine reachable_dfs_loop(
     }
 }
 
-machine insert_sorted_u64_one(
+machine sift_down_u64_prefix(
     items: @mutable [u64],
-    position: u64,
-    value: u64
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires position < items.length
-    terminates by position
+    requires heap_count <= items.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    transition position == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            items[0u64] = value;
-        },
-        false -> {
-            let prev_value: u64 = items[position - 1u64];
-            match prev_value <= value {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < items.length {
+                false -> {},
                 true -> {
-                    items[position] = value;
-                },
-                false -> {
-                    items[position] = prev_value;
-                    insert_sorted_u64_one(items, position - 1u64, value)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match items[left_child] > items[root_index] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < items.length {
+                        true ->
+                            match items[right_child] > items[largest_with_left] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = items[root_index];
+                            items[root_index] = items[largest_index];
+                            items[largest_index] = saved_root;
+                            sift_down_u64_prefix(items, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+machine build_u64_prefix_heap(
+    items: @mutable [u64],
+    heap_count: u64,
+    next_root: u64
+)
+    requires heap_count <= items.length
+    requires next_root <= heap_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64_prefix(items, heap_count, root_index, 64u64);
+            build_u64_prefix_heap(items, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_u64_prefix_heap(
+    items: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= items.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u64 = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = top_value;
+            sift_down_u64_prefix(items, last_index, 0u64, 64u64);
+            extract_u64_prefix_heap(items, last_index)
+        }
+    }
+}
+
 machine sort_u64_prefix(
     items: @mutable [u64],
-    item_index: u64,
     item_count: u64
 )
     requires item_count <= items.length
-    requires item_index <= item_count
-    terminates by item_count - item_index
 {
-    transition item_index == item_count {
+    match item_count <= 1u64 {
         true -> {},
         false -> {
-            let current_value: u64 = items[item_index];
-            insert_sorted_u64_one(items, item_index, current_value);
-            sort_u64_prefix(items, item_index + 1u64, item_count)
+            build_u64_prefix_heap(items, item_count, item_count / 2u64);
+            extract_u64_prefix_heap(items, item_count);
         }
     }
 }
@@ -1349,7 +1402,7 @@ public machine compact_reachable_flow_subgraph(
             match dfs_done.failed {
                 true -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
                 false -> {
-                    sort_u64_prefix(reachable_nodes, 0u64, dfs_done.reachable_count);
+                    sort_u64_prefix(reachable_nodes, dfs_done.reachable_count);
                     init_u64_slice_value(remap, node_count, 0u64, FLOW_TARGET_ABSENT);
                     populate_remap_step(reachable_nodes, 0u64, dfs_done.reachable_count, node_count, remap);
                     local_offsets[0u64] = 0u64;
