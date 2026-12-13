@@ -2669,6 +2669,78 @@ machine native_provider_record_writeback(
     }
 }
 
+machine check_saved_local_machine_values(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    prog.ok = true;
+    m.ok = true;
+    m.entry_machine_id = 23;
+    m.machine_count = 2;
+    m.machine_ids[1] = 23;
+    m.machine_ids[2] = 91;
+    m.machine_ret_ty[1] = |psi|::TY_UNIT;
+    m.machine_ret_ty[2] = |psi|::TY_UNIT;
+    m.machine_first_blk[1] = 1;
+    m.machine_first_blk[2] = 2;
+    m.machine_blk_count[1] = 1;
+    m.machine_blk_count[2] = 1;
+    m.blk_count = 2;
+    m.blk_ids[1] = 11;
+    m.blk_ids[2] = 13;
+    m.blk_first_op[1] = 1;
+    m.blk_op_count[1] = 2;
+    m.blk_first_op[2] = 3;
+    m.blk_op_count[2] = 0;
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_RETURN_UNIT;
+    m.blk_term_tag[2] = |pw_cod|::P_TERM_RETURN_UNIT;
+    m.op_count = 2;
+    m.op_tag[1] = |pw_cod|::P_OP_SELECT_MACHINE;
+    m.op_res_ty[1] = |psi|::TY_U64;
+    m.op_dst[1] = 1;
+    m.op_arg0[1] = 91;
+    m.op_tag[2] = |pw_cod|::P_OP_CALL_MACHINE;
+    m.op_res_ty[2] = |psi|::TY_UNIT;
+    m.op_arg0[2] = 1;
+    m.op_imm[2] = 7u64 << 8;
+    mutable bytes: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, m, @mutable bytes));
+    require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, m));
+    let run: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
+    require_true(run.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && run.steps_used == 4);
+
+    // A resumed register cannot nominate another body in the same module.
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    _ = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(|pw_cod|::get_val(st, 0, 1) == (|pw_cod|::PSI_ADDR_CODE_NS | 91));
+    |pw_cod|::set_val(st, 0, 1, |pw_cod|::PSI_ADDR_CODE_NS | 23);
+    let changed: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(changed.status == |pw_cod|::PSI_OUTCOME_FAULTED);
+
+    m.machine_blk_count[2] = 0;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.machine_blk_count[2] = 1;
+    m.op_count = 3;
+    m.blk_op_count[2] = 1;
+    m.op_tag[3] = |pw_cod|::P_OP_SELECT_MACHINE;
+    m.op_arg0[3] = 92;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_arg0[3] = |pw_cod|::PSI_ADDR_CODE_NS | 91;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_arg0[3] = 23;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_tag[3] = |pw_cod|::P_OP_ATOMIC_ACCESS;
+    m.op_imm[3] = (1u64 << 8) | 4;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+}
+
 // Decoding for inspection must remain possible. Executing a closed retry
 // without progress evidence must fail before any instruction can run.
 machine check_saved_atomic_retry(
