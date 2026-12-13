@@ -1,0 +1,254 @@
+use {compiler_foundation}/program_tables.omg as ptab;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/field_store.omg as fields;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
+// Resolve the operation after evaluating the index once. Projecting a
+// slice field borrows the selected element before evaluating the value.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+
+public data Destination [copy] {
+    case Element(operation: u8);
+    case SliceField(place: u64);
+    case ArrayField;
+    case Row;
+    case Invalid;
+}
+
+public machine resolve(
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    pid: u64,
+    idx_res: |lcor|::ExprResult,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> Destination
+    requires pid < |psi|::MAX_PLACES
+    terminates?
+{
+    let p: |psi|::Place = ir.places[pid];
+    let dom_ok: bool = |psi|::type_domain_mask(prog, p.type_id) == 0;
+    let bp: u16 = |psi|::strip_domains(prog, p.type_id);
+    let op: u8 = match bp == |psi|::TY_SLICE {
+        true -> |psi|::OP_SLICE_WRITE,
+        _ -> |psi|::OP_INDEX_WRITE
+    };
+    let base_ok: bool = dom_ok && (bp == |psi|::TY_ARRAY || bp == |psi|::TY_SLICE || |psi|::is_borrow_type(bp));
+    let is_eq: bool = idx_res.val_id > 0 && idx_res.next_tok < 4093 && |lcor|::tok_kind(ts, idx_res.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(
+        ts,
+        idx_res.next_tok + 1
+    ) == |lex|::TOK_EQ;
+    let is_dot: bool = idx_res.val_id > 0 && idx_res.next_tok < 4092 && base_ok && (|psi|::is_data_type(p.elem_type) || |psi|::is_layout_storage_type(p.elem_type))
+        && |lcor|::tok_kind(ts, idx_res.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, idx_res.next_tok + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(
+        ts,
+        idx_res.next_tok + 2
+    ) == |lex|::TOK_IDENT;
+    let in_len: u64 = ir.place_inner_arr_len[pid];
+    let in_ety: u16 = ir.place_inner_elem_ty[pid];
+    let is_2d: bool = idx_res.val_id > 0 && idx_res.next_tok < 4091 && dom_ok && (bp == |psi|::TY_ARRAY || |psi|::is_borrow_type(bp)) && p.elem_type == |psi|::TY_ARRAY
+        && in_len > 0 && in_ety != |psi|::TY_NONE && |lcor|::tok_kind(ts, idx_res.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, idx_res.next_tok + 1) == |lex|::TOK_LBRACKET;
+
+    transition {
+        !dom_ok -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+            Destination::Invalid
+        },
+        p.mutable_flag != 1 -> Destination::Invalid,
+        base_ok && p.elem_type != |psi|::TY_NONE && is_eq -> Destination::Element { operation: op },
+        is_2d -> Destination::Row,
+        bp == |psi|::TY_SLICE && is_dot && idx_res.next_tok < 4092 -> {
+            let target: u64 = capture(prog, idx_res.next_tok + 1, pid, idx_res.val_id, p.elem_type, pos, ir);
+            transition target > 0 {
+                true -> Destination::SliceField { place: target },
+                _ -> Destination::Invalid
+            }
+        },
+        is_dot -> Destination::ArrayField,
+        _ -> Destination::Invalid
+    }
+}
+
+machine capture(
+    program: @mutable |pops|::ProgramArena,
+    field_token: u64,
+    slice_place: u64,
+    index_value: u64,
+    element_type: u16,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let captured: |lcor|::ExprResult = |llfp|::lower_subslice_element_loan(
+        program,
+        slice_place,
+        index_value,
+        field_token,
+        |psi|::ACCESS_MUT,
+        |psi|::TY_BORROW_MUT,
+        element_type,
+        0,
+        position,
+        ir
+    );
+    let target: u64 = match captured.val_id > 0 {
+        true ->
+            |psi|::push_place(
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 1,
+                    copy_kind: |arena|::COPY_AFFINE,
+                    type_id: |psi|::TY_BORROW_MUT,
+                    elem_type: element_type,
+                    field_count: 1,
+                    ..
+                },
+                position
+            ),
+        _ -> 0
+    };
+    let stored: bool = target > 0 && |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_STORE,
+            type_id: |psi|::TY_BORROW_MUT,
+            dst: target,
+            arg0: captured.val_id,
+            src_tok: position,
+            ..
+        },
+        position
+    ) > 0;
+    match stored {
+        true -> target,
+        _ -> 0
+    }
+}
+
+public machine emit(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    next_i: u64,
+    op: u8,
+    pid: u64,
+    idx_v: u64,
+    val_v: u64,
+    packed_imm: u64,
+    ety: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let iid: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: ety, dst: pid, arg0: idx_v, arg1: val_v, imm: packed_imm, src_tok: pos }, pos);
+    let ok: bool = iid > 0 && (op != |psi|::OP_INDEX_WRITE || packed_imm == 0 || |lcst|::emit_arr_dot_probe(src, prog, pid, idx_v, packed_imm, pos, ir));
+    transition ok {
+        true -> next_i,
+        _ -> 0
+    }
+}
+
+// The arm walker uses the explicit expression stack to avoid recursing
+// into the statement match parser. Both contexts use the same destinations.
+public machine lower_arm(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    name: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    requires name < 4090
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, name, base);
+    let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, name));
+    transition pid > 0 && pid < |psi|::MAX_PLACES {
+        true -> {
+            let element: u16 = ir.places[pid].elem_type;
+            let expr: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, name + 2, base, |psi|::TY_NONE, ir);
+            let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(expr, pos, ir);
+            let destination: Destination = resolve(prog, ts, pid, index, pos, ir);
+            transition destination {
+                Destination::Element { operation } -> {
+                    let rhs: |lcor|::ExprResult = match index.next_tok < 4093 {
+                        true -> |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, index.next_tok + 2, base, element, ir),
+                        _ -> |lcor|::ExprResult { .. }
+                    };
+                    transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
+                        true -> emit(src, prog, rhs.next_tok + 1, operation, pid, index.val_id, rhs.val_id, 0, element, pos, ir),
+                        _ -> |lcor|::fail_zero_d(ir, 195, pos)
+                    }
+                },
+                Destination::SliceField { place } ->
+                    match index.next_tok < 4092 && |psi|::is_data_type(element) {
+                        true -> field(src, prog, mono, prov, ts, index.next_tok + 1, place, element, pos, base, ir),
+                        _ -> |lcor|::fail_zero_d(ir, 195, pos)
+                    },
+                _ -> |lcor|::fail_zero_d(ir, 195, pos)
+            }
+        },
+        _ -> |lcor|::fail_zero_d(ir, 195, pos)
+    }
+
+    machine field(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        dot: u64,
+        place: u64,
+        element: u16,
+        pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let path: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, dot, element, base);
+        transition path.ok && path.next_tok < 4094 && |lcor|::tok_kind(ts, path.next_tok) == |lex|::TOK_EQ {
+            true -> {
+                let ty: u16 = |fields|::assigned_type(src, prog, ts, path);
+                let rhs: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, path.next_tok + 1, base, ty, ir);
+                transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |psi|::type_domain_mask(
+                        prog,
+                        rhs.type_id
+                    ) == |psi|::type_domain_mask(prog, ty) {
+                    true ->
+                        |fields|::emit(
+                            src,
+                            prog,
+                            ts,
+                            dot,
+                            base,
+                            rhs.next_tok + 1,
+                            place,
+                            element,
+                            rhs.val_id,
+                            path.leaf_slot,
+                            path.byte_off,
+                            ty,
+                            path.owner_did,
+                            path.member_slot,
+                            |fields|::member_index(prog, path),
+                            true,
+                            pos,
+                            ir
+                        ),
+                    _ -> |lcor|::fail_zero_d(ir, 194, pos)
+                }
+            },
+            _ -> |lcor|::fail_zero_d(ir, 194, pos)
+        }
+    }
+}

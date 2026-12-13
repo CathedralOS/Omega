@@ -1,0 +1,330 @@
+// Field identities, writes and the establishment checks on their enclosing records.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+
+public machine assigned_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    fp: |lcor|::FieldPathResult
+) -> u16
+    terminates?
+{
+    // A path ending at a member uses its declared domains. An
+    // indexed path uses the element type recovered by path resolution.
+    let field_ty: u16 = match fp.next_tok > 0 && |lcor|::tok_kind(ts, fp.next_tok - 1) != |lex|::TOK_RBRACKET && (|lcor|::is_int_type_p(prog, fp.type_id)
+            || |psi|::strip_domains(prog, fp.type_id) == |psi|::TY_BOOL) {
+        true -> qualified_field_type(src, prog, fp),
+        _ -> fp.type_id
+    };
+    field_ty
+}
+
+public machine member_index(
+    prog: @|pops|::ProgramArena,
+    fp: |lcor|::FieldPathResult
+) -> u64 {
+    let fm_o: u64 = match fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS {
+        true -> prog.decls[fp.owner_did].first_member,
+        _ -> 0
+    };
+    let fidx: u64 = match fp.ok && fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot >= fm_o {
+        true -> (fp.member_slot - fm_o),
+        _ -> fp.leaf_slot
+    };
+    fidx
+}
+
+public machine qualified_field_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    fp: |lcor|::FieldPathResult
+) -> u16
+    terminates?
+{
+    transition fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
+        true -> {
+            let member: |ptab|::Member = prog.members[fp.member_slot];
+            let file: u64 = prog.decls[fp.owner_did].file_id;
+            let carrier: u16 = |psi|::strip_domains(prog, fp.type_id);
+            let known: u64 = |psi|::type_domain_mask(prog, fp.type_id);
+            let declared: u64 = |lcor|::field_domain_mask(src, prog, member, file, carrier);
+            let mask: u64 = known | declared;
+            transition mask != known {
+                true -> {
+                    let cleanup: u64 = |psi|::resolve_mask_cleanup(prog, carrier, mask);
+                    |psi|::intern_qual_type(prog, carrier, mask, cleanup)
+                },
+                _ -> fp.type_id
+            }
+        },
+        _ -> fp.type_id
+    }
+}
+
+public machine emit(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    dot_i: u64,
+    base: u64,
+    next_i: u64,
+    pid: u64,
+    rec_ty: u16,
+    val_id: u64,
+    leaf_slot: u64,
+    byte_off: u64,
+    f_ty: u16,
+    owner_did: u64,
+    mslot: u64,
+    fidx: u64,
+    is_deref: bool,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let op: u8 = match is_deref {
+        true -> |psi|::OP_DEREF_FIELD_WRITE,
+        _ -> |psi|::OP_FIELD_WRITE
+    };
+    let mtid: u64 = match mslot > 0 && mslot < |arena|::MAX_MEMBERS {
+        true -> prog.members[mslot].type_id as u64,
+        _ -> 0
+    };
+    let arr_sz: u64 = match f_ty == |psi|::TY_ARRAY && mtid > 0 && mtid < |arena|::MAX_TYPES && prog.types[mtid].kind == |arena|::TYK_ARRAY {
+        true -> prog.types[mtid].byte_size,
+        _ -> 0
+    };
+    let fw_imm: u64 = match arr_sz > 0 && arr_sz < 1073741824 {
+        true -> (arr_sz << 32) | (byte_off & 4294967295u64),
+        _ -> byte_off
+    };
+    let iid: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: f_ty, dst: pid, arg0: val_id, arg1: leaf_slot, imm: fw_imm, src_tok: pos }, pos);
+    |lcor|::stamp_inst_field(ir, iid, fidx, |psi|::ACC_OP_WRITE);
+    // Normal call results carry their declared record invariants.
+    // Instantiate those facts at the exact destination just as for a
+    // result projected immediately after the call. The enclosing record
+    // and all storage affected by a partial write still need their probes.
+    let result_type: u16 = |psi|::strip_domains(prog, f_ty);
+    let definition: u64 = match !is_deref && |psi|::is_data_type(result_type) && val_id > 0 && val_id < |psi|::MAX_VALS {
+        true -> ir.vals[val_id].def_inst,
+        _ -> 0
+    };
+    let exact_return: bool = definition > 0 && definition < iid && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CALL
+        && ir.insts[definition].dst == val_id && ir.insts[definition].type_id == f_ty;
+    let inv_ok: bool = match iid > 0 && pid > 0 && pid < 128 {
+        true -> {
+            let transported: bool = !exact_return || |lcon|::emit_sub_record_assume(
+                src,
+                prog,
+                pid,
+                |psi|::data_decl_id(result_type),
+                byte_off,
+                leaf_slot,
+                pos,
+                ir
+            );
+            let anc_ok: bool = transported && probe_field_ancestors(src, prog, ts, dot_i, base, pid, rec_ty, 0, 0, val_id, is_deref, 0, pos, ir);
+            let dm: u64 = |psi|::type_domain_mask(prog, f_ty);
+            let is_dom_scalar: bool = anc_ok && !is_deref && (dm & (~7u64)) != 0 && !|psi|::is_data_type(|psi|::strip_domains(prog, f_ty));
+            match is_dom_scalar {
+                true -> {
+                    let old_em: u8 = ir.erased_mode;
+                    ir.erased_mode = |psi|::INST_ERASED;
+                    let rv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FIELD_READ, f_ty, pid, leaf_slot, byte_off, pos, ir);
+                    ir.erased_mode = old_em;
+                    probe_scalar_store(src, prog, pid, leaf_slot, dm, rv, pos, ir)
+                },
+                _ -> anc_ok
+            }
+        },
+        _ -> false
+    };
+    transition inv_ok {
+        true -> next_i,
+        _ -> 0
+    }
+}
+public machine probe_scalar_store(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    place: u64,
+    leaf: u64,
+    domains: u64,
+    value: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let span: u64 = |lcor|::pack_probe_span(leaf, 1);
+    value > 0 && |lcor|::emit_est_probe_begin_span(place, 0, span, position, ir) && |lcon|::emit_mask_domain_preds(
+        src,
+        prog,
+        domains,
+        |psi|::OP_ASSERT_REQ,
+        value,
+        position,
+        ir
+    ) && |lcor|::emit_est_probe_commit_span(place, 0, span, position, ir)
+}
+machine probe_field_ancestors(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    cur_i: u64,
+    base: u64,
+    pid: u64,
+    cur_ty: u16,
+    leaf_acc: u64,
+    off_acc: u64,
+    val_id: u64,
+    is_deref: bool,
+    depth: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    requires depth <= 32, pid < 128
+    terminates?
+{
+    let bty: u16 = |psi|::strip_domains(prog, cur_ty);
+    let cur_did: u64 = |lcor|::resolve_ls_or_data_did(prog, bty);
+    transition depth < 32 && cur_did > 0 && cur_did < |arena|::MAX_DECLS && (prog.decls[cur_did].flags & |arena|::FLAG_IS_SUM) == 0 {
+        true -> step_anc(src, prog, ts, cur_i, base, pid, bty, cur_did, leaf_acc, off_acc, val_id, is_deref, depth, pos, ir),
+        _ -> true
+    }
+    machine step_anc(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        cur_i: u64,
+        base: u64,
+        pid: u64,
+        bty: u16,
+        cur_did: u64,
+        leaf_acc: u64,
+        off_acc: u64,
+        val_id: u64,
+        is_deref: bool,
+        depth: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires depth < 32, pid < 128, cur_did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let has_inv: bool = prog.decls[cur_did].contract_count > 0;
+        let cur_span: u64 = |llfp|::count_data_leaves(src, prog, cur_did);
+        let sp: u64 = |lcor|::pack_probe_span(leaf_acc, cur_span);
+        let old_lb: u64 = ir.contract_leaf_base;
+        let old_ob: u64 = ir.contract_off_base;
+        ir.contract_leaf_base = leaf_acc;
+        ir.contract_off_base = off_acc;
+        let is_br_param: bool = depth == 0 && ir.places[pid].kind == |psi|::PLACE_PARAM && |psi|::is_borrow_type(|psi|::strip_domains(
+            prog,
+            ir.places[pid].type_id
+        ));
+        let self_ok: bool = match has_inv {
+            true ->
+                match ir.place_recast_data_did[pid] != 0 {
+                    true ->
+                        |lcon|::emit_decl_contracts_imm(
+                            src,
+                            prog,
+                            cur_did,
+                            |arena|::CONTRACT_REQUIRES,
+                            |psi|::OP_ASSERT_REQ,
+                            |psi|::ASSERT_DATA_INV_CONDITIONAL,
+                            cur_did,
+                            pid,
+                            val_id,
+                            pos,
+                            ir
+                        ),
+                    _ ->
+                        match is_br_param {
+                            true -> true,
+                            _ ->
+                                (|lcor|::emit_est_probe_begin_span(pid, 0, sp, pos, ir) && |lcon|::emit_decl_contracts_imm(
+                                    src,
+                                    prog,
+                                    cur_did,
+                                    |arena|::CONTRACT_REQUIRES,
+                                    |psi|::OP_ASSERT_REQ,
+                                    |psi|::ASSERT_IF_EST,
+                                    cur_did,
+                                    pid,
+                                    val_id,
+                                    pos,
+                                    ir
+                                ) && |lcor|::emit_est_probe_commit_span(pid, 0, sp, pos, ir))
+                        }
+                },
+            _ -> true
+        };
+        ir.contract_leaf_base = old_lb;
+        ir.contract_off_base = old_ob;
+        let kids_ok: bool = match self_ok && has_inv && ir.place_recast_data_did[pid] == 0 && !is_br_param {
+            true -> |lcst|::emit_zii_probe_children(src, prog, pid, cur_did, leaf_acc, off_acc, 0, pos, ir),
+            _ -> self_ok
+        };
+        let has_next: bool = kids_ok && cur_i < 4093 && |lcor|::tok_kind(ts, cur_i) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+            ts,
+            cur_i + 1
+        ));
+        transition has_next {
+            true -> next_seg(src, prog, ts, cur_i, base, pid, bty, cur_did, leaf_acc, off_acc, val_id, is_deref, depth, pos, ir),
+            _ -> kids_ok
+        }
+    }
+    machine next_seg(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        cur_i: u64,
+        base: u64,
+        pid: u64,
+        bty: u16,
+        cur_did: u64,
+        leaf_acc: u64,
+        off_acc: u64,
+        val_id: u64,
+        is_deref: bool,
+        depth: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires cur_i < 4093, depth < 32, pid < 128
+        terminates?
+    {
+        let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, cur_did, |lcor|::tok_abs_start(ts, cur_i + 1, base), |lcor|::tok_len(ts, cur_i + 1));
+        let ls_pe: u64 = match fi.found && |psi|::is_layout_storage_type(bty) {
+            true -> |lcor|::find_ls_plan_entry(prog, bty, fi.field_idx),
+            _ -> 0
+        };
+        let eff_off: u64 = match ls_pe > 0 && ls_pe < 256 {
+            true -> prog.layout_plans.entry_offset[ls_pe],
+            _ -> fi.byte_off
+        };
+        let next_leaf: u64 = match leaf_acc <= 255 && fi.leaf_slot <= 255 - leaf_acc {
+            true -> leaf_acc + fi.leaf_slot,
+            _ -> 255
+        };
+        let next_off: u64 = match off_acc <= 10000000 && eff_off <= 10000000 {
+            true -> off_acc + eff_off,
+            _ -> off_acc
+        };
+        transition fi.found {
+            true -> probe_field_ancestors(src, prog, ts, cur_i + 2, base, pid, fi.type_id, next_leaf, next_off, val_id, is_deref, depth + 1, pos, ir),
+            _ -> true
+        }
+    }
+}
