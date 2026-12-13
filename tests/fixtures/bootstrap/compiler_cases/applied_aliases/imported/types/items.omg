@@ -1,0 +1,3 @@
+public domain<T> T::Bytes;
+public data Token<P, T> [copy] { value: u8; }
+public data Handle = Token<u8 in Bytes, u8>;

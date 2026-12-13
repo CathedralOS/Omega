@@ -1,0 +1,5 @@
+data Token<T> [copy] { value: u8; }
+data A = Token<u8>;
+data B = Token<u32>;
+machine read(x: A) -> u8 { x.value }
+machine main() -> u8 { read(B { value: 42 }) }

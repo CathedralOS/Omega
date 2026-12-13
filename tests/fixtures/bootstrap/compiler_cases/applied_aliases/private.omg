@@ -1,0 +1,4 @@
+data Item [copy] { value: u8; }
+public data Token<T> [copy] { value: u8; }
+public data Tag = Token<Item>;
+machine main() -> u8 { 42 }
