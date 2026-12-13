@@ -2,6 +2,7 @@
 // Keep the global mask through scope checks. Only the stage receives Psi bits.
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
+use cli/target_names.omg as targets;
 
 public machine named_rule(
     buf: @[u8],
@@ -33,6 +34,24 @@ public machine remainder_mask(
     disabled: u64
 ) -> bool {
     (authored & ~disabled & |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK)) != 0
+}
+
+// Check the complete native target set before publishing any of its images.
+// Target operations precede layout, so report a lowering refusal first.
+public machine unsupported_arm64_rule(
+    authored: u64,
+    disabled: u64,
+    target_mask: u64
+) -> u8 {
+    let arm64: u8 = |targets|::target_bit(|targets|::TGT_LINUX_ARM64) | |targets|::target_bit(|targets|::TGT_MACOS_ARM64) | |targets|::target_bit(|targets|::TGT_WINDOWS_ARM64);
+    let selected: u64 = authored & ~disabled;
+    transition {
+        (target_mask & (arm64 as u64)) == 0 -> |catalog|::OPT_NONE,
+        (selected & |catalog|::opt_bit(|catalog|::OPT_X86_SCALED_INDEXED_LOAD)) != 0 -> |catalog|::OPT_X86_SCALED_INDEXED_LOAD,
+        (selected & |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES)) != 0 -> |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES,
+        (selected & |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)) != 0 -> |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS,
+        _ -> |catalog|::OPT_NONE
+    }
 }
 
 // Keep support separate from name recognition. Other known rules can

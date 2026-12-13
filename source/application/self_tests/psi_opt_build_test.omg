@@ -11,6 +11,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use cli/optimization_selection.omg as optsel;
+use cli/target_names.omg as targets;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg;
@@ -946,6 +947,27 @@ machine proof_elision_preserves_establishment(
     |fix|::require_true(body.insts[11].op == |psi|::OP_NOP && stats.proofs_elided == 2);
 }
 
+machine native_target_rules(
+) -> bool {
+    let linux: u64 = |targets|::target_bit(|targets|::TGT_LINUX_ARM64) as u64;
+    let macos: u64 = |targets|::target_bit(|targets|::TGT_MACOS_ARM64) as u64;
+    let windows: u64 = |targets|::target_bit(|targets|::TGT_WINDOWS_ARM64) as u64;
+    let x86: u64 = |targets|::target_bit(|targets|::TGT_LINUX_X86_64) as u64;
+    let load: u64 = |optsel|::named_rule("X86ScaledIndexedLoad", 0, 20);
+    let thread: u64 = |optsel|::named_rule("X86ThreadDirectBranches", 0, 23);
+    let elide: u64 = |optsel|::named_rule("X86ElideFallthroughJumps", 0, 24);
+    let portable: u64 = |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK);
+    let selected: u64 = load | thread | elide | portable;
+    let mixed: u8 = |optsel|::unsupported_arm64_rule(selected, portable, linux | x86);
+    let layout: u8 = |optsel|::unsupported_arm64_rule(selected, load, macos);
+    let last: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread, windows);
+    let rolled_back: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread | elide, linux);
+    let x86_ok: bool = |optsel|::unsupported_arm64_rule(selected, 0, x86) == |catalog|::OPT_NONE;
+    let portable_ok: bool = |optsel|::unsupported_arm64_rule(portable, 0, linux) == |catalog|::OPT_NONE;
+    x86_ok && portable_ok && rolled_back == |catalog|::OPT_NONE && mixed == |catalog|::OPT_X86_SCALED_INDEXED_LOAD && layout == |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES
+        && last == |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS
+}
+
 machine build_selects_psi_passes(
     tokens: @mutable |lex|::TokenStream
 )
@@ -955,6 +977,7 @@ machine build_selects_psi_passes(
 {
     mutable config: |hosted|::BuildConfig;
     mutable providers: |tables|::ProviderTable;
+    |fix|::require_true(native_target_rules());
     let selected: @[u8] = "machine unused(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision); } machine choose(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation); } machine build(builder: @mutable BuildPlan) { choose(builder); Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); }";
     |fix|::require_true(|cli|::parse_build_file_policies(selected, tokens, @mutable config, @mutable providers));
     |fix|::require_true(config.bad_opt_len == 0 && |optsel|::psi_passes(config.optimizations) == (|popt|::OPT_CFG_CLEANUP | |popt|::OPT_COPY_PROP));
