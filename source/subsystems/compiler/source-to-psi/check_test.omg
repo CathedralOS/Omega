@@ -2100,10 +2100,10 @@ machine test_check_m11_nat_and_structural_induction(
     let t9_n: [u8; 72] = "machine bad_ind(n [erased]:Nat) terminates by n ensures n>=0{bad_ind(n)}";
     let ok9n: bool = !compile_and_check(@t9_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDUCTION_STEP_FAIL;
 
-    let t10_p: [u8; 192] = "data Peano{case Zero;case Succ{prev:Peano};} machine done() ensures 0==0{} machine p_ind(p:Peano) terminates by p ensures 0==0{transition p{Peano::Zero->done(),Peano::Succ{prev}->p_ind(prev)}}";
+    let t10_p: [u8; 192] = "data Peano{case Zero;case Succ(prev:Peano);} machine done() ensures 0==0{} machine p_ind(p:Peano) terminates by p ensures 0==0{transition p{Peano::Zero->done(),Peano::Succ{prev}->p_ind(prev)}}";
     let ok10p: bool = compile_and_check_mono(@t10_p[..], ts, prog, mono, ir, cs);
 
-    let t10_n: [u8; 189] = "data Peano{case Zero;case Succ{prev:Peano};} machine done() ensures 0==0{} machine p_bad(p:Peano) terminates by p ensures 0==0{transition p{Peano::Zero->done(),Peano::Succ{prev}->p_bad(p)}}";
+    let t10_n: [u8; 189] = "data Peano{case Zero;case Succ(prev:Peano);} machine done() ensures 0==0{} machine p_bad(p:Peano) terminates by p ensures 0==0{transition p{Peano::Zero->done(),Peano::Succ{prev}->p_bad(p)}}";
     let ok10n: bool = !compile_and_check_mono(@t10_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDUCTION_STEP_FAIL;
 
     transition {
