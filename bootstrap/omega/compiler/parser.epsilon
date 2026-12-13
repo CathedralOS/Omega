@@ -4661,9 +4661,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     // A terminal expression or assignment target can start with a group or
     // unary prefix. Enter the shared operand grammar with a fresh frame so its
-    // prefix and group
-    // ownership is identical to a local initializer or call argument.
+    // prefix and group ownership is identical to a local initializer or call argument.
     machine begin_punctuated_expression_statement() {
+        transition true { true -> begin_prefix_statement(0) }
+    }
+    machine begin_prefix_statement(moving: i32) {
         self.state_has_body_syntax = 1;
         self.statement_start = self.scan.token_start;
         self.expression_consumer = OmegaExpressionConsumer::ExpressionStatement;
@@ -4671,7 +4673,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
-        transition true { true -> assignment_value_punctuation() }
+        transition moving {
+            1 -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
+            _ -> assignment_value_punctuation()
+        }
     }
 
     machine begin_local_data_statement(writable: i32) {
@@ -8625,6 +8630,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_named_statement_path() {
+        transition self.move_prefix(source) {
+            1 -> begin_prefix_statement(1)
+            _ -> ordinary_statement_path()
+        }
+    }
+    machine ordinary_statement_path() {
         self.statement_starts_at_self = 0;
         self.statement_name_member_count = 1;
         transition true { true -> begin_statement_path() }
@@ -9420,6 +9431,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine call_static_argument_tail_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> call_static_argument_tail_punctuation()
+            OmegaTokenKind::Identifier -> static_type_qualification()
+            _ -> incomplete_root()
+        }
+    }
+
+    machine static_type_qualification() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "in") {
+            1 -> applied_static_operand()
             _ -> incomplete_root()
         }
     }
@@ -9434,8 +9453,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
-    // A plain path already has member rows. Once its '<' is visible, the
-    // type application tree owns the head and every nested argument.
+    // '<' and 'in' turn a path into a type operand. Rewind its temporary
+    // members so the ordinary type tree owns the carrier and its arguments
+    // or domains, including selected names on either side of 'in'.
     machine applied_static_operand() {
         transition self.static_argument.kind {
             OmegaStaticMachineArgumentKind::Path{first, count} -> read_applied_static_operand(first)
@@ -9996,15 +10016,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_named_call_argument() {
-        self.argument_starts_at_self = 0;
-        self.argument_name_member_count = 1;
-        self.argument_path_kind = OmegaPathExpressionKind::Name;
         self.expression_consumer = OmegaExpressionConsumer::CallArgument;
         self.expression_frame_value_count = 0;
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
-        transition true { true -> begin_path_expression() }
+        transition true { true -> begin_named_assignment_value() }
     }
 
     machine begin_self_call_argument() {
@@ -11669,35 +11686,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_named_assignment_value() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "move") {
-            1 -> contextual_move()
-            _ -> ordinary_named_value()
-        }
-    }
-    machine contextual_move() {
-        let look: OmegaLexScan = self.scan;
-        transition look.scan_significant(source, self.scan.next_cursor) {
-            OmegaParserScanResult::Token -> move_operand(look)
-            _ -> ordinary_named_value()
-        }
-    }
-    machine move_operand(look: OmegaLexScan) {
-        transition look.token_kind {
-            OmegaTokenKind::Keyword -> move_keyword(look)
-            OmegaTokenKind::Identifier -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
-            OmegaTokenKind::Punctuation -> move_punctuation(look)
-            _ -> ordinary_named_value()
-        }
-    }
-    machine move_keyword(look: OmegaLexScan) {
-        transition look.keyword {
-            OmegaKeywordKind::SelfValue -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
-            _ -> ordinary_named_value()
-        }
-    }
-    machine move_punctuation(look: OmegaLexScan) {
-        transition look.punctuation {
-            OmegaPunctuationKind::Dollar -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
+        transition self.move_prefix(source) {
+            1 -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
             _ -> ordinary_named_value()
         }
     }
@@ -17083,6 +17073,36 @@ machine omega_body_scan_start(source: @[u8], first: i32) -> i32 {
             '/' -> return index
             _ -> scan(index + 1)
         }
+    }
+}
+
+// The contextual prefix introduces a place. In move(x) or f(move) the
+// spelling remains a name. Looking ahead never advances the operand cursor.
+machine OmegaParser::move_prefix(@mutable self, source: @[u8]) -> i32 {
+    transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "move") {
+        1 -> next()
+        _ -> return 0
+    }
+    machine next() {
+        let look: OmegaLexScan = self.scan;
+        transition look.scan_significant(source, self.scan.next_cursor) {
+            OmegaParserScanResult::Token -> operand(look)
+            _ -> return 0
+        }
+    }
+    machine operand(look: OmegaLexScan) {
+        transition look.token_kind {
+            OmegaTokenKind::Identifier -> return 1
+            OmegaTokenKind::Keyword -> keyword(look)
+            OmegaTokenKind::Punctuation -> punctuation(look)
+            _ -> return 0
+        }
+    }
+    machine keyword(look: OmegaLexScan) {
+        transition look.keyword { OmegaKeywordKind::SelfValue -> return 1 _ -> return 0 }
+    }
+    machine punctuation(look: OmegaLexScan) {
+        transition look.punctuation { OmegaPunctuationKind::Dollar -> return 1 _ -> return 0 }
     }
 }
 
