@@ -2812,7 +2812,7 @@ public machine psi_resume_after_line(
                 host_calls: previous.host_calls,
                 host_err: CHK_HOST_DENIED,
                 entry_ram_slot: previous.entry_ram_slot,
-                exited_via_host: false
+                process_exit: false
             }
     }
 }
@@ -2852,7 +2852,7 @@ public machine psi_resume_after_byte(
                 host_calls: previous.host_calls,
                 host_err: CHK_HOST_DENIED,
                 entry_ram_slot: previous.entry_ram_slot,
-                exited_via_host: false
+                process_exit: false
             }
     }
 }
