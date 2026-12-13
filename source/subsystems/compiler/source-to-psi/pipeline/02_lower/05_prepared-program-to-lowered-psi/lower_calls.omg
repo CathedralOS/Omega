@@ -226,8 +226,7 @@ machine lower_sequence_lit(
                     true -> {
                         ir.val_elem_types[vid] = felem;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let result_ty: u16 = match const_array_count > 0 {
                     true -> |psi|::TY_ARRAY,
@@ -347,8 +346,7 @@ machine lower_sequence_lit(
                 true -> {
                     $ety_out = er.type_id;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             evs[k] = er.val_id;
             let nxt: u64 = match er.next_tok < 4095 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA {
@@ -393,8 +391,7 @@ machine lower_sequence_lit(
             true -> {
                 ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition iid > 0 {
             true -> write_elems(arr_pid, ety, evs, cnt, stride, k + 1, pos, ir),
@@ -937,8 +934,7 @@ machine emit_record_field_value(
         true -> {
             ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ERASED;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     iid
 }
@@ -1216,8 +1212,7 @@ public machine lower_inline_record_lit_by_did(
                         true -> {
                             ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let ok_w: bool = iid > 0;
                     let has_c: bool = er.next_tok < 4094 && separator == |lex|::TOK_COMMA;
@@ -1296,8 +1291,7 @@ public machine lower_inline_record_lit_by_did(
                             true -> {
                                 ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match iid > 0 {
                             true -> write_rep(val_id, k + 1, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, ir),
@@ -2591,8 +2585,7 @@ machine lower_nested_inline_sum_case_by_did(
             true -> {
                 prog.mods.active_fid = prog.decls[m_did].file_id;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
@@ -2935,8 +2928,7 @@ machine lower_nested_inline_sum_case_by_did(
             true -> {
                 prog.mods.active_fid = prog.decls[m_did].file_id;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
@@ -3307,8 +3299,7 @@ public machine lower_inline_sum_case_by_did(
             true -> {
                 prog.mods.active_fid = prog.decls[m_did].file_id;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
@@ -3717,8 +3708,7 @@ public machine lower_inline_sum_case_by_did(
             true -> {
                 prog.mods.active_fid = prog.decls[m_did].file_id;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
@@ -3954,6 +3944,8 @@ public machine lower_one_simple_arg(
         _ -> 0
     };
     let raw_arg: |lcor|::ExprResult = match {
+        i < 4090 && base_pti == |psi|::TY_BOOL && mono.cur_subst.template_decl != 0 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_EQ2 ->
+            |lcac|::lower_rec_field_match(src, prog, mono, ts, i, base, pti.type_id, ir),
         pti.type_id == |psi|::TY_BORROW && i < 4090 && (record_token > 0 || at_call) -> {
             let value: |lcor|::ExprResult = match record_token > 0 {
                 true ->
@@ -4993,8 +4985,7 @@ public machine lower_indirect_place_call(
                         true -> {
                             ir.val_elem_types[call.val_id] = result.elem_type;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     call
                 },
@@ -5172,8 +5163,7 @@ machine lower_nested_callee_args(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let a: |lcor|::ExprResult = match first_p == 0 {
             true -> lower_one_simple_arg(src, prog, mono, prov, ts, cur, |llfp|::stub_arg_pti(ts, cur), base, ir),
@@ -5203,8 +5193,7 @@ machine lower_nested_callee_args(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         arg_vals[arg_idx] = match a_em_ok {
             true -> |lcst|::remember_record_argument(src, prog, callee_id, a, pos, ir),
@@ -5438,8 +5427,7 @@ machine lower_one_call_arg(
         true -> {
             prog.mods.active_fid = callee_fid;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let empty_element: u16 = match first_p > 0 && first_p < |arena|::MAX_PARAMS && arg_idx < |arena|::MAX_PARAMS - first_p {
         true -> {
@@ -5463,8 +5451,7 @@ machine lower_one_call_arg(
         true -> {
             ir.erased_mode = |psi|::INST_ERASED;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let is_call: bool = is_nested_call_start(src, prog, ts, i, base, ir);
     let is_m: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_MATCH;
@@ -5653,8 +5640,7 @@ public machine lower_applied_call(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let authored: u64 = match d.mono_origin_decl > 0 && d.mono_origin_decl < |arena|::MAX_DECLS && c_sub.template_decl == d.mono_origin_decl {
             true -> prog.decls[d.mono_origin_decl].param_count,
@@ -6584,8 +6570,7 @@ public machine lower_layout_acc_tf(
             ir.place_acc_field[apid] = fidx as u16;
             ir.place_acc_plan[apid] = plan_id as u16;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition {
         acc_op == |psi|::ACC_OP_READ && apid > 0 && a.next_tok < 4095 && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN ->

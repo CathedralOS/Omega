@@ -4024,7 +4024,9 @@ public machine lower_rec_field_match(
             && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LPAREN);
         let is_r: bool = cur < 4092 && |psi|::is_data_type(|psi|::strip_domains(prog, exp_ty)) && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
+        let slot: u64 = |llfp|::type_equation_slot(src, prog, mono, ts, cur, base, ir);
         transition {
+            cur < 4092 && slot != 0 -> |llfp|::lower_type_equation(src, prog, mono, ts, cur, base, slot, ir),
             is_r && cur < 4092 -> lower_nested_inline_rec(src, prog, mono, ts, cur, base, exp_ty, ir),
             is_c && cur < 4092 -> lower_acyclic_call(src, prog, mono, ts, cur, base, exp_ty, ir),
             _ -> argument_atom(src, prog, ts, cur, base, exp_ty, ir)

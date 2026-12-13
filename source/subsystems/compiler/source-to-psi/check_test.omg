@@ -5966,6 +5966,49 @@ machine check_applied_type_guard_calls(
     require_true(compile_and_check_mono(runtime_arm, tokens, program, mono, ir, state) && state.ok);
 }
 
+machine check_closed_type_expressions(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let preceding_field: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let flags: Flags = Flags { signed: Kind == i16 || Kind == i32, extra: true }; flags.signed } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(preceding_field, tokens, program, mono, ir, state) && state.ok);
+    let distinct_kind: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let flags: Flags = Flags { signed: Kind == i16 || Kind == i32, extra: true }; flags.signed } machine main() { mutable item: u32; _ = check::<u32>(@item); }";
+    require_true(compile_and_check_mono(distinct_kind, tokens, program, mono, ir, state) && state.ok);
+    let final_field: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let flags: Flags = Flags { extra: false, signed: Kind == i32 }; flags.signed } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(final_field, tokens, program, mono, ir, state) && state.ok);
+    let semicolon: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let observed:bool = Kind == i32; observed } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(semicolon, tokens, program, mono, ir, state) && state.ok);
+    let parenthesized: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { (Kind == i32) } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(parenthesized, tokens, program, mono, ir, state) && state.ok);
+    let returned_boolean: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { Kind == i32 } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(returned_boolean, tokens, program, mono, ir, state) && state.ok);
+    let argument: @[u8] = "machine emit(known:bool) -> bool ensures result == known { known } data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { emit(Kind == i32) } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(argument, tokens, program, mono, ir, state) && state.ok);
+    let true_chain: @[u8] = "machine expect(value:bool) requires value == true {} machine check<Kind>(value:@Kind) requires Kind == i32 { expect(Kind == i16 || Kind == i32); } machine main() { mutable item: i32; check::<i32>(@item); }";
+    require_true(compile_and_check_mono(true_chain, tokens, program, mono, ir, state) && state.ok);
+    let false_chain: @[u8] = "machine expect(value:bool) requires value == false {} machine check<Kind>(value:@Kind) requires Kind == i32 { expect(Kind == i16 || Kind == u32); } machine main() { mutable item: i32; check::<i32>(@item); }";
+    require_true(compile_and_check_mono(false_chain, tokens, program, mono, ir, state) && state.ok);
+    let inverted_chain: @[u8] = "machine expect(value:bool) requires value == false {} machine check<Kind>(value:@Kind) requires Kind == i32 { expect(Kind == i16 || Kind == i32); } machine main() { mutable item: i32; check::<i32>(@item); }";
+    require_true(!compile_and_check_mono(inverted_chain, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrong_second: @[u8] = "machine expect(value:bool) requires value == true {} machine check<Kind>(value:@Kind) requires Kind == i32 { expect(Kind == i16 || Kind == Missing); } machine main() { mutable item: i32; check::<i32>(@item); }";
+    require_true(!compile_and_check_mono(wrong_second, tokens, program, mono, ir, state) && ir.err_diag == 164);
+    let unproved: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 ensures result == false { let flags: Flags = Flags { signed: Kind == i16 || Kind == i32, extra: true }; flags.signed } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(!compile_and_check_mono(unproved, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let unknown: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let flags: Flags = Flags { signed: Kind == i16 || Kind == Missing, extra: true }; flags.signed } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(!compile_and_check_mono(unknown, tokens, program, mono, ir, state) && ir.err_diag == 164);
+    let array_element: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let bits:[bool;2] = [false, Kind == i32]; bits[1] } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(compile_and_check_mono(array_element, tokens, program, mono, ir, state) && state.ok);
+    let runtime_operand: @[u8] = "data Flags [copy] { signed: bool; extra: bool; } machine check<Kind>(value:@Kind) -> bool requires Kind == i32 || Kind == u32 || Kind == i16 { let threshold:u64 = 5; let observed:bool = Kind == threshold; observed } machine main() { mutable item: i32; _ = check::<i32>(@item); }";
+    require_true(!compile_and_check_mono(runtime_operand, tokens, program, mono, ir, state) && ir.err_diag == 164);
+}
+
 machine check_closed_type_guards(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
