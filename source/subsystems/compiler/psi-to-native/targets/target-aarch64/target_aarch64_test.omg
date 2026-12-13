@@ -25,6 +25,7 @@ use preservation_storage.omg as aps;
 use form_effects.omg as fe;
 use calling_and_keys.omg as ck;
 use catalog_and_effects.omg as ce;
+use memory_inspection.omg as mem_insp;
 
 public data TargetAarch64Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -918,4 +919,125 @@ machine test_catalog_and_machine_effects(
 
     let d_sat: |ce|::MachineEffectDecl = |ce|::aarch64_saturating_effect_size_and_flags(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64);
     assert_true(d_sat.size.minimum_bytes == 8u16 && d_sat.effects.defs.len == 1u8 && d_sat.effects.defs.units[0u64] == |fe|::UNIT_NZCV);
+}
+
+machine pack_words_le(
+    words: @[u32],
+    output: @mutable [u8],
+    word_index: u64
+)
+    requires words.length <= 32u64 && output.length >= 128u64 && word_index <= words.length
+    terminates by words.length - word_index
+{
+    transition word_index < words.length {
+        true -> {
+            let encoded: [u8; 4] = |cb|::u32_to_le_bytes(words[word_index]);
+            let base: u64 = word_index * 4u64;
+            output[base] = encoded[0u64];
+            output[base + 1u64] = encoded[1u64];
+            output[base + 2u64] = encoded[2u64];
+            output[base + 3u64] = encoded[3u64];
+            pack_words_le(words, output, word_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine inspect_words(
+    words: @[u32],
+    byte_scratch: @mutable [u8],
+    range_scratch: @mutable [|mem_insp|::StoreByteRange]
+) -> |mem_insp|::MemoryTransfers
+    requires words.length <= 32u64 && byte_scratch.length >= 128u64
+{
+    pack_words_le(words, byte_scratch, 0u64);
+    |mem_insp|::inspect_aarch64_memory_transfers(@byte_scratch[0u64..words.length * 4u64], range_scratch)
+}
+
+machine test_memory_inspection_transfers(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+{
+    mutable byte_scratch: [u8; 128];
+    mutable range_scratch: [|mem_insp|::StoreByteRange; 32];
+
+    // 1. flags_same_address_only_without_intervening_writes_or_writeback
+    let repeat_words: [u32; 3] = [0xf9400020u32, 0xf9000020u32, 0xf9000020u32];
+    let repeat_result: |mem_insp|::MemoryTransfers = inspect_words(@repeat_words[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
+    assert_true(repeat_result.valid && repeat_result.repeat_candidates == 2u64);
+
+    let non_repeat_a: [u32; 2] = [0xf9400000u32, 0xf9000000u32];
+    let non_repeat_b: [u32; 2] = [0xf8408420u32, 0xf8008420u32];
+    let non_repeat_c: [u32; 2] = [0xf940003fu32, 0xf900003fu32];
+    let non_repeat_d: [u32; 2] = [0xf9400020u32, 0xf9000420u32];
+    assert_true(inspect_words(@non_repeat_a[..], @mutable byte_scratch[..], @mutable range_scratch[..]).repeat_candidates == 0u64);
+    assert_true(inspect_words(@non_repeat_b[..], @mutable byte_scratch[..], @mutable range_scratch[..]).repeat_candidates == 0u64);
+    assert_true(inspect_words(@non_repeat_c[..], @mutable byte_scratch[..], @mutable range_scratch[..]).repeat_candidates == 0u64);
+    assert_true(inspect_words(@non_repeat_d[..], @mutable byte_scratch[..], @mutable range_scratch[..]).repeat_candidates == 0u64);
+
+    // 2. distinct_ranges_require_one_stable_base_and_backedges_are_local
+    let distinct_words: [u32; 4] = [0xa93f7c1fu32, 0xa9007c1fu32, 0xa9007c1fu32, 0x54ffffa1u32];
+    let distinct_result: |mem_insp|::MemoryTransfers = inspect_words(@distinct_words[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
+    assert_true(distinct_result.valid && distinct_result.has_distinct_bytes && distinct_result.distinct_bytes == 32u64);
+    assert_true(distinct_result.zero_backedges == 1u64);
+
+    let two_bases: [u32; 2] = [0xb9000020u32, 0xb9000040u32];
+    assert_true(!inspect_words(@two_bases[..], @mutable byte_scratch[..], @mutable range_scratch[..]).has_distinct_bytes);
+    let interrupted: [u32; 3] = [0xb9000020u32, 0x91001021u32, 0xb9000020u32];
+    assert_true(!inspect_words(@interrupted[..], @mutable byte_scratch[..], @mutable range_scratch[..]).has_distinct_bytes);
+
+    // 3. same_payload_different_store_widths
+    let sixteen_w32: [u32; 16] = [
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32,
+        0xb9000020u32
+    ];
+    let res_w32: |mem_insp|::MemoryTransfers = inspect_words(@sixteen_w32[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
+    assert_true(res_w32.stores[0u64] == 0u64 && res_w32.stores[1u64] == 0u64 && res_w32.stores[2u64] == 16u64 && res_w32.stores[3u64] == 0u64
+        && res_w32.stores[4u64] == 0u64 && res_w32.stores[5u64] == 0u64);
+
+    let four_pairs: [u32; 4] = [0xa9000440u32, 0xa9000440u32, 0xa9000440u32, 0xa9000440u32];
+    let res_pairs: |mem_insp|::MemoryTransfers = inspect_words(@four_pairs[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
+    assert_true(res_pairs.stores[0u64] == 0u64 && res_pairs.stores[1u64] == 0u64 && res_pairs.stores[2u64] == 0u64 && res_pairs.stores[3u64] == 0u64
+        && res_pairs.stores[4u64] == 4u64 && res_pairs.stores[5u64] == 0u64);
+
+    // 4. preserves_unknowns_and_distinguishes_zero_register_from_vector_31
+    let mixed_words: [u32; 9] = [
+        0xa9007fffu32,
+        0xad007fffu32,
+        0x3d800020u32,
+        0xf8408420u32,
+        0x39c00020u32,
+        0x39400020u32,
+        0xd65f03c0u32,
+        0xc85f7c20u32,
+        0xf9800020u32
+    ];
+    let mixed_row: |mem_insp|::MemoryTransfers = inspect_words(@mixed_words[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
+    assert_true(mixed_row.valid);
+    assert_true(mixed_row.loads[0u64] == 2u64 && mixed_row.loads[1u64] == 0u64 && mixed_row.loads[2u64] == 0u64 && mixed_row.loads[3u64] == 1u64
+        && mixed_row.loads[4u64] == 0u64 && mixed_row.loads[5u64] == 0u64);
+    assert_true(mixed_row.stores[0u64] == 0u64 && mixed_row.stores[1u64] == 0u64 && mixed_row.stores[2u64] == 0u64 && mixed_row.stores[3u64] == 0u64
+        && mixed_row.stores[4u64] == 2u64 && mixed_row.stores[5u64] == 1u64);
+    assert_true(mixed_row.stack_stores == 2u64 && mixed_row.zero_stores == 1u64 && mixed_row.unclassified == 2u64);
+
+    // Unaligned byte slice rejected.
+    let unaligned: [u8; 2] = [0u8, 1u8];
+    assert_true(!|mem_insp|::inspect_aarch64_memory_transfers(@unaligned[..], @mutable range_scratch[..]).valid);
+    assert_true(bufs.name_pool.length == 4096u64);
 }

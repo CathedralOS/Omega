@@ -1,0 +1,8 @@
+use psi_to_native_test.omg as facade_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_driver_psi_to_native_facade" };
+    _ = builder.tests.group::<|facade_tests|::PsiToNativeFacadeTests::run>();
+}

@@ -3,6 +3,8 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {backend_target}/target_profile.omg as tp;
 use {backend_target}/aarch64_features.omg as af;
 use {backend_calling_conventions}/frame_unwind.omg as fu;
 use {backend_target_aarch64}/frame_protocol.omg as tfp;
@@ -21,6 +23,9 @@ use packed_neon.omg as pn;
 use packed_neon_register_ops.omg as pnro;
 use packed_neon_memory_ops.omg as pnmo;
 use operations_memory.omg as opm;
+use el1_cpu_features.omg as el1_cpu;
+use cpu_features_encoding.omg as cpu_probe;
+use callback_field_encoding.omg as cb_field;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -55,8 +60,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -1701,4 +1705,281 @@ machine test_packed_neon_memory_ops(
     let shl_b: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shift_bytes(true, 3u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
     assert_true(shl_b.ok && shl_b.next_len == 16u64 && word_at(@bufs.buf_a[..], 8u64) == (1845493760u32 | (13u32 << 11u32) | (1u32 << 5u32)));
     assert_true(!|pnmo|::encode_packed_mem_shift_bytes(false, 16u8, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+}
+
+machine contains_word_in_buffer(
+    bytes: @[u8],
+    word_count: u64,
+    needle: u32,
+    word_index: u64
+) -> bool
+    requires word_count <= 256u64 && bytes.length >= 352u64 && word_count <= 88u64 && word_index <= word_count
+    terminates by word_count - word_index
+{
+    transition word_index < word_count {
+        true -> {
+            transition word_at(bytes, word_index * 4u64) == needle {
+                true -> true,
+                _ -> contains_word_in_buffer(bytes, word_count, needle, word_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_bytes_prefix_null_terminated(
+    bytes: @[u8],
+    start_offset: u64,
+    expected: @[u8],
+    byte_index: u64
+) -> bool
+    requires start_offset < bytes.length && expected.length < bytes.length - start_offset && byte_index <= expected.length
+    terminates by expected.length - byte_index
+{
+    transition byte_index < expected.length {
+        true -> {
+            transition bytes[start_offset + byte_index] == expected[byte_index] {
+                true -> check_bytes_prefix_null_terminated(bytes, start_offset, expected, byte_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> {
+            bytes[start_offset + expected.length] == 0u8
+        }
+    }
+}
+
+machine check_el1_feature_for_destination(
+    feature: u8,
+    expected_identification: u32,
+    expected_shift: u32,
+    expected_threshold: u32,
+    expected_inverse: u32,
+    destination: u8,
+    output: @mutable [u8]
+)
+    requires destination <= 30u8 && output.length >= 36u64 && expected_identification <= 65535u32 && expected_shift <= 60u32
+    crashes? Trap
+{
+    let encoded: |io|::AppendBytesResult = |el1_cpu|::encode_el1_cpu_feature(feature, destination, output);
+    let expected_word_count: u64 = match feature == |af|::AARCH64_FEAT_SVE {
+        true -> 9u64,
+        _ -> 8u64
+    };
+    let expected_body_start: u64 = expected_word_count - 6u64;
+    assert_true(encoded.ok && encoded.next_len == expected_word_count * 4u64);
+
+    let register_word: u32 = destination as u32;
+    assert_true(word_at(@output[..], 0u64) == (0xd5381040u32 | register_word));
+
+    // Check TBZ gate instructions: index 1 tests bit 20; index 2 (SVE only) tests bit 16.
+    let gate_one: u32 = word_at(@output[..], 4u64);
+    assert_true((gate_one & 0xff00001fu32) == (0x36000000u32 | register_word));
+    assert_true(((gate_one >> 19u32) & 31u32) == 20u32);
+    assert_true(1u64 + (((gate_one >> 5u32) & 0x3fffu32) as u64) == expected_word_count - 1u64);
+
+    match feature == |af|::AARCH64_FEAT_SVE {
+        true -> {
+            let gate_two: u32 = word_at(@output[..], 8u64);
+            assert_true((gate_two & 0xff00001fu32) == (0x36000000u32 | register_word));
+            assert_true(((gate_two >> 19u32) & 31u32) == 16u32);
+            assert_true(2u64 + (((gate_two >> 5u32) & 0x3fffu32) as u64) == expected_word_count - 1u64);
+        },
+        _ -> {}
+    };
+
+    let body_offset: u64 = expected_body_start * 4u64;
+    assert_true(word_at(@output[..], body_offset) == (0xd5200000u32 | (expected_identification << 5u32) | register_word));
+    let extract_word: u32 = word_at(@output[..], body_offset + 4u64);
+    assert_true(((extract_word >> 16u32) & 63u32) == expected_shift);
+    assert_true(((extract_word >> 10u32) & 63u32) == expected_shift + 3u32);
+    let compare_word: u32 = word_at(@output[..], body_offset + 8u64);
+    assert_true(((compare_word >> 10u32) & 4095u32) == expected_threshold);
+    let select_word: u32 = word_at(@output[..], body_offset + 12u64);
+    assert_true(((select_word >> 12u32) & 15u32) == expected_inverse);
+    assert_true(word_at(@output[..], body_offset + 16u64) == 0x14000002u32);
+    assert_true(word_at(@output[..], body_offset + 20u64) == (0x52800000u32 | register_word));
+}
+
+machine check_el1_feature_all_destinations(
+    feature: u8,
+    expected_identification: u32,
+    expected_shift: u32,
+    expected_threshold: u32,
+    expected_inverse: u32,
+    destination: u8,
+    output: @mutable [u8]
+)
+    requires destination <= 31u8 && output.length >= 36u64 && expected_identification <= 65535u32 && expected_shift <= 60u32
+    crashes? Trap
+    terminates by 31u8 - destination
+{
+    transition destination <= 30u8 {
+        true -> {
+            check_el1_feature_for_destination(feature, expected_identification, expected_shift, expected_threshold, expected_inverse, destination, output);
+            check_el1_feature_all_destinations(
+                feature,
+                expected_identification,
+                expected_shift,
+                expected_threshold,
+                expected_inverse,
+                destination + 1u8,
+                output
+            )
+        },
+        _ -> {}
+    }
+}
+
+machine test_el1_cpu_features_encoding(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    // Destination 31 (SP/XZR) and invalid feature tag are rejected.
+    assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_NEON, 31u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_PMULL, 31u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_DOT_PROD, 31u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_SHA3, 31u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_SVE, 31u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|el1_cpu|::encode_el1_cpu_feature(0u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    check_el1_feature_all_destinations(|af|::AARCH64_FEAT_NEON, 0xc020u32, 20u32, 2u32, 2u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|af|::AARCH64_FEAT_PMULL, 0xc030u32, 4u32, 2u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|af|::AARCH64_FEAT_DOT_PROD, 0xc030u32, 44u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|af|::AARCH64_FEAT_SHA3, 0xc030u32, 32u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|af|::AARCH64_FEAT_SVE, 0xc020u32, 32u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+}
+
+machine check_hosted_probe_case(
+    feature: u8,
+    elf_bit: u32,
+    windows_flag: u32,
+    macho_key: @[u8],
+    output: @mutable [u8]
+)
+    requires output.length >= 352u64 && macho_key.length <= 31u64 && elf_bit <= 31u32 && windows_flag <= 128u32
+    crashes? Trap
+{
+    let linux_target: |tp|::NativeTarget = |tp|::target_linux_arm64();
+    let macos_target: |tp|::NativeTarget = |tp|::target_macos_arm64();
+    let windows_target: |tp|::NativeTarget = |tp|::target_windows_arm64();
+
+    // Linux ELF probe into x12.
+    let linux_encoded: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(linux_target, feature, 0u32, 12u8, output);
+    assert_true(linux_encoded.ok && linux_encoded.status == |cpu_probe|::PROBE_ENCODE_OK && linux_encoded.next_len == 352u64);
+    assert_true(word_at(@output[..], |cpu_probe|::PROBE_CALL_OFFSET) == 0x94000000u32);
+    assert_true(word_at(@output[..], 0u64) == 0xd10ac3ffu32);
+    assert_true(contains_word_in_buffer(@output[..], 88u64, 0xf94153ecu32, 0u64));
+    assert_true(word_at(@output[..], 29u64 * 4u64) == 0xd2800200u32);
+    assert_true(word_at(@output[..], 38u64 * 4u64) == (0xd3400000u32 | (elf_bit << 16u32) | (elf_bit << 10u32)));
+
+    // Windows COFF probe into x12.
+    let windows_encoded: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(windows_target, feature, 0u32, 12u8, output);
+    assert_true(windows_encoded.ok && windows_encoded.next_len == 352u64);
+    assert_true(word_at(@output[..], |cpu_probe|::PROBE_CALL_OFFSET) == 0x94000000u32);
+    assert_true(word_at(@output[..], 0u64) == 0xd10ac3ffu32);
+    assert_true(contains_word_in_buffer(@output[..], 88u64, 0xf94153ecu32, 0u64));
+    assert_true(word_at(@output[..], 28u64 * 4u64) == (0x52800000u32 | (windows_flag << 5u32)));
+
+    // macOS Mach-O probe into x12.
+    let macos_encoded: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(macos_target, feature, 0u32, 12u8, output);
+    assert_true(macos_encoded.ok && macos_encoded.next_len == 352u64);
+    assert_true(word_at(@output[..], |cpu_probe|::PROBE_CALL_OFFSET) == 0x94000000u32);
+    assert_true(word_at(@output[..], 0u64) == 0xd10ac3ffu32);
+    assert_true(contains_word_in_buffer(@output[..], 88u64, 0xf94153ecu32, 0u64));
+    assert_true(word_at(@output[..], 28u64 * 4u64) == 0x10000680u32);
+    assert_true(check_bytes_prefix_null_terminated(@output[..], 320u64, macho_key, 0u64));
+}
+
+machine test_hosted_cpu_probe_and_callback_field_encoding(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    check_hosted_probe_case(|af|::AARCH64_FEAT_NEON, 1u32, 19u32, "hw.optional.neon", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|af|::AARCH64_FEAT_DOT_PROD, 20u32, 43u32, "hw.optional.arm.FEAT_DotProd", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|af|::AARCH64_FEAT_PMULL, 4u32, 30u32, "hw.optional.arm.FEAT_PMULL", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|af|::AARCH64_FEAT_SHA3, 17u32, 64u32, "hw.optional.arm.FEAT_SHA3", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|af|::AARCH64_FEAT_SVE, 22u32, 46u32, "hw.optional.arm.FEAT_SVE", @mutable bufs.buf_a[..]);
+
+    // Reject non-AArch64 target, non-zero variant, invalid destination, and invalid feature.
+    let bad_arch: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(
+        |tp|::target_linux_x64(),
+        |af|::AARCH64_FEAT_NEON,
+        0u32,
+        12u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(!bad_arch.ok && bad_arch.status == |cpu_probe|::PROBE_ENCODE_ERR_ALTERNATIVE_MISMATCH);
+    let bad_var: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(
+        |tp|::target_linux_arm64(),
+        |af|::AARCH64_FEAT_NEON,
+        1u32,
+        12u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(!bad_var.ok && bad_var.status == |cpu_probe|::PROBE_ENCODE_ERR_ALTERNATIVE_MISMATCH);
+    let bad_reg: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(
+        |tp|::target_linux_arm64(),
+        |af|::AARCH64_FEAT_NEON,
+        0u32,
+        31u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(!bad_reg.ok && bad_reg.status == |cpu_probe|::PROBE_ENCODE_ERR_INVALID_REGISTER);
+
+    // Callback field encoding: whole 64-bit aligned placement (2 words: UBFX + STR).
+    let whole_placement: |sf|::LayoutPlacementReport = |sf|::placement_at(16u64);
+    let whole_res: |io|::AppendBytesResult = |cb_field|::append_aarch64_callback_field_fragment(
+        @mutable bufs.buf_b[..],
+        0u64,
+        16u8,
+        0u8,
+        17u8,
+        15u8,
+        whole_placement
+    );
+    assert_true(whole_res.ok && whole_res.next_len == 8u64);
+    // UBFX x17, x16, #0, #64 => 0xd340_0000 | (63 << 10) | (16 << 5) | 17 = 0xd340_fe11
+    assert_true(word_at(@bufs.buf_b[..], 0u64) == 0xd340fe11u32);
+    // STR x17, [x0, #16] => 0xf900_0000 | (2 << 10) | (0 << 5) | 17 = 0xf900_0811
+    assert_true(word_at(@bufs.buf_b[..], 4u64) == 0xf9000811u32);
+
+    // Partial bitfield in 32-bit container (4 words: LDRW + UBFX + BFI + STRW).
+    let partial_placement: |sf|::LayoutPlacementReport = |sf|::placement_bits(8u64, 32u64, 4u64, 0u64, 16u64);
+    let partial_res: |io|::AppendBytesResult = |cb_field|::append_aarch64_callback_field_fragment(
+        @mutable bufs.buf_b[..],
+        0u64,
+        16u8,
+        0u8,
+        17u8,
+        15u8,
+        partial_placement
+    );
+    assert_true(partial_res.ok && partial_res.next_len == 16u64);
+    assert_true(word_at(@bufs.buf_b[..], 0u64) == (0xb9400000u32 | (2u32 << 10u32) | 15u32));
+    assert_true(word_at(@bufs.buf_b[..], 4u64) == (0xd3400000u32 | (15u32 << 10u32) | (16u32 << 5u32) | 17u32));
+    assert_true(word_at(@bufs.buf_b[..], 8u64) == (0xb3400000u32 | (60u32 << 16u32) | (15u32 << 10u32) | (17u32 << 5u32) | 15u32));
+    assert_true(word_at(@bufs.buf_b[..], 12u64) == (0xb9000000u32 | (2u32 << 10u32) | 15u32));
+
+    // Non-power-of-two 24-bit (3-byte) container uses byte-wise load (7 words) + UBFX + BFI + byte-wise store (5 words) = 14 words (56 bytes).
+    let odd_placement: |sf|::LayoutPlacementReport = |sf|::placement_bits(3u64, 24u64, 4u64, 0u64, 12u64);
+    let odd_res: |io|::AppendBytesResult = |cb_field|::append_aarch64_callback_field_fragment(
+        @mutable bufs.buf_b[..],
+        0u64,
+        16u8,
+        0u8,
+        17u8,
+        15u8,
+        odd_placement
+    );
+    assert_true(odd_res.ok && odd_res.next_len == 56u64);
+    assert_true(word_at(@bufs.buf_b[..], 0u64) == (0xd2800000u32 | 15u32));
+
+    // Register aliasing and x31 rejection.
+    assert_true(!|cb_field|::append_aarch64_callback_field_fragment(@mutable bufs.buf_b[..], 0u64, 16u8, 16u8, 17u8, 15u8, whole_placement).ok);
+    assert_true(!|cb_field|::append_aarch64_callback_field_fragment(@mutable bufs.buf_b[..], 0u64, 31u8, 0u8, 17u8, 15u8, whole_placement).ok);
 }

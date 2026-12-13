@@ -1,4 +1,5 @@
 use pgo_layout.omg as pgo;
+use branch_flip.omg as bflip;
 
 public trait PgoLayoutTests {
     machine run()
@@ -604,4 +605,144 @@ public machine test_kahn_cold_propagation_worklist()
         @mutable worklist[..]
     );
     require_ok(cold_count == 3u64 && !is_cold[0] && is_cold[1] && !is_cold[2] && is_cold[3] && is_cold[4] && !is_cold[5]);
+}
+
+public machine test_branch_flip_inversions_and_resolved_controls()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    // 1. All 10 predicate inversions are strict involutions and map to their exact families.
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_NON_ZERO_V1) == |bflip|::PRED_ZERO_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_ZERO_V1) == |bflip|::PRED_NON_ZERO_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_BRANCH_IF_NON_ZERO_I64_V1) == |bflip|::PRED_BRANCH_IF_ZERO_I64_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_BRANCH_IF_ZERO_I64_V1) == |bflip|::PRED_BRANCH_IF_NON_ZERO_I64_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_U64_LESS_THAN_V1) == |bflip|::PRED_U64_GREATER_OR_EQUAL_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_U64_GREATER_OR_EQUAL_V1) == |bflip|::PRED_U64_LESS_THAN_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_I64_LESS_THAN_V1) == |bflip|::PRED_I64_GREATER_OR_EQUAL_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_I64_GREATER_OR_EQUAL_V1) == |bflip|::PRED_I64_LESS_THAN_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_U64_LESS_OR_EQUAL_V1) == |bflip|::PRED_U64_GREATER_THAN_V1);
+    require_ok(|bflip|::invert_predicate(|bflip|::PRED_U64_GREATER_THAN_V1) == |bflip|::PRED_U64_LESS_OR_EQUAL_V1);
+
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_NON_ZERO_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_NON_ZERO);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_ZERO_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_ZERO);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_BRANCH_IF_NON_ZERO_I64_V1) == |bflip|::FAMILY_BRANCH_IF_NON_ZERO_I64);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_BRANCH_IF_ZERO_I64_V1) == |bflip|::FAMILY_BRANCH_IF_ZERO_I64);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_U64_LESS_THAN_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_I64_LESS_THAN_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_I64_LESS_THAN);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_U64_GREATER_OR_EQUAL_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_I64_GREATER_OR_EQUAL_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_U64_LESS_OR_EQUAL_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL);
+    require_ok(|bflip|::family_for_predicate(|bflip|::PRED_U64_GREATER_THAN_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN);
+
+    // 2. x86-64 near rel32 (0x0f 0x82 <-> 0x0f 0x83) + short rel8 (0x72 <-> 0x73) inversion.
+    let x86_near_lt: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+        alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
+        alternative_variant: 0u32,
+        field: |bflip|::FIELD_RELATIVE32,
+        byte_length: 6u8,
+        bytes: [0x0fu8, 0x82u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    };
+    let x86_short_lt: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+        alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
+        alternative_variant: 1u32,
+        field: |bflip|::FIELD_RELATIVE8,
+        byte_length: 2u8,
+        bytes: [0x72u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    };
+    let x86_ctrl: |bflip|::EncodedControlAlternatives = |bflip|::EncodedControlAlternatives {
+        baseline: x86_near_lt,
+        has_widened: false,
+        widened: x86_near_lt,
+        has_shortened: true,
+        shortened: x86_short_lt
+    };
+    let x86_flipped: |bflip|::OptControlAlternatives = |bflip|::invert_control_alternatives(
+        |bflip|::ARCH_X86_64,
+        x86_ctrl,
+        |bflip|::PRED_U64_GREATER_OR_EQUAL_V1
+    );
+    require_ok(x86_flipped.some);
+    require_ok(x86_flipped.alternatives.baseline.alternative_family == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL);
+    require_ok(x86_flipped.alternatives.baseline.bytes[0u64] == 0x0fu8 && x86_flipped.alternatives.baseline.bytes[1u64] == 0x83u8);
+    require_ok(x86_flipped.alternatives.has_shortened && x86_flipped.alternatives.shortened.bytes[0u64] == 0x73u8);
+
+    // Malformed x86-64 opcode rejected.
+    let bad_x86: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+        alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_NON_ZERO,
+        alternative_variant: 0u32,
+        field: |bflip|::FIELD_RELATIVE8,
+        byte_length: 2u8,
+        bytes: [0xebu8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    };
+    require_ok(!|bflip|::invert_branch_alternative(|bflip|::ARCH_X86_64, bad_x86, |bflip|::FAMILY_CONDITIONAL_BRANCH_ZERO).some);
+
+    // 3. AArch64 b.<cond> (0x5400_000b b.lt <-> 0x5400_000a b.ge), cbz/cbnz (0xb400_0000 <-> 0xb500_0000), and widened 8-byte pair.
+    let w_beq: |bflip|::OptInstructionWord = |bflip|::invert_aarch64_cond_word(0x54000000u32);
+    require_ok(w_beq.some && w_beq.word == 0x54000001u32);
+    let w_cbz64: |bflip|::OptInstructionWord = |bflip|::invert_aarch64_cond_word(0xb4000005u32);
+    require_ok(w_cbz64.some && w_cbz64.word == 0xb5000005u32);
+    let w_cbnz32: |bflip|::OptInstructionWord = |bflip|::invert_aarch64_cond_word(0x35000002u32);
+    require_ok(w_cbnz32.some && w_cbnz32.word == 0x34000002u32);
+    // Bit 4 set in 0x54.. is not b.<cond>.
+    require_ok(!|bflip|::invert_aarch64_cond_word(0x54000010u32).some);
+
+    let a64_cond19: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+        alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_I64_LESS_THAN,
+        alternative_variant: 0u32,
+        field: |bflip|::FIELD_AARCH64_CONDITIONAL19,
+        byte_length: 4u8,
+        bytes: [0x0bu8, 0x00u8, 0x00u8, 0x54u8, 0u8, 0u8, 0u8, 0u8]
+    };
+    let a64_wide26: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+        alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_I64_LESS_THAN,
+        alternative_variant: 1u32,
+        field: |bflip|::FIELD_AARCH64_BRANCH26,
+        byte_length: 8u8,
+        // word 0: b.ge #+8 (0x5400_004a), word 1: b #0 (0x1400_0000)
+        bytes: [0x4au8, 0x00u8, 0x00u8, 0x54u8, 0x00u8, 0x00u8, 0x00u8, 0x14u8]
+    };
+    let a64_ctrl: |bflip|::EncodedControlAlternatives = |bflip|::EncodedControlAlternatives {
+        baseline: a64_cond19,
+        has_widened: true,
+        widened: a64_wide26,
+        has_shortened: false,
+        shortened: a64_cond19
+    };
+    let a64_flipped: |bflip|::OptControlAlternatives = |bflip|::invert_control_alternatives(
+        |bflip|::ARCH_AARCH64,
+        a64_ctrl,
+        |bflip|::PRED_I64_GREATER_OR_EQUAL_V1
+    );
+    require_ok(a64_flipped.some);
+    require_ok(a64_flipped.alternatives.baseline.bytes[0u64] == 0x0au8 && a64_flipped.alternatives.baseline.bytes[3u64] == 0x54u8);
+    // Widened pair flips word 0 (0x4a -> 0x4b) and preserves word 1 (0x1400_0000).
+    require_ok(a64_flipped.alternatives.widened.bytes[0u64] == 0x4bu8 && a64_flipped.alternatives.widened.bytes[7u64] == 0x14u8);
+
+    // 4. ResolvedControls override sorting + binary search shadowing base table.
+    let base_entries: [|bflip|::ControlOverrideEntry; 2] = [
+        |bflip|::ControlOverrideEntry { instruction_id: 10u32, alternatives: x86_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 20u32, alternatives: a64_ctrl }
+    ];
+    mutable overrides: [|bflip|::ControlOverrideEntry; 2] = [
+        |bflip|::ControlOverrideEntry {
+            instruction_id: 30u32,
+            alternatives: a64_flipped.alternatives
+        },
+        |bflip|::ControlOverrideEntry {
+            instruction_id: 10u32,
+            alternatives: x86_flipped.alternatives
+        }
+    ];
+    |bflip|::sort_control_overrides(@mutable overrides[..], 2u64);
+    require_ok(overrides[0u64].instruction_id == 10u32 && overrides[1u64].instruction_id == 30u32);
+
+    // Instruction 10 returns overridden flipped alternative; 20 falls back to base; 30 hits override; 99 misses.
+    let hit_10: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 10u32);
+    require_ok(hit_10.some && hit_10.alternatives.baseline.bytes[1u64] == 0x83u8);
+    let hit_20: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 20u32);
+    require_ok(hit_20.some && hit_20.alternatives.baseline.bytes[0u64] == 0x0bu8);
+    let hit_30: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 30u32);
+    require_ok(hit_30.some && hit_30.alternatives.baseline.bytes[0u64] == 0x0au8);
+    let miss_99: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 99u32);
+    require_ok(!miss_99.some);
 }

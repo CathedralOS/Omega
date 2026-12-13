@@ -1,0 +1,162 @@
+use psi_to_native.omg as facade;
+
+public trait PsiToNativeFacadeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_program(
+    target_inputs_valid: bool,
+    image_request_valid: bool
+) -> |facade|::NativeProgram {
+    |facade|::NativeProgram {
+        policy_source: |facade|::POLICY_SOURCE_SOURCE_PRODUCT,
+        terminal_artifact_id: 42u64,
+        semantic_module_id: 77u64,
+        realization_proposal_id: 99u64,
+        target_profile_id: 2u64,
+        target_inputs_valid: target_inputs_valid,
+        image_request_valid: image_request_valid,
+        supplier_count: 2u64,
+        supplier_package_ids: [
+            101u64,
+            202u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        supplier_component_ids: [
+            1001u64,
+            2002u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        accepted_permissions_policy_id: 11u64,
+        has_terminal_authority_policy: false,
+        terminal_authority_policy_id: 0u64,
+        has_terminal_authority_permission_policy: false,
+        terminal_authority_permission_policy_id: 0u64,
+        has_isolated_execution_grant: true,
+        isolated_execution_grant_id: 55u64,
+        installation_assumption_count: 3u64
+    }
+}
+
+public machine test_policy_overrides_queries_and_request_assembly()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    let base: |facade|::NativeProgram = sample_program(true, true);
+    require_true(|facade|::check_target(base) == |facade|::FACADE_OK);
+    require_true(|facade|::check_target(sample_program(false, true)) == |facade|::FACADE_ERR_TARGET_INPUTS);
+    require_true(|facade|::native_realization_proposal_id(base) == 99u64);
+    require_true(|facade|::semantic_module_id(base) == 77u64);
+
+    // Component description projection preserves supplier package/component pairings.
+    mutable descriptions: [|facade|::ComponentDescriptionEntry; 4];
+    let count: u64 = |facade|::collect_component_descriptions(base, @mutable descriptions[..]);
+    require_true(count == 2u64);
+    require_true(descriptions[0u64].package_key_id == 101u64 && descriptions[0u64].verified_component_id == 1001u64);
+    require_true(descriptions[1u64].package_key_id == 202u64 && descriptions[1u64].verified_component_id == 2002u64);
+
+    // Default authority policy fallback when unset vs explicit builder overrides.
+    let default_req: |facade|::NativeCompileRequestSummary = |facade|::build_native_compile_request(base, 4u64, false, 88u64);
+    require_true(default_req.ok && default_req.effective_terminal_authority_policy_id == 88u64);
+    require_true(!default_req.has_terminal_authority_permission_policy && default_req.accepted_package_permission_policy_id == 11u64);
+    require_true(default_req.has_isolated_execution_grant && default_req.isolated_execution_grant_id == 55u64);
+
+    let customized: |facade|::NativeProgram = |facade|::with_terminal_authority_permission_policy(
+        |facade|::with_terminal_authority_policy(base, 303u64),
+        404u64
+    );
+    let custom_req: |facade|::NativeCompileRequestSummary = |facade|::build_native_compile_request(customized, 2u64, true, 88u64);
+    require_true(custom_req.ok && custom_req.effective_terminal_authority_policy_id == 303u64);
+    require_true(custom_req.has_terminal_authority_permission_policy && custom_req.terminal_authority_permission_policy_id == 404u64);
+    require_true(custom_req.retain_native_stage_inputs && custom_req.private_entry_ram_count == 2u64);
+}
+
+public machine test_emit_cohort_and_runtime_admission_contracts()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    let base: |facade|::NativeProgram = sample_program(true, true);
+    let no_validators: |facade|::StageValidatorSpec = |facade|::StageValidatorSpec { validator_count: 0u64, all_validators_pass: true };
+    let passing_validators: |facade|::StageValidatorSpec = |facade|::StageValidatorSpec { validator_count: 3u64, all_validators_pass: true };
+    let failing_validators: |facade|::StageValidatorSpec = |facade|::StageValidatorSpec { validator_count: 3u64, all_validators_pass: false };
+
+    // Emit without validators does not retain stage inputs.
+    let em_plain: |facade|::NativeEmission = |facade|::emit_native_program(base, 1u64, no_validators, true, 500u64);
+    require_true(em_plain.ok && em_plain.status == |facade|::FACADE_OK && em_plain.image_id == 500u64);
+    require_true(!em_plain.retained_stage_inputs && em_plain.validation_row_count == 0u64 && em_plain.timings_reported);
+
+    // Emit with validators retains stage inputs and checks validator outcome.
+    let em_val_ok: |facade|::NativeEmission = |facade|::emit_native_program(base, 1u64, passing_validators, true, 501u64);
+    require_true(em_val_ok.ok && em_val_ok.retained_stage_inputs && em_val_ok.validation_row_count == 3u64);
+
+    let em_val_fail: |facade|::NativeEmission = |facade|::emit_native_program(base, 1u64, failing_validators, true, 502u64);
+    require_true(!em_val_fail.ok && em_val_fail.status == |facade|::FACADE_ERR_STAGE_VALIDATION && em_val_fail.timings_reported);
+
+    // Compile error and image request error still report timings.
+    let em_comp_fail: |facade|::NativeEmission = |facade|::emit_native_program(base, 1u64, no_validators, false, 503u64);
+    require_true(!em_comp_fail.ok && em_comp_fail.status == |facade|::FACADE_ERR_COMPILE && em_comp_fail.timings_reported);
+
+    let bad_img: |facade|::NativeProgram = sample_program(true, false);
+    let em_img_fail: |facade|::NativeEmission = |facade|::emit_native_program(bad_img, 1u64, passing_validators, true, 504u64);
+    require_true(!em_img_fail.ok && em_img_fail.status == |facade|::FACADE_ERR_IMAGE_REQUEST && em_img_fail.timings_reported);
+
+    // Cohort emission iterates all entries without retaining stage inputs and halts on callback failure.
+    let cohort_entries: [u64; 3] = [10u64, 20u64, 30u64];
+    let cohort_ok: |facade|::CohortEmissionResult = |facade|::emit_cohort_with_timings(base, @cohort_entries[..], 0u64, 1u64, false, 0u64, true);
+    require_true(cohort_ok.ok && cohort_ok.emitted_image_count == 3u64 && cohort_ok.canonical_artifact_id == 42u64);
+    require_true(cohort_ok.has_runtime_provisions && !cohort_ok.retained_stage_inputs && cohort_ok.timings_reported);
+
+    let cohort_fail: |facade|::CohortEmissionResult = |facade|::emit_cohort_with_timings(base, @cohort_entries[..], 0u64, 1u64, true, 1u64, true);
+    require_true(!cohort_fail.ok && cohort_fail.status == |facade|::FACADE_ERR_COHORT_CALLBACK && cohort_fail.emitted_image_count == 1u64 && cohort_fail.timings_reported);
+
+    // Runtime admission extends accounting receipts even on admission error, but not when image_request fails early.
+    let rt_ok: |facade|::RuntimeAdmissionResult = |facade|::admit_runtime_program(base, 0u64, 1u64, 5u64, 3u64, true);
+    require_true(rt_ok.ok && rt_ok.admitted_program_id == 42u64 && rt_ok.total_accounting_receipts == 8u64 && !rt_ok.retained_stage_inputs);
+
+    let rt_fail: |facade|::RuntimeAdmissionResult = |facade|::admit_runtime_program(base, 0u64, 1u64, 5u64, 3u64, false);
+    require_true(!rt_fail.ok && rt_fail.status == |facade|::FACADE_ERR_RUNTIME_ADMISSION && rt_fail.total_accounting_receipts == 8u64);
+
+    let rt_bad_img: |facade|::RuntimeAdmissionResult = |facade|::admit_runtime_program(bad_img, 0u64, 1u64, 5u64, 3u64, true);
+    require_true(!rt_bad_img.ok && rt_bad_img.status == |facade|::FACADE_ERR_IMAGE_REQUEST && rt_bad_img.total_accounting_receipts == 5u64);
+}
