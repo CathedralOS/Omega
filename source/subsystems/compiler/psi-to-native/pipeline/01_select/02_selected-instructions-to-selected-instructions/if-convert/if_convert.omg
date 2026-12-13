@@ -535,3 +535,77 @@ public machine find_trailing_flag_group_start(
         }
     }
 }
+
+public const NO_SUBST_VREG: u32 = 4294967295u32;
+
+// 1:1 port of `if_convert.rs::resolve_subst_vreg`: follows up to 8 substitution hops.
+public machine resolve_subst_vreg(
+    subst_targets: @[u32],
+    start_vreg: u32
+) -> u32 {
+    step_chain(subst_targets, start_vreg, 8u64)
+
+    machine step_chain(
+        targets: @[u32],
+        cur_vreg: u32,
+        remaining_hops: u64
+    ) -> u32
+        terminates by remaining_hops
+    {
+        transition remaining_hops > 0u64 {
+            false -> cur_vreg,
+            true -> {
+                let idx: u64 = cur_vreg as u64;
+                match idx < targets.length {
+                    false -> cur_vreg,
+                    true -> {
+                        let next_vreg: u32 = targets[idx];
+                        match next_vreg != NO_SUBST_VREG {
+                            true -> step_chain(targets, next_vreg, remaining_hops - 1u64),
+                            false -> cur_vreg
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `if_convert.rs::collect_resolved_subst_targets`: precomputes resolved
+// substitution target bitmask in O(|subst|) so scratch-origin checks are O(1).
+public machine collect_resolved_subst_targets_mask(
+    subst_targets: @[u32],
+    vreg_count: u64
+) -> u64
+    requires vreg_count <= subst_targets.length
+{
+    scan_subst(subst_targets, vreg_count, 0u64, 0u64)
+
+    machine scan_subst(
+        targets: @[u32],
+        limit_count: u64,
+        vreg_index: u64,
+        acc_mask: u64
+    ) -> u64
+        requires limit_count <= targets.length && vreg_index <= limit_count
+        terminates by limit_count - vreg_index
+    {
+        transition vreg_index < limit_count {
+            false -> acc_mask,
+            true -> {
+                let raw_target: u32 = targets[vreg_index];
+                let next_mask: u64 = match raw_target != NO_SUBST_VREG {
+                    false -> acc_mask,
+                    true -> {
+                        let resolved: u32 = resolve_subst_vreg(targets, raw_target);
+                        match resolved < 64u32 {
+                            true -> acc_mask | (1u64 << (resolved as u64)),
+                            false -> acc_mask
+                        }
+                    }
+                };
+                scan_subst(targets, limit_count, vreg_index + 1u64, next_mask)
+            }
+        }
+    }
+}
