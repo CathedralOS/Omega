@@ -67,10 +67,10 @@ pub(crate) fn re_home_bound_references(
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
         }
-        for (source, descriptor) in &live.references {
-            if source.0 != binding.argument.place {
-                continue;
-            }
+        for (source, descriptor) in live
+            .references
+            .entries_for_first_key(&binding.argument.place)
+        {
             let Some(relative) = source.1.strip_prefix(binding.argument.path.as_slice()) else {
                 continue;
             };
@@ -80,15 +80,24 @@ pub(crate) fn re_home_bound_references(
             let destination = (parameter.place, relative.to_vec());
             let source_insert_index = if copies {
                 None
+            } else if selected_sources.last().is_none_or(|last| last < source) {
+                Some(selected_sources.len())
             } else {
                 match selected_sources.binary_search(source) {
                     Ok(_) => return Err(LoweringError::unsupported_control_flow(function.machine)),
                     Err(insert_index) => Some(insert_index),
                 }
             };
-            let destination_insert_index = match destinations.binary_search(&destination) {
-                Ok(_) => return Err(LoweringError::unsupported_control_flow(function.machine)),
-                Err(insert_index) => insert_index,
+            let destination_insert_index = if destinations
+                .last()
+                .is_none_or(|last| last < &destination)
+            {
+                destinations.len()
+            } else {
+                match destinations.binary_search(&destination) {
+                    Ok(_) => return Err(LoweringError::unsupported_control_flow(function.machine)),
+                    Err(insert_index) => insert_index,
+                }
             };
             if references::leaf_referent(types, parameter.structural_type, relative)
                 != Some(descriptor.referent)
@@ -411,11 +420,12 @@ pub(crate) fn validate_successors(
                         }
                     })
                 });
-                let crosses_loan_leaf = live.references.keys().any(|(carrier, leaf_path)| {
-                    *carrier == place
-                        && binding.argument.path.len() > leaf_path.len()
-                        && binding.argument.path.starts_with(leaf_path)
-                });
+                let crosses_loan_leaf = live.references.entries_for_first_key(&place).iter().any(
+                    |((_, leaf_path), _)| {
+                        binding.argument.path.len() > leaf_path.len()
+                            && binding.argument.path.starts_with(leaf_path)
+                    },
+                );
                 if binding.parameter != parameter.place
                     || (parameter.access == terminal_psi::StructuralAccess::Owned
                         && source_storage_contract != Some(true))

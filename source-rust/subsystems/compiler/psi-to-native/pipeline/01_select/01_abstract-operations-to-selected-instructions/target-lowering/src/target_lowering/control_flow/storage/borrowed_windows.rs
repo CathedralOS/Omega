@@ -225,12 +225,15 @@ pub(crate) fn store_field(
         if *disposition == terminal_psi::StructuralStoreDisposition::ReplaceDiscardable {
             super::references::discard_subtree(function, types, live, storage, &custody_path)?;
         }
-        if live.references.keys().any(|(carrier, path)| {
-            *carrier == storage
-                && path
-                    .strip_prefix(custody_path.as_slice())
+        if live
+            .references
+            .entries_for_first_key(&storage)
+            .iter()
+            .any(|((_, path), _)| {
+                path.strip_prefix(custody_path.as_slice())
                     .is_some_and(|relative| !relative.contains(&StructuralPathSegment::Referent))
-        }) {
+            })
+        {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
     }

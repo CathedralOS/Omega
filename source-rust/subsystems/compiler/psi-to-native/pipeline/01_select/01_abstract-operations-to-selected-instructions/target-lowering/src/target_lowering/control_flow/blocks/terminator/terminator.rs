@@ -163,9 +163,8 @@ pub(crate) fn plain_home_cleanup(
                     });
                 }
                 if !live.references.is_empty() {
-                    live.references.retain(|(carrier, path), _| {
-                        carrier != place
-                            || path.contains(&terminal_psi::StructuralPathSegment::Referent)
+                    live.references.retain_for_first_key(place, |path, _| {
+                        path.contains(&terminal_psi::StructuralPathSegment::Referent)
                     });
                 }
             }

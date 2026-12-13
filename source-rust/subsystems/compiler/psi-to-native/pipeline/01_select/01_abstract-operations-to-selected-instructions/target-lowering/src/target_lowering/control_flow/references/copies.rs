@@ -223,10 +223,7 @@ pub(crate) fn copied_leaves(
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         let mut matched_resident = false;
-        for ((resident, path), original) in &live.references {
-            if *resident != carrier {
-                continue;
-            }
+        for ((_, path), original) in live.references.entries_for_first_key(&carrier) {
             let Some(relative) = (if let Some(selected) = &selected {
                 selected.relative_path(path)
             } else {
