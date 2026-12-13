@@ -2,6 +2,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/zero_initialization.omg as zero;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_relations.omg as crel;
@@ -1051,94 +1052,14 @@ machine write_record_bounds_ex(
     }
 }
 
-// A whole zero store cannot establish a reference. Follow the payload's
-// logical storage shape, independent of byte placement or padding. A zero
-// array needs a representative element only if nonempty, and a zero sum
-// constructs its first case only. A shared empty slice needs no referent.
-machine layout_zero_reference_free(
-    prog: @|pops|::ProgramArena,
-    layout: u16
-) -> bool {
-    mutable cursors: [u64; 32];
-    mutable ends: [u64; 32];
-    walk(prog, layout, @mutable cursors, @mutable ends, 0, 0)
-
-    machine walk(
-        prog: @|pops|::ProgramArena,
-        ty: u16,
-        cursors: @mutable [u64; 32],
-        ends: @mutable [u64; 32],
-        depth: u64,
-        steps: u64
-    ) -> bool
-        requires depth <= 32, steps <= 16384
-        terminates by 16384u64 - steps
-    {
-        let base: u16 = |psi|::strip_domains(prog, ty);
-        let tid: u64 = match |psi|::is_layout_storage_type(base) {
-            true -> |psi|::layout_storage_tid(base),
-            _ -> base as u64
-        };
-        let kind: u8 = match tid >(|psi|::TY_BUILTIN_MAX as u64) && tid < |arena|::MAX_TYPES {
-            true -> prog.types[tid].kind,
-            _ -> |arena|::TYK_NONE
-        };
-        let did: u64 = match (kind == |arena|::TYK_RECORD || kind == |arena|::TYK_SUM) && tid < |arena|::MAX_TYPES {
-            true -> prog.types[tid].decl_id,
-            _ -> |psi|::data_decl_id(base)
-        };
-        transition {
-            steps >= 16384 -> false,
-            |psi|::is_borrow_type(base) || kind == |arena|::TYK_BORROW -> false,
-            tid < |arena|::MAX_TYPES && (kind == |arena|::TYK_LAYOUT_STORAGE || kind == |arena|::TYK_QUAL || (kind == |arena|::TYK_ARRAY && prog.types[tid].array_len != 0)) ->
-                walk(prog, prog.types[tid].elem_ty, cursors, ends, depth, steps + 1),
-            did > 0 && did < |arena|::MAX_DECLS && depth < 32 -> {
-                let head: u64 = prog.decls[did].first_member;
-                let sum: bool = (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0;
-                let first: u64 = match sum && head > 0 && head < |arena|::MAX_VARIANTS {
-                    true -> prog.variants[head].first_field,
-                    _ -> head
-                };
-                let count: u64 = match sum && head > 0 && head < |arena|::MAX_VARIANTS {
-                    true -> prog.variants[head].field_count,
-                    _ -> prog.decls[did].member_count
-                };
-                transition (!sum || (head > 0 && head < |arena|::MAX_VARIANTS)) && first < |arena|::MAX_MEMBERS && count <= |arena|::MAX_MEMBERS - first {
-                    true -> {
-                        cursors[depth] = first;
-                        ends[depth] = first + count;
-                        walk(prog, |psi|::TY_UNIT, cursors, ends, depth + 1, steps + 1)
-                    },
-                    _ -> false
-                }
-            },
-            did > 0 -> false,
-            depth > 0 -> {
-                let top: u64 = depth - 1;
-                let next: u64 = cursors[top];
-                transition next < ends[top] && next < |arena|::MAX_MEMBERS {
-                    true -> {
-                        cursors[top] = next + 1;
-                        walk(prog, prog.members[next].type_id, cursors, ends, depth, steps + 1)
-                    },
-                    _ -> walk(prog, |psi|::TY_UNIT, cursors, ends, top, steps + 1)
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-machine is_layout_zero_store(
+machine is_zero_value(
     ir: @|psi|::TerminalMachine,
-    ty: u16,
     value: u64
 ) -> bool
     requires value < |psi|::MAX_VALS
 {
     let definition: u64 = ir.vals[value].def_inst;
-    |psi|::is_layout_storage_type(ty) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].imm == 0
-        && ir.insts[definition].arg0 == 0
+    definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].imm == 0 && ir.insts[definition].arg0 == 0
 }
 
 public machine check_store_inst(
@@ -1227,7 +1148,24 @@ public machine check_store_inst(
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.has_nonparam_loan != 0 && |cown|::has_loan_conflict(cs, pid, all_m, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             cs.place_linear_mask[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            is_layout_zero_store(ir, pbty, vid) && !layout_zero_reference_free(prog, pbty) -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
+            |psi|::is_layout_storage_type(pbty) && is_zero_value(ir, vid) && !|zero|::supplies_descriptors(prog, pbty) ->
+                |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
+            // An omitted descriptor in a record is a hole until its field
+            // is written. Use the ordinary ownership mask for every read,
+            // move, borrow and control-flow join. Sums write a selected
+            // payload separately with OP_MAKE_CASE.
+            cs.val_known[vid] == 1 && allowed && |psi|::is_data_type(pbty) && is_zero_value(ir, vid) && !|cint|::has_sum_cases(prog, pbty) && !|zero|::supplies_descriptors(prog, pbty) -> {
+                let leaves: |cown|::RecordLeaves = |cown|::record_leaves(prog, pbty, true);
+                transition leaves.holes != 0 && leaves.count <= 64 && leaves.count == p.field_count {
+                    true -> {
+                        let ok: bool = apply_store_m16(prog, ir, pid, slot, vid, idx, all_m & (~leaves.holes), cs);
+                        cs.place_linear_mask[pid] = cs.place_linear_mask[pid] & (~leaves.holes);
+                        cs.place_state[pid] = |cst|::PSTATE_PARTIAL;
+                        ok
+                    },
+                    _ -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok)
+                }
+            },
             cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, idx, all_m, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
@@ -1375,7 +1313,7 @@ public machine check_store_inst(
         };
         // Layout storage reserves the payload's logical field slots too.
         // Seed every slot before the zero-initialization probes read them.
-        let zero_layout: bool = is_layout_zero_store(ir, bty, vid);
+        let zero_layout: bool = |psi|::is_layout_storage_type(bty) && is_zero_value(ir, vid);
         let record_storage: bool = |psi|::is_data_type(bty) || zero_layout;
         let decomposed: bool = record_storage && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         let is_br_loc: bool = |psi|::is_borrow_type(bty) && p.elem_type != |psi|::TY_NONE;

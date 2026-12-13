@@ -2432,7 +2432,7 @@ machine lower_nested_inline_sum_case_by_did(
         mutable arg_vals: [u64; 16];
         mutable arg_offs: [u64; 16];
         let o_scan: |ro|::RecordOmissionScan = match pid > 0 {
-            true -> |ro|::scan_record_omission(src, base, ts, start_i),
+            true -> |ro|::scan_case_omission(src, base, ts, start_i, prog, vi),
             _ -> |ro|::RecordOmissionScan {
                     ok: false,
                     has_dot2: false,
@@ -3146,7 +3146,7 @@ public machine lower_inline_sum_case_by_did(
         mutable arg_vals: [u64; 16];
         mutable arg_offs: [u64; 16];
         let o_scan: |ro|::RecordOmissionScan = match pid > 0 {
-            true -> |ro|::scan_record_omission(src, base, ts, start_i),
+            true -> |ro|::scan_case_omission(src, base, ts, start_i, prog, vi),
             _ -> |ro|::RecordOmissionScan {
                     ok: false,
                     has_dot2: false,

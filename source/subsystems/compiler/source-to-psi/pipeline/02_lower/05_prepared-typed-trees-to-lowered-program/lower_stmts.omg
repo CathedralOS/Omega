@@ -8,6 +8,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/zero_initialization.omg as zero;
 use representations/layout.omg as lay;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
@@ -4278,26 +4279,33 @@ machine lower_let_array(
             true -> esz * arr_len,
             _ -> 16777216
         };
-        let pid: u64 = |lcor|::push_named_place_sized(
-            src,
-            ir,
-            |psi|::Place {
-                kind: |psi|::PLACE_LOCAL,
-                mutable_flag: mut_flag,
-                copy_kind: ack,
-                lifetime_origin: 0,
-                type_id: arr_ty,
-                elem_type: ety,
-                name_start: n_pos,
-                name_len: n_len,
-                byte_offset: 0,
-                check_slot: 0,
-                field_count: arr_len
-            },
-            bsz,
-            eal,
-            n_pos
-        );
+        let pid: u64 = match arr_len == 0 || |zero|::supplies_descriptors(prog, sz_ty) {
+            true ->
+                |lcor|::push_named_place_sized(
+                    src,
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: mut_flag,
+                        copy_kind: ack,
+                        lifetime_origin: 0,
+                        type_id: arr_ty,
+                        elem_type: ety,
+                        name_start: n_pos,
+                        name_len: n_len,
+                        byte_offset: 0,
+                        check_slot: 0,
+                        field_count: arr_len
+                    },
+                    bsz,
+                    eal,
+                    n_pos
+                ),
+            _ -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_UNESTABLISHED, n_pos);
+                0
+            }
+        };
         match pid > 0 && pid < |psi|::MAX_PLACES && is_2d {
             true -> {
                 ir.place_inner_arr_len[pid] = in_len;
@@ -5286,6 +5294,10 @@ public machine lower_let(
         let did: u64 = |psi|::data_decl_id(bty);
         let ltid: u64 = |psi|::layout_storage_tid(bty);
         transition {
+            bty != |psi|::TY_ARRAY && !|zero|::supplies_descriptors(prog, bty) -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_UNESTABLISHED, n_pos);
+                0
+            },
             pti.type_id != |psi|::TY_NONE && |psi|::is_data_type(bty) && did > 0 && did < |arena|::MAX_DECLS ->
                 alloc_zii_rec(src, prog, semi_i + 1, n_pos, n_len, mut_flag, pti.type_id, did, ir),
             pti.type_id != |psi|::TY_NONE && ltid > 0 && ltid < |arena|::MAX_TYPES ->
@@ -5677,26 +5689,34 @@ public machine lower_let(
             _ -> 8
         };
         let eck: u8 = |lcor|::type_copy_kind(prog, elem_ty);
-        let pid: u64 = |lcor|::push_named_place_sized(
-            src,
-            ir,
-            |psi|::Place {
-                kind: |psi|::PLACE_LOCAL,
-                mutable_flag: mut_flag,
-                copy_kind: eck,
-                lifetime_origin: 0,
-                type_id: ty,
-                elem_type: elem_ty,
-                name_start: n_pos,
-                name_len: n_len,
-                byte_offset: 0,
-                check_slot: 0,
-                field_count: cnt
-            },
-            tot_sz,
-            eff_al,
-            n_pos
-        );
+        let empty: bool = (np.ok && np.val == 0) || (c_did > 0 && c_did < |arena|::MAX_DECLS && prog.decls[c_did].const_val == 0);
+        let pid: u64 = match empty || |zero|::supplies_descriptors(prog, ebty) {
+            true ->
+                |lcor|::push_named_place_sized(
+                    src,
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: mut_flag,
+                        copy_kind: eck,
+                        lifetime_origin: 0,
+                        type_id: ty,
+                        elem_type: elem_ty,
+                        name_start: n_pos,
+                        name_len: n_len,
+                        byte_offset: 0,
+                        check_slot: 0,
+                        field_count: cnt
+                    },
+                    tot_sz,
+                    eff_al,
+                    n_pos
+                ),
+            _ -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_UNESTABLISHED, n_pos);
+                0
+            }
+        };
         let zv: u64 = match pid > 0 {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0, n_pos, ir),
             _ -> 0

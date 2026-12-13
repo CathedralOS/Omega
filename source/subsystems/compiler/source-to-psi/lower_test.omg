@@ -2955,6 +2955,44 @@ machine lower_checked_address_offset(
     ));
 }
 
+machine lower_zero_descriptors(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(refuses("data F = machine() reaches none; machine main() { mutable f: F; }", ts, prog, mono, ir));
+    require_true(refuses("data F = machine() reaches none; data R { f: F; } machine main() { mutable r: R; }", ts, prog, mono, ir));
+    require_true(refuses("data F = machine() reaches none; data R { f: F; } machine main() { mutable r: [R; 2]; }", ts, prog, mono, ir));
+    require_true(refuses("data F = machine() reaches none; data R { case Full(f: F); case Empty; } machine main() { mutable r: R; }", ts, prog, mono, ir));
+    require_true(refuses("data F = machine() reaches none; machine main() { mutable a: [F; 2]; }", ts, prog, mono, ir));
+    let empty: @[u8] = "data F = machine() reaches none; machine main() { mutable a: [F; 0]; }";
+    require_true(|index|::scan_file(empty, ts, prog));
+    let empty_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(empty, prog, mono, empty_did, ts, ir) && ir.ok);
+    let valid: @[u8] = "data F = machine() reaches none; data R { case Empty; case Full(f: F); } machine main() { mutable r: R; }";
+    require_true(|index|::scan_file(valid, ts, prog));
+    let did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(valid, prog, mono, did, ts, ir) && ir.ok);
+    machine refuses(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let indexed: bool = |index|::scan_file(src, ts, prog);
+        let did: u64 = find_last_machine_did(prog);
+        indexed && !lower_plain(src, prog, mono, did, ts, ir) && ir.err_kind == |arena|::CHK_UNESTABLISHED
+    }
+}
+
 machine lower_selected_callable_ensures(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
