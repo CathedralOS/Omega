@@ -395,6 +395,18 @@ impl<'t> Program<'t> {
             } else if matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable) {
                 self.representation_read_authorized(id, &place)?;
             }
+            // A record view declares only its new referent. Register the
+            // inline field's original carrier for geometry and handback,
+            // even when no other loan mentions that scalar type.
+            if matches!(
+                place.kind,
+                ExpressionKind::Field { .. } | ExpressionKind::Payload { .. }
+            ) && matches!(presentation, ValueType::Record(..))
+                && let Some(scalar) = backing.scalar()
+                && Self::has_builtin_scalar_storage(scalar)
+            {
+                self.plain_scalar_storage(id, scalar)?;
+            }
         }
         let crossed = self.reference_place_access(id, slots, &place, access)?;
         let root = crate::read::storage_path::root(id, &place, &self.captures)?;
