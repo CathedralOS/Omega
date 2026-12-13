@@ -1331,25 +1331,26 @@ fn checked_introduction(
     };
     let before = members(source.qualifications)?;
     let after = members(destination.qualifications)?;
+    let returns = &module.types.scalar_qualifications.returns;
     Ok(source.scalar_type == destination.scalar_type
         && before.len() < after.len()
-        && before.iter().all(|domain| after.contains(domain))
+        && before
+            .iter()
+            .all(|domain| after.binary_search(domain).is_ok())
         && after
             .iter()
-            .filter(|domain| !before.contains(domain))
+            .filter(|domain| before.binary_search(domain).is_err())
             .all(|domain| {
-                module
-                    .types
-                    .scalar_qualifications
-                    .returns
-                    .iter()
-                    .any(|row| {
-                        row.machine == machine
-                            && row.edge == edge
-                            && row.source == source.id
+                returns
+                    .binary_search_by_key(&(machine, edge, *domain), |row| {
+                        (row.machine, row.edge, row.domain)
+                    })
+                    .ok()
+                    .is_some_and(|row_index| {
+                        let row = &returns[row_index];
+                        row.source == source.id
                             && row.result == destination.id
                             && row.site == site
-                            && row.domain == *domain
                             && !row.origins.is_empty()
                     })
             }))
@@ -2003,24 +2004,282 @@ fn validate_bodies_into(
             }
         })?,
     );
+    struct MachineValidationView<'a> {
+        values_by_id: Vec<&'a ValueDeclaration>,
+        has_duplicate_value_ids: bool,
+        blocks_sorted: bool,
+        blocks_by_id: Vec<(semantic_vocabulary::BlockId, usize)>,
+        jump_edges: Vec<(EdgeId, usize)>,
+        return_edges: Vec<(EdgeId, ValueId)>,
+        param_blocks: Vec<(ValueId, semantic_vocabulary::BlockId)>,
+    }
+
+    impl<'a> MachineValidationView<'a> {
+        fn build(machine: &'a TerminalMachine) -> Self {
+            let mut values_by_id: Vec<&'a ValueDeclaration> = values(machine).collect();
+            let mut has_duplicate_value_ids = false;
+            if values_by_id.len() > 1
+                && !values_by_id.windows(2).all(|pair| pair[0].id < pair[1].id)
+            {
+                values_by_id.sort_by_key(|value| value.id);
+                let before_dedup = values_by_id.len();
+                values_by_id.dedup_by_key(|value| value.id);
+                has_duplicate_value_ids = values_by_id.len() != before_dedup;
+            }
+            let blocks_sorted = machine
+                .blocks
+                .windows(2)
+                .all(|pair| pair[0].id < pair[1].id);
+            let blocks_by_id = if blocks_sorted {
+                Vec::new()
+            } else {
+                let mut pairs: Vec<_> = machine
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(block_index, block)| (block.id, block_index))
+                    .collect();
+                pairs.sort_by_key(|(block_id, _)| *block_id);
+                pairs.dedup_by_key(|(block_id, _)| *block_id);
+                pairs
+            };
+            let mut jump_edges = Vec::new();
+            let mut return_edges = Vec::new();
+            let mut param_blocks = Vec::new();
+            for (block_index, block) in machine.blocks.iter().enumerate() {
+                for parameter in &block.parameters {
+                    param_blocks.push((parameter.id, block.id));
+                }
+                match &block.terminator {
+                    Terminator::Jump { edge, .. } => jump_edges.push((*edge, block_index)),
+                    Terminator::Return { edge, value, .. } => return_edges.push((*edge, *value)),
+                    _ => {}
+                }
+            }
+            if jump_edges.len() > 1 && !jump_edges.is_sorted() {
+                jump_edges.sort_unstable();
+            }
+            if return_edges.len() > 1 && !return_edges.is_sorted() {
+                return_edges.sort_unstable();
+            }
+            if param_blocks.len() > 1 && !param_blocks.is_sorted() {
+                param_blocks.sort_unstable();
+                param_blocks.dedup();
+            }
+            Self {
+                values_by_id,
+                has_duplicate_value_ids,
+                blocks_sorted,
+                blocks_by_id,
+                jump_edges,
+                return_edges,
+                param_blocks,
+            }
+        }
+
+        fn value(&self, id: ValueId) -> Option<&'a ValueDeclaration> {
+            sorted_index_by_u64_id(&self.values_by_id, id.get(), |value| value.id.get())
+                .map(|value_index| self.values_by_id[value_index])
+        }
+
+        fn value_with_carrier(
+            &self,
+            machine: &'a TerminalMachine,
+            id: ValueId,
+            carrier: semantic_vocabulary::ScalarType,
+        ) -> Option<&'a ValueDeclaration> {
+            if !self.has_duplicate_value_ids {
+                self.value(id)
+                    .filter(|candidate| candidate.scalar_type == carrier)
+            } else {
+                values(machine)
+                    .find(|candidate| candidate.id == id && candidate.scalar_type == carrier)
+            }
+        }
+
+        fn block(
+            &self,
+            machine: &'a TerminalMachine,
+            id: semantic_vocabulary::BlockId,
+        ) -> Option<&'a terminal_psi::Block> {
+            if self.blocks_sorted {
+                sorted_index_by_u64_id(&machine.blocks, id.get(), |block| block.id.get())
+                    .map(|block_index| &machine.blocks[block_index])
+            } else {
+                self.blocks_by_id
+                    .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                    .ok()
+                    .map(|entry_index| &machine.blocks[self.blocks_by_id[entry_index].1])
+            }
+        }
+
+        fn jump_target_for(
+            &self,
+            machine: &'a TerminalMachine,
+            edge: EdgeId,
+            argument_ordinal: u32,
+            source_id: ValueId,
+        ) -> Option<semantic_vocabulary::BlockId> {
+            let start = self
+                .jump_edges
+                .partition_point(|(recorded_edge, _)| *recorded_edge < edge);
+            for &(recorded_edge, block_index) in &self.jump_edges[start..] {
+                if recorded_edge != edge {
+                    break;
+                }
+                if let Terminator::Jump {
+                    target, arguments, ..
+                } = &machine.blocks[block_index].terminator
+                    && arguments.get(argument_ordinal as usize) == Some(&source_id)
+                {
+                    return Some(*target);
+                }
+            }
+            None
+        }
+
+        fn has_completion_jump(
+            &self,
+            machine: &'a TerminalMachine,
+            edge: EdgeId,
+            argument_ordinal: u32,
+            source_id: ValueId,
+            result_id: ValueId,
+        ) -> bool {
+            let start = self
+                .jump_edges
+                .partition_point(|(recorded_edge, _)| *recorded_edge < edge);
+            for &(recorded_edge, block_index) in &self.jump_edges[start..] {
+                if recorded_edge != edge {
+                    break;
+                }
+                if let Terminator::Jump {
+                    target, arguments, ..
+                } = &machine.blocks[block_index].terminator
+                    && arguments.get(argument_ordinal as usize) == Some(&source_id)
+                    && self
+                        .block(machine, *target)
+                        .and_then(|dest_block| dest_block.parameters.get(argument_ordinal as usize))
+                        .is_some_and(|destination| {
+                            destination.id == result_id && destination.id != source_id
+                        })
+                {
+                    return true;
+                }
+            }
+            false
+        }
+
+        fn has_return_edge(&self, edge: EdgeId, source_id: ValueId) -> bool {
+            self.return_edges.binary_search(&(edge, source_id)).is_ok()
+        }
+
+        fn blocks_owning_param(
+            &self,
+            param_id: ValueId,
+        ) -> &[(ValueId, semantic_vocabulary::BlockId)] {
+            let start = self
+                .param_blocks
+                .partition_point(|(recorded_id, _)| *recorded_id < param_id);
+            let tail = &self.param_blocks[start..];
+            let end = tail.partition_point(|(recorded_id, _)| *recorded_id == param_id);
+            &tail[..end]
+        }
+    }
+
+    let machines_sorted = module
+        .machines
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id);
+    let machines_by_id: Vec<(MachineId, usize)> =
+        if machines_sorted || (catalog.coercions.is_empty() && catalog.returns.is_empty()) {
+            Vec::new()
+        } else {
+            let mut pairs: Vec<_> = module
+                .machines
+                .iter()
+                .enumerate()
+                .map(|(machine_index, machine)| (machine.id, machine_index))
+                .collect();
+            pairs.sort_by_key(|(machine_id, _)| *machine_id);
+            pairs.dedup_by_key(|(machine_id, _)| *machine_id);
+            pairs
+        };
+    let lookup_machine = |target_id: MachineId| -> Option<(usize, &TerminalMachine)> {
+        let machine_index = if machines_sorted {
+            sorted_index_by_u64_id(&module.machines, target_id.get(), |machine| {
+                machine.id.get()
+            })?
+        } else {
+            let entry_index = machines_by_id
+                .binary_search_by_key(&target_id, |(machine_id, _)| *machine_id)
+                .ok()?;
+            machines_by_id[entry_index].1
+        };
+        Some((machine_index, &module.machines[machine_index]))
+    };
+    let mut machine_views: Vec<Option<MachineValidationView<'_>>> =
+        if catalog.coercions.is_empty() && catalog.returns.is_empty() {
+            Vec::new()
+        } else {
+            (0..module.machines.len()).map(|_| None).collect()
+        };
+    let mut invariants_by_header: Option<Vec<((MachineId, semantic_vocabulary::BlockId), usize)>> =
+        None;
+    let header_retains_predicate =
+        |index: &mut Option<Vec<((MachineId, semantic_vocabulary::BlockId), usize)>>,
+         machine_id: MachineId,
+         header: semantic_vocabulary::BlockId,
+         expected: &Proposition|
+         -> bool {
+            let rows = index.get_or_insert_with(|| {
+                let mut pairs: Vec<_> = module
+                    .proofs
+                    .scalar_block_invariants
+                    .iter()
+                    .enumerate()
+                    .map(|(inv_index, inv)| ((inv.machine, inv.header), inv_index))
+                    .collect();
+                if pairs.len() > 1 && !pairs.is_sorted() {
+                    pairs.sort_unstable();
+                }
+                pairs
+            });
+            let key = (machine_id, header);
+            let start = rows.partition_point(|(entry_key, _)| *entry_key < key);
+            for &(entry_key, inv_index) in &rows[start..] {
+                if entry_key != key {
+                    break;
+                }
+                let invariant = &module.proofs.scalar_block_invariants[inv_index];
+                if retains_predicate(expected, std::iter::once(&invariant.predicate)) {
+                    return true;
+                }
+            }
+            false
+        };
+    let lookup_set_domains = |set_id: ScalarQualificationSetId| -> Option<&[ScalarDomainId]> {
+        sorted_index_by_u64_id(&catalog.sets, set_id.get(), |row| row.id.get())
+            .map(|set_index| catalog.sets[set_index].domains.as_slice())
+    };
     for coercion in &catalog.coercions {
-        let machine = module
-            .machines
-            .iter()
-            .find(|machine| machine.id == coercion.machine)
-            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+        let (machine_index, machine) = lookup_machine(coercion.machine).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar coercion lost its machine",
-            ))?;
-        let source = values(machine)
-            .find(|value| value.id == coercion.source)
-            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+            ),
+        )?;
+        let view = machine_views[machine_index]
+            .get_or_insert_with(|| MachineValidationView::build(machine));
+        let source = view.value(coercion.source).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar coercion lost its source",
-            ))?;
-        let destination = values(machine)
-            .find(|value| value.id == coercion.destination)
-            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+            ),
+        )?;
+        let destination = view.value(coercion.destination).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar coercion lost its destination",
-            ))?;
+            ),
+        )?;
         let source_domains = qualification_domains(module, source.qualifications).ok_or(
             ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar coercion lost its source set",
@@ -2031,24 +2290,9 @@ fn validate_bodies_into(
                 "scalar coercion lost its destination set",
             ),
         )?;
-        let target = machine
-            .blocks
-            .iter()
-            .find_map(|block| {
-                let Terminator::Jump {
-                    edge,
-                    target,
-                    arguments,
-                    ..
-                } = &block.terminator
-                else {
-                    return None;
-                };
-                (*edge == coercion.edge
-                    && arguments.get(coercion.argument_ordinal as usize) == Some(&source.id))
-                .then_some(*target)
-            })
-            .and_then(|target| machine.blocks.iter().find(|block| block.id == target))
+        let target = view
+            .jump_target_for(machine, coercion.edge, coercion.argument_ordinal, source.id)
+            .and_then(|target_id| view.block(machine, target_id))
             .filter(|block| {
                 block
                     .parameters
@@ -2066,9 +2310,9 @@ fn validate_bodies_into(
         }
         let erases = source_domains
             .iter()
-            .any(|id| !destination_domains.contains(id));
+            .any(|id| destination_domains.binary_search(id).is_err());
         if source_domains.iter().any(|id| {
-            !destination_domains.contains(id)
+            destination_domains.binary_search(id).is_err()
                 && scalar_domain(module, *id)
                     .and_then(|row| row.access_policy.as_ref())
                     .is_some_and(|plan| plan.has_operation_rules())
@@ -2081,7 +2325,7 @@ fn validate_bodies_into(
                     "scalar coercion domain is absent",
                 ),
             )?;
-            if source_domains.contains(id) {
+            if source_domains.binary_search(id).is_ok() {
                 continue;
             }
             if domain
@@ -2096,16 +2340,12 @@ fn validate_bodies_into(
             if let Some(predicate) = &domain.predicate {
                 let mut expected = predicate.proposition.clone();
                 expected.remap_value_ids(|_| destination.id);
-                if !module
-                    .proofs
-                    .scalar_block_invariants
-                    .iter()
-                    .any(|invariant| {
-                        invariant.machine == machine.id
-                            && invariant.header == target.id
-                            && retains_predicate(&expected, std::iter::once(&invariant.predicate))
-                    })
-                {
+                if !header_retains_predicate(
+                    &mut invariants_by_header,
+                    machine.id,
+                    target.id,
+                    &expected,
+                ) {
                     return malformed(
                         "scalar coercion lost its declared predicate arrival obligation",
                     );
@@ -2120,16 +2360,20 @@ fn validate_bodies_into(
             {
                 continue;
             }
-            let completion = catalog.returns.iter().find(|returned| {
-                returned.machine == machine.id
-                    && returned.edge == coercion.edge
-                    && returned.source == source.id
-                    && returned.result == destination.id
-                    && returned.domain == *id
-                    && !returned.origins.is_empty()
-                    && matches!(returned.site, ScalarReturnSite::Completion { argument_ordinal }
-                        if argument_ordinal == coercion.argument_ordinal)
-            });
+            let completion = catalog
+                .returns
+                .binary_search_by_key(&(machine.id, coercion.edge, *id), |returned| {
+                    (returned.machine, returned.edge, returned.domain)
+                })
+                .ok()
+                .map(|return_index| &catalog.returns[return_index])
+                .filter(|returned| {
+                    returned.source == source.id
+                        && returned.result == destination.id
+                        && !returned.origins.is_empty()
+                        && matches!(returned.site, ScalarReturnSite::Completion { argument_ordinal }
+                            if argument_ordinal == coercion.argument_ordinal)
+                });
             let Some(completion) = completion else {
                 return malformed(
                     "scalar coercion has no retained checked establishment completion",
@@ -2165,19 +2409,18 @@ fn validate_bodies_into(
         }
     }
     for returned in &catalog.returns {
-        let machine = module
-            .machines
-            .iter()
-            .find(|machine| machine.id == returned.machine)
-            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+        let (machine_index, machine) = lookup_machine(returned.machine).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar return lost its machine",
-            ))?;
+            ),
+        )?;
+        let view = machine_views[machine_index]
+            .get_or_insert_with(|| MachineValidationView::build(machine));
         let result = machine
             .result
             .scalar_ref()
-            .into_iter()
-            .chain(values(machine))
-            .find(|result| result.id == returned.result)
+            .filter(|result| result.id == returned.result)
+            .or_else(|| view.value(returned.result))
             .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar return lost its result",
             ))?;
@@ -2187,22 +2430,24 @@ fn validate_bodies_into(
             ),
         )?;
         let bound = match returned.site {
-            ScalarReturnSite::NormalExit => machine.result.scalar_ref().is_some_and(|result| result.id == returned.result)
-                && machine.blocks.iter().any(|block| matches!(block.terminator,
-                    Terminator::Return { edge, value, .. } if edge == returned.edge && value == returned.source)),
-            ScalarReturnSite::Completion { argument_ordinal } => machine.blocks.iter().any(|block| {
-                let Terminator::Jump { edge, target, ref arguments, .. } = block.terminator else { return false; };
-                edge == returned.edge && arguments.get(argument_ordinal as usize) == Some(&returned.source)
-                    && machine.blocks.iter().find(|block| block.id == target)
-                        .and_then(|block| block.parameters.get(argument_ordinal as usize))
-                        .is_some_and(|destination| destination.id == returned.result && destination.id != returned.source)
-            }),
+            ScalarReturnSite::NormalExit => {
+                machine
+                    .result
+                    .scalar_ref()
+                    .is_some_and(|result| result.id == returned.result)
+                    && view.has_return_edge(returned.edge, returned.source)
+            }
+            ScalarReturnSite::Completion { argument_ordinal } => view.has_completion_jump(
+                machine,
+                returned.edge,
+                argument_ordinal,
+                returned.source,
+                returned.result,
+            ),
         };
         if result.scalar_type != domain.carrier
-            || !catalog
-                .sets
-                .iter()
-                .any(|set| set.id == result.qualifications && set.domains.contains(&domain.id))
+            || !lookup_set_domains(result.qualifications)
+                .is_some_and(|domains| domains.binary_search(&domain.id).is_ok())
             || !bound
         {
             return malformed("scalar membership is not bound to its exact normal result");
@@ -2229,20 +2474,16 @@ fn validate_bodies_into(
         {
             let mut expected = predicate.proposition.clone();
             expected.remap_value_ids(|_| result.id);
-            if !module
-                .proofs
-                .scalar_block_invariants
+            if !view
+                .blocks_owning_param(result.id)
                 .iter()
-                .any(|invariant| {
-                    invariant.machine == machine.id
-                        && machine.blocks.iter().any(|block| {
-                            block.id == invariant.header
-                                && block
-                                    .parameters
-                                    .iter()
-                                    .any(|parameter| parameter.id == result.id)
-                        })
-                        && retains_predicate(&expected, std::iter::once(&invariant.predicate))
+                .any(|&(_, header_id)| {
+                    header_retains_predicate(
+                        &mut invariants_by_header,
+                        machine.id,
+                        header_id,
+                        &expected,
+                    )
                 })
             {
                 return malformed(
@@ -2250,16 +2491,14 @@ fn validate_bodies_into(
                 );
             }
         }
-        let source = values(machine)
-            .find(|source| source.id == returned.source && source.scalar_type == result.scalar_type)
+        let source = view
+            .value_with_carrier(machine, returned.source, result.scalar_type)
             .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar return lost its same-carrier source",
             ))?;
         if matches!(returned.site, ScalarReturnSite::Completion { .. })
-            && catalog
-                .sets
-                .iter()
-                .any(|set| set.id == source.qualifications && set.domains.contains(&domain.id))
+            && lookup_set_domains(source.qualifications)
+                .is_some_and(|domains| domains.binary_search(&domain.id).is_ok())
         {
             return malformed("scalar return completion does not add its named membership");
         }
@@ -2278,11 +2517,10 @@ fn validate_bodies_into(
                         && domain.required_memberships.is_some()
                 }
                 ScalarReturnOrigin::Forwarded => {
-                    catalog.sets.iter().any(|set| {
-                        set.id == source.qualifications
-                            && domain
-                                .missing_membership_requirements(&catalog.domains, &set.domains)
-                                .is_some_and(|missing| missing.is_empty())
+                    lookup_set_domains(source.qualifications).is_some_and(|domains| {
+                        domain
+                            .missing_membership_requirements(&catalog.domains, domains)
+                            .is_some_and(|missing| missing.is_empty())
                     }) || (matches!(returned.site, ScalarReturnSite::Completion { .. })
                         && membership_facts.scalar_on_edge(
                             module,
@@ -2450,12 +2688,17 @@ fn validate_bodies_into(
                         membership_facts.scalar_on_edge(module, machine.id, edge, source.id, id)
                             == Some(true)
                     })?;
-                    let has_coercion = catalog.coercions.iter().any(|row| {
-                        row.machine == machine.id
-                            && row.edge == edge
-                            && row.source == source.id
-                            && row.destination == destination.id
-                            && row.argument_ordinal as usize == ordinal
+                    let has_coercion = u32::try_from(ordinal).ok().is_some_and(|arg_ordinal| {
+                        catalog
+                            .coercions
+                            .binary_search_by_key(&(machine.id, edge, arg_ordinal), |row| {
+                                (row.machine, row.edge, row.argument_ordinal)
+                            })
+                            .ok()
+                            .is_some_and(|coercion_index| {
+                                let row = &catalog.coercions[coercion_index];
+                                row.source == source.id && row.destination == destination.id
+                            })
                     });
                     if !has_coercion
                         && !checked_introduction(
@@ -2480,15 +2723,20 @@ fn validate_bodies_into(
                         let src_domains = qualification_domains(module, source.qualifications)
                             .unwrap_or_default();
                         for &domain_id in dst_domains {
-                            if !src_domains.contains(&domain_id)
-                                && !catalog.returns.iter().any(|row| {
-                                    row.machine == machine.id
-                                        && row.edge == edge
-                                        && row.source == source.id
-                                        && row.result == destination.id
-                                        && row.domain == domain_id
-                                        && matches!(row.site, ScalarReturnSite::Completion { argument_ordinal } if argument_ordinal as usize == ordinal)
-                                })
+                            if src_domains.binary_search(&domain_id).is_err()
+                                && !catalog
+                                    .returns
+                                    .binary_search_by_key(
+                                        &(machine.id, edge, domain_id),
+                                        |row| (row.machine, row.edge, row.domain),
+                                    )
+                                    .ok()
+                                    .is_some_and(|return_index| {
+                                        let row = &catalog.returns[return_index];
+                                        row.source == source.id
+                                            && row.result == destination.id
+                                            && matches!(row.site, ScalarReturnSite::Completion { argument_ordinal } if argument_ordinal as usize == ordinal)
+                                    })
                             {
                                 return malformed(
                                     "scalar successor introduces membership without its checked return completion",
