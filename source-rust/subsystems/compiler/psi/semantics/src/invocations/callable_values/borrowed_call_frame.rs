@@ -61,21 +61,65 @@ pub(super) struct BorrowedCallFrame<'a> {
     pub at: DescriptorPosition,
 }
 
+// Whole records only need a borrowed field step. Projected arguments
+// share one scratch path for the duration of the call.
+fn package_field_path<'path>(
+    prefix: &[Step],
+    field: &'path Step,
+    scratch: &'path mut Vec<Step>,
+) -> &'path [Step] {
+    if prefix.is_empty() {
+        return std::slice::from_ref(field);
+    }
+    scratch.clear();
+    scratch.reserve(prefix.len() + 1);
+    scratch.extend_from_slice(prefix);
+    scratch.push(field.clone());
+    scratch
+}
+
+#[test]
+fn package_field_paths_keep_only_the_current_projection() {
+    use terminal_psi::TerminalIdentityIndex;
+
+    let first = Step::Field(TerminalIdentityIndex(1));
+    let second = Step::Field(TerminalIdentityIndex(2));
+    let mut scratch = Vec::new();
+    let whole = package_field_path(&[], &first, &mut scratch);
+    assert!(std::ptr::eq(whole, std::slice::from_ref(&first)));
+    assert_eq!(scratch.capacity(), 0);
+    let nested = [Step::FixedIndex(3), first.clone()];
+    assert_eq!(
+        package_field_path(&nested, &second, &mut scratch),
+        &[Step::FixedIndex(3), first.clone(), second.clone()]
+    );
+    let capacity = scratch.capacity();
+    assert_eq!(
+        package_field_path(&nested[..1], &first, &mut scratch),
+        &[Step::FixedIndex(3), first.clone()]
+    );
+    assert_eq!(scratch.capacity(), capacity);
+}
+
 impl BorrowedCallFrame<'_> {
     fn is_parameter(&self, place: PlaceId) -> bool {
         self.parameter_places.contains(place)
     }
+
     /// Cover every possible backing of the live output view. A fixed array of
     /// data-only elements cannot lead the callee to another writable location.
-    fn local_view_backings(
+    fn append_view_backings(
         &self,
         references: &mut DescriptorAnalysis<'_>,
         view: &DescriptorLocation,
         view_type: StructuralTypeId,
-    ) -> Option<Vec<DescriptorLocation>> {
+        regions: &mut Vec<DescriptorLocation>,
+    ) -> Option<()> {
         let types = self.types;
-        let mut regions = Vec::new();
-        for (source, path) in references.local_reference_homes(self.flow.id, self.at, view)? {
+        let homes = references.local_reference_homes(self.flow.id, self.at, view)?;
+        // Include the view itself, which the caller adds after its backings.
+        regions.reserve(homes.len() + 1);
+        for (source, path) in homes {
             if self.is_parameter(source)
                 || !path
                     .iter()
@@ -98,7 +142,7 @@ impl BorrowedCallFrame<'_> {
             }
             regions.push(types.descriptor_location(source, root, &path, None)?);
         }
-        Some(regions)
+        Some(())
     }
 
     pub(super) fn argument_writes(
@@ -129,6 +173,7 @@ impl BorrowedCallFrame<'_> {
         }
         let types = self.types;
         let mut regions = Vec::new();
+        let mut field_path = Vec::new();
         let mut borrows_package = false;
         for actual in arguments {
             let writes_self = match actual.access {
@@ -152,7 +197,7 @@ impl BorrowedCallFrame<'_> {
                 return None;
             }
             if is_view {
-                regions.extend(self.local_view_backings(references, &local, record.id)?);
+                self.append_view_backings(references, &local, record.id, &mut regions)?;
                 regions.push(local);
                 continue;
             }
@@ -186,9 +231,9 @@ impl BorrowedCallFrame<'_> {
                     }
                     continue;
                 }
-                let mut path = actual.path.clone();
-                path.push(Step::Field(field.identity));
-                if let Some(public) = crate::inline_descriptor_type(types, root, &path)
+                let field_step = Step::Field(field.identity);
+                let path = package_field_path(&actual.path, &field_step, &mut field_path);
+                if let Some(public) = crate::inline_descriptor_type(types, root, path)
                     && matches!(
                         public.shape,
                         StructuralTypeShape::Reference {
@@ -197,7 +242,7 @@ impl BorrowedCallFrame<'_> {
                         }
                     )
                 {
-                    let slot = types.descriptor_location(actual.place, root, &path, None)?;
+                    let slot = types.descriptor_location(actual.place, root, path, None)?;
                     for (source, home_path) in
                         references.local_reference_homes(self.flow.id, self.at, &slot)?
                     {
@@ -217,7 +262,7 @@ impl BorrowedCallFrame<'_> {
                     continue;
                 }
                 for (source, path) in
-                    field_homes(references, actual.place, &path, record.id, field.id)?
+                    field_homes(references, actual.place, path, record.id, field.id)?
                 {
                     // A runtime index needs the selector's original evaluation point.
                     if path.iter().any(|step| step.runtime_index().is_some()) {
@@ -241,8 +286,8 @@ impl BorrowedCallFrame<'_> {
         }
         Some(
             regions
-                .iter()
-                .map(|region| Some(DescriptorContentsQuery::from_location(region)))
+                .into_iter()
+                .map(|region| Some(DescriptorContentsQuery::from_location(&region)))
                 .collect(),
         )
     }
@@ -327,10 +372,11 @@ impl CallableValueProgram<'_> {
         let mut references =
             DescriptorAnalysis::with_reference_slots_indexed(types, &type_index, &self.graph);
         for (ordinal, flow) in self.graph.iter().enumerate() {
-            let Ok(i) = initializers.binary_search_by_key(&flow.id, |row| row.0) else {
+            let Ok(initializer_index) = initializers.binary_search_by_key(&flow.id, |row| row.0)
+            else {
                 continue;
             };
-            let fields = &initializers[i].1;
+            let fields = &initializers[initializer_index].1;
             if fields.is_empty() {
                 continue;
             }
