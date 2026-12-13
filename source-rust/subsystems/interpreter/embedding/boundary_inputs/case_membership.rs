@@ -590,18 +590,21 @@ pub(crate) fn active_projected_qualifications(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     root: &TerminalStructuralValue,
     cases: &impl CaseSelections,
-    rows: &[terminal_psi::StructuralPathQualification],
+    mut rows: Vec<terminal_psi::StructuralPathQualification>,
 ) -> Result<Vec<terminal_psi::StructuralPathQualification>, TerminalInterpretError> {
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut active = Vec::new();
-    for row in rows {
-        if case_projection_in_value_is_active(types, root, cases, &row.path)? {
-            active.push(row.clone());
+    // Keep the active prefix in encounter order. A swap moves the path
+    // with its row and leaves only discarded rows behind the prefix.
+    let mut kept = 0;
+    for index in 0..rows.len() {
+        if case_projection_in_value_is_active(types, root, cases, &rows[index].path)? {
+            if kept != index {
+                rows.swap(kept, index);
+            }
+            kept += 1;
         }
     }
-    Ok(active)
+    rows.truncate(kept);
+    Ok(rows)
 }
 
 pub(crate) fn case_projection_with_membership_is_active(
@@ -656,4 +659,70 @@ fn check_case_projection(
         }
     }
     Ok(true)
+}
+
+#[test]
+fn reference_qualifications_keep_active_paths_in_order_and_reject_missing_cases() {
+    use semantic_vocabulary::StructuralDomainId;
+    use terminal_psi::{
+        StructuralCaseDeclaration, StructuralMultiplicity, StructuralPathQualification,
+        TerminalIdentityIndex,
+    };
+
+    let case = |n| StructuralCaseId::new(n).unwrap();
+    let declaration = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(1).unwrap(),
+        identity: TerminalIdentityIndex(1),
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape: StructuralTypeShape::Sum {
+            cases: [case(1), case(2)]
+                .map(|id| StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id,
+                    identity: TerminalIdentityIndex(id.get() as u32),
+                    fields: Vec::new(),
+                })
+                .into(),
+        },
+    };
+    let root = TerminalStructuralValue {
+        structural_type: declaration.id,
+        opaque_identity: 7,
+        path: vec![StructuralPathSegment::FixedIndex(3)],
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+    };
+    let declarations = [declaration];
+    let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+    let cases = BTreeMap::from([(
+        StructuralRuntimePlace::from(&root),
+        StructuralCaseContents {
+            structural_type: root.structural_type,
+            case: case(2),
+        },
+    )]);
+    let row = |selected, domain| StructuralPathQualification {
+        path: vec![StructuralPathSegment::Case(case(selected))],
+        domain: StructuralDomainId::new(domain).unwrap(),
+    };
+    let filter = |rows| active_projected_qualifications(&types, &root, &cases, rows).unwrap();
+    assert!(filter(Vec::new()).is_empty());
+    assert!(filter(vec![row(1, 1)]).is_empty());
+    assert_eq!(
+        filter(vec![row(1, 1), row(2, 2), row(1, 3), row(2, 4)]),
+        [row(2, 2), row(2, 4)]
+    );
+    assert!(matches!(
+        active_projected_qualifications(&types, &root, &BTreeMap::new(), vec![row(1, 1)]),
+        Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+    ));
 }

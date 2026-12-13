@@ -78,10 +78,14 @@ machine test_capture_lookups_carrier_access_and_contracts()
         empty_row,
         empty_row
     ];
-    assert_condition(|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_first));
-    assert_condition(|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_middle));
-    assert_condition(|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_last));
-    assert_condition(!|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_missing));
+    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 0u64, @row_first));
+    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 1u64, @row_first));
+    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 1u64, @row_middle));
+    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 2u64, @row_last));
+    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_first));
+    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_middle));
+    assert_condition(|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_last));
+    assert_condition(!|capture|::contains_sorted_qualification(@sorted_rows, 3u64, @row_missing));
 
     let empty_domain: |capture|::StructuralDomainRecord = |capture|::empty_domain_record();
     let domain_1: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
@@ -142,15 +146,15 @@ machine test_capture_lookups_carrier_access_and_contracts()
         empty_domain,
         empty_domain
     ];
-    let dense_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(domains, 4u64, 2u64);
-    let sparse_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(domains, 4u64, 5u64);
-    let missing_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(domains, 4u64, 6u64);
+    let dense_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains, 4u64, 2u64);
+    let sparse_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains, 4u64, 5u64);
+    let missing_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(@domains, 4u64, 6u64);
     assert_condition(dense_hit.found && dense_hit.index == 1u64);
     assert_condition(sparse_hit.found && sparse_hit.index == 2u64);
     assert_condition(!missing_hit.found);
-    assert_condition(|capture|::domain_is_observable_for_shared_borrow(domains, 4u64, 1u64));
-    assert_condition(|capture|::domain_is_observable_for_shared_borrow(domains, 4u64, 2u64));
-    assert_condition(!|capture|::domain_is_observable_for_shared_borrow(domains, 4u64, 5u64));
+    assert_condition(|capture|::domain_is_observable_for_shared_borrow(@domains, 4u64, 1u64));
+    assert_condition(|capture|::domain_is_observable_for_shared_borrow(@domains, 4u64, 2u64));
+    assert_condition(!|capture|::domain_is_observable_for_shared_borrow(@domains, 4u64, 5u64));
 
     let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
     let field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
@@ -338,20 +342,38 @@ machine test_capture_lookups_carrier_access_and_contracts()
     let mut_contract_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW,
-        required_only,
+        @required_only,
         1u64,
-        required_only,
+        @required_only,
         1u64,
-        observed_pure_extra,
-        carrier_matches,
+        @observed_pure_extra,
+        @carrier_matches,
         2u64,
-        domains,
+        @domains,
         4u64,
         false,
         false,
         true
     );
     assert_condition(mut_contract_ok.ok);
+    // The required second row is outside the populated prefix of observed rows.
+    let missing: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        @observed_pure_extra,
+        2u64,
+        @observed_pure_extra,
+        2u64,
+        @observed_pure_extra,
+        @carrier_matches,
+        1u64,
+        @domains,
+        4u64,
+        false,
+        false,
+        true
+    );
+    assert_condition(!missing.ok && missing.error_code == |capture|::CAPTURE_ERR_REFERENCE_FORMATION);
 
     // Extra non-pure domain_5 is allowed on shared borrow but rejected on mutable borrow.
     let observed_impure: [|capture|::PathQualificationRow; 8] = [
@@ -367,14 +389,14 @@ machine test_capture_lookups_carrier_access_and_contracts()
     let shared_impure_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_SHARED_BORROW,
-        required_only,
+        @required_only,
         1u64,
-        required_only,
+        @required_only,
         1u64,
-        observed_impure,
-        carrier_matches,
+        @observed_impure,
+        @carrier_matches,
         2u64,
-        domains,
+        @domains,
         4u64,
         false,
         false,
@@ -383,14 +405,14 @@ machine test_capture_lookups_carrier_access_and_contracts()
     let mut_impure_fail: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW,
-        required_only,
+        @required_only,
         1u64,
-        required_only,
+        @required_only,
         1u64,
-        observed_impure,
-        carrier_matches,
+        @observed_impure,
+        @carrier_matches,
         2u64,
-        domains,
+        @domains,
         4u64,
         false,
         false,

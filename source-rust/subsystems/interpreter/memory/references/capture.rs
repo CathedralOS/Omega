@@ -1,4 +1,5 @@
 use super::*;
+use crate::boundary::structural_inputs::case_membership::active_projected_qualifications;
 
 fn contains_sorted_qualification(
     projected: &[terminal_psi::StructuralPathQualification],
@@ -944,13 +945,12 @@ impl TerminalExecution<'_> {
             projected_qualifications,
             &[StructuralPathSegment::Referent],
         );
-        let required_paths =
-            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-                &self.structural_types(),
-                &referent,
-                &self.array_initialization.cases(&self.structural_cases),
-                &required_paths,
-            )?;
+        let required_paths = active_projected_qualifications(
+            &self.structural_types(),
+            &referent,
+            &self.array_initialization.cases(&self.structural_cases),
+            required_paths,
+        )?;
         let memberships = self.program.intrinsic_memberships();
         for domain in &required_whole {
             if !referent.qualifications.contains(domain)
@@ -1006,13 +1006,13 @@ impl TerminalExecution<'_> {
             &[StructuralPathSegment::Referent],
             &mut required_projected,
         );
-        referent.projected_qualifications =
-            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-                &self.structural_types(),
-                &referent,
-                &self.array_initialization.cases(&self.structural_cases),
-                &referent.projected_qualifications,
-            )?;
+        let captured_paths = std::mem::take(&mut referent.projected_qualifications);
+        referent.projected_qualifications = active_projected_qualifications(
+            &self.structural_types(),
+            &referent,
+            &self.array_initialization.cases(&self.structural_cases),
+            captured_paths,
+        )?;
         let mut projected = Vec::new();
         terminal_psi::StructuralPathQualification::append_under(
             &referent.qualifications,
@@ -1035,7 +1035,7 @@ impl TerminalExecution<'_> {
                 .any(|row| !contains_sorted_qualification(&projected, row))
             || (access != StructuralAccess::SharedBorrow
                 && projected.iter().any(|row| {
-                    !required_projected.contains(row)
+                    !contains_sorted_qualification(&required_projected, row)
                         && !lookup_structural_domain(
                             &self.program.catalogs.types.structural_domains,
                             row.domain,
