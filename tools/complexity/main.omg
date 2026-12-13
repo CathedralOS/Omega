@@ -1,0 +1,1260 @@
+// Entry point, CLI argument parser, and pure-Omega advisory complexity
+// comparison runner (`tools/complexity/`).
+//
+// Runs locally via `omega run` or on LAN VMs via `mbx xtask vm` under
+// `~/omega-agent/bin/vm-heavy`, replacing the retired self-hosted GitHub
+// runner workflow. All outputs are advisory only and have no compiler
+// authority.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as prog_auth;
+use {system}/arguments.omg as args_svc;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/program_launch.omg as plaunch;
+
+use text.omg;
+
+const CMD_HELP: u64 = 0;
+const CMD_LIST: u64 = 1;
+const CMD_COMPARE: u64 = 2;
+const CMD_ERROR: u64 = 3;
+
+const MAX_TOKENS: u64 = 64;
+const TOKEN_CAP: u64 = 128;
+const FIXED_ENTRY_COUNT: u64 = 5;
+const MAX_EXTRA_PROJECTS: u64 = 3;
+const DEFAULT_ANALYSIS_LIMIT: u64 = 250000;
+const MAX_ANALYSIS_LIMIT: u64 = 2000000;
+const CAPTURE_CAP: u64 = 65536;
+
+data Token [copy] {
+    bytes: [u8; 128];
+    length: u64;
+}
+
+data ArgumentList {
+    items: [Token; 64];
+    count: u64;
+}
+
+data CompareConfig {
+    command: u64;
+    analysis_limit: u64;
+    target: [u8; 64];
+    target_len: u64;
+    baseline_rev: [u8; 64];
+    baseline_rev_len: u64;
+    candidate_rev: [u8; 64];
+    candidate_rev_len: u64;
+    out_dir: [u8; 128];
+    out_dir_len: u64;
+    extra_projects: [Token; 3];
+    extra_count: u64;
+}
+
+data LaunchInputs {
+    target: |text|::PathBuffer;
+    limit: |text|::PathBuffer;
+    entry: |text|::PathBuffer;
+    baseline_root: |text|::PathBuffer;
+    candidate_root: |text|::PathBuffer;
+}
+
+data RunnerState {
+    stdout_buf: [u8; 65536];
+    stderr_buf: [u8; 65536];
+    summary: |text|::TextBuffer;
+    launch_inputs: LaunchInputs;
+    artifact_path: |text|::PathBuffer;
+    exit_text: |text|::TextBuffer;
+    write_failed: bool;
+}
+
+machine fixture_project_path(
+) -> @[u8]
+    terminates?
+{
+    "source-rust/application/tests/fixtures/complexity/valid/traversal"
+}
+
+machine fixed_entry_name(
+    entry_index: u64
+) -> @[u8]
+    requires entry_index < FIXED_ENTRY_COUNT
+    terminates?
+{
+    transition entry_index {
+        0 -> "pairs",
+        1 -> "repeated",
+        2 -> "escape_lines",
+        3 -> "runner",
+        _ -> "main"
+    }
+}
+
+// Tokenize a raw OS command line (handling spaces, tabs, and `"..."` quotes).
+machine tokenize_command_line(
+    raw: @[u8],
+    output: @mutable ArgumentList
+)
+    terminates?
+{
+    output.count = 0;
+    skip_whitespace(raw, 0, output)
+
+    machine skip_whitespace(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList
+    )
+        requires position <= raw.length
+        terminates?
+    {
+        transition position < raw.length && output.count < MAX_TOKENS {
+            true -> check_whitespace(raw, position, output),
+            false -> {}
+        }
+    }
+
+    machine check_whitespace(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList
+    )
+        requires position < raw.length && output.count < MAX_TOKENS
+        terminates?
+    {
+        let byte_value: u8 = raw[position];
+        let token_index: u64 = output.count;
+        transition byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13 {
+            true -> skip_whitespace(raw, position + 1, output),
+            false -> start_token(raw, position, output, token_index)
+        }
+    }
+
+    machine start_token(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList,
+        token_index: u64
+    )
+        requires position < raw.length && token_index < MAX_TOKENS
+        terminates?
+    {
+        output.items[token_index].length = 0;
+        transition raw[position] == 34 {
+            true -> read_quoted(raw, position + 1, output, token_index),
+            false -> read_plain(raw, position, output, token_index)
+        }
+    }
+
+    machine read_quoted(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList,
+        token_index: u64
+    )
+        requires position <= raw.length && token_index < MAX_TOKENS
+        terminates?
+    {
+        transition position < raw.length {
+            true -> step_quoted(raw, position, output, token_index),
+            false -> finish_token(raw, position, output, token_index)
+        }
+    }
+
+    machine step_quoted(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList,
+        token_index: u64
+    )
+        requires position < raw.length && token_index < MAX_TOKENS
+        terminates?
+    {
+        let byte_value: u8 = raw[position];
+        transition byte_value == 34 {
+            true -> finish_token(raw, position + 1, output, token_index),
+            false -> {
+                push_token_byte(output, token_index, byte_value);
+                read_quoted(raw, position + 1, output, token_index)
+            }
+        }
+    }
+
+    machine read_plain(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList,
+        token_index: u64
+    )
+        requires position <= raw.length && token_index < MAX_TOKENS
+        terminates?
+    {
+        transition position < raw.length {
+            true -> step_plain(raw, position, output, token_index),
+            false -> finish_token(raw, position, output, token_index)
+        }
+    }
+
+    machine step_plain(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList,
+        token_index: u64
+    )
+        requires position < raw.length && token_index < MAX_TOKENS
+        terminates?
+    {
+        let byte_value: u8 = raw[position];
+        transition byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13 {
+            true -> finish_token(raw, position + 1, output, token_index),
+            false -> {
+                push_token_byte(output, token_index, byte_value);
+                read_plain(raw, position + 1, output, token_index)
+            }
+        }
+    }
+
+    machine push_token_byte(
+        output: @mutable ArgumentList,
+        token_index: u64,
+        byte_value: u8
+    )
+        requires token_index < MAX_TOKENS
+        terminates?
+    {
+        let current_len: u64 = output.items[token_index].length;
+        transition current_len < TOKEN_CAP {
+            true -> store_token_byte(output, token_index, current_len, byte_value),
+            false -> {}
+        }
+    }
+
+    machine store_token_byte(
+        output: @mutable ArgumentList,
+        token_index: u64,
+        offset: u64,
+        byte_value: u8
+    )
+        requires token_index < MAX_TOKENS && offset < TOKEN_CAP
+        terminates?
+    {
+        output.items[token_index].bytes[offset] = byte_value;
+        output.items[token_index].length = offset + 1;
+    }
+
+    machine finish_token(
+        raw: @[u8],
+        position: u64,
+        output: @mutable ArgumentList,
+        token_index: u64
+    )
+        requires position <= raw.length && token_index < MAX_TOKENS
+        terminates?
+    {
+        output.count = token_index + 1;
+        transition {
+            _ -> skip_whitespace(raw, position, output)
+        }
+    }
+}
+
+machine clamped_token_len(
+    token: @Token
+) -> u64
+    ensures result <= TOKEN_CAP
+    terminates?
+{
+    match token.length <= TOKEN_CAP {
+        true -> token.length,
+        false -> TOKEN_CAP
+    }
+}
+
+machine copy_into_64(
+    source: @[u8],
+    destination: @mutable [u8; 64]
+) -> u64
+    terminates?
+{
+    let copy_count: u64 = match source.length < 64 {
+        true -> source.length,
+        false -> 64
+    };
+    copy_loop(source, destination, 0, copy_count);
+    copy_count
+
+    machine copy_loop(
+        source: @[u8],
+        destination: @mutable [u8; 64],
+        index: u64,
+        copy_count: u64
+    )
+        requires copy_count <= 64 && copy_count <= source.length && index <= copy_count
+        terminates?
+    {
+        transition index < copy_count {
+            true -> copy_step(source, destination, index, copy_count),
+            false -> {}
+        }
+    }
+
+    machine copy_step(
+        source: @[u8],
+        destination: @mutable [u8; 64],
+        index: u64,
+        copy_count: u64
+    )
+        requires copy_count <= 64 && copy_count <= source.length && index < copy_count
+        terminates?
+    {
+        destination[index] = source[index];
+        transition {
+            _ -> copy_loop(source, destination, index + 1, copy_count)
+        }
+    }
+}
+
+machine copy_into_128(
+    source: @[u8],
+    destination: @mutable [u8; 128]
+) -> u64
+    terminates?
+{
+    let copy_count: u64 = match source.length < 128 {
+        true -> source.length,
+        false -> 128
+    };
+    copy_loop(source, destination, 0, copy_count);
+    copy_count
+
+    machine copy_loop(
+        source: @[u8],
+        destination: @mutable [u8; 128],
+        index: u64,
+        copy_count: u64
+    )
+        requires copy_count <= 128 && copy_count <= source.length && index <= copy_count
+        terminates?
+    {
+        transition index < copy_count {
+            true -> copy_step(source, destination, index, copy_count),
+            false -> {}
+        }
+    }
+
+    machine copy_step(
+        source: @[u8],
+        destination: @mutable [u8; 128],
+        index: u64,
+        copy_count: u64
+    )
+        requires copy_count <= 128 && copy_count <= source.length && index < copy_count
+        terminates?
+    {
+        destination[index] = source[index];
+        transition {
+            _ -> copy_loop(source, destination, index + 1, copy_count)
+        }
+    }
+}
+
+machine parse_arguments(
+    arguments: @ArgumentList,
+    config: @mutable CompareConfig
+)
+    terminates?
+{
+    config.command = CMD_HELP;
+    config.analysis_limit = DEFAULT_ANALYSIS_LIMIT;
+    config.target_len = copy_into_64("linux_x86_64", @mutable config.target);
+    config.baseline_rev_len = 0;
+    config.candidate_rev_len = 0;
+    config.out_dir_len = 0;
+    config.extra_count = 0;
+
+    // argv[0] is the program path; subcommand starts at index 1.
+    transition arguments.count <= 1 {
+        true -> {},
+        false -> parse_subcommand(arguments, config)
+    }
+
+    machine parse_subcommand(
+        arguments: @ArgumentList,
+        config: @mutable CompareConfig
+    )
+        requires arguments.count > 1
+        terminates?
+    {
+        let sub_token: Token = arguments.items[1];
+        let sub_len: u64 = clamped_token_len(@sub_token);
+        let subcommand: @[u8] = @sub_token.bytes[0..sub_len];
+        transition |text|::bytes_equal(subcommand, "help") || |text|::bytes_equal(subcommand, "--help") || |text|::bytes_equal(subcommand, "-h") {
+            true -> {
+                config.command = CMD_HELP;
+            },
+            false -> check_list(arguments, subcommand, config)
+        }
+    }
+
+    machine check_list(
+        arguments: @ArgumentList,
+        subcommand: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires arguments.count > 1
+        terminates?
+    {
+        transition |text|::bytes_equal(subcommand, "list") {
+            true ->
+                match arguments.count == 2 {
+                    true -> {
+                        config.command = CMD_LIST;
+                    },
+                    false -> {
+                        config.command = CMD_ERROR;
+                    }
+                },
+            false -> check_compare(arguments, subcommand, config)
+        }
+    }
+
+    machine check_compare(
+        arguments: @ArgumentList,
+        subcommand: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires arguments.count > 1
+        terminates?
+    {
+        transition |text|::bytes_equal(subcommand, "compare") {
+            true -> {
+                config.command = CMD_COMPARE;
+                parse_compare_flags(arguments, 2, config)
+            },
+            false -> {
+                config.command = CMD_ERROR;
+            }
+        }
+    }
+
+    machine parse_compare_flags(
+        arguments: @ArgumentList,
+        index: u64,
+        config: @mutable CompareConfig
+    )
+        terminates?
+    {
+        transition index < arguments.count && index < MAX_TOKENS {
+            true -> parse_one_flag(arguments, index, config),
+            false -> {}
+        }
+    }
+
+    machine parse_one_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        config: @mutable CompareConfig
+    )
+        requires index < arguments.count && index < MAX_TOKENS
+        terminates?
+    {
+        let flag_token: Token = arguments.items[index];
+        let flag_len: u64 = clamped_token_len(@flag_token);
+        let flag: @[u8] = @flag_token.bytes[0..flag_len];
+        transition |text|::bytes_equal(flag, "--help") || |text|::bytes_equal(flag, "-h") {
+            true -> {
+                config.command = CMD_HELP;
+            },
+            false -> match_value_flag(arguments, index, flag, config)
+        }
+    }
+
+    machine match_value_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < arguments.count && index < MAX_TOKENS
+        terminates?
+    {
+        transition index + 1 < arguments.count && index + 1 < MAX_TOKENS {
+            true -> {
+                let value_token: Token = arguments.items[index + 1];
+                let value_len: u64 = clamped_token_len(@value_token);
+                apply_value_flag(arguments, index, flag, @value_token.bytes[0..value_len], config)
+            },
+            false -> {
+                config.command = CMD_ERROR;
+            }
+        }
+    }
+
+    machine apply_value_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        transition |text|::bytes_equal(flag, "--target") {
+            true ->
+                match |text|::is_safe_label(value, 64) {
+                    true -> {
+                        config.target_len = copy_into_64(value, @mutable config.target);
+                        parse_compare_flags(arguments, index + 2, config)
+                    },
+                    false -> {
+                        config.command = CMD_ERROR;
+                    }
+                },
+            false -> check_limit_flag(arguments, index, flag, value, config)
+        }
+    }
+
+    machine check_limit_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        transition |text|::bytes_equal(flag, "--analysis-limit") {
+            true -> {
+                let parsed: |text|::ParsedCount = |text|::parse_u64_decimal(value);
+                transition parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
+                    true -> {
+                        config.analysis_limit = parsed.value;
+                        parse_compare_flags(arguments, index + 2, config)
+                    },
+                    false -> {
+                        config.command = CMD_ERROR;
+                    }
+                }
+            },
+            false -> check_baseline_rev_flag(arguments, index, flag, value, config)
+        }
+    }
+
+    machine check_baseline_rev_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        transition |text|::bytes_equal(flag, "--baseline-rev") {
+            true ->
+                match |text|::is_safe_label(value, 64) {
+                    true -> {
+                        config.baseline_rev_len = copy_into_64(value, @mutable config.baseline_rev);
+                        parse_compare_flags(arguments, index + 2, config)
+                    },
+                    false -> {
+                        config.command = CMD_ERROR;
+                    }
+                },
+            false -> check_candidate_rev_flag(arguments, index, flag, value, config)
+        }
+    }
+
+    machine check_candidate_rev_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        transition |text|::bytes_equal(flag, "--candidate-rev") {
+            true ->
+                match |text|::is_safe_label(value, 64) {
+                    true -> {
+                        config.candidate_rev_len = copy_into_64(value, @mutable config.candidate_rev);
+                        parse_compare_flags(arguments, index + 2, config)
+                    },
+                    false -> {
+                        config.command = CMD_ERROR;
+                    }
+                },
+            false -> check_out_flag(arguments, index, flag, value, config)
+        }
+    }
+
+    machine check_out_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        transition |text|::bytes_equal(flag, "--out") {
+            true ->
+                match value.length > 0 && value.length <= 128 && |byte_obs|::no_nul(value) {
+                    true -> {
+                        config.out_dir_len = copy_into_128(value, @mutable config.out_dir);
+                        parse_compare_flags(arguments, index + 2, config)
+                    },
+                    false -> {
+                        config.command = CMD_ERROR;
+                    }
+                },
+            false -> check_extra_flag(arguments, index, flag, value, config)
+        }
+    }
+
+    machine check_extra_flag(
+        arguments: @ArgumentList,
+        index: u64,
+        flag: @[u8],
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        transition |text|::bytes_equal(flag, "--extra") {
+            true -> add_extra_project(arguments, index, value, config),
+            false -> {
+                config.command = CMD_ERROR;
+            }
+        }
+    }
+
+    machine add_extra_project(
+        arguments: @ArgumentList,
+        index: u64,
+        value: @[u8],
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS
+        terminates?
+    {
+        let slot: u64 = config.extra_count;
+        transition slot < MAX_EXTRA_PROJECTS && |text|::is_valid_sample_project(value) {
+            true -> store_extra_project(arguments, index, value, slot, config),
+            false -> {
+                config.command = CMD_ERROR;
+            }
+        }
+    }
+
+    machine store_extra_project(
+        arguments: @ArgumentList,
+        index: u64,
+        value: @[u8],
+        slot: u64,
+        config: @mutable CompareConfig
+    )
+        requires index < MAX_TOKENS && slot < MAX_EXTRA_PROJECTS
+        terminates?
+    {
+        config.extra_projects[slot].length = copy_into_128(value, @mutable config.extra_projects[slot].bytes);
+        config.extra_count = slot + 1;
+        transition {
+            _ -> parse_compare_flags(arguments, index + 2, config)
+        }
+    }
+}
+
+machine print_help()
+    reaches |proc_auth|::StandardOutput
+    terminates?
+{
+    |console|::Console::write_line("usage: omega_complexity_report <list | compare [options]>");
+    |console|::Console::write_line("");
+    |console|::Console::write_line("Commands:");
+    |console|::Console::write_line("  list     List the five fixed traversal fixture entries");
+    |console|::Console::write_line("  compare  Compare baseline and candidate trees via /tools/omega");
+    |console|::Console::write_line("");
+    |console|::Console::write_line("Compare options:");
+    |console|::Console::write_line("  --target <name>                Target profile (default: linux_x86_64)");
+    |console|::Console::write_line("  --analysis-limit <steps>       Exploration step bound (1..=2000000, default: 250000)");
+    |console|::Console::write_line("  --baseline-rev <rev>           Optional baseline revision label for header and revisions file");
+    |console|::Console::write_line("  --candidate-rev <rev>          Optional candidate revision label for header and revisions file");
+    |console|::Console::write_line("  --extra <samples/programs/g/p> Optional changed sample project (repeatable, max 3)");
+    |console|::Console::write_line("  --out <dir>                    Optional writable mount directory for evidence artifacts");
+}
+
+machine run_list()
+    reaches |proc_auth|::StandardOutput
+    terminates?
+{
+    |console|::Console::write_line("Fixed advisory complexity entries (source-rust/application/tests/fixtures/complexity/valid/traversal):");
+    |console|::Console::write_line("  pairs");
+    |console|::Console::write_line("  repeated");
+    |console|::Console::write_line("  escape_lines");
+    |console|::Console::write_line("  runner");
+    |console|::Console::write_line("  main");
+}
+
+machine write_file_bytes(
+    path: @[u8],
+    content: @[u8]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition path.length > 0 && |byte_obs|::no_nul(path) {
+        true -> blocks? do_write(path, content),
+        false -> false
+    }
+
+    machine do_write(
+        path: @[u8],
+        content: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
+        match opened {
+            |fs|::OpenResult::Ok { file } -> {
+                let wrote_ok: bool = match content.length > 0 {
+                    true -> blocks? write_all(file, content, 0),
+                    false -> true
+                };
+                _ = blocks? |fs|::Filesystem::close(file);
+                wrote_ok
+            },
+            _ -> false
+        }
+    }
+
+    machine write_all(
+        file: |fs|::File,
+        content: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= content.length
+        blocks?
+        reaches |fs_auth|::FilesystemContentWrite
+        terminates?
+    {
+        transition offset < content.length {
+            true -> blocks? write_step(file, content, offset),
+            false -> true
+        }
+    }
+
+    machine write_step(
+        file: |fs|::File,
+        content: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset < content.length
+        blocks?
+        reaches |fs_auth|::FilesystemContentWrite
+        terminates?
+    {
+        let write_result: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @content[offset..content.length]);
+        match write_result {
+            |fs|::IoResult::Ok { count } ->
+                match count > 0 && count <= content.length - offset {
+                    true -> blocks? write_all(file, content, offset + count),
+                    false -> false
+                },
+            _ -> false
+        }
+    }
+}
+
+machine build_artifact_path(
+    out_dir: @[u8],
+    project: @[u8],
+    entry: @[u8],
+    extension: @[u8],
+    destination: @mutable |text|::PathBuffer
+)
+    terminates?
+{
+    |text|::path_clear(destination);
+    |text|::path_push_bytes(destination, out_dir);
+    |text|::path_push_byte(destination, 47);
+    |text|::path_push_slug(destination, project);
+    |text|::path_push_byte(destination, 45);
+    |text|::path_push_bytes(destination, entry);
+    |text|::path_push_bytes(destination, extension);
+}
+
+machine save_entry_artifacts(
+    config: @CompareConfig,
+    project: @[u8],
+    entry: @[u8],
+    captured: |plaunch|::CapturedRunResult,
+    state: @mutable RunnerState
+)
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    let dir_len: u64 = config.out_dir_len;
+    transition dir_len > 0 && dir_len <= 128 {
+        true -> blocks? write_artifacts(@config.out_dir[0..dir_len], project, entry, captured, state),
+        false -> {}
+    }
+
+    machine write_artifacts(
+        out_dir: @[u8],
+        project: @[u8],
+        entry: @[u8],
+        captured: |plaunch|::CapturedRunResult,
+        state: @mutable RunnerState
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let stdout_len: u64 = match captured.stdout_len <= CAPTURE_CAP {
+            true -> captured.stdout_len,
+            false -> CAPTURE_CAP
+        };
+        let stderr_len: u64 = match captured.stderr_len <= CAPTURE_CAP {
+            true -> captured.stderr_len,
+            false -> CAPTURE_CAP
+        };
+
+        build_artifact_path(out_dir, project, entry, ".txt", @mutable state.artifact_path);
+        let txt_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stdout_buf[0..stdout_len]);
+
+        build_artifact_path(out_dir, project, entry, ".err", @mutable state.artifact_path);
+        let err_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stderr_buf[0..stderr_len]);
+
+        |text|::buffer_clear(@mutable state.exit_text);
+        match captured.outcome {
+            |plaunch|::RunResult::Exited { status } -> {
+                |text|::buffer_push_u64(@mutable state.exit_text, status as u64);
+                |text|::buffer_push_byte(@mutable state.exit_text, 10);
+            },
+            |plaunch|::RunResult::TimedOut -> {
+                |text|::buffer_push_bytes(@mutable state.exit_text, "124\n");
+            },
+            |plaunch|::RunResult::AbnormalExit -> {
+                |text|::buffer_push_bytes(@mutable state.exit_text, "137\n");
+            },
+            _ -> {
+                |text|::buffer_push_bytes(@mutable state.exit_text, "127\n");
+            }
+        };
+        build_artifact_path(out_dir, project, entry, ".exit", @mutable state.artifact_path);
+        let exit_len: u64 = match
+        state.exit_text.length <= |text|::TEXT_BUF_CAP {
+            true -> state.exit_text.length, false -> |text|::TEXT_BUF_CAP
+        }
+        ;
+        let exit_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.exit_text.bytes[0..exit_len]);
+
+        transition txt_ok && err_ok && exit_ok {
+            true -> {},
+            false -> {
+                state.write_failed = true;
+            }
+        }
+    }
+}
+
+machine run_one_comparison(
+    config: @CompareConfig,
+    project: @[u8],
+    entry: @[u8],
+    use_machine_flag: bool,
+    extra_slot: u64,
+    state: @mutable RunnerState
+)
+    blocks?
+    reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    |text|::path_clear(@mutable state.launch_inputs.baseline_root);
+    |text|::path_clear(@mutable state.launch_inputs.candidate_root);
+    match use_machine_flag {
+        true -> {
+            |text|::path_push_bytes(@mutable state.launch_inputs.baseline_root, "baseline_traversal/build.omg");
+            |text|::path_push_bytes(@mutable state.launch_inputs.candidate_root, "candidate_traversal/build.omg");
+        },
+        false ->
+            match extra_slot {
+                0 -> {
+                    |text|::path_push_bytes(@mutable state.launch_inputs.baseline_root, "baseline_extra_1/build.omg");
+                    |text|::path_push_bytes(@mutable state.launch_inputs.candidate_root, "candidate_extra_1/build.omg");
+                },
+                1 -> {
+                    |text|::path_push_bytes(@mutable state.launch_inputs.baseline_root, "baseline_extra_2/build.omg");
+                    |text|::path_push_bytes(@mutable state.launch_inputs.candidate_root, "candidate_extra_2/build.omg");
+                },
+                _ -> {
+                    |text|::path_push_bytes(@mutable state.launch_inputs.baseline_root, "baseline_extra_3/build.omg");
+                    |text|::path_push_bytes(@mutable state.launch_inputs.candidate_root, "candidate_extra_3/build.omg");
+                }
+            }
+    };
+
+    |text|::path_clear(@mutable state.launch_inputs.entry);
+    |text|::path_push_bytes(@mutable state.launch_inputs.entry, entry);
+
+    let captured: |plaunch|::CapturedRunResult = blocks? launch_complexity(
+        use_machine_flag,
+        @state.launch_inputs,
+        @mutable state.stdout_buf[..],
+        @mutable state.stderr_buf[..]
+    );
+
+    blocks? save_entry_artifacts(config, project, entry, captured, state);
+
+    let stdout_len: u64 = match captured.stdout_len <= CAPTURE_CAP {
+        true -> captured.stdout_len,
+        false -> CAPTURE_CAP
+    };
+    let stdout_slice: @[u8] = @state.stdout_buf[0..stdout_len];
+    let verdict: @[u8] = match captured.outcome {
+        |plaunch|::RunResult::Exited { status } -> |text|::classify_verdict(status, stdout_slice),
+        |plaunch|::RunResult::TimedOut -> "Timed out",
+        _ -> "Unavailable"
+    };
+    let status_eligible: bool = match captured.outcome {
+        |plaunch|::RunResult::Exited { status } -> status <= 1 && !|text|::bytes_equal(verdict, "Unavailable"),
+        _ -> false
+    };
+    let maxima: |text|::MaximaExtract = match status_eligible {
+        true -> |text|::extract_maxima(stdout_slice),
+        false -> |text|::MaximaExtract {
+                has_baseline: false,
+                baseline_value: 0,
+                has_candidate: false,
+                candidate_value: 0
+            }
+    };
+
+    |text|::buffer_push_bytes(@mutable state.summary, "| ");
+    |text|::buffer_push_bytes(@mutable state.summary, project);
+    |text|::buffer_push_bytes(@mutable state.summary, " | ");
+    |text|::buffer_push_bytes(@mutable state.summary, entry);
+    |text|::buffer_push_bytes(@mutable state.summary, " | ");
+    match maxima.has_baseline {
+        true -> |text|::buffer_push_u64(@mutable state.summary, maxima.baseline_value),
+        false -> |text|::buffer_push_bytes(@mutable state.summary, "—")
+    };
+    |text|::buffer_push_bytes(@mutable state.summary, " | ");
+    match maxima.has_candidate {
+        true -> |text|::buffer_push_u64(@mutable state.summary, maxima.candidate_value),
+        false -> |text|::buffer_push_bytes(@mutable state.summary, "—")
+    };
+    |text|::buffer_push_bytes(@mutable state.summary, " | ");
+    |text|::buffer_push_bytes(@mutable state.summary, verdict);
+    |text|::buffer_push_bytes(@mutable state.summary, " |\n");
+}
+
+machine launch_complexity(
+    use_machine_flag: bool,
+    inputs: @LaunchInputs,
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8]
+) -> |plaunch|::CapturedRunResult
+    blocks?
+    reaches |prog_auth|::ProgramLaunch
+    terminates?
+{
+    let target_slice: @[u8] = @inputs.target.bytes[0..inputs.target.length];
+    let limit_slice: @[u8] = @inputs.limit.bytes[0..inputs.limit.length];
+    let entry_slice: @[u8] = @inputs.entry.bytes[0..inputs.entry.length];
+    let base_slice: @[u8] = @inputs.baseline_root.bytes[0..inputs.baseline_root.length];
+    let cand_slice: @[u8] = @inputs.candidate_root.bytes[0..inputs.candidate_root.length];
+
+    transition use_machine_flag {
+        true -> {
+            let child_args: [@[u8]; 11] = [
+                "source",
+                "complexity",
+                "--target",
+                target_slice,
+                "--analysis-limit",
+                limit_slice,
+                "--machine",
+                entry_slice,
+                "--compare",
+                base_slice,
+                cand_slice
+            ];
+            blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @child_args[..], 0, stdout_buf, stderr_buf)
+        },
+        false -> {
+            let child_args: [@[u8]; 9] = [
+                "source",
+                "complexity",
+                "--target",
+                target_slice,
+                "--analysis-limit",
+                limit_slice,
+                "--compare",
+                base_slice,
+                cand_slice
+            ];
+            blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @child_args[..], 0, stdout_buf, stderr_buf)
+        }
+    }
+}
+
+machine run_compare(
+    config: @CompareConfig,
+    state: @mutable RunnerState
+) -> i32
+    blocks?
+    reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    state.write_failed = false;
+
+    let target_len: u64 = match config.target_len <= 64 {
+        true -> config.target_len,
+        false -> 64
+    };
+    |text|::path_clear(@mutable state.launch_inputs.target);
+    |text|::path_push_bytes(@mutable state.launch_inputs.target, @config.target [0..target_len]);
+
+    |text|::buffer_clear(@mutable state.exit_text);
+    |text|::buffer_push_u64(@mutable state.exit_text, config.analysis_limit);
+    |text|::path_clear(@mutable state.launch_inputs.limit);
+    |text|::path_push_bytes(@mutable state.launch_inputs.limit, @state.exit_text.bytes[0..state.exit_text.length]);
+
+    |text|::buffer_clear(@mutable state.summary);
+    |text|::buffer_push_bytes(@mutable state.summary, "### Advisory Psi work per invocation\n");
+    append_revision_line(config, @mutable state.summary);
+    append_parameters_line(config, @mutable state.summary);
+    |text|::buffer_push_bytes(
+        @mutable state.summary,
+        "Five fixed entries plus up to three changed baseline samples at samples/programs/group/project. New or deeper projects are outside this report.\n"
+    );
+    |text|::buffer_push_bytes(
+        @mutable state.summary,
+        "A dash means there is no numeric maximum. Compiler and library changes in the candidate are outside this comparison.\n"
+    );
+    |text|::buffer_push_bytes(
+        @mutable state.summary,
+        "Ceilings are bounds. A change calls for review. See the saved evidence files for expressions and diagnostics.\n\n"
+    );
+    |text|::buffer_push_bytes(@mutable state.summary, "| Project | Entry | Base maximum | Head maximum | Result |\n");
+    |text|::buffer_push_bytes(@mutable state.summary, "| --- | --- | ---: | ---: | --- |\n");
+
+    blocks? write_revisions_file(config, state);
+    blocks? run_fixed_entries(config, 0, state);
+    blocks? run_extra_entries(config, 0, state);
+    blocks? write_summary_file(config, state);
+
+    |console|::Console::write(@state.summary.bytes[0..state.summary.length]);
+    match state.write_failed {
+        true -> 1,
+        false -> 0
+    }
+
+    machine append_revision_line(
+        config: @CompareConfig,
+        summary: @mutable |text|::TextBuffer
+    )
+        terminates?
+    {
+        let base_len: u64 = config.baseline_rev_len;
+        let cand_len: u64 = config.candidate_rev_len;
+        transition base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
+            true -> {
+                |text|::buffer_push_bytes(summary, "Base analyzer and library ");
+                |text|::buffer_push_bytes(summary, @config.baseline_rev[0..base_len]);
+                |text|::buffer_push_bytes(summary, ". Candidate ");
+                |text|::buffer_push_bytes(summary, @config.candidate_rev[0..cand_len]);
+                |text|::buffer_push_bytes(summary, ".\n");
+            },
+            false -> {}
+        }
+    }
+
+    machine append_parameters_line(
+        config: @CompareConfig,
+        summary: @mutable |text|::TextBuffer
+    )
+        terminates?
+    {
+        let target_len: u64 = match config.target_len <= 64 {
+            true -> config.target_len,
+            false -> 64
+        };
+        |text|::buffer_push_bytes(summary, "Target ");
+        |text|::buffer_push_bytes(summary, @config.target [0..target_len]);
+        |text|::buffer_push_bytes(summary, ", schedule 1, ");
+        |text|::buffer_push_u64(summary, config.analysis_limit);
+        |text|::buffer_push_bytes(summary, " steps per entry.\n");
+    }
+
+    machine write_revisions_file(
+        config: @CompareConfig,
+        state: @mutable RunnerState
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let dir_len: u64 = config.out_dir_len;
+        let base_len: u64 = config.baseline_rev_len;
+        let cand_len: u64 = config.candidate_rev_len;
+        transition dir_len > 0 && dir_len <= 128 && base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
+            true -> {
+                |text|::path_clear(@mutable state.artifact_path);
+                |text|::path_push_bytes(@mutable state.artifact_path, @config.out_dir[0..dir_len]);
+                |text|::path_push_bytes(@mutable state.artifact_path, "/revisions");
+
+                |text|::buffer_clear(@mutable state.exit_text);
+                |text|::buffer_push_bytes(@mutable state.exit_text, @config.baseline_rev[0..base_len]);
+                |text|::buffer_push_byte(@mutable state.exit_text, 10);
+                |text|::buffer_push_bytes(@mutable state.exit_text, @config.candidate_rev[0..cand_len]);
+                |text|::buffer_push_byte(@mutable state.exit_text, 10);
+
+                let wrote_ok: bool = blocks? write_file_bytes(
+                    @state.artifact_path.bytes[0..state.artifact_path.length],
+                    @state.exit_text.bytes[0..state.exit_text.length]
+                );
+                match wrote_ok {
+                    true -> {},
+                    false -> {
+                        state.write_failed = true;
+                    }
+                };
+            },
+            false -> {}
+        }
+    }
+
+    machine write_summary_file(
+        config: @CompareConfig,
+        state: @mutable RunnerState
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let dir_len: u64 = config.out_dir_len;
+        transition dir_len > 0 && dir_len <= 128 {
+            true -> {
+                |text|::path_clear(@mutable state.artifact_path);
+                |text|::path_push_bytes(@mutable state.artifact_path, @config.out_dir[0..dir_len]);
+                |text|::path_push_bytes(@mutable state.artifact_path, "/summary.md");
+                let wrote_ok: bool = blocks? write_file_bytes(
+                    @state.artifact_path.bytes[0..state.artifact_path.length],
+                    @state.summary.bytes[0..state.summary.length]
+                );
+                match wrote_ok {
+                    true -> {},
+                    false -> {
+                        state.write_failed = true;
+                    }
+                };
+            },
+            false -> {}
+        }
+    }
+
+    machine run_fixed_entries(
+        config: @CompareConfig,
+        entry_index: u64,
+        state: @mutable RunnerState
+    )
+        requires entry_index <= FIXED_ENTRY_COUNT
+        blocks?
+        reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition entry_index < FIXED_ENTRY_COUNT {
+            true -> {
+                blocks? run_one_comparison(config, fixture_project_path(), fixed_entry_name(entry_index), true, 0, state);
+                blocks? run_fixed_entries(config, entry_index + 1, state)
+            },
+            false -> {}
+        }
+    }
+
+    machine run_extra_entries(
+        config: @CompareConfig,
+        extra_index: u64,
+        state: @mutable RunnerState
+    )
+        requires extra_index <= MAX_EXTRA_PROJECTS
+        blocks?
+        reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition extra_index < config.extra_count && extra_index < MAX_EXTRA_PROJECTS {
+            true -> blocks? run_one_extra(config, extra_index, state),
+            false -> {}
+        }
+    }
+
+    machine run_one_extra(
+        config: @CompareConfig,
+        extra_index: u64,
+        state: @mutable RunnerState
+    )
+        requires extra_index < MAX_EXTRA_PROJECTS
+        blocks?
+        reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let project_token: Token = config.extra_projects[extra_index];
+        let project_len: u64 = clamped_token_len(@project_token);
+        blocks? run_one_comparison(config, @project_token.bytes[0..project_len], "default", false, extra_index, state);
+        blocks? run_extra_entries(config, extra_index + 1, state)
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable raw_command_line: [u8; 4096];
+    let command_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_command_line);
+    mutable arguments: ArgumentList;
+    tokenize_command_line(@raw_command_line[0..command_len], @mutable arguments);
+
+    mutable config: CompareConfig;
+    parse_arguments(@arguments, @mutable config);
+
+    mutable state: RunnerState;
+    let exit_code: i32 = match config.command {
+        1 -> {
+            run_list();
+            0
+        },
+        2 -> blocks? run_compare(@config, @mutable state),
+        3 -> {
+            |console|::Console::write_line("complexity report error: invalid arguments");
+            print_help();
+            2
+        },
+        _ -> {
+            print_help();
+            0
+        }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+}

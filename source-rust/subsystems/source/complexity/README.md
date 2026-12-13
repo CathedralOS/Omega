@@ -59,33 +59,33 @@ IDs, so renumbering can prompt review. It ignores exploration steps. A higher
 ceiling alone does not establish a runtime regression. Without `--compare`
 an unknown report remains a successful advisory query.
 
-## Pull request reports
+## LAN VM advisory reports
 
-The [advisory workflow](../../../../.github/workflows/complexity.yml) runs on
-open, updated, reopened and ready-for-review pull requests to `main` from
-this repository. It skips drafts and forks. Open **Complexity advisory**
-in Actions for the table and the seven-day evidence artifact. Required
-admission runs independently. A busy or unavailable Linux x86-64 LAN
-runner can delay or prevent a report. A missing report says nothing about
-regressions.
+Advisory cross-revision complexity reports run on the LAN VMs via
+`mbx xtask vm complexity` (under `~/omega-agent/bin/vm-heavy`) or directly
+via the pure-Omega [complexity runner](../../../../tools/complexity/README.md)
+(`tools/complexity/build.omg`) with `omega run`. Required `admission` CI runs
+independently on GitHub without compiling Rust or requiring self-hosted GitHub
+runners. A missing report says nothing about regressions.
 
-The workflow builds the pull request's base commit once with `mbx`. Both
-trees use that executable and its bundled library. This measures changes
-to the selected programs. It cannot measure the effects of a proposed
-compiler or bundled library change. For those, run each executable on
-the same program and compare the reports and execution separately.
+Build the baseline commit once with `mbx build --release --locked -p omega`.
+Both trees use that executable and its bundled library (`OMEGA_LIBRARY_ROOT`).
+This measures changes to the selected programs. It cannot measure the effects
+of a proposed compiler or bundled library change. For those, run each
+executable on the same program and compare the reports and execution separately.
 
 The five fixed entries are `pairs`, `repeated`, `escape_lines`, `runner`
-and `main` in the traversal fixture. The job also selects up to three
-changed baseline projects at `samples/programs/<group>/<project>/build.omg`
-in shell glob order, using their default entry. New projects, deeper
-projects and changes to dependencies outside those directories do not
-trigger extra comparisons. This sample is deliberately small.
+and `main` in the traversal fixture. The runner also accepts up to three
+changed baseline projects at `samples/programs/<group>/<project>` via
+`--extra`, using their default entry. New projects, deeper projects and
+changes to dependencies outside those directories do not trigger extra
+comparisons. This sample is deliberately small.
 
 Use the two commits in `revisions` for local reproduction. With the two
 trees in `baseline` and `candidate` and the release CLI built in `baseline`,
-run the following from their parent directory. Omit `--machine` for the
-default entry.
+run either the [pure-Omega runner](../../../../tools/complexity/README.md) or a
+direct single-entry comparison from their parent directory. Omit `--machine`
+for the default entry.
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$PWD/baseline/source/library"
@@ -97,9 +97,10 @@ timeout -k 5 90 baseline/target/release/omega source complexity --target linux_x
 A dash means there is no numeric maximum to display. Check the raw
 expressions, input positions, work schedule and call sites before drawing
 conclusions. A change in coverage, an unavailable entry or incomplete
-evidence needs separate investigation. The artifact keeps stdout, stderr
-and exit status for each comparison. Compare measured work on fixed
-inputs and profile representative runs before proposing an optimization.
+evidence needs separate investigation. When `--out` is passed, the runner keeps
+stdout, stderr and exit status for each comparison alongside `summary.md`.
+Compare measured work on fixed inputs and profile representative runs before
+proposing an optimization.
 
 Tracking is conservative. A backedge that swaps shared views can yield an
 unknown result even when the views are unused. No report can authorize
