@@ -6,6 +6,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as checker;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_runtime_ops.omg as runtime;
 use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as optimizer;
 use pipeline/03_check/08_checked-psi-to-published-psi/publish.omg as publication;
 use {compiler_foundation}/check_state.omg as cst;
@@ -1469,6 +1470,40 @@ machine check_restore_cannot_prove_wake(
     require_true(|sync_extract|::extract_terminal_machine_sync(ir, 0, @mutable summary) && !summary.has_masked_cycle);
     ir.inst_flags[2] = |psi|::INST_ERASED;
     require_true(|sync_extract|::extract_terminal_machine_sync(ir, 0, @mutable summary) && summary.has_masked_cycle);
+}
+
+// A single bitwise OR of the nine tags below is OP_RUN_INIT, which must
+// take the conservative path. Publication must also replace a previous flag.
+machine check_argument_tag_frame(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.decl_id = 1;
+    cs.ok = true;
+    cs.param_write_mask = 1;
+    instruction(ir, |psi|::OP_NOP, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_GET_TAG, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_CASE_PAYLOAD, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_EMBED, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_MATH_BINOP, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_SELECT, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    let writes: u8 = |arena|::WFRAMEF_PUBLISHED | |arena|::WFRAMEF_HAS_MUT;
+    |runtime|::publish_write_frame(prog, ir, cs);
+    require_true(prog.write_frames.frame_flags[1] == (writes | |ptab|::WFRAMEF_PRESERVES_TAGS));
+    ir.insts[9].op = |psi|::OP_RUN_INIT;
+    |runtime|::publish_write_frame(prog, ir, cs);
+    require_true(prog.write_frames.frame_flags[1] == writes);
+    require_true(prog.write_frames.param_write_mask[1] == 1);
 }
 
 // A body without synchronization must not authorize newly inserted waits.
