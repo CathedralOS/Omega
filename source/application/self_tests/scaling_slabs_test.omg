@@ -45,7 +45,6 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
-use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader_stream.omg as paths;
 use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader_pool.omg as pl_pool;
