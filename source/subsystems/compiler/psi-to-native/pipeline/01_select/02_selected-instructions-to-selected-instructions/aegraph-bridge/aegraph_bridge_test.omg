@@ -7,11 +7,13 @@ use visibility.omg as vis;
 use placement.omg as pl;
 use flow_dominance.omg as fd;
 use shift_catalog_and_call_literal.omg as sc;
+use replay_audit.omg as ra;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
     flow_ws: |fd|::FlowWorkspace;
     shift_ws: |sc|::ShiftWorkspace;
+    replay_ws: |ra|::ReplayAuditWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -1729,4 +1731,291 @@ machine test_shift_catalog_and_dominating_call_literal(
         @mutable bufs.flow_ws
     );
     require_true(!cl_bypass.found);
+}
+
+machine mk_contract_row(
+    serial: u64,
+    machine_id: u64,
+    instruction_id: u32,
+    contract_ordinal: u64,
+    traversal_position: u64,
+    root_owner_id: u64,
+    path_start: u64,
+    path_len: u64,
+    target_id: u64,
+    payload_lo: u64
+) -> |ra|::ContractRecord {
+    |ra|::ContractRecord {
+        serial: serial,
+        machine_id: machine_id,
+        instruction_id: instruction_id,
+        contract_ordinal: contract_ordinal,
+        traversal_position: traversal_position,
+        root_site_kind: |ra|::SITE_KIND_OPERATION,
+        root_owner_id: root_owner_id,
+        root_extra: 0u32,
+        path_start: path_start,
+        path_len: path_len,
+        target_kind: |ra|::TARGET_KIND_MACHINE,
+        target_id: target_id,
+        payload_hash_lo: payload_lo,
+        payload_hash_hi: 0x9e3779b97f4a7c15u64
+    }
+}
+
+public machine test_replay_outputs_and_origins_audit(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. `outputs.rs::different_architectures_can_finish_in_reverse_order` + latest prior visit selection.
+    //    Target 1 owns (0 -> 5, visit at 2 for machine 7); Target 0 owns (1 -> 4, visit at 3 for machine 9).
+    let plans_rev: [|ra|::StagePlanRecord; 4] = [
+        |ra|::StagePlanRecord {
+            serial: 0u64,
+            owner: 0u64,
+            target_index: 1u64,
+            function_count: 1u64
+        },
+        |ra|::StagePlanRecord {
+            serial: 5u64,
+            owner: 0u64,
+            target_index: 1u64,
+            function_count: 1u64
+        },
+        |ra|::StagePlanRecord {
+            serial: 1u64,
+            owner: 1u64,
+            target_index: 0u64,
+            function_count: 1u64
+        },
+        |ra|::StagePlanRecord {
+            serial: 4u64,
+            owner: 1u64,
+            target_index: 0u64,
+            function_count: 1u64
+        }
+    ];
+    let visits_rev: [|ra|::FunctionObservationRecord; 2] = [
+        |ra|::FunctionObservationRecord {
+            serial: 2u64,
+            machine_id: 7u64,
+            target_index: 1u64,
+            values_start: 0u64,
+            values_len: 1u64
+        },
+        |ra|::FunctionObservationRecord {
+            serial: 3u64,
+            machine_id: 9u64,
+            target_index: 0u64,
+            values_start: 1u64,
+            values_len: 1u64
+        }
+    ];
+    let visit_vals_rev: [|ra|::ScalarObservation; 2] = [
+        |ra|::ScalarObservation {
+            origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
+            has_literal: true,
+            literal_word: 3u64,
+            crossed_block: false
+        },
+        |ra|::ScalarObservation {
+            origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
+            has_literal: true,
+            literal_word: 99u64,
+            crossed_block: true
+        }
+    ];
+    let outputs_rev: [|ra|::FunctionObservationRecord; 2] = [
+        |ra|::FunctionObservationRecord {
+            serial: 5u64,
+            machine_id: 7u64,
+            target_index: 1u64,
+            values_start: 0u64,
+            values_len: 1u64
+        },
+        |ra|::FunctionObservationRecord {
+            serial: 4u64,
+            machine_id: 9u64,
+            target_index: 0u64,
+            values_start: 1u64,
+            values_len: 1u64
+        }
+    ];
+    let output_vals_rev: [|ra|::ScalarObservation; 2] = [
+        |ra|::ScalarObservation {
+            origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
+            has_literal: true,
+            literal_word: 3u64,
+            crossed_block: true
+        },
+        |ra|::ScalarObservation {
+            origin_kind: |ra|::SCALAR_ORIGIN_TRANSPORT,
+            has_literal: true,
+            literal_word: 99u64,
+            crossed_block: true
+        }
+    ];
+    let res_rev: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs(
+        @plans_rev[..],
+        @visits_rev[..],
+        @visit_vals_rev[..],
+        @outputs_rev[..],
+        @output_vals_rev[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(res_rev.status == |ra|::AUDIT_STATUS_OK && res_rev.checked_functions == 2u64);
+    require_true(res_rev.totals.checked == 2u64 && res_rev.totals.literals == 2u64);
+    require_true(res_rev.totals.crossing_at_visit == 1u64 && res_rev.totals.local_to_crossing == 1u64);
+    require_true(res_rev.totals.changed == 1u64 && res_rev.totals.transports == 1u64 && res_rev.totals.shared == 1u64 && res_rev.totals.missing == 0u64);
+
+    // 2. `outputs.rs::known_constants_require_word_and_origin_checks`:
+    //    Missing literal increments `missing`; changed word fails with `AUDIT_STATUS_LITERAL_WORD_MISMATCH`;
+    //    Scratch origin increments `changed` & `scratch` even when literal word matches.
+    let plans_one: [|ra|::StagePlanRecord; 2] = [
+        |ra|::StagePlanRecord {
+            serial: 0u64,
+            owner: 0u64,
+            target_index: 1u64,
+            function_count: 1u64
+        },
+        |ra|::StagePlanRecord {
+            serial: 2u64,
+            owner: 0u64,
+            target_index: 1u64,
+            function_count: 1u64
+        }
+    ];
+    let visits_one: [|ra|::FunctionObservationRecord; 1] = [|ra|::FunctionObservationRecord { serial: 1u64, machine_id: 7u64, target_index: 1u64, values_start: 0u64, values_len: 1u64 }];
+    let visit_val_3: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_MATCHING, has_literal: true, literal_word: 3u64, crossed_block: false }];
+    let outputs_one: [|ra|::FunctionObservationRecord; 1] = [|ra|::FunctionObservationRecord { serial: 2u64, machine_id: 7u64, target_index: 1u64, values_start: 0u64, values_len: 1u64 }];
+    let out_missing: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_SCRATCH, has_literal: false, literal_word: 0u64, crossed_block: false }];
+    let r_miss: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs(
+        @plans_one[..],
+        @visits_one[..],
+        @visit_val_3[..],
+        @outputs_one[..],
+        @out_missing[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(r_miss.status == |ra|::AUDIT_STATUS_OK && r_miss.totals.missing == 1u64 && r_miss.totals.changed == 1u64 && r_miss.totals.scratch == 1u64);
+
+    let out_bad_word: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_MATCHING, has_literal: true, literal_word: 4u64, crossed_block: false }];
+    let r_bad_word: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs(
+        @plans_one[..],
+        @visits_one[..],
+        @visit_val_3[..],
+        @outputs_one[..],
+        @out_bad_word[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(r_bad_word.status == |ra|::AUDIT_STATUS_LITERAL_WORD_MISMATCH && r_bad_word.totals.word_mismatch);
+
+    // 3. `origins.rs::input_contract_survives_two_inline_hops_and_renumbering`:
+    //    Input stage 0: M1 op7 -> M2; M2 op8 -> M3; M3 op9 -> M4 (payload 101); M3 op10 -> M4 (payload 303).
+    //    Visit stage 1 (M1): two 2-hop inlined calls:
+    //      LEAF    = [(M2, op8), (M3, op9)]  (payload 101, ordinal 0, traversal 0)
+    //      SIBLING = [(M2, op8), (M3, op10)] (payload 303, ordinal 1, traversal 1)
+    //    Output stage 2 (M1): renumbered instructions with matching paths, order, ordinals, payloads.
+    let empty_hops: [|ra|::InlineHop; 0] = [];
+    let inputs_orig: [|ra|::ContractRecord; 4] = [
+        mk_contract_row(0u64, 1u64, 11u32, 0u64, 0u64, 7u64, 0u64, 0u64, 2u64, 101u64),
+        mk_contract_row(0u64, 2u64, 12u32, 0u64, 0u64, 8u64, 0u64, 0u64, 3u64, 101u64),
+        mk_contract_row(0u64, 3u64, 13u32, 0u64, 0u64, 9u64, 0u64, 0u64, 4u64, 101u64),
+        mk_contract_row(0u64, 3u64, 14u32, 1u64, 1u64, 10u64, 0u64, 0u64, 4u64, 303u64)
+    ];
+    let hops_two: [|ra|::InlineHop; 4] = [
+        |ra|::InlineHop { callee_machine: 2u64, operation_id: 8u64 },
+        |ra|::InlineHop { callee_machine: 3u64, operation_id: 9u64 },
+        |ra|::InlineHop { callee_machine: 2u64, operation_id: 8u64 },
+        |ra|::InlineHop { callee_machine: 3u64, operation_id: 10u64 }
+    ];
+    let visits_orig: [|ra|::ContractRecord; 2] = [
+        mk_contract_row(1u64, 1u64, 23u32, 0u64, 0u64, 7u64, 0u64, 2u64, 4u64, 101u64),
+        mk_contract_row(1u64, 1u64, 27u32, 1u64, 1u64, 7u64, 2u64, 2u64, 4u64, 303u64)
+    ];
+    let outputs_orig: [|ra|::ContractRecord; 2] = [
+        mk_contract_row(2u64, 1u64, 33u32, 0u64, 0u64, 7u64, 0u64, 2u64, 4u64, 101u64),
+        mk_contract_row(2u64, 1u64, 37u32, 1u64, 1u64, 7u64, 2u64, 2u64, 4u64, 303u64)
+    ];
+    let passes_orig: [|ra|::VisitPassRecord; 1] = [|ra|::VisitPassRecord { target_index: 1u64, serial: 1u64, machine_id: 1u64 }];
+    let o_ok: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+        @plans_one[..],
+        @passes_orig[..],
+        @inputs_orig[..],
+        @empty_hops[..],
+        @visits_orig[..],
+        @hops_two[..],
+        @outputs_orig[..],
+        @hops_two[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(o_ok.status == |ra|::AUDIT_STATUS_OK && o_ok.visited_count == 2u64 && o_ok.nested_count == 2u64 && o_ok.hop_count == 4u64 && o_ok.published_count == 2u64);
+
+    // 4. `origins.rs`: swapping sibling traversal order rejects with `AUDIT_STATUS_CALL_ORDER_MISMATCH`.
+    mutable visits_swap_order: [|ra|::ContractRecord; 2] = visits_orig;
+    visits_swap_order[0u64].traversal_position = 1u64;
+    visits_swap_order[1u64].traversal_position = 0u64;
+    let o_order: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+        @plans_one[..],
+        @passes_orig[..],
+        @inputs_orig[..],
+        @empty_hops[..],
+        @visits_swap_order[..],
+        @hops_two[..],
+        @outputs_orig[..],
+        @hops_two[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(o_order.status == |ra|::AUDIT_STATUS_CALL_ORDER_MISMATCH);
+
+    // 5. `origins.rs`: swapping sibling contract ordinals rejects with `AUDIT_STATUS_CONTRACT_ORDINAL_MISMATCH`.
+    mutable visits_swap_ord: [|ra|::ContractRecord; 2] = visits_orig;
+    visits_swap_ord[0u64].contract_ordinal = 1u64;
+    visits_swap_ord[1u64].contract_ordinal = 0u64;
+    let o_ord: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+        @plans_one[..],
+        @passes_orig[..],
+        @inputs_orig[..],
+        @empty_hops[..],
+        @visits_swap_ord[..],
+        @hops_two[..],
+        @outputs_orig[..],
+        @hops_two[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(o_ord.status == |ra|::AUDIT_STATUS_CONTRACT_ORDINAL_MISMATCH);
+
+    // 6. `origins.rs`: prefix-overlapping path (`[(M2, op8)]` alongside `[(M2, op8), (M3, op9)]`) rejects!
+    mutable visits_prefix: [|ra|::ContractRecord; 2] = visits_orig;
+    visits_prefix[1u64].path_len = 1u64;
+    let o_prefix: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+        @plans_one[..],
+        @passes_orig[..],
+        @inputs_orig[..],
+        @empty_hops[..],
+        @visits_prefix[..],
+        @hops_two[..],
+        @outputs_orig[..],
+        @hops_two[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(o_prefix.status == |ra|::AUDIT_STATUS_OVERLAPPING_PATH);
+
+    // 7. `origins.rs`: altered payload on inlined leaf rejects with `AUDIT_STATUS_PAYLOAD_MISMATCH`.
+    mutable visits_bad_payload: [|ra|::ContractRecord; 2] = visits_orig;
+    visits_bad_payload[0u64].payload_hash_lo = 999u64;
+    let o_payload: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+        @plans_one[..],
+        @passes_orig[..],
+        @inputs_orig[..],
+        @empty_hops[..],
+        @visits_bad_payload[..],
+        @hops_two[..],
+        @outputs_orig[..],
+        @hops_two[..],
+        @mutable bufs.replay_ws
+    );
+    require_true(o_payload.status == |ra|::AUDIT_STATUS_PAYLOAD_MISMATCH);
 }
