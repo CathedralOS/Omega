@@ -50,6 +50,28 @@ machine Main::main(@mutable self) {
     self.parse(good);
     assert self.compiler.parser.machine_count == 2;
     assert self.compiler.parser.sources.unit_included(2) == 0;
+    // Two Builds reach b through a. Rebuild the queue even when both
+    // Product files have passed preflight. The third Build reuses the
+    // temporary slot but adds a second import of a malformed Product.
+    let graph: @[u8] = "appa.omgb.omgc.omgd.omguse b.omg;    machine b(){} \"use a.omg;use a.omg;use a.omg;use c.omg;";
+    self.compiler.parser.sources.unit_count = 3;
+    self.compiler.begin_build_preflight();
+    self.compiler.parser.sources.unit_count = 4;
+    self.unit(3, 52, 62);
+    self.parse(graph);
+    assert self.compiler.parser.machine_count == 1;
+    assert self.compiler.construction.validated_import_ends[0] == 26;
+    assert self.compiler.construction.validated_import_ends[1] == 37;
+    assert self.compiler.construction.validated_import_ends[2] == -1;
+    self.unit(3, 62, 72);
+    self.parse(graph);
+    assert self.compiler.parser.machine_count == 1;
+    assert self.compiler.parser.sources.unit_included(1) == 1;
+    self.unit(3, 72, 92);
+    self.failure(graph, 51);
+    assert self.compiler.construction.validated_import_ends[2] == -1;
+    self.compiler.construction.preflight_units = 0;
+    self.unit(3, 52, 72);
     // The first discovered failure is b. The first source error is a.
     self.failure("appa.omgb.omgc.omgd.omgmachine a(){}\"machine b(){}\"\"use b.omg;use a.omg;", 36);
     self.failure("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){}\"\"use b.omg;use a.omg;", 50);

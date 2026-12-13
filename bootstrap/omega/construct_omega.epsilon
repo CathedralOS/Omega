@@ -823,12 +823,21 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
 machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
     transition self.compiler.parser.sources.dependency_count {
         0 -> return self.checked_application_build(source, owner)
-        _ -> graph()
+        _ -> shared_view()
     }
-    machine graph() {
-        transition (self.compiler.parser.sources.unit_count < 1024) && (self.compiler.parser.sources.packages[owner].role == 0) &&
-            (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
+    machine shared_view() {
+        // The temporary Build slot changes on each activation. Only Product
+        // rows below it retain the same bytes for this entire graph walk.
+        self.compiler.begin_build_preflight();
+        let result: i32 = self.replay_graph(source, owner, roots);
+        self.compiler.construction.preflight_units = 0;
+        return result;
     }
+}
+
+machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
+    transition (self.compiler.parser.sources.unit_count < 1024) && (self.compiler.parser.sources.packages[owner].role == 0) &&
+        (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
     machine clear_count(package: i32) {
         transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> sources(0) }
     }
