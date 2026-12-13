@@ -1049,7 +1049,7 @@ machine read_package_dependencies(
     depth: u64,
     ts: @mutable |lex|::TokenStream,
     info: @mutable |pl_pool|::BuildParseInfo,
-    deps: @mutable |sa_cor|::BuildDepList
+    deps: @mutable |pl_pool|::BuildDepList
 ) -> bool
     requires depth < 8, ds <= |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
     blocks?
@@ -1099,7 +1099,7 @@ public machine register_build_deps(
     parent_pid: u16,
     root_dir_s: u64,
     root_dir_l: u64,
-    deps: @|sa_cor|::BuildDepList,
+    deps: @|pl_pool|::BuildDepList,
     depth: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1116,7 +1116,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ts: @mutable |lex|::TokenStream,
@@ -1127,7 +1127,7 @@ public machine register_build_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition i < deps.count && i < 16 {
+        transition i < deps.count && i < |pl_pool|::MAX_BUILD_DEPENDENCIES {
             true -> blocks? step(pool, parent_pid, rds, rdl, deps, depth, i, ts, prog),
             _ -> true
         }
@@ -1138,18 +1138,18 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let e: |sa_cor|::BuildDepEntry = deps.entries[i];
+        let e: |pl_pool|::BuildDepEntry = deps.entries[i];
         transition {
             e.kind == |cli|::DEP_SRC_BUNDLED -> blocks? add_bundled(pool, parent_pid, rds, rdl, deps, depth, i, e.loc_start, e.loc_len, ts, prog),
             e.kind == |cli|::DEP_SRC_PATH -> blocks? add_path_dep(pool, parent_pid, rds, rdl, deps, depth, i, e.loc_start, e.loc_len, ts, prog),
@@ -1162,7 +1162,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ns: u64,
@@ -1170,7 +1170,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1188,7 +1188,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ns: u64,
@@ -1196,7 +1196,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16, pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1227,7 +1227,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ls: u64,
@@ -1235,7 +1235,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1251,7 +1251,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ls: u64,
@@ -1259,7 +1259,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16, rds <= |pl_pool|::POOL_CAP, rdl <= |pl_pool|::POOL_CAP - rds, ls <= |pl_pool|::POOL_CAP, ll <= |pl_pool|::POOL_CAP - ls
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, rds <= |pl_pool|::POOL_CAP, rdl <= |pl_pool|::POOL_CAP - rds, ls <= |pl_pool|::POOL_CAP, ll <= |pl_pool|::POOL_CAP - ls
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1281,7 +1281,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ds: u64,
@@ -1289,7 +1289,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1307,14 +1307,14 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         existing: u16,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16, (existing as u64) < |pl_pool|::MAX_PKG_ROOTS
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, (existing as u64) < |pl_pool|::MAX_PKG_ROOTS
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1342,7 +1342,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ds: u64,
@@ -1350,13 +1350,13 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         mutable pinfo: |pl_pool|::BuildParseInfo;
-        mutable sub_deps: |sa_cor|::BuildDepList;
+        mutable sub_deps: |pl_pool|::BuildDepList;
         let dep_parse_ok: bool = blocks? read_package_dependencies(pool, ds, dl, depth + 1, ts, @mutable pinfo, @mutable sub_deps);
         let fallback_base: u64 = |pl_pool|::path_dir_len(@pool.buf[ds..ds + dl]);
         let raw_ns: u64 = match pinfo.has_pkg_name {
@@ -1391,7 +1391,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ns: u64,
@@ -1401,7 +1401,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1421,7 +1421,7 @@ public machine register_build_deps(
         parent_pid: u16,
         rds: u64,
         rdl: u64,
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         depth: u64,
         i: u64,
         ns: u64,
@@ -1432,7 +1432,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < 16
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1520,7 +1520,7 @@ public machine register_transitive_pkg_deps(
         terminates?
     {
         mutable info: |pl_pool|::BuildParseInfo;
-        mutable sub_deps: |sa_cor|::BuildDepList;
+        mutable sub_deps: |pl_pool|::BuildDepList;
         let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, 1, ts, @mutable info, @mutable sub_deps);
         let ok: bool = sub_ok && match sub_deps.count > 0 {
             true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, 2, ts, prog),

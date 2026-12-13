@@ -3264,22 +3264,6 @@ public const DEP_SRC_NONE: u8 = 0;
 public const DEP_SRC_PATH: u8 = 1;
 public const DEP_SRC_BUNDLED: u8 = 2;
 
-public data BuildDepEntry [copy] {
-    kind: u8;
-    loc_start: u64;
-    loc_len: u64;
-    alias_start: u64;
-    alias_len: u64;
-}
-
-public data BuildDepList {
-    count: u64;
-    entries: [BuildDepEntry; 16];
-    is_sum_case_call: bool;
-    err_code: u8;
-    ok: bool;
-}
-
 public data BuildDag {
     node_count: u64; // Packages 0..node_count-1 (<= 16)
     edge_pkg: [u8; 64]; // Dependent package

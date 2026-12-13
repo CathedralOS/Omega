@@ -1947,13 +1947,32 @@ public machine find_loaded_file_slice(
     }
 }
 
+// Register the dependencies of one Build before resolving package roots.
+public const MAX_BUILD_DEPENDENCIES: u64 = MAX_PKG_ROOTS;
+
+public data BuildDepEntry [copy] {
+    kind: u8;
+    loc_start: u64;
+    loc_len: u64;
+    alias_start: u64;
+    alias_len: u64;
+}
+
+public data BuildDepList {
+    count: u64;
+    entries: [BuildDepEntry; MAX_BUILD_DEPENDENCIES];
+    is_sum_case_call: bool;
+    err_code: u8;
+    ok: bool;
+}
+
 public data DepVarBindState {
     cur_var_s: u64;
     cur_var_l: u64;
     var_count: u64;
-    var_s: [u64; 16];
-    var_l: [u64; 16];
-    var_dep_idx: [u64; 16];
+    var_s: [u64; MAX_BUILD_DEPENDENCIES];
+    var_l: [u64; MAX_BUILD_DEPENDENCIES];
+    var_dep_idx: [u64; MAX_BUILD_DEPENDENCIES];
     alias_target_idx: u64;
 }
 

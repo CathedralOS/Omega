@@ -4488,16 +4488,6 @@ public machine opt_select_enable(
     |sa_cor|::opt_select_enable(sel, pass_bit)
 }
 
-public machine parse_build_dependencies(
-    src: @[u8],
-    ts: @|lex|::TokenStream,
-    out: @mutable |sa_cor|::BuildDepList
-) -> bool
-    terminates?
-{
-    |sa_bld|::parse_build_dependencies(src, ts, out)
-}
-
 public machine parse_build_file(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -4571,14 +4561,6 @@ public machine reset_build_config(
     terminates?
 {
     |sa_cor|::reset_build_config(cfg)
-}
-
-public machine reset_build_dep_list(
-    dl: @mutable |sa_cor|::BuildDepList
-)
-    terminates?
-{
-    |sa_bld|::reset_build_dep_list(dl)
 }
 
 public machine reset_excl_facts(

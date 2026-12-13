@@ -1059,15 +1059,15 @@ public machine read_build_dependencies(
     ts: @|lex|::TokenStream,
     uses: @mutable |pl_pool|::BuildUseMap,
     info: @mutable |pl_pool|::BuildParseInfo,
-    deps: @mutable |sa_cor|::BuildDepList
+    deps: @mutable |pl_pool|::BuildDepList
 ) -> bool
     terminates?
 {
     inspect_build_tokens(@pool.buf[..], ts, uses, info);
     transition info.import_error.code == 0 {
-        true -> parse_build_deps_loader(@pool.buf[..], ts, deps),
+        true -> parse_build_dependencies(@pool.buf[..], ts, deps),
         _ -> {
-            |cli|::reset_build_dep_list(deps);
+            reset_build_dep_list(deps);
             pool.err_build_path = path;
             pool.err_build_source_start = start;
             pool.err_import = info.import_error;
@@ -1076,17 +1076,25 @@ public machine read_build_dependencies(
     }
 }
 
+machine reset_build_dep_list(
+    deps: @mutable |pl_pool|::BuildDepList
+) {
+    deps.count = 0;
+    deps.err_code = 0;
+    deps.ok = false;
+    deps.is_sum_case_call = false;
+}
+
 // Parse `Source::Path { ... }`, `Source::Bundled { ... }`, `Source::Git { ... }`,
 // `with_alias(...)`, `|dependency|::add(...)`, and `|dependency|::input(...)` in any field order.
-public machine parse_build_deps_loader(
+public machine parse_build_dependencies(
     buf: @[u8],
     ts: @|lex|::TokenStream,
-    out: @mutable |sa_cor|::BuildDepList
+    out: @mutable |pl_pool|::BuildDepList
 ) -> bool
     terminates?
 {
-    |cli|::reset_build_dep_list(out);
-    out.is_sum_case_call = false;
+    reset_build_dep_list(out);
     mutable dvs: |pl_pool|::DepVarBindState;
     dvs.cur_var_s = 0;
     dvs.cur_var_l = 0;
@@ -1101,7 +1109,7 @@ public machine parse_build_deps_loader(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
         terminates?
@@ -1112,7 +1120,7 @@ public machine parse_build_deps_loader(
         }
     }
     machine mark_ok(
-        out: @mutable |sa_cor|::BuildDepList
+        out: @mutable |pl_pool|::BuildDepList
     ) -> bool
         terminates?
     {
@@ -1120,7 +1128,7 @@ public machine parse_build_deps_loader(
         true
     }
     machine fail_dep(
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         code: u8
     ) -> bool
         terminates?
@@ -1147,14 +1155,14 @@ public machine parse_build_deps_loader(
             terminates?
         {
             transition {
-                k < dvs.var_count && k < 16 ->
+                k < dvs.var_count && k < |pl_pool|::MAX_BUILD_DEPENDENCIES ->
                     match dvs.var_s[k] == dvs.cur_var_s && dvs.var_l[k] == dvs.cur_var_l {
                         true -> {
                             dvs.var_dep_idx[k] = dep_idx;
                         },
                         _ -> upd_or_add(dvs, dep_idx, k + 1)
                     },
-                dvs.var_count < 16 -> {
+                dvs.var_count < |pl_pool|::MAX_BUILD_DEPENDENCIES -> {
                     let nv: u64 = dvs.var_count;
                     dvs.var_s[nv] = dvs.cur_var_s;
                     dvs.var_l[nv] = dvs.cur_var_l;
@@ -1183,9 +1191,9 @@ public machine parse_build_deps_loader(
         ) -> u64
             terminates?
         {
-            transition k < dvs.var_count && k < 16 {
+            transition k < dvs.var_count && k < |pl_pool|::MAX_BUILD_DEPENDENCIES {
                 true -> step_f(buf, dvs, s, l, k),
-                _ -> 99
+                _ -> |pl_pool|::MAX_BUILD_DEPENDENCIES
             }
         }
         machine step_f(
@@ -1195,7 +1203,7 @@ public machine parse_build_deps_loader(
             l: u64,
             k: u64
         ) -> u64
-            requires k < 16
+            requires k < |pl_pool|::MAX_BUILD_DEPENDENCIES
             terminates?
         {
             let match_v: bool = dvs.var_l[k] == l && dvs.var_s[k] <= buf.length && l <= buf.length - dvs.var_s[k] && s <= buf.length && l <= buf.length - s
@@ -1210,7 +1218,7 @@ public machine parse_build_deps_loader(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
         requires i < 4090
@@ -1234,10 +1242,10 @@ public machine parse_build_deps_loader(
         };
         let is_src: bool = tok.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "Source") && i + 3 <= ts.count
             && ts.tokens[i + 1].kind == |lex|::TOK_COLON2 && ts.tokens[i + 2].kind == |lex|::TOK_IDENT;
-        let is_wa: bool = tok.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "with_alias") && out.count > 0 && out.count <= 16
+        let is_wa: bool = tok.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "with_alias") && out.count > 0 && out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES
             && i + 3 <= ts.count && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN;
-        let is_dep_call: bool = dvs.cur_var_l > 0 && out.count > 0 && out.count <= 16 && tok.kind == |lex|::TOK_IDENT && i >= 2 && ts.tokens[i - 1].kind == |lex|::TOK_COLON2
-            && ((|pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "dependency") && |pl_pool|::buf_span_eq_lit(
+        let is_dep_call: bool = dvs.cur_var_l > 0 && out.count > 0 && out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES && tok.kind == |lex|::TOK_IDENT
+            && i >= 2 && ts.tokens[i - 1].kind == |lex|::TOK_COLON2 && ((|pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "dependency") && |pl_pool|::buf_span_eq_lit(
             buf,
             ts.tokens[i - 2].start,
             ts.tokens[i - 2].len,
@@ -1256,7 +1264,7 @@ public machine parse_build_deps_loader(
         let is_inp_dot: bool = i >= 2 && ts.tokens[i - 1].kind == |lex|::TOK_DOT && ts.tokens[i - 2].kind == |lex|::TOK_IDENT;
         let dot_dep_idx: u64 = match is_inp_dot {
             true -> lookup_dep_var(buf, dvs, ts.tokens[i - 2].start, ts.tokens[i - 2].len),
-            _ -> 99
+            _ -> |pl_pool|::MAX_BUILD_DEPENDENCIES
         };
         let is_inp_mod: bool = i >= 2 && ts.tokens[i - 1].kind == |lex|::TOK_COLON2 && ts.tokens[i - 2].kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(
             buf,
@@ -1267,28 +1275,28 @@ public machine parse_build_deps_loader(
         let is_inp_pkg: bool = i >= 4 && ts.tokens[i - 1].kind == |lex|::TOK_COLON2 && ts.tokens[i - 2].kind == |lex|::TOK_PIPE && ts.tokens[i - 3].kind == |lex|::TOK_IDENT
             && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i - 3].start, ts.tokens[i - 3].len, "dependency") && ts.tokens[i - 4].kind == |lex|::TOK_PIPE;
         let has_inp_name: bool = tok.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "input") && out.count > 0
-            && out.count <= 16 && i + 3 <= ts.count && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN;
+            && out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES && i + 3 <= ts.count && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN;
         let fn_arg_idx: u64 = match has_inp_name && (is_inp_mod || is_inp_pkg) && i + 2 < 4092 && ts.tokens[i + 2].kind == |lex|::TOK_IDENT {
             true -> lookup_dep_var(buf, dvs, ts.tokens[i + 2].start, ts.tokens[i + 2].len),
-            _ -> 99
+            _ -> |pl_pool|::MAX_BUILD_DEPENDENCIES
         };
         let fn_target: u64 = match fn_arg_idx < out.count {
             true -> fn_arg_idx,
             _ ->
                 match out.count > 0 {
                     true -> out.count - 1,
-                    _ -> 99
+                    _ -> |pl_pool|::MAX_BUILD_DEPENDENCIES
                 }
         };
         let inp_target: u64 = match !has_inp_name {
-            true -> 99,
+            true -> |pl_pool|::MAX_BUILD_DEPENDENCIES,
             _ ->
                 match dot_dep_idx < out.count {
                     true -> dot_dep_idx,
                     _ ->
                         match is_inp_mod || is_inp_pkg {
                             true -> fn_target,
-                            _ -> 99
+                            _ -> |pl_pool|::MAX_BUILD_DEPENDENCIES
                         }
                 }
         };
@@ -1299,11 +1307,12 @@ public machine parse_build_deps_loader(
         let next_i2: u64 = i + 2;
         transition {
             is_src -> check_src_variant(buf, ts, i, out, dvs),
-            is_wa && wa_target < out.count && out.count <= 16 -> {
+            is_wa && wa_target < out.count && out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES -> {
                 dvs.alias_target_idx = wa_target;
                 scan_alias_arg(buf, ts, next_i2, next_i2, out, dvs)
             },
-            inp_target < out.count && out.count <= 16 && next_i2 < 4092 -> scan_input_arg(buf, ts, next_i2, next_i2, inp_target, out, dvs),
+            inp_target < out.count && out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES && next_i2 < 4092 ->
+                scan_input_arg(buf, ts, next_i2, next_i2, inp_target, out, dvs),
             _ -> walk(buf, ts, i + 1, out, dvs)
         }
 
@@ -1348,10 +1357,10 @@ public machine parse_build_deps_loader(
                 let tk: |lex|::Token = ts.tokens[k];
                 let matched: u64 = match tk.kind == |lex|::TOK_IDENT {
                     true -> lookup_dep_var(buf, dvs, tk.start, tk.len),
-                    _ -> 99
+                    _ -> |pl_pool|::MAX_BUILD_DEPENDENCIES
                 };
                 transition {
-                    matched < 16 -> bind_cur_dep_var(dvs, matched),
+                    matched < |pl_pool|::MAX_BUILD_DEPENDENCIES -> bind_cur_dep_var(dvs, matched),
                     tk.kind == |lex|::TOK_SEMI || tk.kind == |lex|::TOK_RPAREN -> {},
                     _ -> scan(buf, ts, base, k + 1, def_idx, dvs)
                 }
@@ -1385,10 +1394,10 @@ public machine parse_build_deps_loader(
         ts: @|lex|::TokenStream,
         base_i: u64,
         cur: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
-        requires base_i < 4092, out.count > 0, out.count <= 16
+        requires base_i < 4092, out.count > 0, out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES
         terminates?
     {
         transition cur <= ts.count && cur < 4092 && cur <= base_i + 12 {
@@ -1400,10 +1409,10 @@ public machine parse_build_deps_loader(
             ts: @|lex|::TokenStream,
             base_i: u64,
             cur: u64,
-            out: @mutable |sa_cor|::BuildDepList,
+            out: @mutable |pl_pool|::BuildDepList,
             dvs: @mutable |pl_pool|::DepVarBindState
         ) -> bool
-            requires base_i < 4092, cur < 4092, out.count > 0, out.count <= 16
+            requires base_i < 4092, cur < 4092, out.count > 0, out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES
             terminates?
         {
             let t: |lex|::Token = ts.tokens[cur];
@@ -1435,10 +1444,10 @@ public machine parse_build_deps_loader(
         base_i: u64,
         cur: u64,
         target_idx: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
-        requires base_i < 4092, target_idx < out.count, out.count <= 16
+        requires base_i < 4092, target_idx < out.count, out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES
         terminates?
     {
         transition cur <= ts.count && cur < 4092 && cur <= base_i + 12 {
@@ -1451,10 +1460,10 @@ public machine parse_build_deps_loader(
             base_i: u64,
             cur: u64,
             idx: u64,
-            out: @mutable |sa_cor|::BuildDepList,
+            out: @mutable |pl_pool|::BuildDepList,
             dvs: @mutable |pl_pool|::DepVarBindState
         ) -> bool
-            requires base_i < 4092, cur < 4092, idx < out.count, out.count <= 16
+            requires base_i < 4092, cur < 4092, idx < out.count, out.count <= |pl_pool|::MAX_BUILD_DEPENDENCIES
             terminates?
         {
             let t: |lex|::Token = ts.tokens[cur];
@@ -1500,7 +1509,7 @@ public machine parse_build_deps_loader(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
         requires i < 4090, i + 3 <= ts.count
@@ -1536,7 +1545,7 @@ public machine parse_build_deps_loader(
         loc_l: u64,
         al_s: u64,
         al_l: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
         terminates?
@@ -1558,7 +1567,7 @@ public machine parse_build_deps_loader(
         loc_l: u64,
         al_s: u64,
         al_l: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
         requires j < 4088, depth > 0
@@ -1617,7 +1626,7 @@ public machine parse_build_deps_loader(
         loc_l: u64,
         al_s: u64,
         al_l: u64,
-        out: @mutable |sa_cor|::BuildDepList,
+        out: @mutable |pl_pool|::BuildDepList,
         dvs: @mutable |pl_pool|::DepVarBindState
     ) -> bool
         terminates?
@@ -1626,14 +1635,14 @@ public machine parse_build_deps_loader(
             true -> |cli|::DEP_SRC_PATH,
             _ -> |cli|::DEP_SRC_BUNDLED
         };
-        let err: u8 = match out.count >= 16 {
+        let err: u8 = match out.count >= |pl_pool|::MAX_BUILD_DEPENDENCIES {
             true -> |pl_pool|::LOAD_ERR_POOL_CAP,
             _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE
         };
-        transition loc_l > 0 && out.count < 16 {
+        transition loc_l > 0 && out.count < |pl_pool|::MAX_BUILD_DEPENDENCIES {
             true -> {
                 let idx: u64 = out.count;
-                out.entries[idx] = |sa_cor|::BuildDepEntry {
+                out.entries[idx] = |pl_pool|::BuildDepEntry {
                     kind: kind,
                     loc_start: loc_s,
                     loc_len: loc_l,
@@ -1656,7 +1665,7 @@ public machine parse_build_deps_loader(
         has_url: bool,
         has_rev: bool,
         sel_ok: bool,
-        out: @mutable |sa_cor|::BuildDepList
+        out: @mutable |pl_pool|::BuildDepList
     ) -> bool
         terminates?
     {
@@ -1679,7 +1688,7 @@ public machine parse_build_deps_loader(
         has_url: bool,
         has_rev: bool,
         sel_ok: bool,
-        out: @mutable |sa_cor|::BuildDepList
+        out: @mutable |pl_pool|::BuildDepList
     ) -> bool
         requires j < 4088, depth > 0
         terminates?

@@ -23,6 +23,7 @@ use cli/stream_code.omg;
 use cli/command_spec.omg as cli_spec;
 use cli/diagnostics.omg as diag;
 use cli/project_loader.omg as loader;
+use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader_pool.omg as pl_pool;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -1784,7 +1785,7 @@ public machine os_handle_packages(
 {
     mutable buf: [u8; 65536];
     mutable ts: |lex|::TokenStream;
-    mutable deps: |sa_cor|::BuildDepList;
+    mutable deps: |pl_pool|::BuildDepList;
     mutable ls: |plock|::LockState;
     mutable graph: |pgraph|::DepGraph;
     mutable snap: |psnap|::SnapTree;
@@ -2568,7 +2569,7 @@ public machine os_handle_packages(
         plan: @|cli_spec|::SpecCliPlan,
         buf: @mutable [u8],
         ts: @mutable |lex|::TokenStream,
-        deps: @mutable |sa_cor|::BuildDepList,
+        deps: @mutable |pl_pool|::BuildDepList,
         ls: @mutable |plock|::LockState,
         graph: @mutable |pgraph|::DepGraph,
         snap: @mutable |psnap|::SnapTree,
@@ -2595,7 +2596,7 @@ public machine os_handle_packages(
         plan: @|cli_spec|::SpecCliPlan,
         buf: @mutable [u8],
         ts: @mutable |lex|::TokenStream,
-        deps: @mutable |sa_cor|::BuildDepList,
+        deps: @mutable |pl_pool|::BuildDepList,
         ls: @mutable |plock|::LockState,
         graph: @mutable |pgraph|::DepGraph,
         snap: @mutable |psnap|::SnapTree,
@@ -2623,7 +2624,7 @@ public machine os_handle_packages(
         plan: @|cli_spec|::SpecCliPlan,
         buf: @mutable [u8],
         ts: @mutable |lex|::TokenStream,
-        deps: @mutable |sa_cor|::BuildDepList,
+        deps: @mutable |pl_pool|::BuildDepList,
         ls: @mutable |plock|::LockState,
         graph: @mutable |pgraph|::DepGraph,
         snap: @mutable |psnap|::SnapTree,
@@ -2637,7 +2638,7 @@ public machine os_handle_packages(
     {
         let src: @[u8] = @buf[0..count];
         let lex_ok: bool = |lex|::lex_slice(src, ts);
-        let dep_ok: bool = lex_ok && |cli|::parse_build_dependencies(src, ts, deps);
+        let dep_ok: bool = lex_ok && |pl_deps|::parse_build_dependencies(src, ts, deps);
         let sec_ok: bool = |psec|::check_snapshot_entry("build.omg", 33188) == 0;
         let chash: u64 = fnv1a_hash(src);
         |pgraph|::reset_dep_graph(graph);
@@ -2689,14 +2690,14 @@ public machine os_handle_packages(
 
     machine populate_graph(
         src: @[u8],
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         graph: @mutable |pgraph|::DepGraph,
         root_n: u8,
         i: u64
     ) -> bool
         terminates?
     {
-        transition i < deps.count && i < 16 {
+        transition i < deps.count && i < |pl_pool|::MAX_BUILD_DEPENDENCIES {
             true -> step_dep(src, deps, graph, root_n, i),
             _ -> true
         }
@@ -2704,15 +2705,15 @@ public machine os_handle_packages(
 
     machine step_dep(
         src: @[u8],
-        deps: @|sa_cor|::BuildDepList,
+        deps: @|pl_pool|::BuildDepList,
         graph: @mutable |pgraph|::DepGraph,
         root_n: u8,
         i: u64
     ) -> bool
-        requires i < 16
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         terminates?
     {
-        let e: |sa_cor|::BuildDepEntry = deps.entries[i];
+        let e: |pl_pool|::BuildDepEntry = deps.entries[i];
         let le: u64 = match e.loc_start <= src.length && e.loc_len <= src.length - e.loc_start {
             true -> e.loc_start + e.loc_len,
             _ -> 0
