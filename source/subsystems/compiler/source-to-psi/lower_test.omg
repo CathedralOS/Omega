@@ -7,6 +7,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use driver/driver.omg;
 use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as optimizer;
+use pipeline/03_check/08_checked-psi-to-published-psi/publish.omg as publication;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/mono.omg;
@@ -901,6 +902,49 @@ machine lower_shadowed_imported_data_rec_lit(
     terminates?
 {
     require_true(test_lower_shadowed_imported_data_rec_lit(ts, prog, mono, ir));
+}
+
+machine checked_publication_keeps_authored_names(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let wrapping: @[u8] = "data Point [copy] { coord: u32; }\nmachine increment(point: Point) -> u32 { point.coord +% 1 }";
+    let exact: @[u8] = "data Point [copy] { coord: u32; }\nmachine increment(point: Point) -> u32 { point.coord + 1 }";
+    mutable state: |cst|::CheckState;
+    mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    require_true(|driver|::check_source_with_stats(wrapping, tokens, program, body, @mutable state, true, @mutable stats));
+    let published: |publication|::PublishedBodyMeta = |publication|::publish_checked_body(program, body, @state);
+    require_true(published.ok && published.sealed && published.decl_id as u64 == body.decl_id && published.inst_count as u64 == stats.psi_ops_count);
+    require_true(stats.bodies_lowered == 1 && stats.bodies_checked == 1 && stats.decls_count == 2);
+    let owner: u64 = published.decl_id as u64;
+    require_true(owner > 0 && owner < |ptab|::MAX_DECLS && |ptab|::canon_span_eq_lit(
+        wrapping,
+        program.decls[owner].name_start,
+        program.decls[owner].name_len,
+        "increment"
+    ));
+    let record: |ptab|::Decl = program.decls[1];
+    require_true(|ptab|::canon_span_eq_lit(wrapping, record.name_start, record.name_len, "Point"));
+    let field: u64 = record.first_member;
+    require_true(record.member_count == 1 && field > 0 && field < |ptab|::MAX_MEMBERS && |ptab|::canon_span_eq_lit(
+        wrapping,
+        program.members[field].name_start,
+        program.members[field].name_len,
+        "coord"
+    ));
+
+    // Reuse both arenas. The failed proof must not inherit the first body's seal.
+    stats = |pir|::pipeline_stats_init();
+    require_true(!|driver|::check_source_with_stats(exact, tokens, program, body, @mutable state, true, @mutable stats));
+    require_true(state.err_kind == |cst|::CHK_ADD_OVERFLOW && stats.bodies_lowered == 1 && stats.bodies_checked == 0);
+    let rejected: |publication|::PublishedBodyMeta = |publication|::publish_checked_body(program, body, @state);
+    require_true(!rejected.ok && !rejected.sealed && rejected.err_code == |publication|::PUB_ERR_UNCHECKED);
 }
 
 machine lower_checked_local_places(
