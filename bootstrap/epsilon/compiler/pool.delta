@@ -43,7 +43,7 @@
       (let atoms EpsilonPoolAtoms (EpsilonPoolAtomsAt
         " " "(" ")" ")\n" "\n" "(match " "ep_" "_" "-" "let" "Int" "Bytes")
         (let names EpsilonPoolNames (EpsilonPoolNamesAt
-          "ep_store" "ep_output" "ep_receiver" "ep_floor" "ep_input_store"
+          "e_s" "e_o" "e_r" "e_f" "e_i"
           "a" "ep_owned_" "h"
           "EpsilonRuntimeValue" "EpsilonRuntimeStore" "EpsilonRuntimeInteger" "NoEpsilonRuntimePlace")
           (let gen EpsilonPoolGen (EpsilonPoolGenAt
@@ -68,9 +68,9 @@
                 "(epsilon_evaluator_integer " "(EpsilonEvaluatorInternal ")
                 (let bind EpsilonPoolBind (EpsilonPoolBindAt
                   "\n((EpsilonRuntimeInteger x"
-                  ")\n((EpsilonRuntimeAggregate ep_bad_type ep_bad_fields) "
-                  ")\n((EpsilonRuntimeSumValue ep_bad_case ep_bad_payloads) "
-                  ")\n((EpsilonRuntimeViewValue ep_bad_view) "
+                  ")\n((EpsilonRuntimeAggregate b_t b_f) "
+                  ")\n((EpsilonRuntimeSumValue b_c b_p) "
+                  ")\n((EpsilonRuntimeViewValue b_v) "
                   "(let u" " (let w"
                   "(def " ") EpsilonEvaluatorOutcome\n  "
                   "1" "(EpsilonEvaluatorResultless ")
@@ -80,13 +80,13 @@
                     "NoEpsilonRuntimePath" "(MoreEpsilonRuntimePath (EpsilonRuntimeField "
                     "(EpsilonRuntimePlaceAt " "(at_field " "(let ep_leaf_type EpsilonType ")
                     (let mach EpsilonPoolMach (EpsilonPoolMachAt
-                      "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)"
-                      "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)"
-                      "(ep_receiver EpsilonRuntimePlace)"
-                      "(ep_floor Int)"
-                      "ep_receiver ep_floor"
-                      "(ep_store EpsilonRuntimeStore) (ep_output Bytes)"
-                      "(let ep_store EpsilonRuntimeStore "
+                      "(e_i EpsilonRuntimeStore) (e_o Bytes)"
+                      "(e_r EpsilonRuntimePlace) (e_f Int)"
+                      "(e_r EpsilonRuntimePlace)"
+                      "(e_f Int)"
+                      "e_r e_f"
+                      "(e_s EpsilonRuntimeStore) (e_o Bytes)"
+                      "(let e_s EpsilonRuntimeStore "
                       "(match (epsilon_runtime_allocate "
                       ")\n((EpsilonRuntimeAllocated "
                       "ep_leaf_type")

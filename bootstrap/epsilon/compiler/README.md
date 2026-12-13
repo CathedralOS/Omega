@@ -26,6 +26,13 @@ Statement stores and outputs use `u` and `w`. The terminal pattern binds
 `z` only in its own arm. All these names are private to the emitted code.
 [Name encoder](emission.delta) · [Stored expression templates](pool.delta)
 
+Stored machines use fixed names for the input store (`e_i`), current
+store (`e_s`), output (`e_o`), receiver (`e_r`) and allocation floor
+(`e_f`). A mismatched value pattern binds its unused fields under `b_`.
+The underscore separates these names from the base-62 local names. Keeping
+the repeated signatures short leaves room for the complete CLI inventory,
+including test files needed only while replaying supplier Builds.
+
 The storage runtime also appears in every generated expression that can
 continue or stop. Its private `step_value`, `step_int`, `step_effect` and
 `step_place` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
