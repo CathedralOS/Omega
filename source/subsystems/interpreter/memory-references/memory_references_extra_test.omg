@@ -202,7 +202,7 @@ machine test_capture_lookups_carrier_access_and_contracts()
     let storage_ok: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
         9u64,
         50u64,
-        carrier_path,
+        @carrier_path,
         2u64,
         false,
         0u64,
@@ -213,9 +213,9 @@ machine test_capture_lookups_carrier_access_and_contracts()
         false,
         0u64,
         |capture|::MULTIPLICITY_AFFINE,
-        frontier_table,
+        @frontier_table,
         1u64,
-        claim_table,
+        @claim_table,
         0u64,
         false
     );
@@ -223,10 +223,55 @@ machine test_capture_lookups_carrier_access_and_contracts()
     let ref_ok: |capture|::CarrierAccessResult = |capture|::reference_carrier_access(storage_ok);
     assert_condition(ref_ok.ok);
 
+    // A frontier entry after the first referent cannot cover the carrier.
+    let crossed: [|capture|::PathSegmentEntry; 4] = [referent_seg, field_seg, empty_seg, empty_seg];
+    let uncovered: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
+        9u64,
+        50u64,
+        @crossed,
+        2u64,
+        true,
+        50u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        false,
+        0u64,
+        false,
+        0u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        @frontier_table,
+        1u64,
+        @claim_table,
+        0u64,
+        false
+    );
+    assert_condition(!uncovered.ok && uncovered.error_code == |capture|::CAPTURE_ERR_MALFORMED);
+    let borrowed: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
+        9u64,
+        50u64,
+        @carrier_path,
+        2u64,
+        true,
+        50u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        false,
+        0u64,
+        false,
+        0u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        @frontier_table,
+        1u64,
+        @claim_table,
+        0u64,
+        false
+    );
+    assert_condition(borrowed.ok && borrowed.access == |origin_backings|::ACCESS_MUTABLE_BORROW);
+
     let write_only_storage: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
         9u64,
         50u64,
-        carrier_path,
+        @carrier_path,
         2u64,
         true,
         50u64,
@@ -237,9 +282,9 @@ machine test_capture_lookups_carrier_access_and_contracts()
         false,
         0u64,
         |capture|::MULTIPLICITY_UNRESTRICTED,
-        frontier_table,
+        @frontier_table,
         0u64,
-        claim_table,
+        @claim_table,
         0u64,
         false
     );
@@ -278,6 +323,8 @@ machine test_capture_lookups_carrier_access_and_contracts()
     assert_condition(|capture|::validate_byte_window_endpoints(true, false, true, false, 4u64, 12u64, 16u64) == |capture|::CAPTURE_ERR_OK);
     assert_condition(|capture|::validate_byte_window_endpoints(true, false, true, false, 14u64, 12u64, 16u64) == |capture|::CAPTURE_ERR_MALFORMED);
 
+    let runtime_window: |capture|::ScalarRangeNormalizationResult = |capture|::normalize_fixed_range_scalar_view(true, true, false, 6u64);
+    assert_condition(runtime_window.ok && runtime_window.first_index == 0u64 && runtime_window.set_stored_scalar);
     let norm_fixed: |capture|::ScalarRangeNormalizationResult = |capture|::normalize_fixed_range_scalar_view(false, true, true, 6u64);
     assert_condition(norm_fixed.ok && norm_fixed.first_index == 6u64 && norm_fixed.set_stored_scalar);
     assert_condition(!|capture|::normalize_fixed_range_scalar_view(false, true, false, 6u64).ok);

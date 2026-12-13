@@ -505,7 +505,7 @@ public machine owns_unrestricted_carrier(
 }
 
 machine path_prefix_before_referent_loop(
-    path: [PathSegmentEntry; 4],
+    path: @[PathSegmentEntry; 4],
     path_length: u64,
     segment_index: u64
 ) -> u64
@@ -548,7 +548,7 @@ machine raw_segment_at(
 }
 
 machine prefix_starts_with_segments_loop(
-    path: [PathSegmentEntry; 4],
+    path: @[PathSegmentEntry; 4],
     prefix_length: u64,
     candidate_length: u64,
     segment_0: u64,
@@ -576,12 +576,12 @@ machine prefix_starts_with_segments_loop(
 }
 
 machine frontier_covers_prefix_loop(
-    frontier: [FrontierEntryRecord; 8],
+    frontier: @[FrontierEntryRecord; 8],
     frontier_count: u64,
     entry_index: u64,
     place_id: u64,
     structural_type: u64,
-    path: [PathSegmentEntry; 4],
+    path: @[PathSegmentEntry; 4],
     prefix_length: u64
 ) -> bool
     requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
@@ -592,7 +592,7 @@ machine frontier_covers_prefix_loop(
     transition (entry_index == frontier_count) {
         true -> false,
         false -> {
-            let entry: FrontierEntryRecord = frontier[entry_index];
+            let entry: @FrontierEntryRecord = @frontier[entry_index];
             let matches_place_and_len: bool = entry.place_id == place_id && entry.path_length <= prefix_length && (entry.path_length > 0u64 || entry.structural_type == structural_type);
             transition (matches_place_and_len) {
                 true -> {
@@ -617,11 +617,11 @@ machine frontier_covers_prefix_loop(
 }
 
 machine claims_cover_prefix_loop(
-    claims: [LiveClaimRecord; 8],
+    claims: @[LiveClaimRecord; 8],
     claim_count: u64,
     claim_index: u64,
     place_id: u64,
-    path: [PathSegmentEntry; 4],
+    path: @[PathSegmentEntry; 4],
     prefix_length: u64
 ) -> bool
     requires claim_count <= CAPTURE_MAX_CLAIMS
@@ -632,7 +632,7 @@ machine claims_cover_prefix_loop(
     transition (claim_index == claim_count) {
         true -> false,
         false -> {
-            let claim: LiveClaimRecord = claims[claim_index];
+            let claim: @LiveClaimRecord = @claims[claim_index];
             let matches_claim: bool = claim.has_place && claim.place_id == place_id && claim.multiplicity == MULTIPLICITY_LINEAR && claim.path_length <= prefix_length;
             transition (matches_claim) {
                 true -> {
@@ -660,7 +660,7 @@ machine claims_cover_prefix_loop(
 public machine storage_carrier_access(
     place_id: u64,
     structural_type: u64,
-    path: [PathSegmentEntry; 4],
+    path: @[PathSegmentEntry; 4],
     path_length: u64,
     has_parameter: bool,
     parameter_structural_type: u64,
@@ -671,9 +671,9 @@ public machine storage_carrier_access(
     producer_result_place_matches: bool,
     producer_result_type: u64,
     producer_result_multiplicity: u8,
-    frontier: [FrontierEntryRecord; 8],
+    frontier: @[FrontierEntryRecord; 8],
     frontier_count: u64,
-    claims: [LiveClaimRecord; 8],
+    claims: @[LiveClaimRecord; 8],
     claim_count: u64,
     resident_storage_region_covered: bool
 ) -> CarrierAccessResult
@@ -681,69 +681,49 @@ public machine storage_carrier_access(
     requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
     requires claim_count <= CAPTURE_MAX_CLAIMS
 {
-    let is_borrowed_param: bool = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
-    transition (is_borrowed_param) {
-        true -> {
-            let valid_borrow_kind: bool = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
-                || parameter_access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW;
-            transition (parameter_structural_type != structural_type || parameter_multiplicity == MULTIPLICITY_LINEAR || !valid_borrow_kind) {
-                true -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED },
-                false -> {
-                    transition (parameter_multiplicity == MULTIPLICITY_UNRESTRICTED) {
-                        true -> CarrierAccessResult {
-                                ok: true,
-                                access: parameter_access,
-                                error_code: CAPTURE_ERR_OK
-                            },
-                        false -> {
-                            let prefix_length: u64 = path_prefix_before_referent_loop(path, path_length, 0u64);
-                            let resident: bool = frontier_covers_prefix_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length)
-                                || claims_cover_prefix_loop(claims, claim_count, 0u64, place_id, path, prefix_length) || resident_storage_region_covered;
-                            transition (resident) {
-                                true -> CarrierAccessResult {
-                                        ok: true,
-                                        access: parameter_access,
-                                        error_code: CAPTURE_ERR_OK
-                                    },
-                                false -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED }
-                            }
-                        }
-                    }
-                }
-            }
-        },
+    let borrowed: bool = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
+    let valid_access: bool = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
+        || parameter_access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW;
+    transition borrowed && (parameter_structural_type != structural_type || parameter_multiplicity == MULTIPLICITY_LINEAR || !valid_access) {
+        true -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED },
         false -> {
-            let unrestricted_owned: bool = owns_unrestricted_carrier(
-                has_parameter,
-                parameter_structural_type,
-                parameter_multiplicity,
-                parameter_access,
-                has_producing_operation,
-                producer_declared_type,
-                producer_result_place_matches,
-                producer_result_type,
-                producer_result_multiplicity,
-                structural_type
-            );
-            transition (unrestricted_owned) {
-                true -> CarrierAccessResult {
-                        ok: true,
-                        access: |origin_backings|::ACCESS_OWNED,
-                        error_code: CAPTURE_ERR_OK
-                    },
+            let authority: u8 = match borrowed {
+                true -> parameter_access,
+                false -> |origin_backings|::ACCESS_OWNED
+            };
+            let unrestricted: bool = match borrowed {
+                true -> parameter_multiplicity == MULTIPLICITY_UNRESTRICTED,
+                false ->
+                    owns_unrestricted_carrier(
+                        has_parameter,
+                        parameter_structural_type,
+                        parameter_multiplicity,
+                        parameter_access,
+                        has_producing_operation,
+                        producer_declared_type,
+                        producer_result_place_matches,
+                        producer_result_type,
+                        producer_result_multiplicity,
+                        structural_type
+                    )
+            };
+            let covered: bool = match unrestricted {
+                true -> true,
                 false -> {
                     let prefix_length: u64 = path_prefix_before_referent_loop(path, path_length, 0u64);
-                    let resident: bool = frontier_covers_prefix_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length)
-                        || claims_cover_prefix_loop(claims, claim_count, 0u64, place_id, path, prefix_length) || resident_storage_region_covered;
-                    transition (resident) {
-                        true -> CarrierAccessResult {
-                                ok: true,
-                                access: |origin_backings|::ACCESS_OWNED,
-                                error_code: CAPTURE_ERR_OK
-                            },
-                        false -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED }
-                    }
+                    frontier_covers_prefix_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length) || claims_cover_prefix_loop(
+                        claims,
+                        claim_count,
+                        0u64,
+                        place_id,
+                        path,
+                        prefix_length
+                    ) || resident_storage_region_covered
                 }
+            };
+            transition covered {
+                true -> CarrierAccessResult { ok: true, access: authority, error_code: CAPTURE_ERR_OK },
+                false -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED }
             }
         }
     }
