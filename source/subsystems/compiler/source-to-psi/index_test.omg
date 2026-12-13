@@ -917,6 +917,23 @@ machine index_contextual_contract_names(
     require_true(!|index|::scan_file("machine f(x: bool) requires x blocks false {}", ts, prog));
 }
 
+machine index_applied_predicate_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let single: @[u8] = "machine f(x: u64) -> u64 requires x in Tagged<Word> ensures result in Tagged<Word> { x }";
+    require_true(|index|::scan_file(single, ts, prog) && prog.contract_count == 2 && prog.contracts[1].len == 17 && prog.contracts[2].kind == |arena|::CONTRACT_ENSURES
+        && prog.contracts[2].len == 22);
+    let pair: @[u8] = "machine f(x: u64) -> u64 requires x in Pair<Word, Box<Word>> blocks? ensures result == x { x }";
+    require_true(|index|::scan_file(pair, ts, prog) && prog.contract_count == 2 && prog.contracts[1].len == 26 && (prog.effects.decl_op_flags[1] & |arena|::EFF_HAS_BLOCKS) != 0);
+    let comparison: @[u8] = "machine f(x: u64, blocks: u64) -> u64 requires x in Tagged<Word> && x > blocks ensures result == x { x }";
+    require_true(|index|::scan_file(comparison, ts, prog) && prog.contract_count == 2 && prog.contracts[1].len == 31 && (prog.effects.decl_op_flags[1] & |arena|::EFF_HAS_BLOCKS) == 0);
+}
+
 machine index_contextual_import_names(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
