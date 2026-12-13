@@ -1856,7 +1856,7 @@ public machine lower_contract_index_sub(
 // their operands. A read inside a sibling may still be unavailable
 // when the checker retries this clause. Completed groups and definitions
 // preceding the open group remain available within the current block.
-machine available_to_clause(
+public machine available_to_clause(
     ir: @|psi|::TerminalMachine,
     definition: u64
 ) -> bool {

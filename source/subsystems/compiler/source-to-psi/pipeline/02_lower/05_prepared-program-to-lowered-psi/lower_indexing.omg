@@ -1886,6 +1886,46 @@ machine lower_contract_plain_leaf(
             _ -> deref_captured_reference(prog, next_i, av, exp_ty, pos, ir)
         }
     }
+    machine find_existing_spill(
+        ir: @|psi|::TerminalMachine,
+        rv: u64,
+        rty: u16,
+        fc: u64,
+        cur: u64
+    ) -> u64
+        terminates?
+    {
+        transition cur > 0 && cur <= ir.inst_count && cur < |psi|::MAX_INSTS {
+            true -> chk_sp(ir, rv, rty, fc, cur),
+            _ -> 0
+        }
+        machine chk_sp(
+            ir: @|psi|::TerminalMachine,
+            rv: u64,
+            rty: u16,
+            fc: u64,
+            i: u64
+        ) -> u64
+            requires i > 0, i < |psi|::MAX_INSTS
+            terminates?
+        {
+            let ins: |psi|::Inst = ir.insts[i];
+            let hit: bool = ins.op == |psi|::OP_STORE && ins.arg0 == rv && ins.dst > 0 && ins.dst < 128 && (ir.place_flags[ins.dst] & |psi|::PLACE_ERASED) != 0
+                && ir.places[ins.dst].mutable_flag == 0 && ir.places[ins.dst].type_id == rty && ir.places[ins.dst].field_count == fc && |llfp|::available_to_clause(
+                ir,
+                i
+            );
+            // An immutable erased snapshot survives a runtime call. A
+            // control-flow boundary can bypass its initialization.
+            let stop: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_RETURN;
+            transition {
+                hit -> ins.dst,
+                stop -> 0,
+                _ -> find_existing_spill(ir, rv, rty, fc, i - 1)
+            }
+        }
+    }
+
     // Borrow-producing expressions need not have a source place. An erased
     // binding retains the actual descriptor and its checker-tracked loan.
     machine spill_contract_reference(
@@ -1900,26 +1940,41 @@ machine lower_contract_plain_leaf(
         let ty: u16 = ir.vals[value].type_id;
         let base_ty: u16 = |psi|::strip_domains(prog, ty);
         let elem: u16 = ir.val_elem_types[value];
-        let place: u64 = match ir.erased_mode != 0 && value > 0 && (base_ty == |psi|::TY_BORROW || base_ty == |psi|::TY_BORROW_MUT) && elem != |psi|::TY_NONE {
-            true ->
-                |psi|::push_place_erased(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        copy_kind: |arena|::COPY_COPY,
-                        type_id: ty,
-                        elem_type: elem,
-                        field_count: 1,
-                        ..
-                    },
-                    pos
-                ),
+        let prior: u64 = match ir.erased_mode != 0 && value > 0 && base_ty == |psi|::TY_BORROW {
+            true -> find_existing_spill(ir, value, ty, 1, ir.inst_count),
             _ -> 0
         };
-        let stored: bool = place > 0 && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: ty, dst: place, arg0: value, src_tok: pos,.. }, pos) > 0;
-        match stored {
-            true -> place,
+        transition {
+            prior > 0 -> prior,
+            ir.erased_mode != 0 && value > 0 && (base_ty == |psi|::TY_BORROW || base_ty == |psi|::TY_BORROW_MUT) && elem != |psi|::TY_NONE ->
+                bind_reference(value, ty, elem, pos, ir),
             _ -> 0
+        }
+        machine bind_reference(
+            value: u64,
+            ty: u16,
+            elem: u16,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            let place: u64 = |psi|::push_place_erased(
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    copy_kind: |arena|::COPY_COPY,
+                    type_id: ty,
+                    elem_type: elem,
+                    field_count: 1,
+                    ..
+                },
+                pos
+            );
+            match place > 0 && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: ty, dst: place, arg0: value, src_tok: pos,.. }, pos) > 0 {
+                true -> place,
+                _ -> 0
+            }
         }
     }
 
@@ -2228,42 +2283,6 @@ machine lower_contract_plain_leaf(
                         true -> emit_sl_len(prog, next_i, spid, exp_ty, pos, ir),
                         _ -> |lcor|::err_expr_d(ir, 112, pos)
                     }
-                }
-            }
-        }
-        machine find_existing_spill(
-            ir: @|psi|::TerminalMachine,
-            rv: u64,
-            rty: u16,
-            fc: u64,
-            cur: u64
-        ) -> u64
-            terminates?
-        {
-            transition cur > 0 && cur <= ir.inst_count && cur < |psi|::MAX_INSTS {
-                true -> chk_sp(ir, rv, rty, fc, cur),
-                _ -> 0
-            }
-            machine chk_sp(
-                ir: @|psi|::TerminalMachine,
-                rv: u64,
-                rty: u16,
-                fc: u64,
-                i: u64
-            ) -> u64
-                requires i > 0, i < |psi|::MAX_INSTS
-                terminates?
-            {
-                let ins: |psi|::Inst = ir.insts[i];
-                let hit: bool = ins.op == |psi|::OP_STORE && ins.arg0 == rv && ins.dst > 0 && ins.dst < 128 && (ir.place_flags[ins.dst] & |psi|::PLACE_ERASED) != 0
-                    && ir.places[ins.dst].mutable_flag == 0 && ir.places[ins.dst].type_id == rty && ir.places[ins.dst].field_count == fc;
-                // An immutable erased snapshot survives a runtime call. A
-                // control-flow boundary can bypass its initialization.
-                let stop: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_RETURN;
-                transition {
-                    hit -> ins.dst,
-                    stop -> 0,
-                    _ -> find_existing_spill(ir, rv, rty, fc, i - 1)
                 }
             }
         }
