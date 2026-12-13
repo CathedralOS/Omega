@@ -209,6 +209,72 @@ machine foreign_extent_deps_and_callback_slots_test()
     expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 5u32) == |cs|::CB_HAS_SLOTS);
 }
 
+data SharedCallbackRanges {
+    types: [|cs|::CallingTypeRow; 64];
+    fields: [|cs|::CallingFieldRow; 16001];
+}
+
+machine shared_callback_ranges_test()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+{
+    mutable table: SharedCallbackRanges = SharedCallbackRanges { .. };
+    fill(@mutable table.types[..], 1u64, 2u32);
+    table.types[0u64] = |cs|::CallingTypeRow {
+        type_id: 1u32,
+        shape: |cs|::CS_SHAPE_RECORD,
+        fields_len: 1u64,
+        ..
+    };
+    table.types[1u64].has_private_cb_demands = true;
+    table.fields[0u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 2u32, .. };
+    expect(query(@table) == |cs|::CB_HAS_SLOTS);
+    table.fields[0u64].has_stored_scalar = true;
+    expect(query(@table) == |cs|::CB_HAS_SLOTS);
+    table.fields[0u64].is_erased = true;
+    expect(query(@table) == |cs|::CB_NO_SLOTS);
+    table.fields[0u64].is_erased = false;
+    table.fields[0u64].child_type_id = 0u32;
+    expect(query(@table) == |cs|::CB_ERR_MISSING_DECL);
+    table.fields[0u64].child_type_id = 64u32;
+    table.types[63u64].fields_len = 1u64;
+    table.fields[1u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 1u32, .. };
+    expect(query(@table) == |cs|::CB_ERR_CYCLE);
+    table.fields[1u64].child_type_id = 2u32;
+    expect(query(@table) == |cs|::CB_HAS_SLOTS);
+    table.types[63u64].fields_start = 16001u64;
+    expect(query(@table) == |cs|::CB_ERR_MISSING_DECL)
+
+    machine query(
+        table: @SharedCallbackRanges
+    ) -> u8 {
+        |cs|::callback_storage_has_slots(@table.types[..], 64u64, @table.fields[..], 1u32)
+    }
+
+    machine fill(
+        types: @mutable [|cs|::CallingTypeRow],
+        position: u64,
+        identity: u32
+    )
+        requires position <= types.length
+        terminates by types.length - position
+    {
+        transition position == types.length {
+            true -> {},
+            false -> {
+                types[position] = |cs|::CallingTypeRow {
+                    type_id: identity,
+                    shape: |cs|::CS_SHAPE_RECORD,
+                    fields_start: 1u64,
+                    fields_len: 16000u64,
+                    ..
+                };
+                fill(types, position + 1u64, identity +% 1u32)
+            }
+        }
+    }
+}
+
 data BoundaryFields {
     rows: [|cs|::CallingFieldRow; 128];
 }

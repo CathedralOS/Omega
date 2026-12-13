@@ -377,6 +377,110 @@ fn callback_module() -> TerminalModule {
 }
 
 #[test]
+fn calling_extents_preserve_shared_callback_answers_across_parameters() {
+    use terminal_psi::{
+        CallingAbiDeclaration, CallingAbiParameter, CallingAbiStorage, CallingSignatureTelescope,
+    };
+    let mut module = callback_module();
+    let absent = TerminalIdentityIndex::ABSENT;
+    let signature = CallingSignatureId::new(1).unwrap();
+    let target = "linux_x86_64";
+    // Only record 5 reaches both an array and a private callback.
+    for value in [4, 5, 6] {
+        module
+            .layouts
+            .native_layouts
+            .insert(identity(value), absent, absent, absent, [], []);
+        let field = |index, child| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(index).unwrap(),
+            identity: absent,
+            inline_carrier: None,
+            relevance: terminal_psi::BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(identity(child)),
+            storage: None,
+        };
+        let fields = match value {
+            4 => vec![field(1, 3)],
+            5 => vec![field(1, 4), field(2, 2)],
+            _ => vec![field(1, 2)],
+        };
+        module.types.structural_types.push(declaration(
+            value,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+    }
+    let mut parameters = vec![
+        CallingAbiParameter {
+            structural_type: identity(2),
+            access: StructuralAccess::SharedBorrow,
+            callback_backing: Some(identity(6)),
+        };
+        65
+    ];
+    parameters[0].callback_backing = Some(identity(4));
+    parameters[63].callback_backing = Some(identity(4));
+    parameters[64].callback_backing = Some(identity(5));
+    module
+        .interfaces
+        .calling_abi_signatures
+        .push(CallingAbiDeclaration {
+            id: signature,
+            requirement_identity: absent,
+            declaring_application: absent,
+            operands: Vec::new(),
+            formals: Vec::new(),
+            default_eligible: false,
+            physical_owner: Ok(semantic_vocabulary::CallingDeclarationOwner::BoundaryTrait),
+            storage: Ok(CallingAbiStorage {
+                parameters,
+                result: None,
+                telescope: CallingSignatureTelescope {
+                    parameters: Vec::new(),
+                    binders: Vec::new(),
+                    direct_callbacks: Vec::new(),
+                },
+            }),
+        });
+    assert_eq!(
+        calling_abi_extent_dependencies(&module, signature, target).unwrap(),
+        [ScalarApplicationId::new(1).unwrap()]
+    );
+    let storage = module.interfaces.calling_abi_signatures[0]
+        .storage
+        .as_mut()
+        .unwrap();
+    storage.parameters[64].callback_backing = Some(identity(6));
+    assert!(
+        calling_abi_extent_dependencies(&module, signature, target)
+            .unwrap()
+            .is_empty()
+    );
+    let storage = module.interfaces.calling_abi_signatures[0]
+        .storage
+        .as_mut()
+        .unwrap();
+    storage.parameters[0].access = StructuralAccess::Owned;
+    assert_eq!(
+        calling_abi_extent_dependencies(&module, signature, target).unwrap(),
+        [ScalarApplicationId::new(1).unwrap()]
+    );
+    let storage = module.interfaces.calling_abi_signatures[0]
+        .storage
+        .as_mut()
+        .unwrap();
+    storage.result = Some(identity(999));
+    storage.parameters[64].callback_backing = Some(identity(998));
+    assert_eq!(
+        calling_abi_extent_dependencies(&module, signature, target).unwrap_err(),
+        "callback backing root has no retained storage declaration"
+    );
+}
+
+#[test]
 fn callback_storage_distinguishes_deep_paths_from_back_edges() {
     let mut module = callback_module();
     let absent = TerminalIdentityIndex::ABSENT;
