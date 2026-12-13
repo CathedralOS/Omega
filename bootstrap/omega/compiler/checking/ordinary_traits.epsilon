@@ -3,7 +3,7 @@
 // unguarded Trap or divergence only when it declares that ceiling. A satisfier
 // still has its own checked body and effects.
 machine OmegaScalarCompiler::check_unit_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
-    transition (self.construction.active == 0) && (item.static_parameter_count == 0) &&
+    transition (item.static_parameter_count == 0) &&
         (item.parent_count == 0) && (item.requirement_count == 1) {
         true -> signature(self.parser.callable_signatures[item.first_requirement])
         _ -> unsupported()
@@ -67,7 +67,7 @@ machine OmegaScalarCompiler::unit_requirement_effects(@mutable self, source: @[u
 
 machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8], item: OmegaMachineSyntax, index: i32) -> i32 {
     let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[index];
-    transition (self.construction.active == 0) && (item.state_count > 0) && (clause.trait_type >= 0) &&
+    transition (item.state_count > 0) && (clause.trait_type >= 0) &&
         (clause.member_count == 2) && (clause.has_external_binding == 0) && (clause.by_keyword.end == 0) &&
         (clause.view_member_count == 0) && (clause.view_argument_count == 0) {
         true -> reference(self.parser.type_references[clause.trait_type].kind, self.parser.members[clause.first_member])
@@ -81,8 +81,20 @@ machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8
     }
     machine selected(name: OmegaRelativeSpan, owner: i32) {
         transition owner >= 0 {
-            true -> checked(self.parser.ordinary_traits[owner])
+            true -> locate(owner)
             _ -> absent(name)
+        }
+    }
+    machine locate(owner: i32) {
+        transition self.construction.active {
+            1 -> load(owner, self.construction.traits[owner].unit)
+            _ -> checked(self.parser.ordinary_traits[owner])
+        }
+    }
+    machine load(owner: i32, unit: i32) {
+        transition self.select_construction_unit(source, unit) {
+            1 -> checked(self.parser.ordinary_traits[owner - self.construction.units[unit].trait_count])
+            _ -> return 0
         }
     }
     machine absent(name: OmegaRelativeSpan) {
@@ -96,25 +108,34 @@ machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8
     }
     machine checked(owner: OmegaTraitSyntax) {
         transition self.check_unit_trait(source, owner) {
-            1 -> member(self.parser.callable_signatures[owner.first_requirement], self.parser.members[self.parser.machine_clauses[index].first_member + 1])
+            1 -> requirement(self.parser.callable_signatures[owner.first_requirement])
             _ -> return 0
         }
     }
-    machine member(row: OmegaCallableSignatureSyntax, name: OmegaRelativeSpan) {
+    // Resolve all types and effects before returning to the satisfying
+    // machine. Only source spans and checked carriers cross this boundary.
+    machine requirement(row: OmegaCallableSignatureSyntax) {
+        let effects: i32 = self.unit_requirement_effects(source, row.first_clause, row.clause_count);
+        transition self.select_construction_unit(source, self.parser.sources.unit_at(item.start)) {
+            1 -> member(row, effects, self.parser.members[self.parser.machine_clauses[index].first_member + 1])
+            _ -> return 0
+        }
+    }
+    machine member(row: OmegaCallableSignatureSyntax, effects: i32, name: OmegaRelativeSpan) {
         transition self.parser.sources.equal_name(source, row.name, name) {
-            1 -> shape(self.parser.machine_states[item.first_state], row)
+            1 -> shape(self.parser.machine_states[self.local_state_row(item.first_state)], row, effects)
             _ -> reject(name.start)
         }
     }
-    machine shape(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax) {
+    machine shape(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax, effects: i32) {
         transition state.parameter_count == row.parameter_count {
-            true -> arguments(state, row)
+            true -> arguments(state, row, effects)
             _ -> reject(item.start)
         }
     }
-    machine arguments(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax) {
+    machine arguments(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax, effects: i32) {
         transition self.check_mutable_signature_arguments(source, row.first_parameter, state.first_parameter, row.parameter_count) {
-            1 -> result(state, self.unit_requirement_effects(source, row.first_clause, row.clause_count))
+            1 -> result(state, effects)
             _ -> return 0
         }
     }

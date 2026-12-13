@@ -31,10 +31,15 @@ machine OmegaScalarCompiler::mutable_signature_parameter(@mutable self, source: 
 machine OmegaScalarCompiler::mutable_signature_parameters(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
     transition count > 0 { true -> parameter() _ -> return 1 }
     machine parameter() {
-        transition self.mutable_signature_parameter(source, first) > 0 {
-            true -> return self.mutable_signature_parameters(source, first + 1, count - 1)
+        let carrier: i32 = self.mutable_signature_parameter(source, first);
+        transition carrier > 0 {
+            true -> retain(carrier)
             _ -> return 0
         }
+    }
+    machine retain(carrier: i32) {
+        self.construction.required_carriers[first] = carrier;
+        return self.mutable_signature_parameters(source, first + 1, count - 1);
     }
 }
 
@@ -44,7 +49,7 @@ machine OmegaScalarCompiler::mutable_signature_parameters(@mutable self, source:
 machine OmegaScalarCompiler::check_mutable_signature_arguments(@mutable self, source: @[u8],
     required: i32, provided: i32, count: i32) -> i32 {
     transition count > 0 {
-        true -> parameter(self.parser.machine_parameters[provided], self.mutable_signature_parameter(source, required))
+        true -> parameter(self.parser.machine_parameters[provided], self.construction.required_carriers[required])
         _ -> return 1
     }
     machine parameter(row: OmegaMachineParameterSyntax, wanted: i32) {
