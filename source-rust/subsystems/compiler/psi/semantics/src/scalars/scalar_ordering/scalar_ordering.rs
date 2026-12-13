@@ -123,93 +123,125 @@ impl State {
             )
             .collect::<Vec<_>>();
         sort_dedup_if_needed(&mut candidates);
-        let mut matching = candidates.into_iter().filter(|literal| {
-            self.proves(Term::Value(value), Term::Unsigned(*literal), false)
-                && self.proves(Term::Unsigned(*literal), Term::Value(value), false)
-        });
-        let result = matching.next()?;
-        matching.next().is_none().then_some(result)
-    }
+        if candidates.is_empty() {
+            return None;
+        }
+        let mut literals_by_const: Vec<(u64, ValueId)> = self
+            .literals
+            .iter()
+            .filter_map(|&(val, lit)| u64::try_from(lit).ok().map(|c| (c, val)))
+            .collect();
+        if literals_by_const.len() > 1 && !literals_by_const.is_sorted() {
+            literals_by_const.sort_unstable();
+        }
 
-    fn proves(&self, left: Term, right: Term, strict: bool) -> bool {
-        let valid = |term| match term {
-            Term::Value(value) => self.is_index(value),
-            Term::Unsigned(_) => true,
-        };
-        if !valid(left) || !valid(right) {
-            return false;
-        }
-        if left == right && !strict {
-            return true;
-        }
-        if let (Term::Unsigned(left_value), Term::Unsigned(right_value)) = (left, right)
-            && ((!strict && left_value <= right_value) || (strict && left_value < right_value))
-        {
-            return true;
-        }
-        let mut constants = Vec::new();
-        for relation in &self.relations {
-            if let Term::Unsigned(value) = relation.left {
-                constants.push(value);
-            }
-            if let Term::Unsigned(value) = relation.right {
-                constants.push(value);
-            }
-        }
-        for (_, literal) in &self.literals {
-            if let Ok(value) = u64::try_from(*literal) {
-                constants.push(value);
-            }
-        }
-        if let Term::Unsigned(value) = left {
-            constants.push(value);
-        }
-        if let Term::Unsigned(value) = right {
-            constants.push(value);
-        }
-        sort_dedup_if_needed(&mut constants);
-        let mut pending = vec![(left, false)];
-        let mut visited = Vec::new();
-        while let Some((term, already_strict)) = pending.pop() {
-            if term == right && (!strict || already_strict) {
-                return true;
-            }
-            if visited.contains(&(term, already_strict)) {
+        // Single forward BFS from `Term::Value(value)` finds the smallest
+        // reachable constant `min_upper` (`value <= c` iff `c >= min_upper`).
+        let mut min_upper: Option<u64> = None;
+        let mut forward_pending = vec![Term::Value(value)];
+        let mut forward_visited: Vec<Term> = Vec::new();
+        while let Some(term) = forward_pending.pop() {
+            let Err(insert_pos) = forward_visited.binary_search(&term) else {
                 continue;
-            }
-            visited.push((term, already_strict));
+            };
+            forward_visited.insert(insert_pos, term);
             match term {
                 Term::Unsigned(literal) => {
-                    // Advancing only to the immediate next sorted constant
-                    // preserves exact transitive reachability across all larger
-                    // constants with O(C) edges instead of O(C^2).
-                    let next_constant_index = constants.partition_point(|other| *other <= literal);
-                    if let Some(&next_constant) = constants.get(next_constant_index) {
-                        pending.push((Term::Unsigned(next_constant), true));
+                    min_upper = Some(min_upper.map_or(literal, |cur| cur.min(literal)));
+                    let next_idx = candidates.partition_point(|&other| other <= literal);
+                    if let Some(&next_const) = candidates.get(next_idx) {
+                        forward_pending.push(Term::Unsigned(next_const));
                     }
-                    for &(value, lit) in &self.literals {
-                        if u64::try_from(lit).ok() == Some(literal) {
-                            pending.push((Term::Value(value), already_strict));
+                    let lit_start = literals_by_const.partition_point(|&(c, _)| c < literal);
+                    for &(c, val) in &literals_by_const[lit_start..] {
+                        if c != literal {
+                            break;
                         }
+                        forward_pending.push(Term::Value(val));
                     }
                 }
                 Term::Value(val) => {
-                    for &(value, lit) in &self.literals {
-                        if value == val
-                            && let Ok(literal) = u64::try_from(lit)
-                        {
-                            pending.push((Term::Unsigned(literal), already_strict));
+                    let lit_start = self.literals.partition_point(|&(v, _)| v < val);
+                    for &(v, lit) in &self.literals[lit_start..] {
+                        if v != val {
+                            break;
+                        }
+                        if let Ok(literal) = u64::try_from(lit) {
+                            forward_pending.push(Term::Unsigned(literal));
                         }
                     }
                 }
             }
-            for relation in &self.relations {
-                if relation.left == term {
-                    pending.push((relation.right, already_strict || relation.strict));
+            let rel_start = self.relations.partition_point(|rel| rel.left < term);
+            for relation in &self.relations[rel_start..] {
+                if relation.left != term {
+                    break;
                 }
+                forward_pending.push(relation.right);
             }
         }
-        false
+        let min_upper = min_upper?;
+
+        // Single reverse BFS to `Term::Value(value)` finds the largest constant
+        // `max_lower` that can reach `value` (`c <= value` iff `c <= max_lower`).
+        let mut relations_by_right: Vec<(Term, Term)> = self
+            .relations
+            .iter()
+            .map(|relation| (relation.right, relation.left))
+            .collect();
+        if relations_by_right.len() > 1 && !relations_by_right.is_sorted() {
+            relations_by_right.sort_unstable();
+        }
+        let mut max_lower: Option<u64> = None;
+        let mut reverse_pending = vec![Term::Value(value)];
+        let mut reverse_visited: Vec<Term> = Vec::new();
+        while let Some(term) = reverse_pending.pop() {
+            let Err(insert_pos) = reverse_visited.binary_search(&term) else {
+                continue;
+            };
+            reverse_visited.insert(insert_pos, term);
+            match term {
+                Term::Unsigned(literal) => {
+                    max_lower = Some(max_lower.map_or(literal, |cur| cur.max(literal)));
+                    let prev_pos = candidates.partition_point(|&other| other < literal);
+                    if let Some(prev_idx) = prev_pos.checked_sub(1) {
+                        reverse_pending.push(Term::Unsigned(candidates[prev_idx]));
+                    }
+                    let lit_start = literals_by_const.partition_point(|&(c, _)| c < literal);
+                    for &(c, val) in &literals_by_const[lit_start..] {
+                        if c != literal {
+                            break;
+                        }
+                        reverse_pending.push(Term::Value(val));
+                    }
+                }
+                Term::Value(val) => {
+                    let lit_start = self.literals.partition_point(|&(v, _)| v < val);
+                    for &(v, lit) in &self.literals[lit_start..] {
+                        if v != val {
+                            break;
+                        }
+                        if let Ok(literal) = u64::try_from(lit) {
+                            reverse_pending.push(Term::Unsigned(literal));
+                        }
+                    }
+                }
+            }
+            let rel_start = relations_by_right.partition_point(|&(right, _)| right < term);
+            for &(right, left) in &relations_by_right[rel_start..] {
+                if right != term {
+                    break;
+                }
+                reverse_pending.push(left);
+            }
+        }
+        let max_lower = max_lower?;
+        if max_lower < min_upper {
+            return None;
+        }
+        let lo = candidates.partition_point(|&c| c < min_upper);
+        let hi = candidates.partition_point(|&c| c <= max_lower);
+        (hi == lo + 1).then(|| candidates[lo])
     }
 
     fn kill(&mut self, values: &[ValueId]) {
@@ -225,30 +257,23 @@ impl State {
     }
 
     fn intersect(&mut self, other: &Self) {
-        self.relations
-            .retain(|relation| other.relations.contains(relation));
-        self.comparisons
-            .retain(|comparison| other.comparisons.contains(comparison));
-        self.types.retain(|value| other.types.contains(value));
-        self.literals.retain(|value| other.literals.contains(value));
-        self.storage.retain_mut(|(place, value)| {
-            let Some((_, incoming)) = other.storage.iter().find(|(other, _)| other == place) else {
-                return false;
-            };
-            if value != incoming {
-                *value = None;
-            }
-            true
-        });
+        retain_sorted_intersection(&mut self.relations, &other.relations);
+        retain_sorted_intersection(&mut self.comparisons, &other.comparisons);
+        retain_sorted_intersection(&mut self.types, &other.types);
+        retain_sorted_intersection(&mut self.literals, &other.literals);
+        retain_sorted_storage_intersection(&mut self.storage, &other.storage);
     }
 
     fn is_index(&self, value: ValueId) -> bool {
-        self.types.contains(&(
-            value,
-            ScalarType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid integer type"),
-            ),
-        ))
+        self.types
+            .binary_search(&(
+                value,
+                ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64)
+                        .expect("u64 is a valid integer type"),
+                ),
+            ))
+            .is_ok()
     }
 
     fn assume(&mut self, propositions: &[Proposition]) {
@@ -293,13 +318,17 @@ impl State {
                 )]
             }
             Effect::Not { result, operand }
-                if self.types.contains(&(operand, ScalarType::Boolean))
+                if self
+                    .types
+                    .binary_search(&(operand, ScalarType::Boolean))
+                    .is_ok()
                     && result_is(result, ScalarType::Boolean) =>
             {
-                self.comparisons
+                let start = self.comparisons.partition_point(|&(v, _)| v < operand);
+                self.comparisons[start..]
                     .iter()
-                    .filter(|(value, _)| *value == operand)
-                    .map(|(_, relation)| (result, relation.negated()))
+                    .take_while(|&&(value, _)| value == operand)
+                    .map(|&(_, relation)| (result, relation.negated()))
                     .collect()
             }
             _ => Vec::new(),
@@ -312,11 +341,13 @@ impl State {
             .collect::<Vec<_>>();
         result.kill(&defined);
         result.types.extend_from_slice(&step.definitions);
+        sort_dedup_if_needed(&mut result.types);
         for (value, relation) in comparisons {
             if !relation.left.mentions(&defined) && !relation.right.mentions(&defined) {
                 result.comparisons.push((value, relation));
             }
         }
+        sort_dedup_if_needed(&mut result.comparisons);
         if let Effect::UnsignedLiteral {
             result: value,
             value: literal,
@@ -331,17 +362,25 @@ impl State {
                 == 1
         {
             result.literals.push((value, literal));
+            sort_dedup_if_needed(&mut result.literals);
         }
         match step.effect {
             Effect::EstablishStorage { place, value } => {
-                result.storage.retain(|(prior, _)| *prior != place);
-                result.storage.push((place, self.known_unsigned(value)));
+                let known = self.known_unsigned(value);
+                match result
+                    .storage
+                    .binary_search_by_key(&place, |&(prior, _)| prior)
+                {
+                    Ok(slot) => result.storage[slot].1 = known,
+                    Err(insert_pos) => result.storage.insert(insert_pos, (place, known)),
+                }
             }
             Effect::StoreStorage { place, value } => {
-                if let Some((_, stored)) =
-                    result.storage.iter_mut().find(|(prior, _)| *prior == place)
+                if let Ok(slot) = result
+                    .storage
+                    .binary_search_by_key(&place, |&(prior, _)| prior)
                 {
-                    *stored = self.known_unsigned(value);
+                    result.storage[slot].1 = self.known_unsigned(value);
                 } else {
                     for (_, stored) in &mut result.storage {
                         *stored = None;
@@ -358,10 +397,13 @@ impl State {
                 ),
             ) =>
             {
-                if let Some((_, Some(literal))) =
-                    self.storage.iter().find(|(prior, _)| *prior == place)
+                if let Ok(slot) = self
+                    .storage
+                    .binary_search_by_key(&place, |&(prior, _)| prior)
+                    && let Some(literal) = self.storage[slot].1
                 {
-                    result.literals.push((value, u128::from(*literal)));
+                    result.literals.push((value, u128::from(literal)));
+                    sort_dedup_if_needed(&mut result.literals);
                 }
             }
             Effect::ForgetStorage => {
@@ -377,19 +419,24 @@ impl State {
     fn across(&self, edge: &Edge) -> Self {
         let mut source = self.clone();
         if let Some((condition, selected)) = edge.condition {
-            for (_, relation) in source
-                .comparisons
+            let start = source.comparisons.partition_point(|&(v, _)| v < condition);
+            let mut added_relations = false;
+            for &(_, relation) in source.comparisons[start..]
                 .iter()
-                .filter(|(value, _)| *value == condition)
+                .take_while(|&&(value, _)| value == condition)
             {
                 let relation = if selected {
-                    *relation
+                    relation
                 } else {
                     relation.negated()
                 };
-                if !source.relations.contains(&relation) {
+                if source.relations.binary_search(&relation).is_err() {
                     source.relations.push(relation);
+                    added_relations = true;
                 }
+            }
+            if added_relations {
+                sort_dedup_if_needed(&mut source.relations);
             }
         }
         if !edge.enters_block {
@@ -410,7 +457,10 @@ impl State {
                     return true;
                 };
                 binding.scalar_type != *scalar_type
-                    || !source.types.contains(&(binding.argument, *scalar_type))
+                    || source
+                        .types
+                        .binary_search(&(binding.argument, *scalar_type))
+                        .is_err()
             })
         {
             return Self::default();
@@ -487,6 +537,37 @@ impl State {
     }
 }
 
+fn retain_sorted_intersection<T: Ord>(left: &mut Vec<T>, right: &[T]) {
+    let mut right_index = 0usize;
+    left.retain(|item| {
+        while right_index < right.len() && &right[right_index] < item {
+            right_index += 1;
+        }
+        right_index < right.len() && &right[right_index] == item
+    });
+}
+
+fn retain_sorted_storage_intersection(
+    left: &mut Vec<(PlaceId, Option<u64>)>,
+    right: &[(PlaceId, Option<u64>)],
+) {
+    let mut right_index = 0usize;
+    left.retain_mut(|(place, value)| {
+        while right_index < right.len() && right[right_index].0 < *place {
+            right_index += 1;
+        }
+        if right_index < right.len() && right[right_index].0 == *place {
+            if *value != right[right_index].1 {
+                *value = None;
+            }
+            right_index += 1;
+            true
+        } else {
+            false
+        }
+    });
+}
+
 fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
         return;
@@ -512,7 +593,7 @@ impl ScalarOrdering {
         entry: Position,
         parameters: Vec<(ValueId, ScalarType)>,
         entry_requirements: &[Proposition],
-        normal_returns: Vec<(Position, Vec<Proposition>)>,
+        mut normal_returns: Vec<(Position, Vec<Proposition>)>,
     ) -> Self {
         let positions = steps.iter().map(|step| step.position).collect::<Vec<_>>();
         let mut result = Self {
@@ -563,12 +644,16 @@ impl ScalarOrdering {
                 remaining[edge.target] += 1;
             }
         }
+        if normal_returns.len() > 1 && !normal_returns.is_sorted_by_key(|(position, _)| *position) {
+            normal_returns.sort_by_key(|(position, _)| *position);
+        }
         let mut queue = VecDeque::new();
         let mut arrivals = vec![None::<State>; positions.len()];
         let mut initial = State {
             types: parameters,
             ..State::default()
         };
+        sort_dedup_if_needed(&mut initial.types);
         initial.assume(entry_requirements);
         arrivals[entry] = Some(initial);
         if remaining[entry] == 0 {
@@ -577,11 +662,15 @@ impl ScalarOrdering {
         while let Some(index) = queue.pop_front() {
             let state = arrivals[index].take().unwrap_or_default();
             let mut output = state.after(&result.steps[index]);
-            for (_, guarantees) in normal_returns
-                .iter()
-                .filter(|(position, _)| *position == result.steps[index].position)
-            {
-                output.assume(guarantees);
+            let step_position = result.steps[index].position;
+            if !normal_returns.is_empty() {
+                let start = normal_returns.partition_point(|(pos, _)| *pos < step_position);
+                for (pos, guarantees) in &normal_returns[start..] {
+                    if *pos != step_position {
+                        break;
+                    }
+                    output.assume(guarantees);
+                }
             }
             result.states[index] = Some(state);
             for edge in &result.steps[index].successors {
@@ -598,5 +687,175 @@ impl ScalarOrdering {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u64_type() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn val(id: u64) -> ValueId {
+        ValueId::new(id).unwrap()
+    }
+
+    fn place(id: u64) -> PlaceId {
+        PlaceId::new(id).unwrap()
+    }
+
+    fn block(id: u64) -> BlockId {
+        BlockId::new(id).unwrap()
+    }
+
+    #[test]
+    fn known_unsigned_uses_two_bfs_bounds_and_rejects_contradictory_or_open() {
+        let mut state = State {
+            types: vec![
+                (val(1), u64_type()),
+                (val(2), u64_type()),
+                (val(3), u64_type()),
+            ],
+            relations: vec![
+                Relation {
+                    left: Term::Unsigned(7),
+                    right: Term::Value(val(1)),
+                    strict: false,
+                },
+                Relation {
+                    left: Term::Value(val(1)),
+                    right: Term::Value(val(2)),
+                    strict: false,
+                },
+                Relation {
+                    left: Term::Value(val(2)),
+                    right: Term::Unsigned(7),
+                    strict: false,
+                },
+                Relation {
+                    left: Term::Unsigned(3),
+                    right: Term::Value(val(3)),
+                    strict: false,
+                },
+                Relation {
+                    left: Term::Value(val(3)),
+                    right: Term::Unsigned(9),
+                    strict: false,
+                },
+            ],
+            ..State::default()
+        };
+        sort_dedup_if_needed(&mut state.types);
+        sort_dedup_if_needed(&mut state.relations);
+
+        assert_eq!(state.known_unsigned(val(1)), Some(7));
+        assert_eq!(state.known_unsigned(val(2)), Some(7));
+        assert_eq!(state.known_unsigned(val(3)), None);
+
+        // Adding contradictory `9 <= v1` makes both 7 and 9 match -> None.
+        state.relations.push(Relation {
+            left: Term::Unsigned(9),
+            right: Term::Value(val(1)),
+            strict: false,
+        });
+        sort_dedup_if_needed(&mut state.relations);
+        assert_eq!(state.known_unsigned(val(1)), None);
+    }
+
+    #[test]
+    fn sorted_state_intersect_merges_storage_and_relations() {
+        let mut left = State {
+            types: vec![(val(1), u64_type()), (val(2), u64_type())],
+            relations: vec![
+                Relation {
+                    left: Term::Value(val(1)),
+                    right: Term::Unsigned(10),
+                    strict: false,
+                },
+                Relation {
+                    left: Term::Value(val(2)),
+                    right: Term::Unsigned(20),
+                    strict: true,
+                },
+            ],
+            storage: vec![
+                (place(1), Some(42)),
+                (place(2), Some(7)),
+                (place(5), Some(9)),
+            ],
+            ..State::default()
+        };
+        let right = State {
+            types: vec![(val(1), u64_type())],
+            relations: vec![Relation {
+                left: Term::Value(val(1)),
+                right: Term::Unsigned(10),
+                strict: false,
+            }],
+            storage: vec![(place(1), Some(42)), (place(2), Some(8))],
+            ..State::default()
+        };
+        left.intersect(&right);
+        assert_eq!(left.types, vec![(val(1), u64_type())]);
+        assert_eq!(left.relations.len(), 1);
+        assert_eq!(left.storage, vec![(place(1), Some(42)), (place(2), None)]);
+    }
+
+    #[test]
+    fn with_contracts_sorts_normal_returns_and_propagates_storage_constants() {
+        let steps = vec![
+            Step {
+                position: (block(1), 0),
+                definitions: vec![(val(1), u64_type())],
+                effect: Effect::UnsignedLiteral {
+                    result: val(1),
+                    value: 11,
+                },
+                successors: vec![Edge {
+                    target: 1,
+                    enters_block: false,
+                    parameters: Vec::new(),
+                    bindings: Vec::new(),
+                    condition: None,
+                }],
+            },
+            Step {
+                position: (block(1), 1),
+                definitions: Vec::new(),
+                effect: Effect::EstablishStorage {
+                    place: place(1),
+                    value: val(1),
+                },
+                successors: vec![Edge {
+                    target: 2,
+                    enters_block: false,
+                    parameters: Vec::new(),
+                    bindings: Vec::new(),
+                    condition: None,
+                }],
+            },
+            Step {
+                position: (block(1), 2),
+                definitions: vec![(val(2), u64_type())],
+                effect: Effect::ReadStorage {
+                    place: place(1),
+                    result: val(2),
+                },
+                successors: Vec::new(),
+            },
+        ];
+        let ordering = ScalarOrdering::with_contracts(
+            steps,
+            (block(1), 0),
+            Vec::new(),
+            &[],
+            vec![((block(1), 2), Vec::new()), ((block(1), 0), Vec::new())],
+        );
+        let read_state = ordering.states[2].as_ref().expect("reachable read step");
+        assert_eq!(read_state.storage, vec![(place(1), Some(11))]);
+        let after_read = read_state.after(&ordering.steps[2]);
+        assert_eq!(after_read.known_unsigned(val(2)), Some(11));
     }
 }

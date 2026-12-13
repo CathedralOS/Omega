@@ -1060,3 +1060,164 @@ public machine project_relations_along_edge(
 {
     project_relations_loop(source_relations, relation_count, 0u64, params, param_count, bindings, binding_count, out_relations, 0u64)
 }
+
+// Mirrors `scalar_ordering.rs::retain_sorted_storage_intersection`:
+// O(N + M) two-pointer sorted merge-intersection over storage rows sorted by `place_id`.
+public machine intersect_storage_sorted(
+    left: @[StorageEntry],
+    left_count: u64,
+    right: @[StorageEntry],
+    right_count: u64,
+    out: @mutable [StorageEntry]
+) -> u64
+    requires left_count <= left.length
+    requires right_count <= right.length
+    requires left_count <= out.length
+    requires left_count <= 1000000000u64 && right_count <= 1000000000u64
+    ensures result <= left_count
+{
+    merge_step(left, left_count, 0u64, right, right_count, 0u64, out, 0u64, left_count + right_count)
+
+    machine merge_step(
+        left: @[StorageEntry],
+        left_count: u64,
+        left_index: u64,
+        right: @[StorageEntry],
+        right_count: u64,
+        right_index: u64,
+        out: @mutable [StorageEntry],
+        out_count: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires left_count <= left.length
+        requires right_count <= right.length
+        requires left_count <= out.length
+        requires left_index <= left_count
+        requires right_index <= right_count
+        requires out_count <= left_index
+        ensures result <= left_count
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || left_index >= left_count || right_index >= right_count {
+            true -> out_count,
+            false -> {
+                let l: StorageEntry = left[left_index];
+                let r: StorageEntry = right[right_index];
+                match l.place_id < r.place_id {
+                    true -> merge_step(left, left_count, left_index + 1u64, right, right_count, right_index, out, out_count, remaining_steps - 1u64),
+                    false ->
+                        match r.place_id < l.place_id {
+                            true -> merge_step(left, left_count, left_index, right, right_count, right_index + 1u64, out, out_count, remaining_steps - 1u64),
+                            false -> {
+                                let agreed: bool = l.has_val && r.has_val && l.val == r.val;
+                                out[out_count] = StorageEntry {
+                                    place_id: l.place_id,
+                                    has_val: agreed,
+                                    val: match agreed {
+                                        true -> l.val,
+                                        false -> 0u64
+                                    }
+                                };
+                                merge_step(
+                                    left,
+                                    left_count,
+                                    left_index + 1u64,
+                                    right,
+                                    right_count,
+                                    right_index + 1u64,
+                                    out,
+                                    out_count + 1u64,
+                                    remaining_steps - 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_ordering.rs::known_unsigned` O(log C) unique constant check
+// over sorted `candidates` given forward `min_upper` and reverse `max_lower`.
+public machine unique_known_constant_from_bounds(
+    candidates: @[u64],
+    candidate_count: u64,
+    min_upper: u64,
+    max_lower: u64
+) -> KnownU64
+    requires candidate_count <= candidates.length
+{
+    match max_lower < min_upper {
+        true -> KnownU64 { known: false, val: 0u64 },
+        false -> {
+            let lo: u64 = lower_bound_u64(candidates, min_upper, 0u64, candidate_count, candidate_count);
+            let hi: u64 = upper_bound_u64(candidates, max_lower, lo, candidate_count, candidate_count - lo);
+            match lo < candidate_count && hi == lo + 1u64 {
+                true -> KnownU64 { known: true, val: candidates[lo] },
+                false -> KnownU64 { known: false, val: 0u64 }
+            }
+        }
+    }
+
+    machine lower_bound_u64(
+        values: @[u64],
+        target: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires low_index <= high_index
+        requires high_index <= values.length
+        ensures result >= low_index && result <= high_index
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || low_index >= high_index {
+            true -> low_index,
+            false -> {
+                let span: u64 = high_index - low_index;
+                let half: u64 = span / 2u64;
+                match half < span {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half;
+                        match values[mid] < target {
+                            true -> lower_bound_u64(values, target, mid + 1u64, high_index, remaining_steps - 1u64),
+                            false -> lower_bound_u64(values, target, low_index, mid, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine upper_bound_u64(
+        values: @[u64],
+        target: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires low_index <= high_index
+        requires high_index <= values.length
+        ensures result >= low_index && result <= high_index
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || low_index >= high_index {
+            true -> low_index,
+            false -> {
+                let span: u64 = high_index - low_index;
+                let half: u64 = span / 2u64;
+                match half < span {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half;
+                        match values[mid] <= target {
+                            true -> upper_bound_u64(values, target, mid + 1u64, high_index, remaining_steps - 1u64),
+                            false -> upper_bound_u64(values, target, low_index, mid, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
