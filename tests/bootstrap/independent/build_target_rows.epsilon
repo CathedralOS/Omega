@@ -57,5 +57,8 @@ machine Main::main(@mutable self) {
     self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);}", 1);
     // Reusing the compiler must not supply a previous Alpha binding.
     self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);}", 0);
+    // The same first file now has invalid syntax and no incoming import.
+    // Rebuild the pooled ranges before resolving b's declaration again.
+    self.check("appa.omgb.omgbuild.omg!ublic machine entry_start(){}public machine entry_start(){}use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);}", 0);
     self.console.exit_process(42);
 }
