@@ -103,6 +103,16 @@ machine test_bigint_ring_shifts_bitwise_and_narrowing(
     require_true(!|bn|::bi_to_i64(|bn|::bi_add(|bn|::bi_from_i64(9223372036854775807i64), |bn|::bi_one()), @mutable i_out));
     require_true(!|bn|::bi_to_i64(|bn|::bi_sub(|bn|::bi_from_i64(-9223372036854775808i64), |bn|::bi_one()), @mutable i_out));
 
+    // Single-limb fast paths: zero identity, u64::MAX carry add, 1-limb sub, 1x1 -> 2-limb mul.
+    let umax: |bn|::BigInt = |bn|::bi_from_u64(18446744073709551615u64);
+    require_true(|bn|::bi_eq(|bn|::bi_add(z, five), five));
+    require_true(|bn|::bi_eq(|bn|::bi_add(five, z), five));
+    require_true(|bn|::bi_eq(|bn|::bi_add(umax, umax), |bn|::bi_from_u128_parts(18446744073709551614u64, 1u64)));
+    require_true(|bn|::bi_eq(|bn|::bi_sub(|bn|::bi_from_u64(100), |bn|::bi_from_u64(37)), |bn|::bi_from_u64(63)));
+    require_true(|bn|::bi_eq(|bn|::bi_mul(umax, umax), |bn|::bi_from_u128_parts(1u64, 18446744073709551614u64)));
+    require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_from_i64(-7), |bn|::bi_from_i64(9)), |bn|::bi_from_i64(-63)));
+    require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_from_i64(-7), |bn|::bi_from_i64(-9)), |bn|::bi_from_i64(63)));
+
     // Multi-limb mul/div/gcd round-trips.
     let a: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 100), |bn|::bi_from_u64(7));
     let b: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 90), |bn|::bi_from_u64(13));
