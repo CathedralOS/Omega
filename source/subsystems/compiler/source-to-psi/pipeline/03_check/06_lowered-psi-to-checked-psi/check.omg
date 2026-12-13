@@ -288,6 +288,19 @@ machine dispatch_check_inst(
     }
 }
 
+// Saved checker states include value facts up to this destination.
+machine include_destination(
+    cs: @mutable |cst|::CheckState,
+    dst: u64
+) {
+    match dst > cs.cur_val_max && dst < |psi|::MAX_VALS {
+        true -> {
+            cs.cur_val_max = dst;
+        },
+        _ -> {}
+    };
+}
+
 // Standalone acyclic wrapper: run erasure gate + instruction checker + NLL expiry + taint propagation.
 machine check_and_prop_inst(
     prog: @|pops|::ProgramArena,
@@ -313,12 +326,7 @@ machine check_and_prop_inst(
                 _ -> {}
             };
             |cmem|::update_byte_inputs(prog, ir, ins, idx, cs);
-            match ins.dst > cs.cur_val_max && ins.dst < |psi|::MAX_VALS {
-                true -> {
-                    cs.cur_val_max = ins.dst;
-                },
-                _ -> {}
-            };
+            include_destination(cs, ins.dst);
             let need_prop: bool = cs.any_erased != 0 || cs.has_subterm != 0 || ins.type_id > 18 || op == 14 || (op == 2 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES
                 && (ir.place_flags[ins.arg0] & |psi|::PLACE_ERASED) != 0);
             match need_prop {
@@ -434,12 +442,44 @@ machine check_contract_group(
                 true -> hi_bit - 1,
                 _ -> 0
             };
-            transition all_mask > 0 {
+            transition all_mask > 0 && (g.start_inst as u64) < |psi|::MAX_INSTS && establish_literals(prog, ir, g.start_inst as u64, g.end_inst as u64, cs) {
                 true -> round_loop(prog, ir, first_conj, cnt, all_mask, is_assert, 0, 0, cs),
                 _ -> false
             }
         },
         _ -> false
+    }
+
+    // Erased literals have no inputs. A clause can use a literal first
+    // emitted after a partial operation in another clause. Establish these
+    // values before saving any retry state. Keep reads, loan expiry and
+    // instruction effects in the ordinary per-clause walk.
+    machine establish_literals(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        i: u64,
+        end: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition {
+            i >= end -> true,
+            i >= |psi|::MAX_INSTS -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0),
+            _ -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                let literal: bool = ins.op == |psi|::OP_CONST_INT && (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                transition {
+                    !literal -> establish_literals(prog, ir, i + 1, end, cs),
+                    !|cown|::check_const_inst(prog, ins, i, cs) -> false,
+                    _ -> {
+                        include_destination(cs, ins.dst);
+                        establish_literals(prog, ir, i + 1, end, cs)
+                    }
+                }
+            }
+        }
     }
 
     machine is_direct_assert_err(
