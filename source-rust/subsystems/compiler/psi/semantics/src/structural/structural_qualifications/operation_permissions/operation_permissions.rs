@@ -1319,7 +1319,7 @@ impl<'a> Permissions<'_, 'a> {
                     )
                 });
         for requirement in requirements {
-            let (plan, selected, include_contents) = match requirement {
+            let (plan, selected, include_contents, is_access_view) = match requirement {
                 PolicyRequirement::Structural(id, selected, include_contents) => {
                     // The transferred value carries its own domains, including those on
                     // nested members. Removing it from a governed parent still takes a
@@ -1333,7 +1333,21 @@ impl<'a> Permissions<'_, 'a> {
                     let Some(plan) = &declaration.access_policy else {
                         continue;
                     };
-                    (plan, selected, include_contents)
+                    let is_access_view =
+                        module
+                            .structural_type(declaration.carrier)
+                            .is_some_and(|row| {
+                                matches!(
+                                    row.shape,
+                                    terminal_psi::StructuralTypeShape::Record {
+                                        storage: terminal_psi::StructuralRecordStorage::AccessView(
+                                            _
+                                        ),
+                                        ..
+                                    }
+                                )
+                            });
+                    (plan, selected, include_contents, is_access_view)
                 }
                 PolicyRequirement::Scalar(id) => {
                     if intact_transfer {
@@ -1346,7 +1360,7 @@ impl<'a> Permissions<'_, 'a> {
                     let Some(plan) = &declaration.access_policy else {
                         continue;
                     };
-                    (plan, Vec::new(), true)
+                    (plan, Vec::new(), true, false)
                 }
             };
             let mut enforce = |path: &[StructuralPathSegment], allowed: &[Caller], denied| {
@@ -1372,13 +1386,155 @@ impl<'a> Permissions<'_, 'a> {
                     ))
                 }
             };
-            // An inaccessible field permits no observation by any caller.
-            // An erased field has no storage path that an operation can touch.
+            if plan.reach.services().len() != 0 && !is_access_view {
+                enforce(
+                    &[],
+                    &[],
+                    "this memory access requires boundary reach not supplied by ordinary storage",
+                )?;
+            }
+            // Enforce field observation rules (Inaccessible, Stable, External, Atomic)
+            // and BindingPrivate exposure. An erased field has no runtime storage path.
             for ((_, path), demand) in &plan.observations {
-                if demand.is_none()
-                    && let Some(path) = path
-                {
-                    enforce(path, &[], "this field is inaccessible")?;
+                let Some(path) = path else {
+                    continue;
+                };
+                match demand {
+                    None => enforce(path, &[], "this field is inaccessible")?,
+                    Some((
+                        access_vocabulary::ObservationDemand::Stable {
+                            read: allow_read,
+                            take: allow_take,
+                            write: allow_write,
+                            swap: allow_swap,
+                        },
+                        exposure,
+                    )) => {
+                        if *exposure == access_vocabulary::AccessExposure::BindingPrivate
+                            && !is_access_view
+                        {
+                            enforce(
+                                path,
+                                &[],
+                                "binding-private field access requires its policy's access view",
+                            )?;
+                        }
+                        match operation {
+                            AccessOperation::Read if !*allow_read => {
+                                enforce(path, &[], "this field observation does not permit reads")?;
+                            }
+                            AccessOperation::Write if !*allow_write => {
+                                enforce(
+                                    path,
+                                    &[],
+                                    "this field observation does not permit writes",
+                                )?;
+                            }
+                            AccessOperation::Take if !*allow_take => {
+                                enforce(path, &[], "this field observation does not permit takes")?;
+                            }
+                            AccessOperation::Swap if !*allow_swap => {
+                                enforce(path, &[], "this field observation does not permit swaps")?;
+                            }
+                            AccessOperation::CompoundMutation if !(*allow_read && *allow_write) => {
+                                enforce(
+                                    path,
+                                    &[],
+                                    "this field observation does not permit compound mutations",
+                                )?;
+                            }
+                            AccessOperation::Atomic(_) => {
+                                enforce(
+                                    path,
+                                    &[],
+                                    "atomic access requires an atomic observation rule",
+                                )?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some((
+                        access_vocabulary::ObservationDemand::External {
+                            read: external_read,
+                            write: allow_write,
+                        },
+                        _,
+                    )) => {
+                        if !is_access_view {
+                            enforce(
+                                path,
+                                &[],
+                                "external field observation requires an access view, not ordinary storage access",
+                            )?;
+                        } else {
+                            match operation {
+                                AccessOperation::Read
+                                    if *external_read != access_vocabulary::ExternalRead::Read =>
+                                {
+                                    enforce(
+                                        path,
+                                        &[],
+                                        "this external field observation does not permit reads",
+                                    )?;
+                                }
+                                AccessOperation::Take
+                                    if *external_read != access_vocabulary::ExternalRead::Take =>
+                                {
+                                    enforce(
+                                        path,
+                                        &[],
+                                        "this external field observation does not permit takes",
+                                    )?;
+                                }
+                                AccessOperation::Write if !*allow_write => {
+                                    enforce(
+                                        path,
+                                        &[],
+                                        "this external field observation does not permit writes",
+                                    )?;
+                                }
+                                AccessOperation::Swap
+                                | AccessOperation::CompoundMutation
+                                | AccessOperation::Atomic(_) => {
+                                    enforce(
+                                        path,
+                                        &[],
+                                        "this external field observation does not permit this operation",
+                                    )?;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Some((access_vocabulary::ObservationDemand::Atomic(atomic_ops), exposure)) => {
+                        if *exposure == access_vocabulary::AccessExposure::BindingPrivate
+                            && !is_access_view
+                        {
+                            enforce(
+                                path,
+                                &[],
+                                "binding-private field access requires its policy's access view",
+                            )?;
+                        }
+                        match operation {
+                            AccessOperation::Atomic(atomic_op) => {
+                                if !atomic_permissions_permit(*atomic_ops, atomic_op) {
+                                    enforce(
+                                        path,
+                                        &[],
+                                        "this atomic field observation does not permit this atomic operation",
+                                    )?;
+                                }
+                            }
+                            _ => {
+                                enforce(
+                                    path,
+                                    &[],
+                                    "ordinary non-atomic access cannot touch an atomic-observed field",
+                                )?;
+                            }
+                        }
+                    }
                 }
             }
             for (needed, rules, denied) in [
@@ -1669,7 +1825,7 @@ impl<'a> Permissions<'_, 'a> {
         sites.sort_unstable();
         sites.dedup();
         for (position, actual) in argument_accesses {
-            if check_reads || actual.operation != AccessOperation::Read {
+            if check_reads || !only_memory_rules || actual.operation != AccessOperation::Read {
                 self.memory_query(
                     machine,
                     position,
@@ -3245,6 +3401,26 @@ fn validate_collecting(
     Ok(())
 }
 
+fn atomic_permissions_permit(
+    permissions: access_vocabulary::AtomicPermissions,
+    operation: access_vocabulary::AtomicAccessOperation,
+) -> bool {
+    use access_vocabulary::AtomicAccessOperation;
+    match operation {
+        AtomicAccessOperation::Load(_) => permissions.load,
+        AtomicAccessOperation::Store(_) => permissions.store,
+        AtomicAccessOperation::FetchAdd(_) => permissions.fetch_add,
+        AtomicAccessOperation::FetchSub(_) => permissions.fetch_sub,
+        AtomicAccessOperation::FetchXor(_) => permissions.fetch_xor,
+        AtomicAccessOperation::FetchOr(_) => permissions.fetch_or,
+        AtomicAccessOperation::FetchAnd(_) => permissions.fetch_and,
+        AtomicAccessOperation::Swap(_) => permissions.swap,
+        AtomicAccessOperation::CompareExchange { .. } => permissions.compare_exchange,
+        AtomicAccessOperation::CompareExchangeOnce { .. } => permissions.compare_exchange_once,
+        AtomicAccessOperation::TryExchangeOnce { .. } => permissions.try_exchange_once,
+    }
+}
+
 #[cfg(test)]
 mod flat_map_tests {
     use super::FlatMap;
@@ -3297,5 +3473,44 @@ mod flat_map_tests {
 
         map.clear();
         assert_eq!(map.get(&2), None);
+    }
+
+    #[test]
+    fn atomic_permissions_permit_matches_each_operation() {
+        use access_vocabulary::{AtomicAccessOperation, AtomicPermissions};
+        use language_core::atomic::MemoryOrdering;
+
+        let empty = AtomicPermissions::default();
+        assert!(!super::atomic_permissions_permit(
+            empty,
+            AtomicAccessOperation::Load(MemoryOrdering::NoOrdering)
+        ));
+        assert!(!super::atomic_permissions_permit(
+            empty,
+            AtomicAccessOperation::Store(MemoryOrdering::Publish)
+        ));
+
+        let mut load_and_cas = AtomicPermissions::default();
+        load_and_cas.load = true;
+        load_and_cas.compare_exchange = true;
+        assert!(super::atomic_permissions_permit(
+            load_and_cas,
+            AtomicAccessOperation::Load(MemoryOrdering::Receive)
+        ));
+        assert!(super::atomic_permissions_permit(
+            load_and_cas,
+            AtomicAccessOperation::CompareExchange {
+                success: MemoryOrdering::ReceivePublish,
+                failure: MemoryOrdering::Receive,
+            }
+        ));
+        assert!(!super::atomic_permissions_permit(
+            load_and_cas,
+            AtomicAccessOperation::Store(MemoryOrdering::Publish)
+        ));
+        assert!(!super::atomic_permissions_permit(
+            load_and_cas,
+            AtomicAccessOperation::FetchAdd(MemoryOrdering::NoOrdering)
+        ));
     }
 }

@@ -297,14 +297,16 @@ impl Permissions<'_, '_> {
                     bytes: None,
                 });
             }
-            terminal_psi::TerminalAccessorKind::Swap | terminal_psi::TerminalAccessorKind::Take => {
+            terminal_psi::TerminalAccessorKind::Swap => {
                 accesses.push(BoundaryAccess {
-                    operation: AccessOperation::Read,
-                    query: target_query.clone(),
+                    operation: AccessOperation::Swap,
+                    query: target_query,
                     bytes: None,
                 });
+            }
+            terminal_psi::TerminalAccessorKind::Take => {
                 accesses.push(BoundaryAccess {
-                    operation: AccessOperation::Write,
+                    operation: AccessOperation::Take,
                     query: target_query,
                     bytes: None,
                 });

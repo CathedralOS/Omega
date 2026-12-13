@@ -1967,11 +1967,6 @@ fn validate_bodies_into(
         crate::structural_qualifications::validate_scalar_access_policy(module, domain).map_err(
             |error| ScalarQualificationError::MalformedStructuralFoundation(error.detail),
         )?;
-        if domain.access_policy.as_ref().is_some_and(|plan| {
-            plan.requires_observation_backing() || plan.reach.services().len() != 0
-        }) {
-            return malformed("memory access checks for these saved rules are not implemented yet");
-        }
     }
     for set in &catalog.sets {
         if set
@@ -2088,6 +2083,15 @@ fn validate_bodies_into(
             )?;
             if source_domains.contains(id) {
                 continue;
+            }
+            if domain
+                .access_policy
+                .as_ref()
+                .is_some_and(|plan| plan.reach.services().len() != 0)
+            {
+                return malformed(
+                    "cannot establish a scalar domain requiring boundary reach without backing supply",
+                );
             }
             if let Some(predicate) = &domain.predicate {
                 let mut expected = predicate.proposition.clone();
