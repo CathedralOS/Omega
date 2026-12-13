@@ -133,7 +133,7 @@ fn equal_bytes(channel: &str, left: &[u8], right: &[u8]) -> Result<(), String> {
     ))
 }
 
-struct Observation {
+pub(super) struct Observation {
     termination: String,
     returned_unit: bool,
     explicit_native_exit: bool,
@@ -296,6 +296,23 @@ fn report_value<'a>(report: &'a str, prefix: &str) -> Result<&'a str, String> {
     Ok(value)
 }
 
+pub(super) fn published_executable(
+    scratch: &Path,
+    build: &Path,
+    report: &str,
+) -> Result<std::path::PathBuf, String> {
+    let artifact = scratch
+        .join(report_value(report, "published native output to ")?)
+        .canonicalize()
+        .map_err(|e| format!("published executable: {e}"))?;
+    if !artifact.is_file()
+        || !artifact.starts_with(build.canonicalize().map_err(|e| e.to_string())?)
+    {
+        return Err("reported executable is outside this sample's native build directory".into());
+    }
+    Ok(artifact)
+}
+
 fn run_artifact(
     cli: SampleCompiler<'_>,
     project: &SampleProject,
@@ -330,15 +347,7 @@ fn run_artifact(
         ));
     }
     let report = fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?;
-    let artifact = scratch
-        .join(report_value(&report, "published native output to ")?)
-        .canonicalize()
-        .map_err(|e| format!("published executable: {e}"))?;
-    if !artifact.is_file()
-        || !artifact.starts_with(build.canonicalize().map_err(|e| e.to_string())?)
-    {
-        return Err("reported executable is outside this sample's native build directory".into());
-    }
+    let artifact = published_executable(scratch, &build, &report)?;
     let admission = report_value(&report, "process-exit-")?;
     if !matches!(admission, "excluded" | "possible" | "unknown") {
         return Err(format!("unknown process-exit admission {admission}"));
@@ -435,14 +444,11 @@ fn emit_psi(
     Ok(artifact)
 }
 
-fn same_psi(source: &Observation, saved: &Observation) -> Result<(), String> {
+pub(super) fn same_psi(source: &Observation, saved: &Observation) -> Result<(), String> {
     // Native exit statuses can lose information. Both interpreters have
     // the complete termination record, including return versus exit zero.
     if source.termination != saved.termination {
-        return Err(format!(
-            "source {} vs saved {}",
-            source.termination, saved.termination
-        ));
+        return Err(format!("{} vs {}", source.termination, saved.termination));
     }
     equal_bytes("stdout", &source.stdout, &saved.stdout)?;
     equal_bytes("stderr", &source.stderr, &saved.stderr)?;
@@ -454,6 +460,7 @@ enum Execution {
     Native,
     SourcePsi,
     SavedPsi,
+    CrossPsi,
 }
 
 pub(super) fn compare(
@@ -465,7 +472,7 @@ pub(super) fn compare(
     input: Option<&Path>,
     oracle: &Oracle,
     saved_psi: bool,
-) -> Result<String, String> {
+) -> Result<super::hosted::Verdict, String> {
     if (target != host_target() && !super::wasm::is_wasm_target(target)) || target == "unsupported"
     {
         return Err(format!(
@@ -478,11 +485,19 @@ pub(super) fn compare(
     if let Some(path) = input {
         fs::copy(path, &snapshot).map_err(|e| format!("capture {}: {e}", path.display()))?;
     }
+    // Each producer publishes once. Both readers receive those exact bytes.
+    let artifact = saved_psi.then(|| {
+        if cli.fixture.is_some() {
+            return Err("fixture host requires source and cannot execute saved Psi".to_owned());
+        }
+        emit_psi(cli, project, entry, target, evidence)
+    });
     let run = |execution: Execution| -> Result<Observation, String> {
         let (name, source) = match execution {
             Execution::Native => ("native", "native"),
             Execution::SourcePsi => ("psi", "psi"),
             Execution::SavedPsi => ("saved-psi", "psi"),
+            Execution::CrossPsi => ("cross-psi", "psi"),
         };
         let scratch = evidence.join(format!("{name}-cwd"));
         fs::create_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
@@ -498,10 +513,17 @@ pub(super) fn compare(
                 cli, project, entry, target, &scratch, &directory, evidence, stdin,
             )?;
         } else {
-            let saved = matches!(execution, Execution::SavedPsi);
+            let saved = matches!(execution, Execution::SavedPsi | Execution::CrossPsi);
+            let reader = match execution {
+                Execution::CrossPsi => SampleCompiler {
+                    path: cli.peer.ok_or("missing second compiler")?,
+                    ..cli
+                },
+                _ => cli,
+            };
             let mut cmd = if let Some(fixture) = cli.fixture {
-                if saved {
-                    return Err("fixture host requires source and cannot execute saved Psi".into());
+                if saved || cli.peer.is_some() {
+                    return Err("fixture host only supports Rust source execution".into());
                 }
                 let mut cmd = Command::new(&fixture.host);
                 cli.configure(&mut cmd);
@@ -532,14 +554,18 @@ pub(super) fn compare(
                     .args(&project.source_inputs);
                 cmd
             } else {
-                let mut cmd = cli.command();
+                let mut cmd = reader.command();
                 cmd.args(["run", "--target", target, "--outputs"])
                     .arg(&directory);
                 if let Some(budget) = project.psi_work_budget {
                     cmd.arg("--psi-work-budget").arg(budget.to_string());
                 }
                 if saved {
-                    let artifact = emit_psi(cli, project, entry, target, evidence)?;
+                    let artifact = artifact
+                        .as_ref()
+                        .ok_or("missing publication")?
+                        .as_ref()
+                        .map_err(Clone::clone)?;
                     with_cli_args(&mut cmd, &project.cli_args, CliCommand::RunSaved);
                     cmd.arg(artifact);
                 } else {
@@ -570,10 +596,16 @@ pub(super) fn compare(
     let native = run(Execution::Native);
     let psi = run(Execution::SourcePsi);
     let saved = saved_psi.then(|| run(Execution::SavedPsi));
+    let cross = (saved_psi && cli.peer.is_some()).then(|| run(Execution::CrossPsi));
     let mut failures = Vec::new();
     for (name, observation) in [("native", &native), ("Psi", &psi)]
         .into_iter()
         .chain(saved.as_ref().map(|out| ("saved Psi", out)))
+        .chain(
+            cross
+                .as_ref()
+                .map(|out| ("other compiler reading saved Psi", out)),
+        )
     {
         match observation {
             Ok(observation) => {
@@ -584,10 +616,12 @@ pub(super) fn compare(
             Err(reason) => failures.push(format!("{name} execution: {reason}")),
         }
     }
-    if let (Ok(source), Some(Ok(artifact))) = (&psi, &saved)
-        && let Err(reason) = same_psi(source, artifact)
-    {
-        failures.push(format!("saved Psi comparison: {reason}"));
+    for (label, execution) in [("saved Psi", saved), ("cross-compiler Psi", cross)] {
+        if let (Ok(source), Some(Ok(read))) = (&psi, execution)
+            && let Err(reason) = same_psi(source, &read)
+        {
+            failures.push(format!("{label} comparison: {reason}"));
+        }
     }
     let comparison = match (&native, &psi) {
         (Ok(native), Ok(psi)) => agreement(native, psi),
@@ -602,16 +636,45 @@ pub(super) fn compare(
         return Err(failures.join("; "));
     }
     let psi = psi?;
-    Ok(match psi.exit {
+    let status = match psi.exit {
         Some(0) if psi.returned_unit => "pass (native wait status 0, Psi returned unit)".into(),
         Some(code) => format!("pass (native exit {code}, Psi exit {code})"),
         None => format!("pass (native and Psi {})", psi.termination),
+    };
+    Ok(super::hosted::Verdict {
+        status,
+        psi: Some(psi),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_programs_compare_raw_streams_and_exact_termination() {
+        use super::super::hosted::{self, Verdict};
+        let dir = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        fs::write(dir.join("stderr"), []).unwrap();
+        let one = |termination: &str, bytes: &[u8]| {
+            fs::write(dir.join("stdout"), bytes).unwrap();
+            fs::write(dir.join("termination.tsv"), termination).unwrap();
+            Ok(Verdict {
+                status: "pass".into(),
+                psi: Some(Observation::read(&dir, "psi").unwrap()),
+            })
+        };
+        let reference = || one("psi\treturn\n", &[0xff]);
+        assert!(hosted::compare(reference(), reference()).is_ok());
+        assert!(hosted::compare(reference(), one("psi\texit\t0\n", &[0xff])).is_err());
+        assert!(
+            hosted::compare(reference(), one("psi\treturn\n", &[0xfe]))
+                .unwrap_err()
+                .contains("stdout differs")
+        );
+        assert!(hosted::compare(reference(), Ok(Verdict::status("pass"))).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn compare_recorded_exits_crashes_and_incomplete_runs() {
