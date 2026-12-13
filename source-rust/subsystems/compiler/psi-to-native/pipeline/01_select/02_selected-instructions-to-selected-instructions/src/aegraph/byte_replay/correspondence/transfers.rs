@@ -42,6 +42,9 @@ fn mixed_price(instructions: &[Row<'_>], copy: u32) -> Check<u32> {
     for row in instructions {
         let cost = match (row.kind, row.reads.as_slice()) {
             ("CopyI64", [_]) => copy,
+            ("SelectI64{condition:Equal}" | "SelectI64{condition:NotEqual}", [_, _]) => {
+                if copy == 3 { 7 } else { 4 }
+            }
             ("BitwiseXorI64", [_, _]) => {
                 if copy == 3 {
                     6
@@ -125,6 +128,31 @@ fn isolated_zeros(
     let mut zeros = Vec::new();
     let mut outputs = Vec::new();
     let mut members = Vec::new();
+    // A pair of proved zero arms consumed in the first instruction
+    // have identical cutoffs. Require the original arm order and the
+    // first arm as survivor. No later use of either arm is allowed.
+    let selected = original.first().filter(|row| {
+        matches!(
+            row.kind,
+            "SelectI64{condition:Equal}" | "SelectI64{condition:NotEqual}"
+        )
+    });
+    if let Some(row) = selected
+        && (row.reads.len() != 2
+            || row.reads[0] == row.reads[1]
+            || row.uses == 0
+            || row.reads.iter().any(|&register| {
+                !premises
+                    .literals
+                    .iter()
+                    .any(|&(source, bits, _)| source == register && bits == 0)
+                    || original[1..]
+                        .iter()
+                        .any(|other| other.reads.contains(&register))
+            }))
+    {
+        return Err(Invalid("unproved tied arms"));
+    }
     for (position, row) in original.iter().enumerate() {
         let mut zero_copy = false;
         for &register in &row.reads {
@@ -148,6 +176,7 @@ fn isolated_zeros(
                     // Only allow the group to disappear from a computation
                     // through an identity. Rechecking the word is mandatory.
                     "BitwiseXorI64" => (),
+                    _ if position == 0 && selected.is_some() => zero_copy = true,
                     _ => return Err(Invalid("unproved use of external zero")),
                 }
             }
@@ -173,13 +202,15 @@ fn isolated_zeros(
             outputs.push((row.destination, position));
         }
     }
-    if sources.len() < 2
+    if selected.is_some_and(|row| sources != row.reads || members.first() != Some(&0))
+        || sources.len() < 2
         || members.is_empty()
-        || sources.iter().any(|&source| {
-            !members
-                .iter()
-                .any(|&index| original[outputs[index].1].reads == [source])
-        })
+        || selected.is_none()
+            && sources.iter().any(|&source| {
+                !members
+                    .iter()
+                    .any(|&index| original[outputs[index].1].reads == [source])
+            })
     {
         return Err(Invalid("incomplete zero group"));
     }
@@ -205,11 +236,11 @@ fn isolated_zeros(
         .split_terminator(',')
         .skip(inputs)
         .take(sources.len());
-    let selected = proposal
+    let pick = proposal
         .split_once('/')
         .and_then(|(plan, _)| plan.split(',').nth(root));
     if leaves.ne(sources.iter().map(u32::to_string))
-        || selected != Some("1")
+        || pick != Some("1")
         || class.len() != sources.len() + 1
         || class[0].name != "Const(0)~1"
         || class[0].bytes != Some(if copy == 3 { 5 } else { 4 })
@@ -244,10 +275,15 @@ fn isolated_zeros(
         })
         .collect::<Vec<_>>();
     limits.sort_unstable();
-    let (limit, survivor) = limits.pop().unwrap();
-    if limits.last().is_some_and(|&(other, _)| other == limit) {
-        return Err(Invalid("ambiguous last zero"));
-    }
+    let survivor = if let Some(row) = selected {
+        row.reads[0]
+    } else {
+        let (limit, survivor) = limits.pop().unwrap();
+        if limits.last().is_some_and(|&(other, _)| other == limit) {
+            return Err(Invalid("ambiguous last zero"));
+        }
+        survivor
+    };
     let destination = outputs[primary].0;
     for row in retained {
         if let Some(index) = outputs.iter().position(|item| item.0 == row.destination)
@@ -309,7 +345,14 @@ pub(crate) fn verify(
     if retained.iter().any(|row| row.uses != 0) {
         return Err(Invalid("retained row claims original uses"));
     }
-    let mixed = original.iter().any(|row| row.kind == "BitwiseXorI64");
+    let mixed = original.len() > 1
+        && original.iter().any(|row| {
+            row.kind == "BitwiseXorI64"
+                || row.kind.starts_with("BitwiseAndI64Mask{")
+                || row.kind.starts_with("SelectI64{")
+                || (row.kind.starts_with("MaterializeI64{value:Unsigned(")
+                    && row.kind != "MaterializeI64{value:Unsigned(0)}")
+        });
     // The first placed row carries the set of references for the whole
     // rewrite. Each later output must retain its own original list.
     let mut references = incoming
@@ -422,7 +465,6 @@ pub(crate) fn verify(
         && let [left, right] = select.reads.as_slice()
         && left != right
         && select.uses > 0
-        && copy == 3
     {
         let literal = |register| {
             premises
@@ -431,18 +473,23 @@ pub(crate) fn verify(
                 .find_map(|&(source, bits, _)| (source == register).then_some(bits))
         };
         let bits = literal(*left).ok_or(Invalid("unproven first arm"))?;
+        let (maximum, select_cost, literal_cost) = if copy == 3 {
+            (u64::from(u32::MAX), 7, 5)
+        } else {
+            (u64::from(u16::MAX), 4, 4)
+        };
         if literal(*right) != Some(bits)
-            || bits > u64::from(u32::MAX)
-            || select.bytes != Some(7)
-            || *before != "7"
-            || *after != "3"
+            || bits > maximum
+            || select.bytes != Some(select_cost)
+            || bytes(before) != Some(select_cost)
+            || bytes(after) != Some(copy)
             || placed.kind != "CopyI64"
-            || price(placed, copy)? != 3
+            || price(placed, copy)? != copy
             || placed.destination != select.destination
             || placed.reads != [*left]
             || incoming.split('~').next() != emitted.split('~').next()
             || format!("{left},{right},") != *external
-            || format!("1/,0,0 0 Const({bits})~1@5;input~0@0;input~0@0") != *payload
+            || format!("1/,0,0 0 Const({bits})~1@{literal_cost};input~0@0;input~0@0") != *payload
         {
             return Err(Invalid("wrong select transfer"));
         }
