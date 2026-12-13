@@ -860,6 +860,15 @@ fn check_legality_and_plan(
 
     if let Some(bridge_id) = bridge {
         let bridge_block = function.block(bridge_id)?;
+        // A bridge binding can carry the final count into B2 even without any hoisted ops.
+        if l1
+            .exit_successor
+            .bindings
+            .iter()
+            .any(|binding| binding.argument == l1.iv_header)
+        {
+            return None;
+        }
         bridge_scalar_map = map_scalar_bindings(&l1.exit_successor.bindings);
         bridge_place_map = map_place_bindings(&l1.exit_successor.structural_bindings)?;
 
@@ -914,6 +923,10 @@ fn check_legality_and_plan(
             if let Some(&prev) = l1.body_scalar_bindings.get(&cur) {
                 cur = prev;
                 continue;
+            }
+            // The producer's exit counter is not its initial zero.
+            if cur == l1.iv_header {
+                break;
             }
             if let Some(&prev) = l1.entry_scalar_bindings.get(&cur) {
                 cur = prev;
@@ -1111,7 +1124,7 @@ fn check_legality_and_plan(
         // Check if `v` was initialized from a value in L1/bridge/outer scope.
         let origin = resolve_scalar_origin(v);
         if origin == l1.iv_header {
-            return Some(l1.iv_header);
+            return None;
         }
         // If `origin` is defined in L1.body, it cannot dominate H1!
         if defs.get(&origin).copied().flatten() == Some(l1.body) {
@@ -1266,7 +1279,8 @@ fn check_legality_and_plan(
         }
     }
 
-    // Make sure `l2.iv_next` is not used by any non-skipped op in B2!
+    // A retained consumer cannot use the eliminated increment or the producer's
+    // final counter. Inside the fused body that counter still changes each iteration.
     for (idx, op) in b2_block.operations[..b2_block.operations.len() - 1]
         .iter()
         .enumerate()
@@ -1274,13 +1288,13 @@ fn check_legality_and_plan(
         if body2_skip_indices.contains(&idx) {
             continue;
         }
-        let mut uses_iv2_next = false;
+        let mut uses_unavailable_counter = false;
         visit_used_scalar_values(op, |v| {
-            if v == l2.iv_next {
-                uses_iv2_next = true;
+            if v == l2.iv_next || v == l1.iv_header {
+                uses_unavailable_counter = true;
             }
         });
-        if uses_iv2_next {
+        if uses_unavailable_counter {
             return None;
         }
     }
@@ -1308,9 +1322,6 @@ fn build_bridge_hoist_maps(
 ) -> Option<(FlatMap<ValueId, ValueId>, FlatMap<PlaceId, PlaceTarget>)> {
     let mut scalar_map = FlatMap::new();
     for (&bp, &h1_val) in bridge_scalar_map {
-        if h1_val == l1.iv_header {
-            return None;
-        }
         let pre_val = l1
             .entry_scalar_bindings
             .get(&h1_val)
@@ -3734,6 +3745,69 @@ mod tests {
         let fused = fuse_adjacent_counted_loops(&mut func);
         assert_eq!(fused, 0, "mismatched bounds 0..n vs 0..m must NOT fuse");
         assert_eq!(func, original);
+    }
+
+    #[test]
+    fn final_producer_counter_cannot_move_before_or_into_the_producer() {
+        for block in [blk(4), blk(6)] {
+            let mut function = build_two_loop_function(false, false, false, false);
+            let counter = function.block(blk(2)).unwrap().parameters[0].value;
+            let operations = &mut function
+                .blocks
+                .iter_mut()
+                .find(|candidate| candidate.block == block)
+                .unwrap()
+                .operations;
+            operations.insert(
+                0,
+                AbstractOperation::IntegerLessThan {
+                    psi_operation: op_id(99),
+                    result: val(99),
+                    left: counter,
+                    right: val(1),
+                },
+            );
+            let original = function.clone();
+            assert_eq!(fuse_adjacent_counted_loops(&mut function), 0, "{block:?}");
+            assert_eq!(function, original);
+        }
+    }
+
+    #[test]
+    fn consumer_parameter_distinguishes_the_final_counter_from_an_invariant() {
+        for (argument, expected) in [(val(4), 0), (val(1), 1)] {
+            let mut function = build_two_loop_function(false, false, false, false);
+            let parameter = val(98);
+            let AbstractOperation::Conditional { when_true, .. } =
+                function.blocks[4].operations.last_mut().unwrap()
+            else {
+                panic!("expected consumer header")
+            };
+            when_true.bindings.push(ValueBinding {
+                parameter,
+                argument,
+                scalar_type: u64_ty(),
+            });
+            let consumer = &mut function.blocks[5];
+            consumer.parameters.push(AbstractParameter {
+                value: parameter,
+                scalar_type: u64_ty(),
+            });
+            consumer.operations.insert(
+                0,
+                AbstractOperation::IntegerLessThan {
+                    psi_operation: op_id(99),
+                    result: val(99),
+                    left: parameter,
+                    right: val(1),
+                },
+            );
+            assert_eq!(
+                fuse_adjacent_counted_loops(&mut function),
+                expected,
+                "{argument:?}"
+            );
+        }
     }
 
     #[test]

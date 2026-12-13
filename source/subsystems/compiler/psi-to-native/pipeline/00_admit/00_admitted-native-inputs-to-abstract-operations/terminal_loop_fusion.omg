@@ -1180,12 +1180,13 @@ machine check_and_plan_bridge(
     h1: u64,
     b1: u64,
     bridge: u64,
+    iv1_place: u64,
     iv2_place: u64
 ) -> bool {
     sc.hoist_count = 0u16;
     transition bridge == 0 {
         true -> true,
-        _ -> check_blk(ir, sc, h1, b1, bridge, iv2_place)
+        _ -> check_blk(ir, sc, h1, b1, bridge, iv1_place, iv2_place)
     }
 
     machine check_blk(
@@ -1194,10 +1195,11 @@ machine check_and_plan_bridge(
         h1: u64,
         b1: u64,
         bridge: u64,
+        iv1_place: u64,
         iv2_place: u64
     ) -> bool {
         transition bridge > 1 && bridge <= ir.block_count && bridge < |psi|::MAX_BLOCKS {
-            true -> run(ir, sc, h1, b1, bridge, iv2_place),
+            true -> run(ir, sc, h1, b1, bridge, iv1_place, iv2_place),
             _ -> false
         }
     }
@@ -1207,6 +1209,7 @@ machine check_and_plan_bridge(
         h1: u64,
         b1: u64,
         bridge: u64,
+        iv1_place: u64,
         iv2_place: u64
     ) -> bool
         requires bridge < |psi|::MAX_BLOCKS
@@ -1214,7 +1217,7 @@ machine check_and_plan_bridge(
         let blk: |psi|::Block = ir.blocks[bridge];
         transition blk.inst_count >= 1 && blk.first_inst > 0 && blk.first_inst <= |psi|::MAX_INSTS && blk.term_inst > 0 && blk.term_inst <= ir.inst_count
                 && blk.term_inst < |psi|::MAX_INSTS {
-            true -> scan(ir, sc, h1, b1, blk.first_inst, blk.term_inst, iv2_place, 0),
+            true -> scan(ir, sc, h1, b1, blk.first_inst, blk.term_inst, iv1_place, iv2_place, 0),
             _ -> false
         }
     }
@@ -1225,6 +1228,7 @@ machine check_and_plan_bridge(
         b1: u64,
         i: u64,
         end_excl: u64,
+        iv1_place: u64,
         iv2_place: u64,
         iv2_stores: u64
     ) -> bool
@@ -1233,10 +1237,10 @@ machine check_and_plan_bridge(
     {
         transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> {
-                let st: u8 = step(ir, sc, h1, b1, i, iv2_place, iv2_stores);
+                let st: u8 = step(ir, sc, h1, b1, i, iv1_place, iv2_place, iv2_stores);
                 transition st {
-                    1u8 -> scan(ir, sc, h1, b1, i + 1, end_excl, iv2_place, iv2_stores),
-                    2u8 -> scan(ir, sc, h1, b1, i + 1, end_excl, iv2_place, 1),
+                    1u8 -> scan(ir, sc, h1, b1, i + 1, end_excl, iv1_place, iv2_place, iv2_stores),
+                    2u8 -> scan(ir, sc, h1, b1, i + 1, end_excl, iv1_place, iv2_place, 1),
                     _ -> false
                 }
             },
@@ -1249,6 +1253,7 @@ machine check_and_plan_bridge(
         h1: u64,
         b1: u64,
         i: u64,
+        iv1_place: u64,
         iv2_place: u64,
         iv2_stores: u64
     ) -> u8
@@ -1263,6 +1268,8 @@ machine check_and_plan_bridge(
                     true -> 2u8,
                     _ -> 0u8
                 },
+            // Hoisting crosses the producer's updates and any preceding reset of the consumer.
+            ins.op == |psi|::OP_READ && (ins.arg0 == iv1_place || (iv2_stores != 0 && ins.arg0 == iv2_place)) -> 0u8,
             !|lfo|::is_pure_scalar_op(ins) -> 0u8,
             inst_uses_blk_val(sc, ins, h1, 0) || inst_uses_blk_val(sc, ins, b1, 0) -> 0u8,
             _ -> push_hoist(sc, i)
@@ -1602,19 +1609,23 @@ machine collect_b1_accesses(
 machine collect_b2_accesses(
     ir: @|psi|::TerminalMachine,
     sc: @mutable LoopFusionScratch,
-    b2: u64
+    b2: u64,
+    producer_counter: u64,
+    producer_place: u64
 ) -> bool
     requires b2 < |psi|::MAX_BLOCKS
 {
     let blk: |psi|::Block = ir.blocks[b2];
     transition blk.first_inst <= |psi|::MAX_INSTS {
-        true -> scan(ir, sc, blk.first_inst, blk.term_inst),
+        true -> scan(ir, sc, producer_counter, producer_place, blk.first_inst, blk.term_inst),
         _ -> true
     }
 
     machine scan(
         ir: @|psi|::TerminalMachine,
         sc: @mutable LoopFusionScratch,
+        producer_counter: u64,
+        producer_place: u64,
         i: u64,
         end_excl: u64
     ) -> bool
@@ -1623,8 +1634,8 @@ machine collect_b2_accesses(
     {
         transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> {
-                transition step(ir, sc, i) {
-                    true -> scan(ir, sc, i + 1, end_excl),
+                transition step(ir, sc, producer_counter, producer_place, i) {
+                    true -> scan(ir, sc, producer_counter, producer_place, i + 1, end_excl),
                     _ -> false
                 }
             },
@@ -1634,6 +1645,8 @@ machine collect_b2_accesses(
     machine step(
         ir: @|psi|::TerminalMachine,
         sc: @mutable LoopFusionScratch,
+        producer_counter: u64,
+        producer_place: u64,
         i: u64
     ) -> bool
         requires i < |psi|::MAX_INSTS
@@ -1642,6 +1655,9 @@ machine collect_b2_accesses(
         let ins: |psi|::Inst = ir.insts[i];
         transition {
             erased -> true,
+            // The consumer sees the producer's final count. A fused body sees the current iteration.
+            ins.op == |psi|::OP_READ && ins.arg0 == producer_place -> false,
+            |lfo|::inst_uses_val(ins, producer_counter) -> false,
             |lfo|::is_indexed_mem_read(ins.op) -> rec_read(sc, ins),
             |lfo|::is_indexed_mem_write(ins.op) -> rec_write(sc, ins),
             _ -> true
@@ -2035,11 +2051,16 @@ machine check_pair_legal(
         requires p1 < |psi|::MAX_BLOCKS && h1 < |psi|::MAX_BLOCKS && b1 < |psi|::MAX_BLOCKS && h2 < |psi|::MAX_BLOCKS && b2 < |psi|::MAX_BLOCKS
     {
         clear_pair_scratch(ir, sc);
-        transition check_and_plan_bridge(ir, sc, h1, b1, bridge, iv2_place) {
+        transition check_and_plan_bridge(ir, sc, h1, b1, bridge, iv1_place, iv2_place) {
             true -> {
                 mark_body_iv_vals(ir, b1, iv1_hdr, iv1_place, iv1_store, @mutable sc.b1_is_iv);
                 mark_body_iv_vals(ir, b2, iv2_hdr, iv2_place, iv2_store, @mutable sc.b2_is_iv);
-                let ok: bool = collect_b1_accesses(ir, sc, b1) && collect_b2_accesses(ir, sc, b2) && check_cross_loop_deps(sc);
+                // A shared place has already been reset and denotes the consumer's own counter.
+                let producer_place: u64 = match iv1_place == iv2_place {
+                    true -> 0,
+                    _ -> iv1_place
+                };
+                let ok: bool = collect_b1_accesses(ir, sc, b1) && collect_b2_accesses(ir, sc, b2, iv1_hdr, producer_place) && check_cross_loop_deps(sc);
                 transition ok {
                     true -> check_capacity(ir, sc, p1, h1, b1, h2),
                     _ -> false
