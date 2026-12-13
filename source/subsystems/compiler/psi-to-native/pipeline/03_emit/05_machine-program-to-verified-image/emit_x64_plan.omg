@@ -2685,8 +2685,7 @@ public machine emit_parallel_copy_gpr_x64(
     {
         transition i < pc.count && i < 8 {
             true -> step_id(pc, i, done),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_id(
@@ -2867,8 +2866,7 @@ public machine emit_parallel_copy_gpr_x64(
     {
         transition j < pc.count && j < 8 {
             true -> step_rw(pc, done, old_r, new_r, j),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_rw(
@@ -2956,8 +2954,7 @@ public machine emit_parallel_copy_fp_x64(
     {
         transition i < pc.count && i < 8 {
             true -> sd(pc, i, done),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine sd(
@@ -3138,8 +3135,7 @@ public machine emit_parallel_copy_fp_x64(
     {
         transition j < pc.count && j < 8 {
             true -> srw(pc, done, old_r, new_r, j),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine srw(
@@ -4123,7 +4119,7 @@ public machine emit_byte_obs(
         let ok: bool = |xops|::push_u8(out, 15) && |xops|::push_u8(out, cc);
         let p: u64 = out.len;
         let ok2: bool = ok && |xops|::push_u32_le(out, 0);
-        match ok2 && p <= 65532 {
+        match ok2 && p <= |obuf|::X64_CODE_CAP - 4 {
             true -> p,
             _ -> 0
         }
@@ -4134,7 +4130,7 @@ public machine emit_byte_obs(
         let ok: bool = |xops|::push_u8(out, 233);
         let p: u64 = out.len;
         let ok2: bool = ok && |xops|::push_u32_le(out, 0);
-        match ok2 && p <= 65532 {
+        match ok2 && p <= |obuf|::X64_CODE_CAP - 4 {
             true -> p,
             _ -> 0
         }
@@ -4144,7 +4140,7 @@ public machine emit_byte_obs(
         p: u64,
         tgt: u64
     ) -> bool {
-        transition p > 0 && p <= 65532 && tgt <= |obuf|::OUT_BUF_CAP {
+        transition p > 0 && p <= |obuf|::X64_CODE_CAP - 4 && tgt <= |obuf|::X64_CODE_CAP {
             true -> |xops|::write_rel32_at(out, p, tgt),
             _ -> false
         }

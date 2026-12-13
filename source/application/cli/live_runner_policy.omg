@@ -2536,8 +2536,8 @@ public machine os_handle_build_loaded(
         terminates?
     {
         mutable img: |pe64|::Pe64Image;
-        transition out.has_dll_import != 0 {
-            true -> blocks? emit_pe64_multi_dll(eff_target, validator_mask, path, out_path, main_id, out, @mutable img),
+        transition out.has_dll_import != 0 || out.len > |pe64|::CLASSIC_CODE_CAP {
+            true -> blocks? emit_pe64_linked(eff_target, validator_mask, path, out_path, main_id, out),
             _ -> blocks? emit_pe64_classic(eff_target, validator_mask, path, out_path, main_id, out, @mutable img)
         }
         machine emit_pe64_classic(
@@ -2562,25 +2562,25 @@ public machine os_handle_build_loaded(
                 }
             }
         }
-        machine emit_pe64_multi_dll(
+        machine emit_pe64_linked(
             eff_target: u8,
             validator_mask: u64,
             path: @[u8],
             out_path: @[u8],
             main_id: u64,
-            out: @|obuf|::OutputBuffer,
-            img: @mutable |pe64|::Pe64Image
+            out: @|obuf|::OutputBuffer
         ) -> i32
             blocks?
             reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, |pe64|::PE64_IMAGE_SIZE, 0);
-            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
-            transition lay.ok && view.ok && view.len <= |pe64|::PE64_IMAGE_SIZE {
-                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..view.len]),
+            mutable bytes: [u8; 147456];
+            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 147456, 0);
+            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable bytes[..]);
+            transition lay.ok && view.ok && view.len <= 147456 {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @bytes[0..view.len]),
                 _ -> {
-                    |lr_hlp|::report_err_simple("build", path, "pe64 multi-dll emission failed");
+                    |lr_hlp|::report_err_simple("build", path, "pe64 linked image emission failed");
                     1
                 }
             }
