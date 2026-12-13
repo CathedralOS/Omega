@@ -19,16 +19,16 @@ public const METADATA_SOURCE_CAPTURED_BUILD_SOURCE: u8 = 2u8;
 public data PackageSourceBindingRow [copy] {
     package_identity_hash: u64;
     canonical_name_hash: u64;
-    has_resolution: bool;
     resolution_hash: u64;
     source_root_hash: u64;
-    has_local_lineage: bool;
     local_lineage_hash: u64;
-    has_preparing_source: bool;
     preparing_source_hash: u64;
     build_entries_hash: u64;
-    has_captured_source: bool;
     captured_source_hash: u64;
+    has_resolution: bool;
+    has_local_lineage: bool;
+    has_preparing_source: bool;
+    has_captured_source: bool;
     has_canonical_source_metadata: bool;
     has_captured_build_source: bool;
 }
@@ -139,8 +139,7 @@ public machine normalize_independent_suppliers(
                     true -> {
                         buffer[insert_slot] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -168,8 +167,7 @@ public machine normalize_independent_suppliers(
         terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: u64 = buffer[sort_index];
                 shift_supplier_down(buffer, sort_index, candidate);
@@ -283,8 +281,7 @@ public machine read_sorted_unique_suppliers(
         terminates by write_slot
     {
         transition write_slot <= stop_slot || write_slot == 0u64 || write_slot >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let source_slot: u64 = write_slot - 1u64;
                 buffer[write_slot] = buffer[source_slot];

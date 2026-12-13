@@ -14,17 +14,17 @@ const STATE_COMPLETED: u8 = 2;
 const U64_MAX: u64 = 18446744073709551615;
 
 public data JobDependencySlice [copy] {
-    application_id: u32;
     deps_start: u64;
     deps_len: u64;
+    application_id: u32;
     is_entry: bool;
 }
 
 public data ExecutionOrderResult [copy] {
-    ok: bool;
-    status: u8;
     count: u64;
     cycle_application_id: u32;
+    ok: bool;
+    status: u8;
 }
 
 public data PushUniqueResult [copy] {
@@ -34,11 +34,11 @@ public data PushUniqueResult [copy] {
 }
 
 data DfsSubtreeResult [copy] {
-    ok: bool;
-    status: u8;
     out_len: u64;
     budget: u64;
     cycle_application_id: u32;
+    ok: bool;
+    status: u8;
 }
 
 public machine push_unique_u32(
@@ -183,8 +183,7 @@ public machine compute_execution_order(
                 st[i] = STATE_UNVISITED;
                 clear_state(st, n, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -405,8 +404,7 @@ public machine populate_dense_job_slots(
         terminates by slots.length - slot_index
     {
         transition slot_index < slots.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 slots[slot_index] = JOB_SLOT_ABSENT;
                 clear_slots(slots, slot_index + 1u64)
@@ -542,8 +540,7 @@ public machine compute_execution_order_dense(
         terminates by job_count - job_index
     {
         transition job_index < job_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 states[job_index] = STATE_UNVISITED;
                 reset_visit_state(states, job_count, job_index + 1u64)

@@ -11,12 +11,12 @@ public const WORK_METER_ERR_OVERFLOW: u8 = 3u8;
 public const WORK_METER_ERR_EXHAUSTED: u8 = 4u8;
 
 public data EvaluationWorkMeter [copy] {
-    sponsored: bool;
     invocation_id: u64;
-    has_quantum: bool;
     quantum: u64;
     pending_units: u64;
     total_units: u64;
+    sponsored: bool;
+    has_quantum: bool;
 }
 
 machine checked_add_u64(

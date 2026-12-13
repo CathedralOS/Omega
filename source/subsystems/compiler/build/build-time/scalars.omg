@@ -30,16 +30,16 @@ public const JOB_ACTION_LAYOUT: u8 = 1u8;
 public const JOB_ACTION_ENTRY: u8 = 2u8;
 
 public data AddressModelSpec [copy] {
-    present: bool;
     target_hash: u64;
-    is_address_carrier: bool;
     semantics_version: u32;
+    present: bool;
+    is_address_carrier: bool;
 }
 
 public data ScalarJobSpec [copy] {
-    application_id: u32;
     deps_start: u64;
     deps_len: u64;
+    application_id: u32;
     is_entry: bool;
     already_observed: bool;
     additional_results: bool;

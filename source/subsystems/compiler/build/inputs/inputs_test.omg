@@ -1376,7 +1376,7 @@ public machine test_package_construction_acceptance_and_refusals()
         @capture_paths[..]
     ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY);
 
-    // 10. Duplicate alias in same scope refused.
+    // 10. Duplicate alias in same scope refused (both sorted/adjacent and unsorted fallback).
     let dup_alias_edges: [|dg|::PackageDependencyEdge; 2] = [
         valid_edges[0u64],
         |dg|::PackageDependencyEdge {
@@ -1396,6 +1396,39 @@ public machine test_package_construction_acceptance_and_refusals()
         @capture_entries[..],
         @capture_paths[..]
     ).status == |construct|::CONSTRUCT_ERR_DUPLICATE_ALIAS);
+
+    let unsorted_unique_edges: [|dg|::PackageDependencyEdge; 2] = [valid_edges[1u64], valid_edges[0u64]];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[..],
+        @unsorted_unique_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_OK);
+
+    let unsorted_dup_edges: [|dg|::PackageDependencyEdge; 3] = [
+        valid_edges[1u64],
+        valid_edges[0u64],
+        |dg|::PackageDependencyEdge {
+            requester: app_digest,
+            target: dep_digest,
+            purpose: |dg|::PURPOSE_BUILD,
+            alias_offset: 6u64,
+            alias_len: 3u64
+        }
+    ];
+    let unsorted_dup_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[..],
+        @unsorted_dup_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    );
+    require_true(unsorted_dup_res.status == |construct|::CONSTRUCT_ERR_DUPLICATE_ALIAS && unsorted_dup_res.failing_index == 2u64);
 
     // 11. Unreachable package refused (kit omitted from edges).
     require_true(|construct|::validate_package_construction(

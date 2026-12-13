@@ -112,23 +112,39 @@ public machine validate_provider_plan_rows(
     match plan_id == 0u64 || slot_id == 0u64 {
         true -> PLAN_ERR_EMPTY_IDENTITY,
         false -> {
-            let m_st: u8 = match methods_valid_strictly_ascending(methods, 0u64) {
+            let method_scan: u8 = scan_methods_ascending(methods, 0u64);
+            let methods_sorted: bool = method_scan == 0u8;
+            let method_status: u8 = match method_scan == 0u8 {
                 true -> PLAN_OK,
-                false -> check_methods(methods, 0u64)
+                false ->
+                    match method_scan == 1u8 {
+                        true -> PLAN_ERR_DUPLICATE_METHOD_REQ,
+                        false -> check_methods(methods, 0u64)
+                    }
             };
-            match m_st != PLAN_OK {
-                true -> m_st,
+            match method_status != PLAN_OK {
+                true -> method_status,
                 false -> {
-                    let r_dup: u8 = match rows.length <= 1u64 || rows_strictly_ascending(rows, 1u64) {
+                    let row_dup_status: u8 = match rows.length <= 1u64 {
                         true -> PLAN_OK,
-                        false -> check_row_dups(rows, 0u64)
-                    };
-                    match r_dup != PLAN_OK {
-                        true -> r_dup,
                         false -> {
-                            let r_st: u8 = check_rows(origin_pkg_id, has_provider_type, methods, rows, 0u64);
-                            match r_st != PLAN_OK {
-                                true -> r_st,
+                            let row_scan: u8 = scan_rows_ascending(rows, 1u64);
+                            match row_scan == 0u8 {
+                                true -> PLAN_OK,
+                                false ->
+                                    match row_scan == 1u8 {
+                                        true -> PLAN_ERR_DUPLICATE_ROW_REQ,
+                                        false -> check_row_dups(rows, 0u64)
+                                    }
+                            }
+                        }
+                    };
+                    match row_dup_status != PLAN_OK {
+                        true -> row_dup_status,
+                        false -> {
+                            let row_status: u8 = check_rows(origin_pkg_id, has_provider_type, methods, methods_sorted, rows, 0u64);
+                            match row_status != PLAN_OK {
+                                true -> row_status,
                                 false -> check_coverage(methods, rows, 0u64)
                             }
                         }
@@ -138,48 +154,60 @@ public machine validate_provider_plan_rows(
         }
     }
 
-    machine methods_valid_strictly_ascending(
-        ms: @[SchemaMethodSummary],
-        i: u64
-    ) -> bool
-        requires i <= ms.length
-        terminates by ms.length - i
+    // Fast path: 0 = valid and strictly ascending, 1 = adjacent duplicate after valid prefix, 2 = fallback.
+    machine scan_methods_ascending(
+        methods_slice: @[SchemaMethodSummary],
+        method_index: u64
+    ) -> u8
+        requires method_index <= methods_slice.length
+        terminates by methods_slice.length - method_index
     {
-        transition i < ms.length {
-            false -> true,
+        transition method_index < methods_slice.length {
+            false -> 0u8,
             true -> {
-                let cur: SchemaMethodSummary = ms[i];
-                transition cur.requirement_id == 0u64 || !cur.has_calling_commitment {
-                    true -> false,
-                    false -> {
-                        transition i == 0u64 {
-                            true -> methods_valid_strictly_ascending(ms, i + 1u64),
+                let current_method: SchemaMethodSummary = methods_slice[method_index];
+                match current_method.requirement_id == 0u64 || !current_method.has_calling_commitment {
+                    true -> 2u8,
+                    false ->
+                        match method_index == 0u64 {
+                            true -> scan_methods_ascending(methods_slice, method_index + 1u64),
                             false -> {
-                                transition ms[i - 1u64].requirement_id < cur.requirement_id {
-                                    true -> methods_valid_strictly_ascending(ms, i + 1u64),
-                                    false -> false
+                                let previous_requirement: u64 = methods_slice[method_index - 1u64].requirement_id;
+                                match previous_requirement < current_method.requirement_id {
+                                    true -> scan_methods_ascending(methods_slice, method_index + 1u64),
+                                    false ->
+                                        match previous_requirement == current_method.requirement_id {
+                                            true -> 1u8,
+                                            false -> 2u8
+                                        }
                                 }
                             }
                         }
-                    }
                 }
             }
         }
     }
 
-    machine rows_strictly_ascending(
-        rs: @[PlanRowSummary],
-        i: u64
-    ) -> bool
-        requires i >= 1u64 && i <= rs.length
-        terminates by rs.length - i
+    // Fast path: 0 = strictly ascending (unique), 1 = adjacent duplicate, 2 = unsorted (fallback).
+    machine scan_rows_ascending(
+        rows_slice: @[PlanRowSummary],
+        row_index: u64
+    ) -> u8
+        requires row_index >= 1u64 && row_index <= rows_slice.length
+        terminates by rows_slice.length - row_index
     {
-        transition i < rs.length {
-            false -> true,
+        transition row_index < rows_slice.length {
+            false -> 0u8,
             true -> {
-                transition rs[i - 1u64].requirement_id < rs[i].requirement_id {
-                    true -> rows_strictly_ascending(rs, i + 1u64),
-                    false -> false
+                let previous_requirement: u64 = rows_slice[row_index - 1u64].requirement_id;
+                let current_requirement: u64 = rows_slice[row_index].requirement_id;
+                match previous_requirement < current_requirement {
+                    true -> scan_rows_ascending(rows_slice, row_index + 1u64),
+                    false ->
+                        match previous_requirement == current_requirement {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
                 }
             }
         }
@@ -277,10 +305,52 @@ public machine validate_provider_plan_rows(
         }
     }
 
+    machine method_exists_sorted(
+        methods_slice: @[SchemaMethodSummary],
+        declared_requirement: u64,
+        lower_bound: u64,
+        span: u64
+    ) -> bool
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lower_bound {
+                    false -> false,
+                    true -> {
+                        let midpoint: u64 = lower_bound + half;
+                        let remaining: u64 = span - half;
+                        match midpoint < methods_slice.length {
+                            false -> false,
+                            true -> {
+                                let candidate_requirement: u64 = methods_slice[midpoint].requirement_id;
+                                match candidate_requirement == declared_requirement {
+                                    true -> true,
+                                    false ->
+                                        match candidate_requirement < declared_requirement {
+                                            true ->
+                                                match remaining >= 1u64 {
+                                                    true -> method_exists_sorted(methods_slice, declared_requirement, midpoint + 1u64, remaining - 1u64),
+                                                    false -> false
+                                                },
+                                            false -> method_exists_sorted(methods_slice, declared_requirement, lower_bound, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine check_rows(
         origin_pkg: u64,
         has_ptype: bool,
         ms: @[SchemaMethodSummary],
+        methods_sorted: bool,
         rs: @[PlanRowSummary],
         i: u64
     ) -> u8
@@ -301,11 +371,16 @@ public machine validate_provider_plan_rows(
                                 let b_st: u8 = check_binding(origin_pkg, has_ptype, row);
                                 match b_st != PLAN_OK {
                                     true -> b_st,
-                                    false ->
-                                        match method_exists(ms, row.declared_requirement_id, 0u64) {
+                                    false -> {
+                                        let found_method: bool = match methods_sorted {
+                                            true -> method_exists_sorted(ms, row.declared_requirement_id, 0u64, ms.length),
+                                            false -> method_exists(ms, row.declared_requirement_id, 0u64)
+                                        };
+                                        match found_method {
                                             false -> PLAN_ERR_UNKNOWN_METHOD,
-                                            true -> check_rows(origin_pkg, has_ptype, ms, rs, i + 1u64)
+                                            true -> check_rows(origin_pkg, has_ptype, ms, methods_sorted, rs, i + 1u64)
                                         }
+                                    }
                                 }
                             }
                         }
@@ -1046,7 +1121,34 @@ public machine earliest_duplicate_key_index(
 {
     match keys.length <= 1u64 {
         true -> keys.length,
-        false -> scan_outer(keys, 1u64)
+        false -> scan_ascending(keys, 1u64)
+    }
+
+    // Fast path: while `keys[0..key_index]` is strictly ascending, all earlier keys
+    // are distinct; an adjacent equality is provably the earliest duplicate index,
+    // and any descent resumes the exact prefix scan from `key_index`.
+    machine scan_ascending(
+        key_slice: @[u64],
+        key_index: u64
+    ) -> u64
+        requires key_index >= 1u64 && key_index <= key_slice.length
+        terminates by key_slice.length - key_index
+    {
+        transition key_index < key_slice.length {
+            false -> key_slice.length,
+            true -> {
+                let previous_key: u64 = key_slice[key_index - 1u64];
+                let current_key: u64 = key_slice[key_index];
+                match previous_key < current_key {
+                    true -> scan_ascending(key_slice, key_index + 1u64),
+                    false ->
+                        match previous_key == current_key {
+                            true -> key_index,
+                            false -> scan_outer(key_slice, key_index)
+                        }
+                }
+            }
+        }
     }
 
     machine scan_outer(
@@ -1212,8 +1314,17 @@ public machine resolve_root_service_reach(
 {
     match dependencies.length == 0u64 {
         true -> copy_concrete(concrete, out, 0u64),
-        false ->
-            match has_competing_identity(services, 0u64) {
+        false -> {
+            let identity_scan: u8 = scan_identities_ascending(services, 0u64);
+            let competing_identity: bool = match identity_scan == 0u8 {
+                true -> false,
+                false ->
+                    match identity_scan == 1u8 {
+                        true -> true,
+                        false -> has_competing_identity(services, 0u64)
+                    }
+            };
+            match competing_identity {
                 true -> RootServiceReachResult { status: ROOT_REACH_ERR_COMPETING_SERVICE, count: 0u64 },
                 false -> {
                     let base: RootServiceReachResult = copy_concrete(concrete, out, 0u64);
@@ -1240,6 +1351,7 @@ public machine resolve_root_service_reach(
                     }
                 }
             }
+        }
     }
 
     machine copy_concrete(
@@ -1259,6 +1371,40 @@ public machine resolve_root_service_reach(
                         copy_concrete(src, dst, i + 1u64)
                     },
                     false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: i }
+                }
+            }
+        }
+    }
+
+    // Fast path: 0 = non-zero strictly ascending, 1 = zero or adjacent duplicate, 2 = unsorted (fallback).
+    machine scan_identities_ascending(
+        rows: @[ServiceCatalogEntry],
+        service_index: u64
+    ) -> u8
+        requires service_index <= rows.length
+        terminates by rows.length - service_index
+    {
+        transition service_index < rows.length {
+            false -> 0u8,
+            true -> {
+                let current_tag: u64 = rows[service_index].identity_tag;
+                match current_tag == 0u64 {
+                    true -> 1u8,
+                    false ->
+                        match service_index == 0u64 {
+                            true -> scan_identities_ascending(rows, service_index + 1u64),
+                            false -> {
+                                let previous_tag: u64 = rows[service_index - 1u64].identity_tag;
+                                match previous_tag < current_tag {
+                                    true -> scan_identities_ascending(rows, service_index + 1u64),
+                                    false ->
+                                        match previous_tag == current_tag {
+                                            true -> 1u8,
+                                            false -> 2u8
+                                        }
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -1557,8 +1703,7 @@ public machine resolve_root_service_reach(
                 insert_u64(arr, key, i);
                 sort_u64(arr, count, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

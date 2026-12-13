@@ -15,12 +15,12 @@ public data LayoutInputBinding [copy] {
 }
 
 public data InvocationBindSpec [copy] {
-    has_target: bool;
     target_hash: u64;
-    has_layout_target: bool;
     layout_target_hash: u64;
     entry_scalar_param_count: u64;
     entry_structural_param_count: u64;
+    has_target: bool;
+    has_layout_target: bool;
 }
 
 public machine validate_invocation_bind(

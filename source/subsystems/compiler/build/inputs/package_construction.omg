@@ -110,6 +110,92 @@ public machine bytes_equal(
     }
 }
 
+machine bytes_compare(
+    left: @[u8],
+    right: @[u8]
+) -> i8
+    reaches none
+{
+    let min_length: u64 = match left.length < right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    compare_at(left, right, min_length, 0u64)
+
+    machine compare_at(
+        left: @[u8],
+        right: @[u8],
+        limit: u64,
+        byte_index: u64
+    ) -> i8
+        requires limit <= left.length && limit <= right.length && byte_index <= limit
+        reaches none
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                let left_byte: u8 = left[byte_index];
+                let right_byte: u8 = right[byte_index];
+                match left_byte == right_byte {
+                    true -> compare_at(left, right, limit, byte_index + 1u64),
+                    false ->
+                        match left_byte < right_byte {
+                            true -> -1i8,
+                            false -> 1i8
+                        }
+                }
+            },
+            false ->
+                match left.length == right.length {
+                    true -> 0i8,
+                    false ->
+                        match left.length < right.length {
+                            true -> -1i8,
+                            false -> 1i8
+                        }
+                }
+        }
+    }
+}
+
+// True iff `left` is strictly less than `right` at a shared byte index, which
+// implies both `left < right` lexicographically and `left` is not a byte prefix of `right`.
+machine bytes_strictly_less_non_prefix(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    let min_length: u64 = match left.length < right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    compare_at(left, right, min_length, 0u64)
+
+    machine compare_at(
+        left: @[u8],
+        right: @[u8],
+        limit: u64,
+        byte_index: u64
+    ) -> bool
+        requires limit <= left.length && limit <= right.length && byte_index <= limit
+        reaches none
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                let left_byte: u8 = left[byte_index];
+                let right_byte: u8 = right[byte_index];
+                match left_byte == right_byte {
+                    true -> compare_at(left, right, limit, byte_index + 1u64),
+                    false -> left_byte < right_byte
+                }
+            },
+            false -> false
+        }
+    }
+}
+
 /// Exact component-boundary path prefix check over slash-separated paths.
 public machine path_has_component_prefix(
     candidate: @[u8],
@@ -506,13 +592,14 @@ public machine validate_package_construction(
                     transition package_check.status != CONSTRUCT_OK {
                         true -> package_check,
                         _ -> {
-                            let overlap_check: ConstructionValidationResult = validate_root_overlaps(
-                                packages,
-                                string_pool,
-                                capture_entries,
-                                capture_paths,
-                                0u64
-                            );
+                            let overlap_check: ConstructionValidationResult = match packages.length <= 1u64 || acquired_roots_sorted_and_disjoint(
+                                    packages,
+                                    string_pool,
+                                    1u64
+                                ) {
+                                true -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 },
+                                false -> validate_root_overlaps(packages, string_pool, capture_entries, capture_paths, 0u64)
+                            };
                             transition overlap_check.status != CONSTRUCT_OK {
                                 true -> overlap_check,
                                 _ -> {
@@ -528,7 +615,8 @@ public machine validate_package_construction(
                                                 packages,
                                                 dependencies,
                                                 string_pool,
-                                                0u64
+                                                0u64,
+                                                true
                                             );
                                             transition dep_check.status != CONSTRUCT_OK {
                                                 true -> dep_check,
@@ -729,6 +817,42 @@ public machine validate_package_construction(
         }
     }
 
+    // O(P) fast path: if `acquired_root` paths are strictly lexicographically ascending
+    // with no adjacent byte-prefix pair, no package root can be a prefix of any other.
+    machine acquired_roots_sorted_and_disjoint(
+        packages: @[PackageSourceRow],
+        string_pool: @[u8],
+        package_index: u64
+    ) -> bool
+        requires package_index >= 1u64 && package_index <= packages.length
+        reaches none
+        terminates by packages.length - package_index
+    {
+        transition package_index < packages.length {
+            false -> true,
+            true -> {
+                let previous_row: PackageSourceRow = packages[package_index - 1u64];
+                let current_row: PackageSourceRow = packages[package_index];
+                let previous_start: u64 = previous_row.acquired_root_offset;
+                let previous_length: u64 = previous_row.acquired_root_length;
+                let current_start: u64 = current_row.acquired_root_offset;
+                let current_length: u64 = current_row.acquired_root_length;
+                match previous_start <= string_pool.length && previous_length <= string_pool.length - previous_start && current_start <= string_pool.length
+                        && current_length <= string_pool.length - current_start {
+                    false -> false,
+                    true -> {
+                        let previous_end: u64 = previous_start + previous_length;
+                        let current_end: u64 = current_start + current_length;
+                        match bytes_strictly_less_non_prefix(@string_pool[previous_start..previous_end], @string_pool[current_start..current_end]) {
+                            true -> acquired_roots_sorted_and_disjoint(packages, string_pool, package_index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine validate_root_overlaps(
         packages: @[PackageSourceRow],
         string_pool: @[u8],
@@ -839,12 +963,36 @@ public machine validate_package_construction(
         }
     }
 
+    machine compare_dependency_scope_key(
+        left_edge: |graph|::PackageDependencyEdge,
+        left_alias: @[u8],
+        right_edge: |graph|::PackageDependencyEdge,
+        right_alias: @[u8]
+    ) -> i8
+        reaches none
+    {
+        let requester_cmp: i8 = |handoffs|::compare_digest_bytes(@left_edge.requester, @right_edge.requester);
+        match requester_cmp != 0i8 {
+            true -> requester_cmp,
+            false ->
+                match left_edge.purpose != right_edge.purpose {
+                    true ->
+                        match left_edge.purpose < right_edge.purpose {
+                            true -> -1i8,
+                            false -> 1i8
+                        },
+                    false -> bytes_compare(left_alias, right_alias)
+                }
+        }
+    }
+
     machine validate_dependencies(
         root_package: @|graph|::PackageKeyDigest,
         packages: @[PackageSourceRow],
         dependencies: @[|graph|::PackageDependencyEdge],
         string_pool: @[u8],
-        edge_index: u64
+        edge_index: u64,
+        strictly_sorted_so_far: bool
     ) -> ConstructionValidationResult
         requires edge_index <= dependencies.length
         reaches none
@@ -892,13 +1040,101 @@ public machine validate_package_construction(
                                                             failing_index: edge_index
                                                         },
                                                     _ -> {
-                                                        transition has_duplicate_alias(dependencies, string_pool, edge, alias_bytes, edge_index, 0u64) {
+                                                        match edge_index == 0u64 {
                                                             true ->
-                                                                ConstructionValidationResult {
-                                                                    status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
-                                                                    failing_index: edge_index
-                                                                },
-                                                            _ -> validate_dependencies(root_package, packages, dependencies, string_pool, edge_index + 1u64)
+                                                                validate_dependencies(
+                                                                    root_package,
+                                                                    packages,
+                                                                    dependencies,
+                                                                    string_pool,
+                                                                    edge_index + 1u64,
+                                                                    true
+                                                                ),
+                                                            false ->
+                                                                match strictly_sorted_so_far {
+                                                                    true -> {
+                                                                        let previous_edge: |graph|::PackageDependencyEdge = dependencies[edge_index - 1u64];
+                                                                        let prev_start: u64 = previous_edge.alias_offset;
+                                                                        let prev_length: u64 = previous_edge.alias_len;
+                                                                        let key_order: i8 = match prev_start <= string_pool.length && prev_length <= string_pool.length - prev_start {
+                                                                            true ->
+                                                                                compare_dependency_scope_key(
+                                                                                    previous_edge,
+                                                                                    @string_pool[prev_start..(prev_start + prev_length)],
+                                                                                    edge,
+                                                                                    alias_bytes
+                                                                                ),
+                                                                            false -> 1i8
+                                                                        };
+                                                                        match key_order < 0i8 {
+                                                                            true ->
+                                                                                validate_dependencies(
+                                                                                    root_package,
+                                                                                    packages,
+                                                                                    dependencies,
+                                                                                    string_pool,
+                                                                                    edge_index + 1u64,
+                                                                                    true
+                                                                                ),
+                                                                            false ->
+                                                                                match key_order == 0i8 {
+                                                                                    true ->
+                                                                                        ConstructionValidationResult {
+                                                                                            status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
+                                                                                            failing_index: edge_index
+                                                                                        },
+                                                                                    false ->
+                                                                                        match has_duplicate_alias(
+                                                                                                dependencies,
+                                                                                                string_pool,
+                                                                                                edge,
+                                                                                                alias_bytes,
+                                                                                                edge_index,
+                                                                                                0u64
+                                                                                            ) {
+                                                                                            true ->
+                                                                                                ConstructionValidationResult {
+                                                                                                    status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
+                                                                                                    failing_index: edge_index
+                                                                                                },
+                                                                                            _ ->
+                                                                                                validate_dependencies(
+                                                                                                    root_package,
+                                                                                                    packages,
+                                                                                                    dependencies,
+                                                                                                    string_pool,
+                                                                                                    edge_index + 1u64,
+                                                                                                    false
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                    },
+                                                                    false ->
+                                                                        match has_duplicate_alias(
+                                                                                dependencies,
+                                                                                string_pool,
+                                                                                edge,
+                                                                                alias_bytes,
+                                                                                edge_index,
+                                                                                0u64
+                                                                            ) {
+                                                                            true ->
+                                                                                ConstructionValidationResult {
+                                                                                    status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
+                                                                                    failing_index: edge_index
+                                                                                },
+                                                                            _ ->
+                                                                                validate_dependencies(
+                                                                                    root_package,
+                                                                                    packages,
+                                                                                    dependencies,
+                                                                                    string_pool,
+                                                                                    edge_index + 1u64,
+                                                                                    false
+                                                                                )
+                                                                        }
+                                                                }
                                                         }
                                                     }
                                                 }
@@ -1023,12 +1259,10 @@ public machine validate_package_construction(
                     let changed: bool = propagate_round(root_package, packages, dependencies, reachable, 0u64, false);
                     transition changed {
                         true -> propagate_reachability(root_package, packages, dependencies, reachable, round_index + 1u64),
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -1147,12 +1381,10 @@ public machine validate_package_construction(
                     let changed: bool = peel_one_round(packages, dependencies, peeled, 0u64, false);
                     transition changed {
                         true -> peel_rounds(packages, dependencies, peeled, round_index + 1u64),
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 

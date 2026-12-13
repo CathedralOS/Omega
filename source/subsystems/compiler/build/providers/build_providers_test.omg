@@ -86,8 +86,7 @@ machine fill32(
                 out[byte_index] = b;
                 loop_f(out, b, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -121,13 +120,11 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
                 require_true(got == expected);
                 match got != |acc|::ROLE_INVALID {
                     true -> require_true(|acc|::role_canonical_tag(got) == t),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 sweep(tag + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -855,6 +852,16 @@ public machine test_sorted_subset_and_installation_reach_lookup(
     let dup_rows: [|sel|::PlanRowSummary; 2] = [asc_rows[0u64], asc_rows[0u64]];
     require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @dup_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_ROW_REQ);
 
+    let unsorted_methods: [|sel|::SchemaMethodSummary; 3] = [asc_methods[2u64], asc_methods[1u64], asc_methods[0u64]];
+    let unsorted_rows: [|sel|::PlanRowSummary; 2] = [asc_rows[1u64], asc_rows[0u64]];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @unsorted_methods[..], @unsorted_rows[..]) == |sel|::PLAN_OK);
+    let sorted_dup_methods: [|sel|::SchemaMethodSummary; 3] = [asc_methods[0u64], asc_methods[1u64], asc_methods[1u64]];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @sorted_dup_methods[..], @asc_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_METHOD_REQ);
+    let unsorted_dup_methods: [|sel|::SchemaMethodSummary; 3] = [asc_methods[1u64], asc_methods[0u64], asc_methods[1u64]];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @unsorted_dup_methods[..], @asc_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_METHOD_REQ);
+    let unsorted_dup_rows: [|sel|::PlanRowSummary; 3] = [asc_rows[1u64], asc_rows[0u64], asc_rows[1u64]];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @unsorted_dup_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_ROW_REQ);
+
     let specs: [|sel|::SpecializedRequirementRow; 3] = [
         |sel|::SpecializedRequirementRow {
             requirement_id: 10u64,
@@ -913,6 +920,10 @@ public machine test_root_service_reach_and_earliest_duplicate(
     // 1. earliest_duplicate_key_index returns smallest repeated index or length when unique.
     let unique_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     require_true(|sel|::earliest_duplicate_key_index(@unique_keys[..]) == 4u64);
+    let sorted_dup_keys: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
+    require_true(|sel|::earliest_duplicate_key_index(@sorted_dup_keys[..]) == 2u64);
+    let unsorted_unique_keys: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
+    require_true(|sel|::earliest_duplicate_key_index(@unsorted_unique_keys[..]) == 4u64);
     let dup_keys: [u64; 5] = [5u64, 9u64, 7u64, 9u64, 5u64];
     require_true(|sel|::earliest_duplicate_key_index(@dup_keys[..]) == 3u64);
 

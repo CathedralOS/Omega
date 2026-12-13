@@ -40,12 +40,12 @@ public data ProviderSelectionEntry [copy] {
 }
 
 public data HandoffBundleRow [copy] {
+    target_profile: u64;
+    execution_profile: u64;
     package_digest: |graph|::PackageKeyDigest;
     purpose: u8;
     closure_matches: bool;
-    target_profile: u64;
     has_execution_profile: bool;
-    execution_profile: u64;
 }
 
 public data RequiredInstanceTable [copy] {
@@ -305,8 +305,7 @@ machine shift_instances_right(
             table.entries[move_index] = table.entries[move_index - 1u64];
             shift_instances_right(table, insert_index, move_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -454,8 +453,7 @@ public machine collect_required_handoff_instances(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -514,12 +512,10 @@ public machine collect_required_handoff_instances(
                 let changed: bool = propagate_one_round(edges, output_table, 0u64, false);
                 transition changed {
                     true -> propagate_rounds(edges, output_table, round_index + 1u64),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
