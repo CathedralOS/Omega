@@ -51,6 +51,19 @@ public const TERMINAL_ENTRY_ERR_IDENTITY_OR_BODY: u32 = 1u32;
 public const TERMINAL_ENTRY_ERR_DEPLOYMENT_REQUIRED: u32 = 2u32;
 public const TERMINAL_ENTRY_ERR_SUBSTITUTED_MEMBER: u32 = 3u32;
 
+public const SECTION_TEXT: u8 = 0u8;
+public const SECTION_DATA: u8 = 1u8;
+
+public data IndexedTextRelocationSpan [copy] {
+    span_start: u64;
+    prefix_max_end: u64;
+}
+
+public data MachineAttributionSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+}
+
 public data PaddingVerificationResult [copy] {
     status: u32;
     body_byte_count: u64;
@@ -360,5 +373,302 @@ public machine validate_terminal_entry(
                             }
                     }
             }
+    }
+}
+
+// Mirrors `carriers.rs::ObjectArtifact::build_text_relocation_spans` &
+// `has_text_relocation_in_range`, plus `function_index_on_machine` &
+// `semantic_code_attribution_for_ordinal`.
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let remaining: u64 = 18446744073709551615u64 - left;
+    match right <= remaining {
+        true -> 18446744073709551615u64 - (remaining - right),
+        false -> 18446744073709551615u64
+    }
+}
+
+machine collect_text_relocations_loop(
+    sections: @[u8],
+    offsets: @[u64],
+    widths: @[u64],
+    record_index: u64,
+    spans_out: @mutable [IndexedTextRelocationSpan],
+    span_count: @mutable u64
+)
+    requires record_index <= sections.length
+    terminates by sections.length - record_index
+{
+    transition record_index < sections.length && record_index < offsets.length && record_index < widths.length {
+        true -> {
+            match sections[record_index] == SECTION_TEXT {
+                true -> {
+                    let write_index: u64 = $span_count;
+                    match write_index < spans_out.length {
+                        true -> {
+                            let start_val: u64 = offsets[record_index];
+                            let end_val: u64 = saturating_add_u64(start_val, widths[record_index]);
+                            spans_out[write_index] = IndexedTextRelocationSpan { span_start: start_val, prefix_max_end: end_val };
+                            $span_count = write_index + 1u64;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            collect_text_relocations_loop(sections, offsets, widths, record_index + 1u64, spans_out, span_count)
+        },
+        _ -> {}
+    }
+}
+
+machine insert_relocation_span_step(
+    spans: @mutable [IndexedTextRelocationSpan],
+    key: IndexedTextRelocationSpan,
+    pos: u64
+)
+    terminates by pos
+{
+    transition pos > 0u64 && pos < spans.length {
+        true -> {
+            let prev: IndexedTextRelocationSpan = spans[pos - 1u64];
+            transition key.span_start < prev.span_start {
+                true -> {
+                    spans[pos] = prev;
+                    insert_relocation_span_step(spans, key, pos - 1u64)
+                },
+                _ -> {
+                    spans[pos] = key;
+                }
+            }
+        },
+        _ -> {
+            match pos < spans.length {
+                true -> {
+                    spans[pos] = key;
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine sort_relocation_spans_loop(
+    spans: @mutable [IndexedTextRelocationSpan],
+    span_count: u64,
+    slot_index: u64
+)
+    requires slot_index <= span_count
+    terminates by span_count - slot_index
+{
+    transition slot_index < span_count && slot_index < spans.length {
+        true -> {
+            let key: IndexedTextRelocationSpan = spans[slot_index];
+            insert_relocation_span_step(spans, key, slot_index);
+            sort_relocation_spans_loop(spans, span_count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine accumulate_prefix_max_end_loop(
+    spans: @mutable [IndexedTextRelocationSpan],
+    span_count: u64,
+    slot_index: u64,
+    running_max: u64
+)
+    requires slot_index <= span_count
+    terminates by span_count - slot_index
+{
+    transition slot_index < span_count && slot_index < spans.length {
+        true -> {
+            let entry: IndexedTextRelocationSpan = spans[slot_index];
+            let next_max: u64 = match entry.prefix_max_end > running_max {
+                true -> entry.prefix_max_end,
+                false -> running_max
+            };
+            spans[slot_index] = IndexedTextRelocationSpan { span_start: entry.span_start, prefix_max_end: next_max };
+            accumulate_prefix_max_end_loop(spans, span_count, slot_index + 1u64, next_max)
+        },
+        _ -> {}
+    }
+}
+
+// 1:1 port of `carriers.rs::ObjectArtifact::build_text_relocation_spans`.
+public machine build_text_relocation_spans(
+    sections: @[u8],
+    offsets: @[u64],
+    widths: @[u64],
+    spans_out: @mutable [IndexedTextRelocationSpan]
+) -> u64 {
+    mutable span_count: u64 = 0u64;
+    collect_text_relocations_loop(sections, offsets, widths, 0u64, spans_out, @mutable span_count);
+    match span_count > 1u64 {
+        true -> {
+            sort_relocation_spans_loop(spans_out, span_count, 1u64);
+        },
+        _ -> {}
+    };
+    accumulate_prefix_max_end_loop(spans_out, span_count, 0u64, 0u64);
+    span_count
+}
+
+machine partition_relocation_start_lt_loop(
+    spans: @[IndexedTextRelocationSpan],
+    end_limit: u64,
+    lo: u64,
+    hi: u64,
+    steps_left: u64
+) -> u64
+    ensures result <= spans.length
+    terminates by steps_left
+{
+    match steps_left > 0u64 && lo < hi && hi <= spans.length {
+        false ->
+            match lo <= spans.length {
+                true -> lo,
+                false -> spans.length
+            },
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match spans[mid].span_start < end_limit {
+                true -> partition_relocation_start_lt_loop(spans, end_limit, mid + 1u64, hi, steps_left - 1u64),
+                false -> partition_relocation_start_lt_loop(spans, end_limit, lo, mid, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `carriers.rs::ObjectArtifact::has_text_relocation_in_range`.
+public machine has_text_relocation_in_range(
+    spans: @[IndexedTextRelocationSpan],
+    span_count: u64,
+    query_start: u64,
+    query_end: u64
+) -> bool {
+    let clamped_count: u64 = match span_count <= spans.length {
+        true -> span_count,
+        false -> spans.length
+    };
+    let candidate_count: u64 = partition_relocation_start_lt_loop(spans, query_end, 0u64, clamped_count, clamped_count);
+    match candidate_count > 0u64 && candidate_count <= spans.length {
+        true -> spans[candidate_count - 1u64].prefix_max_end > query_start,
+        false -> false
+    }
+}
+
+machine linear_find_machine_loop(
+    function_machines: @[u64],
+    machine_id: u64,
+    slot_index: u64
+) -> u64
+    requires slot_index <= function_machines.length
+    terminates by function_machines.length - slot_index
+{
+    match slot_index < function_machines.length {
+        false -> function_machines.length,
+        true ->
+            match function_machines[slot_index] == machine_id {
+                true -> slot_index,
+                false -> linear_find_machine_loop(function_machines, machine_id, slot_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `carriers.rs::ObjectArtifact::function_index_on_machine`.
+public machine function_index_on_machine(
+    function_machines: @[u64],
+    machine_id: u64
+) -> u64 {
+    match machine_id > 0u64 {
+        true -> {
+            let probe_index: u64 = machine_id - 1u64;
+            match probe_index < function_machines.length && function_machines[probe_index] == machine_id {
+                true -> probe_index,
+                false -> linear_find_machine_loop(function_machines, machine_id, 0u64)
+            }
+        },
+        false -> linear_find_machine_loop(function_machines, machine_id, 0u64)
+    }
+}
+
+machine ordinal_lower_bound_loop(
+    ordinals: @[u64],
+    target_ordinal: u64,
+    lo: u64,
+    hi: u64,
+    steps_left: u64
+) -> u64
+    ensures result <= ordinals.length
+    terminates by steps_left
+{
+    match steps_left > 0u64 && lo < hi && hi <= ordinals.length {
+        false ->
+            match lo <= ordinals.length {
+                true -> lo,
+                false -> ordinals.length
+            },
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match ordinals[mid] < target_ordinal {
+                true -> ordinal_lower_bound_loop(ordinals, target_ordinal, mid + 1u64, hi, steps_left - 1u64),
+                false -> ordinal_lower_bound_loop(ordinals, target_ordinal, lo, mid, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+machine ordinal_upper_bound_loop(
+    ordinals: @[u64],
+    target_ordinal: u64,
+    lo: u64,
+    hi: u64,
+    steps_left: u64
+) -> u64
+    ensures result <= ordinals.length
+    terminates by steps_left
+{
+    match steps_left > 0u64 && lo < hi && hi <= ordinals.length {
+        false ->
+            match lo <= ordinals.length {
+                true -> lo,
+                false -> ordinals.length
+            },
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match ordinals[mid] <= target_ordinal {
+                true -> ordinal_upper_bound_loop(ordinals, target_ordinal, mid + 1u64, hi, steps_left - 1u64),
+                false -> ordinal_upper_bound_loop(ordinals, target_ordinal, lo, mid, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `carriers.rs::ObjectArtifact::semantic_code_attribution_for_ordinal`.
+public machine semantic_attribution_range_for_ordinal(
+    function_machines: @[u64],
+    machine_ranges: @[MachineAttributionSpan],
+    attribution_ordinals: @[u64],
+    machine_id: u64,
+    operation_ordinal: u64
+) -> MachineAttributionSpan {
+    let function_index: u64 = function_index_on_machine(function_machines, machine_id);
+    match function_index < function_machines.length && function_index < machine_ranges.length {
+        false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
+        true -> {
+            let range: MachineAttributionSpan = machine_ranges[function_index];
+            match range.start_index <= range.end_index && range.end_index <= attribution_ordinals.length {
+                false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
+                true -> {
+                    let span_len: u64 = range.end_index - range.start_index;
+                    let start_pos: u64 = ordinal_lower_bound_loop(attribution_ordinals, operation_ordinal, range.start_index, range.end_index, span_len);
+                    let end_pos: u64 = ordinal_upper_bound_loop(attribution_ordinals, operation_ordinal, range.start_index, range.end_index, span_len);
+                    MachineAttributionSpan { start_index: start_pos, end_index: end_pos }
+                }
+            }
+        }
     }
 }

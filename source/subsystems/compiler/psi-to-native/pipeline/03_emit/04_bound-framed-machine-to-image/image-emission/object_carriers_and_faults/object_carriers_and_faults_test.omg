@@ -2,6 +2,7 @@ use object_carriers_and_faults.omg as ocf;
 
 public data ObjectCarriersAndFaultsBufs {
     scratch: [u8; 32];
+    reloc_spans: [|ocf|::IndexedTextRelocationSpan; 16];
 }
 
 public trait ObjectCarriersAndFaultsTests {
@@ -27,8 +28,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -217,4 +217,124 @@ public machine test_fault_closure_cohort_entry_and_terminal_validation(
     require_true(|ocf|::validate_terminal_entry(needs_deploy) == |ocf|::TERMINAL_ENTRY_ERR_DEPLOYMENT_REQUIRED);
 
     bufs.scratch[1u64] = 1u8;
+}
+
+machine brute_force_text_reloc_hit_loop(
+    sections: @[u8],
+    offsets: @[u64],
+    widths: @[u64],
+    query_start: u64,
+    query_end: u64,
+    slot_index: u64
+) -> bool
+    requires slot_index <= sections.length
+    terminates by sections.length - slot_index
+{
+    match slot_index < sections.length && slot_index < offsets.length && slot_index < widths.length {
+        false -> false,
+        true -> {
+            let r_start: u64 = offsets[slot_index];
+            let r_width: u64 = widths[slot_index];
+            let remaining: u64 = 18446744073709551615u64 - r_start;
+            let r_end: u64 = match r_width <= remaining {
+                true -> 18446744073709551615u64 - (remaining - r_width),
+                false -> 18446744073709551615u64
+            };
+            let hit: bool = sections[slot_index] == |ocf|::SECTION_TEXT && query_start < r_end && r_start < query_end;
+            match hit {
+                true -> true,
+                false -> brute_force_text_reloc_hit_loop(sections, offsets, widths, query_start, query_end, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine check_query_end_loop(
+    sections: @[u8],
+    offsets: @[u64],
+    widths: @[u64],
+    indexed: @[|ocf|::IndexedTextRelocationSpan],
+    span_count: u64,
+    query_start: u64,
+    query_end: u64
+)
+    requires query_end <= 76u64
+    terminates by 76u64 - query_end
+    crashes? Trap
+{
+    transition query_end <= 75u64 {
+        true -> {
+            let expected: bool = brute_force_text_reloc_hit_loop(sections, offsets, widths, query_start, query_end, 0u64);
+            let actual: bool = |ocf|::has_text_relocation_in_range(indexed, span_count, query_start, query_end);
+            require_true(actual == expected);
+            check_query_end_loop(sections, offsets, widths, indexed, span_count, query_start, query_end + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_query_start_loop(
+    sections: @[u8],
+    offsets: @[u64],
+    widths: @[u64],
+    indexed: @[|ocf|::IndexedTextRelocationSpan],
+    span_count: u64,
+    query_start: u64
+)
+    requires query_start <= 76u64
+    terminates by 76u64 - query_start
+    crashes? Trap
+{
+    transition query_start <= 75u64 {
+        true -> {
+            check_query_end_loop(sections, offsets, widths, indexed, span_count, query_start, query_start);
+            check_query_start_loop(sections, offsets, widths, indexed, span_count, query_start + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_text_relocation_span_index_and_machine_ordinal_lookup(
+    bufs: @mutable ObjectCarriersAndFaultsBufs
+)
+    satisfies ObjectCarriersAndFaultsTests::run
+    crashes? Trap
+{
+    // 1. Exhaustive verification of prefix-max `.text` relocation index against
+    //    brute-force interval intersection (1:1 with `carriers.rs::indexed_lookup_tests`).
+    let sections: [u8; 7] = [
+        |ocf|::SECTION_TEXT,
+        |ocf|::SECTION_TEXT,
+        |ocf|::SECTION_TEXT,
+        |ocf|::SECTION_TEXT,
+        |ocf|::SECTION_TEXT,
+        |ocf|::SECTION_TEXT,
+        |ocf|::SECTION_DATA
+    ];
+    let offsets: [u64; 7] = [40u64, 10u64, 12u64, 25u64, 60u64, 10u64, 0u64];
+    let widths: [u64; 7] = [4u64, 12u64, 4u64, 0u64, 8u64, 2u64, 100u64];
+    let span_count: u64 = |ocf|::build_text_relocation_spans(@sections[..], @offsets[..], @widths[..], @mutable bufs.reloc_spans[..]);
+    require_true(span_count == 6u64);
+    check_query_start_loop(@sections[..], @offsets[..], @widths[..], @bufs.reloc_spans[..], span_count, 0u64);
+
+    // 2. Per-machine O(1) dense-probe / fallback lookup + O(log K) ordinal binary search.
+    let machines: [u64; 3] = [1u64, 2u64, 7u64];
+    let ranges: [|ocf|::MachineAttributionSpan; 3] = [
+        |ocf|::MachineAttributionSpan { start_index: 0u64, end_index: 3u64 },
+        |ocf|::MachineAttributionSpan { start_index: 3u64, end_index: 4u64 },
+        |ocf|::MachineAttributionSpan { start_index: 4u64, end_index: 8u64 }
+    ];
+    let ordinals: [u64; 8] = [0u64, 2u64, 2u64, 5u64, 1u64, 3u64, 3u64, 9u64];
+
+    // Dense hit (machine 1), dense hit (machine 2), sparse fallback hit (machine 7), absent (machine 9).
+    let r_m1_ord2: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@machines[..], @ranges[..], @ordinals[..], 1u64, 2u64);
+    require_true(r_m1_ord2.start_index == 1u64 && r_m1_ord2.end_index == 3u64);
+    let r_m2_ord5: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@machines[..], @ranges[..], @ordinals[..], 2u64, 5u64);
+    require_true(r_m2_ord5.start_index == 3u64 && r_m2_ord5.end_index == 4u64);
+    let r_m7_ord3: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@machines[..], @ranges[..], @ordinals[..], 7u64, 3u64);
+    require_true(r_m7_ord3.start_index == 5u64 && r_m7_ord3.end_index == 7u64);
+    let r_m7_absent: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@machines[..], @ranges[..], @ordinals[..], 7u64, 4u64);
+    require_true(r_m7_absent.start_index == r_m7_absent.end_index);
+    let r_m9_absent: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@machines[..], @ranges[..], @ordinals[..], 9u64, 1u64);
+    require_true(r_m9_absent.start_index == 0u64 && r_m9_absent.end_index == 0u64);
 }
