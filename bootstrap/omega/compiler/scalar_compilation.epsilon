@@ -12321,6 +12321,48 @@ machine OmegaScalarCompiler::eval_const_decl(
     machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
 }
 
+// Shift the dividend out of the high end of q and the quotient into its
+// low end. At each step r is the exact remainder of the prefix read so
+// far. Appending the next bit fits in 64 bits because that prefix does.
+machine OmegaScalarCompiler::eval_unsigned_div_rem(
+    @mutable self, at: i32, modulo: i32, dividend_lo: i32, dividend_hi: i32,
+    divisor_lo: i32, divisor_hi: i32
+) -> i32 {
+    transition (divisor_lo == 0) && (divisor_hi == 0) {
+        true -> zero()
+        _ -> step(64, dividend_lo, dividend_hi, 0, 0)
+    }
+    machine zero() { self.record_reject(12, 4, at); return 0; }
+    machine step(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition bits > 0 {
+            true -> bring_down(bits - 1, qlo << 1, (qhi << 1) | (qlo < 0),
+                (rlo << 1) | (qhi < 0), (rhi << 1) | (rlo < 0))
+            _ -> finish(qlo, qhi, rlo, rhi)
+        }
+    }
+    machine bring_down(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition omega_word_at_most(divisor_lo, divisor_hi, rlo, rhi) {
+            1 -> subtract(bits, qlo, qhi, omega_u64_sub_wide(OmegaWordUpper::AtMost(rlo, rhi), divisor_lo, divisor_hi))
+            _ -> step(bits, qlo, qhi, rlo, rhi)
+        }
+    }
+    machine subtract(bits: i32, qlo: i32, qhi: i32, difference: OmegaWordUpper) {
+        transition difference {
+            OmegaWordUpper::AtMost{low, high} -> step(bits, qlo | 1, qhi, low, high)
+            _ -> unsupported()
+        }
+    }
+    machine finish(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition modulo { 1 -> done(rlo, rhi) _ -> done(qlo, qhi) }
+    }
+    machine done(lo: i32, hi: i32) {
+        self.const_eval_low = lo;
+        self.const_eval_high = hi;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, at); return 0; }
+}
+
 machine OmegaScalarCompiler::eval_const_expr(
     @mutable self, source: @[u8], expression: i32, expected: i32
 ) -> i32 {
@@ -12613,6 +12655,14 @@ machine OmegaScalarCompiler::eval_const_expr(
             OmegaBinaryOperatorKind::Add -> int_binary_left(bin, 0)
             OmegaBinaryOperatorKind::Subtract -> int_binary_left(bin, 1)
             OmegaBinaryOperatorKind::Multiply -> int_binary_left(bin, 2)
+            OmegaBinaryOperatorKind::Divide -> division(bin, 3)
+            OmegaBinaryOperatorKind::Modulo -> division(bin, 4)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine division(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> int_binary_left(bin, op)
             _ -> unsupported(bin.operator_start)
         }
     }
@@ -12674,6 +12724,12 @@ machine OmegaScalarCompiler::eval_const_expr(
         }
     }
     machine unsigned_op(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        transition (op == 3) || (op == 4) {
+            true -> return self.eval_unsigned_div_rem(bin.operator_start, op == 4, l_lo, l_hi, r_lo, r_hi)
+            _ -> bounded_operands(bin, op, l_lo, l_hi, r_lo, r_hi)
+        }
+    }
+    machine bounded_operands(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
         transition (l_hi == 0) && (r_hi == 0) && (l_lo >= 0) && (r_lo >= 0) {
             true -> unsigned_small(bin, op, l_lo, r_lo)
             _ -> unsupported(bin.operator_start)

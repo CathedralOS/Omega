@@ -1,0 +1,4 @@
+const LEFT: u1 = 1;
+const RIGHT: u1 = 1;
+const VALUE: u1 = LEFT / RIGHT;
+machine main() -> u8 { transition VALUE == 1 { true -> 42, _ -> 7 } }

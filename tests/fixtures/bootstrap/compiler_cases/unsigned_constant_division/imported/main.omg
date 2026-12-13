@@ -1,0 +1,6 @@
+use limits.omg;
+const PAGES: u64 = |limits|::TOTAL / |limits|::COUNT;
+const TAIL: u64 = |limits|::TOTAL % |limits|::COUNT;
+machine main() -> u8 {
+    transition PAGES == 4294967295 && TAIL == 4294967295 { true -> 42, _ -> 0 }
+}

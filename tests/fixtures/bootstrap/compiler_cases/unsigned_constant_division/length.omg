@@ -1,0 +1,4 @@
+const INPUTS: u64 = 128;
+const WORDS: u64 = (INPUTS + 63) / 64;
+data Bits { storage: [u8; WORDS]; }
+machine main() -> u8 { mutable b: Bits; b.storage[1] = 42; b.storage[1] }

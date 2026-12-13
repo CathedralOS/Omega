@@ -1,0 +1,3 @@
+public const FRAME_BYTES: u64 = 33554432;
+public const STACK_WORDS: u64 = FRAME_BYTES / 8;
+machine main() -> u8 { transition STACK_WORDS == 4194304 { true -> 42, _ -> 0 } }

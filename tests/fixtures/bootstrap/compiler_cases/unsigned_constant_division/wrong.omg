@@ -1,0 +1,3 @@
+const N: u32 = 2;
+const V: u64 = 84 / N;
+machine main() -> u8 { 42 }

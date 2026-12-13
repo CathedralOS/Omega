@@ -1,0 +1,2 @@
+const V: u64 = 42 % 0;
+machine main() -> u8 { 42 }

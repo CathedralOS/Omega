@@ -1,0 +1,2 @@
+public const TOTAL: u64 = 18446744073709551615;
+public const COUNT: u64 = 4294967296;

@@ -242,6 +242,20 @@ from the CLI. The source inventory reader checks nested package ownership
 and compares the supplied files against Git. Pinned historical deployments
 read their own package tables, so the older packet above remains reproducible.
 
+The updated 39-package, 80-edge packet matched the Product and Build files
+at `b760a329f4845e2791d775f6a12066ceb86c2be6`. Its 32,924,414 bytes hashed
+to `aaaa8df033022e7000c9315e78c0bc9636da3960bb9070a5f9b48d25e3432be4`.
+The directory probe above used packed compiler SHA-256
+`310392064d0c023674c4fad93148b757d17adbcb5ced751786c576b5c1fb35c0`.
+After 4,775.74 seconds the directory held all 421 requested files,
+10,831 machines, 25,291 states and 6,503 constants. The first `Incomplete`
+was at source byte 197,659, unit 8, byte 3,657 of
+`source/application/cli/command_spec.omg`. The byte is the division
+operator in `MAX_BUILD_INPUTS = ARG_CAP / 2`. The
+[reduction](../../../tests/fixtures/bootstrap/compiler_cases/unsigned_constant_division/argv.omg)
+checks that the capacity evaluates to 256 alongside the original array
+fields. This probe ended before CLI emission.
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
