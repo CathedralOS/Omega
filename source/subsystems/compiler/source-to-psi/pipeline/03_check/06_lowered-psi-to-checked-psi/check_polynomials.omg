@@ -68,7 +68,7 @@ machine step_poly(
                     let arithmetic: bool = match unsigned {
                         true ->
                             body.vals[value].type_id == carrier && instruction.type_id == carrier && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
-                                && exact_unsigned_step(body, state, instruction),
+                                && |relations|::exact_unsigned_step(body, state, instruction),
                         _ ->
                             instruction.type_id == carrier && instruction.imm == |psi|::ARITH_WRAP && (instruction.op == |psi|::OP_ADD_TRAP || instruction.op == |psi|::OP_SUB_TRAP
                                 || instruction.op == |psi|::OP_MUL_TRAP)
@@ -177,29 +177,5 @@ machine parameter_atom(
             |polynomial|::poly_merge(|polynomial|::poly_atom(place as u32, 0i64), |polynomial|::poly_constant(offset as i64, 0i64), false, 0i64)
         },
         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-    }
-}
-public machine exact_unsigned_step(
-    body: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState,
-    instruction: |psi|::Inst
-) -> bool {
-    let left: u64 = instruction.arg0;
-    let right: u64 = instruction.arg1;
-    transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
-            && cs.val_lo_neg[left] == 0 && cs.val_hi_neg[left] == 0 && cs.val_lo_neg[right] == 0 && cs.val_hi_neg[right] == 0 {
-        true -> {
-            let high: u64 = cs.val_hi[left];
-            let other_high: u64 = cs.val_hi[right];
-            let maximum: u64 = |cint|::carrier_max(instruction.type_id);
-            match instruction.op {
-                |psi|::OP_ADD_TRAP -> high <= maximum && other_high <= maximum - high,
-                |psi|::OP_SUB_TRAP ->
-                    other_high <= cs.val_lo[left] || |relations|::has_rel_lt(body, cs, right, left) || |relations|::has_rel_le(body, cs, right, left),
-                |psi|::OP_MUL_TRAP -> high == 0 || other_high <= maximum / high,
-                _ -> false
-            }
-        },
-        _ -> false
     }
 }

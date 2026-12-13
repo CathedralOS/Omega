@@ -4494,6 +4494,37 @@ machine check_named_callable_factory(
     require_true(test_check_named_callable_factory(ts, prog, mono, ir, cs));
 }
 
+machine check_arithmetic_cancellation_modes(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // At value = 1 and amount = 2 the saturated difference is zero.
+    // Adding amount back gives 2, so both candidate postconditions fail.
+    let clamped: @[u8] = "machine recover(value:u64,amount:u64) -> u64 ensures result == value { (value -| amount) +| amount }";
+    require_true(!compile_and_check_mono(clamped, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let order: @[u8] = "machine recover(value:u64,amount:u64) -> u64 ensures result <= value { (value -| amount) +| amount }";
+    require_true(!compile_and_check_mono(order, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let guarded: @[u8] = "machine recover(value:u64,amount:u64) -> u64 requires amount <= value ensures result == value, result <= value { (value -| amount) +| amount }";
+    require_true(compile_and_check_mono(guarded, tokens, program, mono, body, state));
+    let exact: @[u8] = "machine recover(value:u64,amount:u64) -> u64 requires value <= 100, amount <= value ensures result == value { amount + (value - amount) }";
+    require_true(compile_and_check_mono(exact, tokens, program, mono, body, state));
+    let wrapping: @[u8] = "machine recover(value:u64,amount:u64) -> u64 ensures result == value { (value -% amount) +% amount }";
+    require_true(compile_and_check_mono(wrapping, tokens, program, mono, body, state));
+    let mixed: @[u8] = "machine recover(value:u64,amount:u64) -> u64 ensures result == value { (value -| amount) +% amount }";
+    require_true(!compile_and_check_mono(mixed, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let overflow: @[u8] = "machine recover(value:u8,amount:u8) -> u8 ensures result == value { (value +| amount) -| amount }";
+    require_true(!compile_and_check_mono(overflow, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let comparisons: @[u8] = "machine equal(left:u64,right:u64) requires left == right {} machine compare(value:u64,amount:u64) { equal(value -| amount,value -% amount); }";
+    require_true(!compile_and_check_mono(comparisons, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_evidence_binder_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
