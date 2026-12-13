@@ -86,15 +86,28 @@ pub(crate) fn build_unwind_tables(
             frame: &unwind.frame,
         });
     }
-    if !functions.is_sorted_by_key(|function| function.begin) {
-        functions.sort_unstable_by_key(|function| function.begin);
-    }
-    if functions
-        .windows(2)
-        .any(|pair| pair[0].end > pair[1].begin || pair[0].begin == pair[1].begin)
-    {
-        return Err(Diagnostic::error("PE unwind rows overlap")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+    if functions.len() > 1 {
+        let mut unsorted = false;
+        for pair in functions.windows(2) {
+            if pair[0].begin > pair[1].begin {
+                unsorted = true;
+                break;
+            }
+            if pair[0].end > pair[1].begin || pair[0].begin == pair[1].begin {
+                return Err(Diagnostic::error("PE unwind rows overlap")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            }
+        }
+        if unsorted {
+            functions.sort_unstable_by_key(|function| function.begin);
+            if functions
+                .windows(2)
+                .any(|pair| pair[0].end > pair[1].begin || pair[0].begin == pair[1].begin)
+            {
+                return Err(Diagnostic::error("PE unwind rows overlap")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            }
+        }
     }
 
     let mut xdata = Vec::new();

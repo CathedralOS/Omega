@@ -256,8 +256,12 @@ pub(crate) fn foreign_export_directory_bytes(
         next_ordinal = next_ordinal.saturating_add(1);
     }
 
-    let ordinal_base = *ordinals.iter().min().expect("exports is non-empty");
-    let max_ordinal = *ordinals.iter().max().expect("exports is non-empty");
+    let (ordinal_base, max_ordinal) = ordinals
+        .iter()
+        .copied()
+        .fold((u16::MAX, 0u16), |(min_ord, max_ord), ord| {
+            (min_ord.min(ord), max_ord.max(ord))
+        });
     let function_slots = usize::from(max_ordinal - ordinal_base) + 1;
     let function_count = u32::try_from(function_slots).map_err(|_| {
         Diagnostic::error("PE export function table overflows")
@@ -385,23 +389,33 @@ pub(crate) fn export_directory_bytes(
     if !order.is_sorted_by(|&left, &right| exports[left].name <= exports[right].name) {
         order.sort_unstable_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
     }
-    let mut commitments: Vec<&[u8; 32]> = exports
-        .iter()
-        .map(|export| &export.slot_commitment)
-        .collect();
-    if !commitments.is_sorted() {
-        commitments.sort_unstable();
-    }
-    let has_duplicate_commitment = commitments.windows(2).any(|pair| pair[0] == pair[1]);
+    let commitments: Option<Vec<&[u8; 32]>> = if exports.len() <= 1
+        || exports
+            .windows(2)
+            .all(|pair| pair[0].slot_commitment < pair[1].slot_commitment)
+    {
+        None
+    } else {
+        let mut sorted: Vec<&[u8; 32]> = exports
+            .iter()
+            .map(|export| &export.slot_commitment)
+            .collect();
+        if !sorted.is_sorted() {
+            sorted.sort_unstable();
+        }
+        sorted
+            .windows(2)
+            .any(|pair| pair[0] == pair[1])
+            .then_some(sorted)
+    };
     for (position, &index) in order.iter().enumerate() {
         let export = &exports[index];
-        let duplicate_commitment = has_duplicate_commitment && {
-            let commitment_pos =
-                commitments.partition_point(|&entry| entry < &export.slot_commitment);
-            commitments
+        let duplicate_commitment = commitments.as_ref().is_some_and(|sorted| {
+            let commitment_pos = sorted.partition_point(|&entry| entry < &export.slot_commitment);
+            sorted
                 .get(commitment_pos + 1)
                 .is_some_and(|&next| next == &export.slot_commitment)
-        };
+        });
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
