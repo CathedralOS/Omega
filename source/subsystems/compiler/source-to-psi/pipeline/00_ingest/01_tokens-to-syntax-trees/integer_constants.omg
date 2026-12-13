@@ -591,9 +591,11 @@ public machine evaluate(
                                 },
                                 cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
                                     record_declaration(src, prog.decls[cid], vn, state);
-                                    let next: u64 = name + 1;
-                                    transition next > i && next <= end_i {
-                                        true -> evaluate(src, ts, prog, prior, next, end_i, false, state, vn + 1, on),
+                                    // Advance by the parsed token width. The name
+                                    // position is retained for deferred binding.
+                                    transition {
+                                        name == i -> evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on),
+                                        name == i + 4 && i + 4 < end_i -> evaluate(src, ts, prog, prior, i + 5, end_i, false, state, vn + 1, on),
                                         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: name }
                                     }
                                 },
