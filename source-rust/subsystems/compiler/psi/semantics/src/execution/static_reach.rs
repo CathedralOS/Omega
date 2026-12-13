@@ -318,6 +318,83 @@ pub fn direct_machine_service_reach(
     direct_service_reach(module, machine)
 }
 
+const SERVICE_SET_MAX_DENSE_WORDS: usize = 1024;
+const SERVICE_SET_SPARSE_INITIAL_SLOTS: usize = 16;
+
+#[derive(Default)]
+struct SeenServiceIds {
+    dense_words: Vec<u64>,
+    sparse_slots: Vec<u64>,
+    sparse_len: usize,
+}
+
+impl SeenServiceIds {
+    fn key_hash(raw_id: u64) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(raw_id) as usize
+    }
+
+    fn grow_sparse(&mut self, new_capacity: usize) {
+        let mut rebuilt = vec![0u64; new_capacity];
+        let mask = new_capacity - 1;
+        for &existing in &self.sparse_slots {
+            if existing != 0 {
+                let mut slot_index = Self::key_hash(existing) & mask;
+                while rebuilt[slot_index] != 0 {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                rebuilt[slot_index] = existing;
+            }
+        }
+        self.sparse_slots = rebuilt;
+    }
+
+    fn insert(&mut self, id: ServiceId) -> bool {
+        let raw_id = id.get();
+        let zero_based = raw_id - 1;
+        if zero_based < (SERVICE_SET_MAX_DENSE_WORDS as u64) * 64 {
+            let word_index = (zero_based >> 6) as usize;
+            if word_index >= self.dense_words.len() {
+                self.dense_words.resize(word_index + 1, 0);
+            }
+            let bit_mask = 1u64 << (zero_based & 63);
+            if (self.dense_words[word_index] & bit_mask) != 0 {
+                return false;
+            }
+            self.dense_words[word_index] |= bit_mask;
+            return true;
+        }
+        if self.sparse_slots.is_empty() {
+            self.sparse_slots = vec![0u64; SERVICE_SET_SPARSE_INITIAL_SLOTS];
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::key_hash(raw_id) & mask;
+        loop {
+            let existing = self.sparse_slots[slot_index];
+            if existing == raw_id {
+                return false;
+            }
+            if existing == 0 {
+                break;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        if self.sparse_len.saturating_add(1).saturating_mul(4)
+            > self.sparse_slots.len().saturating_mul(3)
+        {
+            self.grow_sparse(self.sparse_slots.len().saturating_mul(2));
+            let mask = self.sparse_slots.len() - 1;
+            slot_index = Self::key_hash(raw_id) & mask;
+            while self.sparse_slots[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
+        self.sparse_slots[slot_index] = raw_id;
+        self.sparse_len += 1;
+        true
+    }
+}
+
 fn direct_service_reach(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
@@ -327,7 +404,7 @@ fn direct_service_reach(
         let boundary = module
             .boundary_machine(invocation.boundary)
             .ok_or("static reach call has no exact boundary contract")?;
-        union_services(&mut direct, &boundary.published_service_ceiling);
+        direct.extend_from_slice(&boundary.published_service_ceiling);
     }
     for invocation in machine.callable_invocations() {
         let contract = module
@@ -335,30 +412,28 @@ fn direct_service_reach(
             .callables
             .contract(invocation.inputs.contract)
             .ok_or("static reach call has no exact runtime callable contract")?;
-        union_services(&mut direct, &contract.envelope.service_reach);
+        direct.extend_from_slice(&contract.envelope.service_reach);
     }
-    let mut reach = Vec::new();
+    let mut seen_services = SeenServiceIds::default();
     let mut pending = Vec::new();
     for operation in UnoptimizedMachineBehavior::capture(machine).operations {
         if let UnoptimizedBehaviorOperation::InstructionService { service, .. } = operation {
-            reach.clear();
-            pending.clear();
             pending.push(service);
             while let Some(service) = pending.pop() {
-                let Err(insert_at) = reach.binary_search(&service) else {
+                if !seen_services.insert(service) {
                     continue;
-                };
+                }
                 let index = module
                     .interfaces
                     .services
                     .binary_search_by_key(&service, |row| row.id)
                     .map_err(|_| "static reach instruction names an absent service")?;
-                reach.insert(insert_at, service);
+                direct.push(service);
                 pending.extend_from_slice(&module.interfaces.services[index].parents);
             }
-            union_services(&mut direct, &reach);
         }
     }
+    sort_dedup_if_needed(&mut direct);
     Ok(direct)
 }
 
@@ -1305,5 +1380,24 @@ mod tests {
             validate_arguments(&machines, false, &parameters, owner, &reversed),
             Err("static callback actuals repeat or reorder a parameter")
         );
+    }
+
+    #[test]
+    fn seen_service_ids_handles_dense_word_boundaries_and_sparse_overflow() {
+        let mut seen = SeenServiceIds::default();
+        for raw_id in [1u64, 64, 65, 128, 129, 65_536] {
+            let service = ServiceId::new(raw_id).unwrap();
+            assert!(seen.insert(service));
+            assert!(!seen.insert(service));
+        }
+        for offset in (0u64..32).rev() {
+            let service = ServiceId::new(100_000 + offset * 17).unwrap();
+            assert!(seen.insert(service));
+            assert!(!seen.insert(service));
+        }
+        for offset in 0u64..32 {
+            let service = ServiceId::new(100_000 + offset * 17).unwrap();
+            assert!(!seen.insert(service));
+        }
     }
 }

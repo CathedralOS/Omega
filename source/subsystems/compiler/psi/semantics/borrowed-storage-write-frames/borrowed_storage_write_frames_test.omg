@@ -463,7 +463,7 @@ public machine test_catalogue_matcher_and_alias_expand_set()
     ];
     assert_true(!|cat|::catalogue_matches_return(@cm, @bad_claims[..]));
 
-    // AliasExpandSet: sorted dedup of (place_id, proj_id)
+    // AliasExpandSet: inline-8 -> open-addressed dedup of (place_id, proj_id)
     mutable exp: |cat|::AliasExpandSet;
     let e1: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 5u64, proj_id: 2u64 };
     let e2: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 2u64, proj_id: 9u64 };
@@ -472,7 +472,24 @@ public machine test_catalogue_matcher_and_alias_expand_set()
     assert_true(|cat|::alias_expand_insert(@mutable exp, e2));
     assert_true(|cat|::alias_expand_insert(@mutable exp, e3));
     assert_true(!|cat|::alias_expand_insert(@mutable exp, e1));
-    assert_true(exp.len == 3u64);
+    assert_true(!exp.using_open_slots && exp.len == 3u64);
+
+    // Promote past inline-8 threshold into open-addressed slots and verify duplicate detection.
+    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 10u64, proj_id: 1u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 10u64, proj_id: 2u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 11u64, proj_id: 3u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 12u64, proj_id: 4u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 13u64, proj_id: 5u64 }));
+    assert_true(!exp.using_open_slots && exp.len == 8u64);
+    let e9: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 14u64, proj_id: 6u64 };
+    let e10: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 15u64, proj_id: 7u64 };
+    assert_true(|cat|::alias_expand_insert(@mutable exp, e9));
+    assert_true(exp.using_open_slots && exp.len == 9u64);
+    assert_true(|cat|::alias_expand_insert(@mutable exp, e10));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, e2));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, e9));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, e10));
+    assert_true(exp.len == 10u64);
 }
 
 public machine test_scc_callers_csr_and_wave_readiness()

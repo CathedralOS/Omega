@@ -833,7 +833,7 @@ impl CapturedArrayWindow {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Projection {
     address: Option<Vec<AddressStep>>,
     descriptor: DescriptorPrefix,
@@ -856,7 +856,7 @@ pub struct Projection {
     pub captured_at: Option<Position>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum DescriptorPrefix {
     Open(Vec<StructuralPathSegment>),
     Closed(Vec<StructuralPathSegment>),
@@ -870,7 +870,7 @@ enum DescriptorPrefix {
 /// that element (`cells[*].x`) instead of the whole array it lies in.
 /// A forgotten public region has no address at all, which keeps the
 /// two kinds of inexact bound apart.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum AddressStep {
     Path(Vec<StructuralPathSegment>, Option<Position>),
     Window {
@@ -2874,23 +2874,107 @@ impl Region {
     }
 }
 
+const ALIAS_EXPAND_INLINE_THRESHOLD: usize = 16;
+
+/// Inline-16 -> open-addressed deduplication set for `(PlaceId, Projection)`
+/// states in `resolve`, avoiding O(N^2) sorted-vector shifts on deep alias DAGs.
+#[derive(Default)]
+struct ExpandedAliases {
+    entries: Vec<(PlaceId, Projection)>,
+    hashes: Vec<u64>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ExpandedAliases {
+    fn key_hash(place: PlaceId, projection: &Projection) -> u64 {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one((place, projection))
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        while slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        slots[slot_index] = Some(entry_index);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+            Self::place_slot(&mut slots, hash, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn insert(&mut self, place: PlaceId, projection: &Projection) -> bool {
+        if self.slots.is_empty() {
+            if self.entries.iter().any(|(existing_place, existing_proj)| {
+                *existing_place == place && existing_proj == projection
+            }) {
+                return false;
+            }
+            self.entries.push((place, projection.clone()));
+            if self.entries.len() > ALIAS_EXPAND_INLINE_THRESHOLD {
+                self.hashes.clear();
+                self.hashes.reserve(self.entries.len());
+                for (existing_place, existing_proj) in &self.entries {
+                    self.hashes
+                        .push(Self::key_hash(*existing_place, existing_proj));
+                }
+                let capacity = self
+                    .entries
+                    .len()
+                    .saturating_mul(2)
+                    .max(ALIAS_EXPAND_INLINE_THRESHOLD * 2)
+                    .next_power_of_two();
+                self.rebuild_slots(capacity);
+            }
+            return true;
+        }
+        let hash = Self::key_hash(place, projection);
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => break,
+                Some(entry_index) => {
+                    if self.hashes[entry_index] == hash
+                        && self.entries[entry_index].0 == place
+                        && self.entries[entry_index].1 == *projection
+                    {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((place, projection.clone()));
+        self.hashes.push(hash);
+        if self.entries.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+        } else {
+            self.slots[slot_index] = Some(entry_index);
+        }
+        true
+    }
+}
+
 pub fn resolve(aliases: &AliasSources, root: PlaceId, projection: Projection) -> Vec<Region> {
     let mut result = Vec::new();
     let mut pending = vec![(root, projection, Vec::<PlaceId>::new())];
-    let mut expanded: Vec<(PlaceId, Projection)> = Vec::new();
+    let mut expanded = ExpandedAliases::default();
     while let Some((place, projection, mut visited)) = pending.pop() {
         if visited.contains(&place) {
             continue;
         }
         visited.push(place);
-        let Err(index) = expanded.binary_search_by(|(existing_place, existing_proj)| {
-            existing_place
-                .cmp(&place)
-                .then_with(|| existing_proj.cmp(&projection))
-        }) else {
+        if !expanded.insert(place, &projection) {
             continue;
-        };
-        expanded.insert(index, (place, projection.clone()));
+        }
         match aliases
             .iter()
             .find(|(alias, _)| *alias == place)
@@ -2996,3 +3080,31 @@ fn index_within_fixed_extent(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod expanded_aliases_tests {
+    use super::*;
+
+    #[test]
+    fn expanded_aliases_promotes_past_inline_threshold_and_dedups() {
+        let mut expanded = ExpandedAliases::default();
+        let proj = Projection::new(&[]);
+        for raw_id in (1u64..=16u64).rev() {
+            let place = PlaceId::new(raw_id).expect("nonzero place");
+            assert!(expanded.insert(place, &proj));
+            assert!(!expanded.insert(place, &proj));
+        }
+        assert!(expanded.slots.is_empty());
+        for raw_id in (17u64..=40u64).rev() {
+            let place = PlaceId::new(raw_id).expect("nonzero place");
+            assert!(expanded.insert(place, &proj));
+            assert!(!expanded.insert(place, &proj));
+        }
+        assert!(!expanded.slots.is_empty());
+        for raw_id in 1u64..=40u64 {
+            let place = PlaceId::new(raw_id).expect("nonzero place");
+            assert!(!expanded.insert(place, &proj));
+        }
+        assert_eq!(expanded.entries.len(), 40);
+    }
+}

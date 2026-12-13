@@ -10,6 +10,9 @@ Semantics/borrowed-storage-write-frames/claims_and_alias_tables.omg:
 */
 
 public const CA_MAX_ROWS: u64 = 16u64;
+public const CA_EXPAND_INLINE_LIMIT: u64 = 8u64;
+public const CA_EXPAND_SLOT_COUNT: u64 = 32u64;
+const CA_EXPAND_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data CatalogueEntry [copy] {
     path_id: u64;
@@ -70,8 +73,7 @@ machine cat_shift_right(
             cm.entries[cur] = cm.entries[cur - 1u64];
             cat_shift_right(cm, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -95,8 +97,7 @@ machine cat_insert_new(
                 true -> {
                     cm.unconditional_count = cur_unc + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             true
         },
@@ -212,7 +213,7 @@ public machine catalogue_matches_return(
     }
 }
 
-// Mirrors Rust `borrowed_storage.rs::resolve` sorted `(place, projection)` dedup table.
+// Mirrors Rust `borrowed_storage.rs::resolve` inline-to-open-addressed `(place, projection)` dedup table.
 public data AliasExpandKey [copy] {
     place_id: u64;
     proj_id: u64;
@@ -221,97 +222,141 @@ public data AliasExpandKey [copy] {
 public data AliasExpandSet [copy] {
     entries: [AliasExpandKey; 16];
     len: u64;
+    using_open_slots: bool;
+    slots: [u64; 32];
 }
 
-machine expand_key_cmp(
-    a: AliasExpandKey,
-    b: AliasExpandKey
-) -> i8
+machine expand_key_eq(
+    left: AliasExpandKey,
+    right: AliasExpandKey
+) -> bool
     reaches none
 {
-    match a.place_id < b.place_id {
-        true -> -1i8,
-        false ->
-            match a.place_id > b.place_id {
-                true -> 1i8,
+    left.place_id == right.place_id && left.proj_id == right.proj_id
+}
+
+machine expand_key_hash(
+    key: AliasExpandKey
+) -> u64
+    reaches none
+{
+    let packed: u64 = key.place_id ^ ((key.proj_id & 4294967295u64) << 17u64) ^ (key.proj_id >> 15u64);
+    let step_one: u64 = packed ^ (packed >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine expand_clear_slots(
+    slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    reaches none
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> {},
+        true -> {
+            slots[slot_index] = CA_EXPAND_EMPTY_SLOT;
+            expand_clear_slots(slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine expand_place_slot(
+    slots: @mutable [u64],
+    slot_index: u64,
+    probes_done: u64,
+    entry_index: u64
+)
+    requires slots.length == CA_EXPAND_SLOT_COUNT
+    requires slot_index < CA_EXPAND_SLOT_COUNT
+    requires probes_done <= CA_EXPAND_SLOT_COUNT
+    reaches none
+    terminates by CA_EXPAND_SLOT_COUNT - probes_done
+{
+    transition probes_done < CA_EXPAND_SLOT_COUNT {
+        false -> {},
+        true ->
+            match slots[slot_index] == CA_EXPAND_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                },
+                false -> expand_place_slot(slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, entry_index)
+            }
+    }
+}
+
+machine expand_rebuild_slots(
+    set: @mutable AliasExpandSet,
+    entry_index: u64,
+    entry_count: u64
+)
+    requires entry_count <= CA_MAX_ROWS && entry_index <= entry_count
+    reaches none
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> {},
+        true -> {
+            let start_slot: u64 = expand_key_hash(set.entries[entry_index]) & 31u64;
+            expand_place_slot(@mutable set.slots[..], start_slot, 0u64, entry_index);
+            expand_rebuild_slots(set, entry_index + 1u64, entry_count)
+        }
+    }
+}
+
+machine expand_linear_contains(
+    entries: @[AliasExpandKey],
+    len: u64,
+    entry_index: u64,
+    key: AliasExpandKey
+) -> bool
+    requires len <= entries.length && entry_index <= len
+    reaches none
+    terminates by len - entry_index
+{
+    transition entry_index < len {
+        false -> false,
+        true ->
+            match expand_key_eq(entries[entry_index], key) {
+                true -> true,
+                false -> expand_linear_contains(entries, len, entry_index + 1u64, key)
+            }
+    }
+}
+
+machine expand_open_contains(
+    entries: @[AliasExpandKey],
+    slots: @[u64],
+    slot_index: u64,
+    probes_done: u64,
+    key: AliasExpandKey
+) -> bool
+    requires entries.length == CA_MAX_ROWS
+    requires slots.length == CA_EXPAND_SLOT_COUNT
+    requires slot_index < CA_EXPAND_SLOT_COUNT
+    requires probes_done <= CA_EXPAND_SLOT_COUNT
+    reaches none
+    terminates by CA_EXPAND_SLOT_COUNT - probes_done
+{
+    transition probes_done < CA_EXPAND_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let entry_index: u64 = slots[slot_index];
+            match entry_index == CA_EXPAND_EMPTY_SLOT {
+                true -> false,
                 false ->
-                    match a.proj_id < b.proj_id {
-                        true -> -1i8,
-                        false ->
-                            match a.proj_id > b.proj_id {
-                                true -> 1i8,
-                                false -> 0i8
+                    match entry_index < CA_MAX_ROWS {
+                        false -> false,
+                        true ->
+                            match expand_key_eq(entries[entry_index], key) {
+                                true -> true,
+                                false -> expand_open_contains(entries, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
                             }
                     }
             }
-    }
-}
-
-machine expand_lower_bound(
-    entries: @[AliasExpandKey],
-    lo: u64,
-    span: u64,
-    key: AliasExpandKey
-) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
-    reaches none
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match expand_key_cmp(entries[mid], key) < 0i8 {
-                        true -> expand_lower_bound(entries, mid + 1u64, span_m1 - half, key),
-                        false -> expand_lower_bound(entries, lo, half, key)
-                    }
-                },
-                false -> lo
-            }
         }
-    }
-}
-
-machine expand_shift_right(
-    set: @mutable AliasExpandSet,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < CA_MAX_ROWS
-    reaches none
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            set.entries[cur] = set.entries[cur - 1u64];
-            expand_shift_right(set, pos, cur - 1u64)
-        },
-        _ -> {
-        }
-    }
-}
-
-machine expand_insert_new(
-    set: @mutable AliasExpandSet,
-    pos: u64,
-    len: u64,
-    key: AliasExpandKey
-) -> bool
-    requires len <= CA_MAX_ROWS
-    reaches none
-{
-    transition len < CA_MAX_ROWS && pos <= len {
-        true -> {
-            expand_shift_right(set, pos, len);
-            set.entries[pos] = key;
-            set.len = len + 1u64;
-            true
-        },
-        false -> false
     }
 }
 
@@ -324,17 +369,39 @@ public machine alias_expand_insert(
 {
     let len: u64 = set.len;
     transition len <= CA_MAX_ROWS {
+        false -> false,
         true -> {
-            let pos: u64 = expand_lower_bound(@set.entries[0u64..len], 0u64, len, key);
-            transition pos < len {
-                true ->
-                    match expand_key_cmp(set.entries[pos], key) == 0i8 {
-                        true -> false,
-                        false -> expand_insert_new(set, pos, len, key)
-                    },
-                false -> expand_insert_new(set, pos, len, key)
+            let present: bool = match set.using_open_slots {
+                true -> {
+                    let start_slot: u64 = expand_key_hash(key) & 31u64;
+                    expand_open_contains(@set.entries[..], @set.slots[..], start_slot, 0u64, key)
+                },
+                false -> expand_linear_contains(@set.entries[..], len, 0u64, key)
+            };
+            match present || len >= CA_MAX_ROWS {
+                true -> false,
+                false -> {
+                    set.entries[len] = key;
+                    let next_len: u64 = len + 1u64;
+                    set.len = next_len;
+                    match set.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = expand_key_hash(key) & 31u64;
+                            expand_place_slot(@mutable set.slots[..], start_slot, 0u64, len);
+                        },
+                        false ->
+                            match next_len > CA_EXPAND_INLINE_LIMIT {
+                                true -> {
+                                    expand_clear_slots(@mutable set.slots[..], 0u64);
+                                    expand_rebuild_slots(set, 0u64, next_len);
+                                    set.using_open_slots = true;
+                                },
+                                false -> {}
+                            }
+                    };
+                    true
+                }
             }
-        },
-        false -> false
+        }
     }
 }
