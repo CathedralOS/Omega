@@ -969,24 +969,24 @@ impl Denotation {
         mode: AtomRewrite,
         rem: &mut u64,
     ) -> Option<TermHandle> {
-        let mut memo = AtomRewriteTable::default();
-        self.rewrite_atom_memo(term, atom, depth, mode, rem, &mut memo)
+        let mut memo = AtomRewriteTable::new();
+        let all_interned = self.arena.is_all_valid_and_interned();
+        self.rewrite_atom_memo(term, atom, depth, mode, all_interned, rem, &mut memo)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rewrite_atom_memo(
         &mut self,
         term: TermHandle,
         atom: TermHandle,
         depth: u32,
         mode: AtomRewrite,
+        all_interned: bool,
         rem: &mut u64,
         memo: &mut AtomRewriteTable,
     ) -> Option<TermHandle> {
         *rem = rem.checked_sub(1)?;
-        if term == atom
-            || (!self.arena.is_all_valid_and_interned()
-                && self.arena.structurally_equal(term, atom))
-        {
+        if term == atom || (!all_interned && self.arena.structurally_equal(term, atom)) {
             return Some(match mode {
                 AtomRewrite::Binder => self.var(depth),
                 AtomRewrite::Literal(l) => l,
@@ -1020,7 +1020,7 @@ impl Denotation {
             } else {
                 depth
             };
-            *slot = self.rewrite_atom_memo(*slot, atom, d, mode, rem, memo)?;
+            *slot = self.rewrite_atom_memo(*slot, atom, d, mode, all_interned, rem, memo)?;
         }
         let rebuilt = self.rebuild_term_kind(kind, orig_cs, term, cs);
         memo.insert(key, rebuilt);
@@ -1038,13 +1038,24 @@ pub(super) enum TermRebuildKind {
     CaseTwo,
 }
 
-#[derive(Default)]
 struct AtomRewriteTable {
+    inline: [((u32, u32), TermHandle); 8],
+    inline_len: usize,
     entries: Vec<((u32, u32), TermHandle)>,
     buckets: Vec<u32>,
 }
 
 impl AtomRewriteTable {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [((0, 0), TermHandle::invalid()); 8],
+            inline_len: 0,
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
     #[inline]
     fn hash_slot(key: (u32, u32)) -> usize {
         let packed = (key.0 as u64) | ((key.1 as u64) << 32);
@@ -1055,7 +1066,7 @@ impl AtomRewriteTable {
     #[inline]
     fn get(&self, key: (u32, u32)) -> Option<TermHandle> {
         if self.buckets.is_empty() {
-            for &(k, v) in &self.entries {
+            for &(k, v) in &self.inline[..self.inline_len] {
                 if k == key {
                     return Some(v);
                 }
@@ -1080,16 +1091,20 @@ impl AtomRewriteTable {
     #[inline]
     fn insert(&mut self, key: (u32, u32), value: TermHandle) {
         if self.buckets.is_empty() {
-            for (k, v) in &mut self.entries {
+            for (k, v) in &mut self.inline[..self.inline_len] {
                 if *k == key {
                     *v = value;
                     return;
                 }
             }
-            if self.entries.len() < 8 {
-                self.entries.push((key, value));
+            if self.inline_len < self.inline.len() {
+                self.inline[self.inline_len] = (key, value);
+                self.inline_len += 1;
                 return;
             }
+            self.entries
+                .extend_from_slice(&self.inline[..self.inline_len]);
+            self.inline_len = 0;
             self.grow_buckets(32);
         }
         if (self.entries.len() + 1) * 2 > self.buckets.len() {
@@ -1114,6 +1129,8 @@ impl AtomRewriteTable {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow_buckets(&mut self, new_len: usize) {
         self.buckets.clear();
         self.buckets.resize(new_len, 0);

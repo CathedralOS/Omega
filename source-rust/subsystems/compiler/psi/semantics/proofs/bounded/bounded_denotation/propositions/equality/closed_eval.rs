@@ -4,20 +4,29 @@ use super::*;
 impl Denotation {
     pub(super) fn normalize_transport_term(
         &mut self,
-        mut stmt: TermHandle,
+        stmt: TermHandle,
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
-        let mut reps = Vec::new();
         let mut visited = DenseIndexSet::for_arena(&self.arena);
         let mut memo = ReplacementTable::default();
+        self.normalize_transport_term_with_scratch(stmt, rem, &mut visited, &mut memo)
+    }
+
+    pub(super) fn normalize_transport_term_with_scratch(
+        &mut self,
+        mut stmt: TermHandle,
+        rem: &mut u64,
+        visited: &mut DenseIndexSet,
+        memo: &mut ReplacementTable,
+    ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
+        let mut reps = Vec::new();
         loop {
             visited.clear();
-            let Some(eq) = self.find_transport_rewrite(stmt, rem, &mut visited)? else {
+            let Some(eq) = self.find_transport_rewrite(stmt, rem, visited)? else {
                 break;
             };
             memo.clear();
-            let Some((next, ctx)) = self.replacement_context_memo(stmt, eq, 0, rem, &mut memo)?
-            else {
+            let Some((next, ctx)) = self.replacement_context_memo(stmt, eq, 0, rem, memo)? else {
                 return Ok(None);
             };
             if next == stmt {

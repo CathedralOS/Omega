@@ -1,4 +1,24 @@
+use super::denotation::flat_index_hash;
 use super::*;
+
+#[inline]
+pub(in crate::bounded_denotation) fn lift_simple_computational_scalar(
+    term: &ScalarTerm,
+) -> Option<IntegerMathTerm> {
+    match term {
+        ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Integer(source_type),
+        } if source_type.is_computational() => Some(IntegerMathTerm::MathValue {
+            source_type: *source_type,
+            value: *id,
+        }),
+        ScalarTerm::Integer { scalar_type, value } if scalar_type.is_computational() => {
+            Some(IntegerMathTerm::literal(*value))
+        }
+        _ => None,
+    }
+}
 
 impl Denotation {
     pub(in crate::bounded_denotation) fn carrier(
@@ -787,6 +807,18 @@ impl Denotation {
         &mut self,
         term: &IntegerMathTerm,
     ) -> Result<TermHandle, BoundedDenotationError> {
+        #[inline]
+        fn operand_evaluates_safely(term: &IntegerMathTerm) -> bool {
+            match term {
+                IntegerMathTerm::MathValue { .. } => true,
+                IntegerMathTerm::IntegerLiteral(literal) => {
+                    !(literal.negative() && literal.magnitude() == 0)
+                }
+                _ => ClosedIntegerEvaluator::default()
+                    .evaluate_closed(term)
+                    .is_ok(),
+            }
+        }
         fn is_compositional_closed(term: &IntegerMathTerm) -> bool {
             match term {
                 IntegerMathTerm::IntegerLiteral(_) => true,
@@ -802,8 +834,18 @@ impl Denotation {
                 _ => false,
             }
         }
-        if let IntegerMathTerm::Embed(inner) = term {
-            return self.fixed_scalar_term(inner);
+        match term {
+            IntegerMathTerm::Embed(inner) => return self.fixed_scalar_term(inner),
+            IntegerMathTerm::MathValue { .. } => {
+                return self.intern_math_term(MathTermKey::Open(term.clone()));
+            }
+            IntegerMathTerm::IntegerLiteral(literal)
+                if !(literal.negative() && literal.magnitude() == 0) =>
+            {
+                return self
+                    .intern_math_term(MathTermKey::Closed(crate::big_integer_literal(*literal)));
+            }
+            _ => {}
         }
         let closed_val = if is_compositional_closed(term) {
             eval_closed_math(term)?
@@ -820,23 +862,21 @@ impl Denotation {
                     _ => None,
                 };
                 if let Some((op, l, r)) = bin
-                    && ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
-                    && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok()
+                    && operand_evaluates_safely(l)
+                    && operand_evaluates_safely(r)
                 {
                     let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
                     return self.binary_terms(op, lt, rt);
                 }
                 match term {
                     IntegerMathTerm::Quotient(l, r)
-                        if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
-                            && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
+                        if operand_evaluates_safely(l) && operand_evaluates_safely(r) =>
                     {
                         let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
                         return self.int_quot_terms(lt, rt);
                     }
                     IntegerMathTerm::Remainder(l, r)
-                        if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
-                            && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
+                        if operand_evaluates_safely(l) && operand_evaluates_safely(r) =>
                     {
                         let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
                         return self.int_rem_terms(lt, rt);
@@ -846,12 +886,8 @@ impl Denotation {
                             .tables
                             .integer
                             .is_none_or(|_| self.tables.integer_theory.core().is_some())
-                            && ClosedIntegerEvaluator::default()
-                                .evaluate_closed(value)
-                                .is_ok()
-                            && ClosedIntegerEvaluator::default()
-                                .evaluate_closed(count)
-                                .is_ok() =>
+                            && operand_evaluates_safely(value)
+                            && operand_evaluates_safely(count) =>
                     {
                         let count_t = self.math_term(count)?;
                         let pow = self.pow2_term(count_t)?;
@@ -883,7 +919,8 @@ impl Denotation {
         &mut self,
         key: MathTermKey,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if let Some(&p) = self.tables.math_terms.get(&key) {
+        let hash = flat_index_hash(&key);
+        if let Some(&p) = self.tables.math_terms.get_with_hash(hash, &key) {
             return Ok(self.constant(p));
         }
         // A computational literal can be cited in an unsigned range proof,
@@ -896,7 +933,7 @@ impl Denotation {
         {
             let p = self.binary_digits(v.is_negative(), magnitude_bits(v))?;
             self.record_closed_math_value(p, v.clone());
-            self.tables.math_terms.insert(key, p);
+            self.tables.math_terms.insert_with_hash(hash, key, p);
             return Ok(self.constant(p));
         }
         let ty = self.integer_constant()?;
@@ -905,7 +942,7 @@ impl Denotation {
         if let MathTermKey::Closed(v) = &key {
             self.record_closed_math_value(p, v.clone());
         }
-        self.tables.math_terms.insert(key, p);
+        self.tables.math_terms.insert_with_hash(hash, key, p);
         Ok(self.constant(p))
     }
 
@@ -1369,8 +1406,35 @@ impl Denotation {
         Ok(match prop {
             Proposition::Truth => self.id(self.two, self.two_zero, self.two_zero),
             Proposition::Falsehood => self.id(self.two, self.two_zero, self.two_one),
-            Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..) => {
-                if let Some(lifted) = lift_fixed_integer_relation(prop) {
+            Proposition::Equal(l, r)
+            | Proposition::LessThan(l, r)
+            | Proposition::LessOrEqual(l, r) => {
+                if let (Some(mut ml), Some(mut mr)) = (
+                    lift_simple_computational_scalar(l),
+                    lift_simple_computational_scalar(r),
+                ) {
+                    match prop {
+                        Proposition::Equal(..) => {
+                            if ml > mr {
+                                std::mem::swap(&mut ml, &mut mr);
+                            }
+                            let (lt, rt, int) = (
+                                self.math_term(&ml)?,
+                                self.math_term(&mr)?,
+                                self.integer_constant()?,
+                            );
+                            self.id(int, lt, rt)
+                        }
+                        Proposition::LessThan(..) => {
+                            let (lt, rt) = (self.math_term(&ml)?, self.math_term(&mr)?);
+                            self.order_term(true, lt, rt)?
+                        }
+                        _ => {
+                            let (lt, rt) = (self.math_term(&ml)?, self.math_term(&mr)?);
+                            self.order_term(false, lt, rt)?
+                        }
+                    }
+                } else if let Some(lifted) = lift_fixed_integer_relation(prop) {
                     self.denote(&lifted)?
                 } else if let Some(d) = self.integer_scalar_relation(prop)? {
                     d

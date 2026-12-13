@@ -6,85 +6,142 @@ use std::hash::{BuildHasher, Hash};
 // Core Denotation state, arena combinators, and table-driven CoreLaw builder
 // ============================================================================
 
-/// Flat open-addressed linear-probing table indexed by `BuildIndexHasher`.
-/// Starts empty without heap allocation until the first insert.
+#[inline]
+pub(super) fn flat_index_hash<K: Hash>(key: &K) -> u64 {
+    arena::BuildIndexHasher.hash_one(key)
+}
+
+/// Compact dense-entries table indexed by `BuildIndexHasher`.
+/// Small tables (`<= 4` entries) scan linearly with no bucket allocation;
+/// larger tables use a `u32` open-addressed index (`0` = empty, `i + 1` =
+/// `entries[i]`) and store each entry's `u64` hash so probe collisions skip
+/// full key equality and table growth never re-hashes keys.
 pub(super) struct FlatIndexMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
-    len: usize,
+    entries: Vec<(u64, K, V)>,
+    buckets: Vec<u32>,
 }
 
 impl<K, V> Default for FlatIndexMap<K, V> {
+    #[inline]
     fn default() -> Self {
         Self {
-            slots: Vec::new(),
-            len: 0,
+            entries: Vec::new(),
+            buckets: Vec::new(),
         }
     }
 }
 
 impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
-    fn hash_key(key: &K) -> usize {
-        arena::BuildIndexHasher.hash_one(key) as usize
+    const LINEAR_LIMIT: usize = 4;
+
+    #[inline]
+    pub(super) fn hash_key(key: &K) -> u64 {
+        arena::BuildIndexHasher.hash_one(key)
     }
 
+    #[inline]
     pub(super) fn get(&self, key: &K) -> Option<&V> {
-        if self.slots.is_empty() {
+        if self.entries.is_empty() {
             return None;
         }
-        let mask = self.slots.len() - 1;
-        let mut slot_index = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[slot_index] {
-            if existing == key {
-                return Some(value);
-            }
-            slot_index = (slot_index + 1) & mask;
-        }
-        None
+        self.get_with_hash(Self::hash_key(key), key)
     }
 
-    pub(super) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
-            self.grow();
+    #[inline]
+    pub(super) fn get_with_hash(&self, hash: u64, key: &K) -> Option<&V> {
+        if self.entries.is_empty() {
+            return None;
         }
-        let mask = self.slots.len() - 1;
-        let mut slot_index = Self::hash_key(&key) & mask;
-        while let Some((existing, existing_value)) = &mut self.slots[slot_index] {
-            if existing == &key {
+        if self.buckets.is_empty() {
+            for (entry_hash, existing, value) in &self.entries {
+                if *entry_hash == hash && existing == key {
+                    return Some(value);
+                }
+            }
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let bucket = self.buckets[slot];
+            if bucket == 0 {
+                return None;
+            }
+            let (entry_hash, existing, value) = &self.entries[(bucket - 1) as usize];
+            if *entry_hash == hash && existing == key {
+                return Some(value);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    pub(super) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        let hash = Self::hash_key(&key);
+        self.insert_with_hash(hash, key, value)
+    }
+
+    #[inline]
+    pub(super) fn insert_with_hash(&mut self, hash: u64, key: K, value: V) -> Option<V> {
+        if self.buckets.is_empty() {
+            for (entry_hash, existing, existing_value) in &mut self.entries {
+                if *entry_hash == hash && existing == &key {
+                    return Some(std::mem::replace(existing_value, value));
+                }
+            }
+            if self.entries.len() < Self::LINEAR_LIMIT {
+                self.entries.push((hash, key, value));
+                return None;
+            }
+            self.grow(16);
+        }
+        if (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow(self.buckets.len() * 2);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let bucket = self.buckets[slot];
+            if bucket == 0 {
+                self.entries.push((hash, key, value));
+                debug_assert!(self.entries.len() <= u32::MAX as usize);
+                self.buckets[slot] = self.entries.len() as u32;
+                return None;
+            }
+            let (entry_hash, existing, existing_value) = &mut self.entries[(bucket - 1) as usize];
+            if *entry_hash == hash && existing == &key {
                 return Some(std::mem::replace(existing_value, value));
             }
-            slot_index = (slot_index + 1) & mask;
+            slot = (slot + 1) & mask;
         }
-        self.slots[slot_index] = Some((key, value));
-        self.len += 1;
-        None
     }
 
     pub(super) fn values(&self) -> impl Iterator<Item = &V> {
-        self.slots.iter().flatten().map(|(_, v)| v)
+        self.entries.iter().map(|(_, _, v)| v)
     }
 
     #[cfg(test)]
     pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.slots.iter().flatten().map(|(k, v)| (k, v))
+        self.entries.iter().map(|(_, k, v)| (k, v))
     }
 
     pub(super) fn entry(&mut self, key: K) -> FlatIndexEntry<'_, K, V> {
         FlatIndexEntry { map: self, key }
     }
 
-    fn grow(&mut self) {
-        let new_cap = (self.slots.len() * 2).max(8);
-        let mut next: Vec<Option<(K, V)>> = Vec::with_capacity(new_cap);
-        next.resize_with(new_cap, || None);
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, new_cap: usize) {
+        self.buckets.clear();
+        self.buckets.resize(new_cap, 0);
         let mask = new_cap - 1;
-        for entry in self.slots.drain(..).flatten() {
-            let mut slot_index = Self::hash_key(&entry.0) & mask;
-            while next[slot_index].is_some() {
-                slot_index = (slot_index + 1) & mask;
+        for (index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot = (entry_hash as usize) & mask;
+            while self.buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
             }
-            next[slot_index] = Some(entry);
+            self.buckets[slot] = (index + 1) as u32;
         }
-        self.slots = next;
     }
 }
 
@@ -95,26 +152,43 @@ pub(super) struct FlatIndexEntry<'a, K, V> {
 
 impl<'a, K: Eq + Hash, V> FlatIndexEntry<'a, K, V> {
     pub(super) fn or_insert(self, default: V) -> &'a mut V {
-        if self.map.slots.is_empty() || (self.map.len + 1) * 10 >= self.map.slots.len() * 7 {
-            self.map.grow();
-        }
-        let mask = self.map.slots.len() - 1;
-        let mut slot_index = FlatIndexMap::<K, V>::hash_key(&self.key) & mask;
-        while let Some((existing, _)) = &self.map.slots[slot_index] {
-            if existing == &self.key {
-                return &mut self.map.slots[slot_index]
-                    .as_mut()
-                    .expect("occupied slot")
-                    .1;
+        let hash = FlatIndexMap::<K, V>::hash_key(&self.key);
+        if self.map.buckets.is_empty() {
+            if let Some(pos) = self
+                .map
+                .entries
+                .iter()
+                .position(|(entry_hash, existing, _)| *entry_hash == hash && existing == &self.key)
+            {
+                return &mut self.map.entries[pos].2;
             }
-            slot_index = (slot_index + 1) & mask;
+            if self.map.entries.len() < FlatIndexMap::<K, V>::LINEAR_LIMIT {
+                self.map.entries.push((hash, self.key, default));
+                return &mut self.map.entries.last_mut().expect("inserted entry").2;
+            }
+            self.map.grow(16);
         }
-        self.map.slots[slot_index] = Some((self.key, default));
-        self.map.len += 1;
-        &mut self.map.slots[slot_index]
-            .as_mut()
-            .expect("inserted slot")
-            .1
+        if (self.map.entries.len() + 1) * 10 >= self.map.buckets.len() * 7 {
+            self.map.grow(self.map.buckets.len() * 2);
+        }
+        let mask = self.map.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let bucket = self.map.buckets[slot];
+            if bucket == 0 {
+                self.map.entries.push((hash, self.key, default));
+                debug_assert!(self.map.entries.len() <= u32::MAX as usize);
+                self.map.buckets[slot] = self.map.entries.len() as u32;
+                return &mut self.map.entries.last_mut().expect("inserted entry").2;
+            }
+            let entry_index = (bucket - 1) as usize;
+            if self.map.entries[entry_index].0 == hash
+                && self.map.entries[entry_index].1 == self.key
+            {
+                return &mut self.map.entries[entry_index].2;
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 }
 
@@ -130,13 +204,11 @@ impl<K: Eq + Hash, V> std::ops::Index<&K> for FlatIndexMap<K, V> {
 #[cfg(test)]
 impl<'a, K, V> IntoIterator for &'a FlatIndexMap<K, V> {
     type Item = (&'a K, &'a V);
-    type IntoIter = std::iter::Map<
-        std::iter::Flatten<std::slice::Iter<'a, Option<(K, V)>>>,
-        fn(&'a (K, V)) -> (&'a K, &'a V),
-    >;
+    type IntoIter =
+        std::iter::Map<std::slice::Iter<'a, (u64, K, V)>, fn(&'a (u64, K, V)) -> (&'a K, &'a V)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.slots.iter().flatten().map(|(k, v)| (k, v))
+        self.entries.iter().map(|(_, k, v)| (k, v))
     }
 }
 
@@ -2212,4 +2284,4 @@ impl Denotation {
     }
 }
 
-mod carriers;
+pub(super) mod carriers;
