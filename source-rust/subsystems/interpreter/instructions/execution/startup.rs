@@ -334,28 +334,33 @@ impl<'artifact> TerminalExecution<'artifact> {
         atoms: &[crate::TerminalProjectedHostAtom],
         identities: &mut LocalStructuralIdentities,
     ) -> Result<(), TerminalInterpretError> {
-        // A single token or a list already in strictly increasing order needs no scratch.
-        if atoms
-            .windows(2)
-            .all(|pair| pair[0].value.opaque_identity < pair[1].value.opaque_identity)
-        {
-            for atom in atoms {
-                identities.reserve_projected_host_at_entry(&atom.value)?;
-            }
-            return Ok(());
+        if atoms.is_sorted_by_key(|atom| atom.value.opaque_identity) {
+            return Self::reserve_sorted_host_values(program, identities, atoms, |atom| {
+                &atom.value
+            });
         }
-        // Copies can share an issued value, while each copy has its own storage home.
         let mut payloads: Vec<_> = atoms.iter().map(|atom| &atom.value).collect();
         payloads.sort_unstable_by_key(|value| value.opaque_identity);
-        for copies in payloads.chunk_by(|left, right| left.opaque_identity == right.opaque_identity)
+        Self::reserve_sorted_host_values(program, identities, &payloads, |value| value)
+    }
+
+    fn reserve_sorted_host_values<T>(
+        program: &crate::embedding::program::AdmittedTerminalProgram<'_>,
+        identities: &mut LocalStructuralIdentities,
+        rows: &[T],
+        value: impl Fn(&T) -> &TerminalStructuralValue,
+    ) -> Result<(), TerminalInterpretError> {
+        // Copies share one issued identity, but each has its own storage home.
+        for copies in
+            rows.chunk_by(|left, right| value(left).opaque_identity == value(right).opaque_identity)
         {
-            let first = copies[0];
+            let first = value(&copies[0]);
             if copies.len() > 1
                 && (program
                     .structural_declaration(first.structural_type)?
                     .multiplicity
                     != StructuralMultiplicity::Unrestricted
-                    || copies[1..].iter().any(|copy| *copy != first))
+                    || copies[1..].iter().any(|copy| value(copy) != first))
             {
                 return Err(TerminalInterpretError::StructuralArgumentAliasing(
                     first.opaque_identity,
