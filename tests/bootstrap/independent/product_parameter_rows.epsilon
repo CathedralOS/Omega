@@ -23,7 +23,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.compact_parameters == 1;
     assert self.compiler.construction.total.root_parameters == 65535;
     assert self.compiler.construction.max_nested_parameters == 1;
-    self.compiler.parse_construction_unit(source, 0);
+    self.compiler.load_construction_unit(0);
     self.complete();
     assert self.compiler.parser.machine_parameter_count == 2;
     assert self.compiler.state_first_parameter(0) == 65534;
@@ -43,6 +43,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.active == 0;
     self.incomplete();
     self.observation();
+    self.switch_files();
     self.console.exit_process(42);
 }
 
@@ -77,7 +78,7 @@ machine Main::observation(@mutable self) {
     self.prefix(65535);
     self.compiler.index_construction_units(source, "trailing_zeros_u64");
     assert self.compiler.construction.active == 1;
-    self.compiler.parse_construction_unit(source, 0);
+    self.compiler.load_construction_unit(0);
     self.complete();
     assert self.compiler.state_first_parameter(0) == 65535;
     assert self.compiler.parameter_syntax_row(65535) == 0;
@@ -85,4 +86,43 @@ machine Main::observation(@mutable self) {
         OmegaByteObservation::TrailingZerosU64 -> return
         _ -> self.console.exit_process(12)
     }
+}
+
+// Both nested inputs reuse the same slot. They have different syntax
+// indices, owner states and types. Visit the files in both orders.
+machine Main::switch_files(@mutable self) {
+    let first: @[u8] = "machine a(x: u8) -> u8 { inner(x) machine inner(value: u8) -> u8 { value } }";
+    let source: @[u8] = "machine a(x: u8) -> u8 { inner(x) machine inner(value: u8) -> u8 { value } }machine b(x: u32, y: u32) -> u32 { inner(y) machine inner(value: u32) -> u32 { value } }";
+    self.compiler.parser.sources.single(first.len);
+    self.compiler.parser.sources.unit_count = 2;
+    self.compiler.parser.sources.units[1].package = 0;
+    self.compiler.parser.sources.units[1].start = first.len;
+    self.compiler.parser.sources.units[1].end = source.len;
+    self.compiler.parser.sources.units[1].path.start = 0;
+    self.compiler.parser.sources.units[1].path.end = 0;
+    self.compiler.reset_construction_directory();
+    self.prefix(16384);
+    self.compiler.index_construction_units(source, "a");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.construction.compact_parameters == 1;
+    assert self.compiler.construction.syntax.count == 2;
+    self.visit(source, 1, 2, 3, 32);
+    self.visit(source, 0, 1, 1, 8);
+    self.visit(source, 1, 2, 3, 32);
+    self.visit(source, 0, 1, 1, 8);
+    self.visit(source, 1, 2, 3, 32);
+    assert self.compiler.state_first_parameter(0) == 16384;
+    assert self.compiler.state_first_parameter(2) == 16385;
+    self.compiler.release_unit_syntax();
+    assert self.compiler.construction.syntax.count == 0;
+}
+
+machine Main::visit(@mutable self, source: @[u8], unit: i32, row: i32, state: i32, width: i32) {
+    assert self.compiler.select_construction_unit(source, unit) == 1;
+    self.complete();
+    assert self.compiler.parser.unit_index == unit;
+    assert self.compiler.state_first_parameter(state) == 16387;
+    assert self.compiler.parameter_syntax_row(16387) == row;
+    assert self.compiler.construction.parameter_states[16387] == state;
+    assert self.compiler.parameter_type(source, 16387) == width;
 }

@@ -11,7 +11,7 @@ data Main {
 }
 
 // Append a root with one nested state at the end of a retained prefix.
-// Check the global links again after releasing and replaying local syntax.
+// Check the global links again after linking local syntax.
 machine Main::main(@mutable self) {
     let source: @[u8] = "machine last() -> u8 { answer() machine answer() -> u8 { 42 } }";
     self.compiler.parser.sources.single(source.len);
@@ -22,8 +22,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.active == 1;
     assert self.compiler.program_state_count() == 32768;
     assert self.compiler.construction.states[32767].name_start == 40;
-    self.compiler.release_unit_syntax();
-    self.compiler.parse_construction_unit(source, 0);
+    self.compiler.load_construction_unit(0);
     self.complete();
     assert self.compiler.parser.machine_state_count == 2;
     assert self.compiler.parser.machine_items[0].first_state == 32766;

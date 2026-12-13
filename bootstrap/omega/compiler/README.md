@@ -306,7 +306,10 @@ pooled parse, including its usual diagnostic order. In the file-local path
 each source unit owns its indexed syntax. Its first load assigns program-wide
 declaration ordinals. Expressions, type references and statement handles stay
 file-local. Each subsequent load restores the current declaration headers.
-Requests that compact parameter slots reparse files against the active slots.
+When a request needs compact parameter slots, the file keeps its own
+parameter syntax. Each state records the first local row of that syntax
+and its program slot. Revisiting the file restores the nested mappings.
+The permanent root slots stay assigned throughout compilation.
 The compiler releases retained syntax on success and refusal. A single file
 keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
@@ -340,12 +343,9 @@ Only states returning a fixed array consume one of the 16,384 result
 shape slots. Assigning these slots independently keeps large state IDs
 out of the nested element range.
 
-When the pooled syntax arena fills, the directory can retain each file's
-leading imports. Reloading a file restores their syntax rows and resumes
-parsing after the last retained semicolon. The ordinary resolver checks the
-whole file, including aliases on either side of that point. The cache holds
-up to 8,192 imports and 32,768 member spans across the request. Once it fills,
-the parser reads the remaining source on each visit.
+The directory retains imports with the rest of each file's syntax. The
+ordinary resolver checks the whole file, including aliases on either side
+of a declaration. A subsequent visit reuses the original spans.
 
 Build lookup and pooled Product parsing validate each demanded source while following imports. Once
 every queued unit passes, the parser reads those same immutable ranges in
