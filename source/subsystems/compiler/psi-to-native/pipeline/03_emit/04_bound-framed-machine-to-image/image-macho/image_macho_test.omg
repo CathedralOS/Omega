@@ -171,6 +171,9 @@ public machine test_macho_isa_and_container_plan(
     assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_AARCH64) == |misa|::MACHO_ISA_AARCH64);
     assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_X86_64) == |misa|::MACHO_ISA_X86_64);
     assert_true(|misa|::macho_isa_from_format(|tp|::FMT_ELF, |tp|::ARCH_X86_64) == |misa|::MACHO_ISA_NONE);
+    assert_true(|misa|::macho_isa_target_profile(|misa|::MACHO_ISA_AARCH64) == |tp|::PROFILE_MACOS_ARM64);
+    assert_true(|misa|::macho_isa_target_profile(|misa|::MACHO_ISA_X86_64) == |tp|::PROFILE_MACOS_X64);
+    assert_true(|misa|::macho_isa_target_profile(|misa|::MACHO_ISA_NONE) == |tp|::PROFILE_NONE);
     assert_true(|misa|::macho_isa_page_size(|misa|::MACHO_ISA_AARCH64) == 0x4000u64);
     assert_true(|misa|::macho_isa_page_size(|misa|::MACHO_ISA_X86_64) == 0x1000u64);
     assert_true(|mplan|::macho_dylib_command_size(25u64) == 56u64);
@@ -1371,6 +1374,65 @@ public machine test_arm64_16k_code_signature_and_emission(
             true -> {
                 dst[i] = 0u8;
                 zero_slice(dst, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine test_macho_export_trie_large_capacity_and_cap_refusal(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // Build 24 distinct 14-byte symbol names "_sym_XX_export" (222 trie nodes > old 128 cap,
+    // encoded trie > 700 bytes > old 512 cap).
+    mutable pool: [u8; 384];
+    mutable entries: [|mexp|::ExportEntry; 24];
+    fill_entries(@mutable pool[..], @mutable entries[..], 0u64);
+
+    mutable big_trie: [u8; 4096];
+    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[..]);
+    assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 512u64 && enc.bytes_written <= 4096u64);
+
+    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@big_trie[0..enc.bytes_written], @mutable bufs.val_scratch);
+    assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 24u64);
+
+    // Negative twin 1: output buffer 1 byte shorter than required fails with EXPORT_ERR_CAPACITY.
+    let short_len: u64 = enc.bytes_written - 1u64;
+    let enc_short: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[0..short_len]);
+    assert_true(enc_short.status == |mexp|::EXPORT_ERR_CAPACITY && enc_short.bytes_written == 0u64);
+
+    // Negative twin 2: validator rejects input larger than EXPORT_TRIE_MAX_BYTES (4096).
+    let over_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @bufs.code[..], // 4097 bytes
+        @mutable bufs.val_scratch
+    );
+    assert_true(over_val.status == |mexp|::EXPORT_ERR_CAPACITY && over_val.terminal_count == 0u64);
+
+    machine fill_entries(
+        pool: @mutable [u8],
+        entries: @mutable [|mexp|::ExportEntry],
+        idx: u64
+    )
+        requires pool.length == 384u64 && entries.length == 24u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            true -> {
+                let base: u64 = idx * 16u64;
+                copy_slice("_sym_00_export", pool, base);
+                let hi: u8 = (65u64 + (idx / 10u64)) as u8;
+                let lo: u8 = (48u64 + (idx % 10u64)) as u8;
+                pool[base + 5u64] = hi;
+                pool[base + 6u64] = lo;
+                entries[idx] = |mexp|::ExportEntry {
+                    name_start: base,
+                    name_len: 14u64,
+                    address: 0x4000u64 + idx * 16u64
+                };
+                fill_entries(pool, entries, idx + 1u64)
             },
             _ -> {}
         }
