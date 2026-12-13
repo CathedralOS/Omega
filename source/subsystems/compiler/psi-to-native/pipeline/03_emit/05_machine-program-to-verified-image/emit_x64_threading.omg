@@ -1,0 +1,112 @@
+// Select destinations once per x86-64 body, after block layout and before
+// rel32 patching. The offsets stay fixed and calls retain their declaration IDs.
+use {encoding_admission_jump_threading}/jump_threading.omg as jt;
+use representations/output_buffer.omg as obuf;
+use {compiler_psi}/psi.omg;
+
+public machine redirect_branches(
+    out: @mutable |obuf|::OutputBuffer,
+    first_fixup: u64,
+    block_count: u64
+) -> bool {
+    transition {
+        block_count == 0 || block_count >= |psi|::MAX_BLOCKS || first_fixup > out.fixup_count || out.fixup_count > |obuf|::OUT_MAX_FIXUPS -> false,
+        first_fixup == out.fixup_count -> true,
+        _ -> resolve(out, first_fixup, block_count + 1)
+    }
+}
+
+machine resolve(
+    out: @mutable |obuf|::OutputBuffer,
+    first_fixup: u64,
+    count: u64
+) -> bool
+    requires count > 1, count <= 512, first_fixup <= |obuf|::OUT_MAX_FIXUPS
+{
+    mutable rows: [|jt|::BlockTrampolineRow; 512];
+    mutable exits: [|jt|::TrampolineExit; 512];
+    mutable kinds: [u8; 512];
+    mutable next: [u64; 512];
+    mutable end_blocks: [u32; 512];
+    mutable offsets: [u64; 512];
+    mutable trail: [u64; 512];
+    // Reserve slot zero to keep the emitter's one-based IDs as direct indices.
+    rows[0] = |jt|::BlockTrampolineRow {
+        block_id: 0,
+        offset: 0,
+        is_trampoline: false,
+        trampoline_target_block: 0
+    };
+    collect(out, @mutable rows[0..count], 1, first_fixup) && |jt|::resolve_trampoline_exits(
+        @rows[0..count],
+        @mutable kinds[..],
+        @mutable next[..],
+        @mutable end_blocks[..],
+        @mutable offsets[..],
+        @mutable trail[..],
+        @mutable exits[0..count]
+    ) == |jt|::OK && redirect(out, @exits[0..count], first_fixup)
+}
+
+// Both streams are appended in code order. A block qualifies only when its
+// entire encoding is E9 rel32 and that operand is a local block fixup.
+machine collect(
+    out: @|obuf|::OutputBuffer,
+    rows: @mutable [|jt|::BlockTrampolineRow],
+    bid: u64,
+    fix: u64
+) -> bool
+    requires bid <= rows.length, rows.length <= 512, fix <= |obuf|::OUT_MAX_FIXUPS
+    terminates by ((512u64 - bid) + (|obuf|::OUT_MAX_FIXUPS - fix))
+{
+    transition {
+        bid >= rows.length -> true,
+        fix < out.fixup_count && fix < |obuf|::OUT_MAX_FIXUPS && (out.fixups[fix].kind != |obuf|::FIXUP_BLOCK || (out.fixups[fix].patch_pos as u64) <= out.block_offsets[bid]) ->
+            collect(out, rows, bid, fix + 1),
+        _ -> {
+            let start: u64 = out.block_offsets[bid];
+            let end: u64 = match bid + 1 < rows.length {
+                true -> out.block_offsets[bid + 1],
+                _ -> out.len
+            };
+            let target: u32 = match start < |obuf|::X64_CODE_CAP && end == start + 5 && out.bytes[start] == 233 && fix < out.fixup_count && fix < |obuf|::OUT_MAX_FIXUPS
+                    && (out.fixups[fix].patch_pos as u64) == start + 1 {
+                true -> out.fixups[fix].target_id,
+                _ -> 0
+            };
+            rows[bid] = |jt|::BlockTrampolineRow {
+                block_id: bid as u32,
+                offset: start,
+                is_trampoline: target != 0,
+                trampoline_target_block: target
+            };
+            collect(out, rows, bid + 1, fix)
+        }
+    }
+}
+
+machine redirect(
+    out: @mutable |obuf|::OutputBuffer,
+    exits: @[|jt|::TrampolineExit],
+    fix: u64
+) -> bool
+    requires fix <= |obuf|::OUT_MAX_FIXUPS
+    terminates by |obuf|::OUT_MAX_FIXUPS - fix
+{
+    transition {
+        fix >= out.fixup_count -> true,
+        fix >= |obuf|::OUT_MAX_FIXUPS -> false,
+        out.fixups[fix].kind != |obuf|::FIXUP_BLOCK -> redirect(out, exits, fix + 1),
+        _ -> {
+            let id: u64 = out.fixups[fix].target_id as u64;
+            transition {
+                id == 0 || id >= exits.length -> false,
+                !exits[id].has_exit -> redirect(out, exits, fix + 1),
+                _ -> {
+                    out.fixups[fix].target_id = exits[id].block_id;
+                    redirect(out, exits, fix + 1)
+                }
+            }
+        }
+    }
+}
