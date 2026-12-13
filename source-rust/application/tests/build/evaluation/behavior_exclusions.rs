@@ -466,3 +466,55 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
         "{report}"
     );
 }
+
+/// Receiver-style `builder.exclude_service::<...>()` calls are parsed as ordinary
+/// member calls and rejected semantically during Build compilation without relying
+/// on a parser-level retired-spelling stub.
+#[test]
+fn receiver_style_service_exclusion_calls_are_rejected() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let host_name = host.target_name();
+    let program = r#"
+public boundary trait Console {
+    machine write() reaches Console;
+}
+public boundary trait Log {
+    machine log() reaches Log;
+}
+machine main() reaches none {}
+"#;
+    let build_for = |exclusion_call: &str| {
+        format!(
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "receiver_exclude_service" }};
+    Build::bind(builder, {host_name}::ProgramEntry, |app|::main);
+    {exclusion_call}
+}}
+"#
+        )
+    };
+
+    for (case_name, exclusion_call) in [
+        (
+            "receiver-style-exclude-service-two-args",
+            "builder.exclude_service::<|app|::Console, |app|::Log>();",
+        ),
+        (
+            "receiver-style-exclude-service-extra-arg",
+            "builder.exclude_service::<|app|::Console>(1);",
+        ),
+    ] {
+        let build = build_for(exclusion_call);
+        let (passed, report) = execute(case_name, &build, program, &["build", "build.omg"]);
+        assert!(
+            !passed
+                && !report.trim().is_empty()
+                && !report.to_ascii_lowercase().contains("is retired")
+                && report.contains("this call has no visible declaration in its source scope"),
+            "{case_name}: {report}"
+        );
+    }
+}

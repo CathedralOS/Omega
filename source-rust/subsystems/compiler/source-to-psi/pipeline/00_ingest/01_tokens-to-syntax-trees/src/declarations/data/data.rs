@@ -297,12 +297,6 @@ fn parse_data_definition<'tokens, 'source>(
     let requires_facts = default_domain_facts;
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
 
-    if input.at_integer() {
-        return Err(input.error_here(
-            "the legacy numbered-field spelling `N: name: Type;` is retired; write `#N name: Type;`",
-        ));
-    }
-
     let mut nested_names = Vec::new();
     let (members, input) = {
         let scope = DataOwner {
