@@ -2752,14 +2752,8 @@ machine optimize_body_with_mask_prov_excl(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs) && |driver|::optimize_and_publish_checked_ir(
-        prog,
-        prov,
-        ir,
-        cs,
-        |popt|::OPT_ALL_CORE,
-        disable_opt_mask
-    ).ok
+    let requested: u32 = prog.psi_optimizations;
+    check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs) && |driver|::optimize_and_publish_checked_ir(prog, prov, ir, cs, requested, disable_opt_mask).ok
 }
 
 machine cli_mark_needed_callees(
@@ -4118,7 +4112,8 @@ public machine cli_stream_opt_and_check_prov(
                 true -> |popt|::OPT_ALL_MASK,
                 _ -> 0
             };
-            !do_opt || |driver|::optimize_and_publish_checked_ir(prog, prov, ir, cs, |popt|::OPT_ALL_CORE, disabled).ok
+            let requested: u32 = prog.psi_optimizations;
+            !do_opt || |driver|::optimize_and_publish_checked_ir(prog, prov, ir, cs, requested, disabled).ok
         },
         _ -> false
     }
@@ -4536,7 +4531,7 @@ public machine parse_build_file_policies(
 ) -> bool
     terminates?
 {
-    |sa_bld|::parse_build_file_policies(src, ts, cfg, prov)
+    |sa_bld|::parse_build_file_policies(src, ts, cfg, prov, 0)
 }
 
 public machine parse_cli_line(

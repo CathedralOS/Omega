@@ -722,10 +722,11 @@ machine g5_uses_and_omega_rel(
 
     let math_path: @[u8] = "language/core/math/math.omg";
     let runtime_math: bool = write_pool_src(@mutable pool, math_path) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, math_path.length);
-    let full_source_fits: bool = pool.buf.length == |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1 && |pl_pool|::DIRECT_SOURCE_CAP == 262144
-        && |pl_pool|::STREAM_WIN_CAP == 229376;
-    full_source_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk && proof_declarations
-        && runtime_math
+    let direct_fits: bool = |pl_pool|::DIRECT_SOURCE_CAP == 262144 && pool.buf.length >= |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1;
+    let stream_fits: bool = |pl_pool|::CONSTANT_BASE == |pl_pool|::META_CAP + 32768 && |pl_pool|::STREAM_BASE == |pl_pool|::CONSTANT_BASE + 131072
+        && |pl_pool|::STREAM_WIN_CAP == 229376 && pool.buf.length == |pl_pool|::STREAM_BASE + |pl_pool|::STREAM_WIN_CAP;
+    direct_fits && stream_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
+        && proof_declarations && runtime_math
 
     machine slice_eq(
         a: @[u8],
@@ -1109,6 +1110,38 @@ machine file_imports_survive_window_replacement(
     |pl_pool|::reset_file_imports(@mutable pool);
     |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, 0, prog) > 0);
     |fix|::require_true(prog.import_count == 0 && prog.proof_import_id == 0);
+}
+
+machine stream_constants_survive_file_reset(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    pool.meta_len = |pl_pool|::META_CAP;
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let declaration: @[u8] = "public const digits: [u8; 2] = [7, 8];";
+    let size: u64 = 38;
+    let end: u64 = base + size;
+    |fix|::require_true(write_pool_at(@mutable pool, declaration, base));
+    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog) > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, base, end, ts, prog, @sidx));
+    |fix|::require_true(prog.decl_count == 1);
+    |fix|::require_true(|pl_stm|::retain_stream_array_constants(@mutable pool, prog, end, 1, 1));
+    let saved: u64 = pool.constant_end;
+    |fix|::require_true(saved == |pl_pool|::CONSTANT_BASE + 13);
+    |fix|::require_true(|pl_stm|::retain_stream_array_constants(@mutable pool, prog, end, 1, 1) && pool.constant_end == saved);
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(write_pool_at(@mutable pool, "                                        ", base));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.decls[1].ret_type_start, prog.decls[1].ret_type_len, "[u8; 2]"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.decls[1].alias_type_start, prog.decls[1].alias_type_len, "[7, 8]"));
 }
 
 machine bundled_index_releases_only_the_trailing_source(

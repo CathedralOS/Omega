@@ -18,8 +18,7 @@ public machine pool_append(
     terminates?
 {
     let start: u64 = pool.meta_len;
-    let limit: u64 = |pl_pool|::metadata_limit(pool);
-    transition start <= |pl_pool|::META_CAP && src.length <= |pl_pool|::META_CAP - start && start <= limit && src.length <= limit - start {
+    transition start <= |pl_pool|::META_CAP && src.length <= |pl_pool|::META_CAP - start {
         true -> do_copy(pool, start, src),
         _ -> {
             _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);
@@ -49,8 +48,7 @@ public machine pool_append(
     {
         transition i < src.length {
             true -> step(pool, start, src, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -246,8 +244,7 @@ public machine normalize_path_buf(
             true -> {
                 out[olen] = 47;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         out[base] = 46;
         out[base + 1] = 46;
@@ -346,8 +343,7 @@ public machine normalize_path_buf(
             true -> {
                 out[olen] = 47;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let next_olen: u64 = |pl_pool|::pathbuf_append(out, base, @raw[seg_s..seg_e]);
         transition next_olen <= out.length {
@@ -408,8 +404,7 @@ public machine inspect_build_tokens(
                 info.tgt_fn_l[t] = 0;
                 clear_tgt_binds(info, t + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -424,8 +419,7 @@ public machine inspect_build_tokens(
     {
         transition i <= ts.count && i < 4090 {
             true -> step(buf, ts, i, uses, info),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -523,28 +517,24 @@ public machine inspect_build_tokens(
             true -> {
                 info.is_artifact_only = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_sel_prov: bool = has_op && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "select_provider");
         match has_op && (|pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "bind_native") || is_sel_prov) {
             true -> {
                 info.has_prod_only_op = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match has_op && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "await_provider") {
             true -> {
                 info.has_await_provider = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_sel_prov {
             true -> parse_select_provider(buf, ts, i + 3, info),
-            _ -> {
-            }
+            _ -> {}
         };
         let is_bind_call: bool = has_op && i + 6 <= ts.count && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "bind")
             && ts.tokens[i + 3].kind == |lex|::TOK_LPAREN;
@@ -617,8 +607,7 @@ public machine inspect_build_tokens(
             true -> {
                 info.has_prod_only_op = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok_bind {
             true -> parse_bind_target(buf, ts, c1, uses, info),
@@ -665,8 +654,7 @@ public machine inspect_build_tokens(
                     _ -> ts.tokens[e0].len
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match should_take && is_pipe {
             true -> {
@@ -687,8 +675,7 @@ public machine inspect_build_tokens(
                         info.bind_fn_s = ts.tokens[e0].start;
                         info.bind_fn_l = ts.tokens[e0].len;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         transition {
@@ -707,8 +694,7 @@ public machine inspect_build_tokens(
             && info.sp_count < 32;
         transition has_gen {
             true -> scan_gen_comma(buf, ts, k + 2, k + 2, 0, 0, info),
-            _ -> {
-            }
+            _ -> {}
         }
         machine tok_span_len(
             ts: @|lex|::TokenStream,
@@ -742,8 +728,7 @@ public machine inspect_build_tokens(
         {
             transition cur <= ts.count && cur < 4088 {
                 true -> step_gc(buf, ts, t0, cur, depth, comma_pos, info),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_gc(
@@ -777,8 +762,7 @@ public machine inspect_build_tokens(
             };
             transition {
                 hit_gt && t0 < comma_pos && comma_pos < 4088 && comma_pos + 1 < cur -> parse_sp_args(buf, ts, t0, comma_pos, cur, info),
-                tk == |lex|::TOK_SEMI || hit_gt -> {
-                },
+                tk == |lex|::TOK_SEMI || hit_gt -> {},
                 _ -> scan_gen_comma(buf, ts, t0, cur + 1, nd, ncp, info)
             }
         }
@@ -800,8 +784,7 @@ public machine inspect_build_tokens(
             let has_lp: bool = gt_pos + 2 <= ts.count && ts.tokens[gt_pos + 1].kind == |lex|::TOK_LPAREN;
             match has_lp {
                 true -> scan_sp_arg_comma(buf, ts, gt_pos + 2, 0, slot_s, slot_l, prov_s, prov_l, info),
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine scan_sp_arg_comma(
@@ -819,8 +802,7 @@ public machine inspect_build_tokens(
         {
             transition cur <= ts.count && cur < 4090 {
                 true -> step_sac(buf, ts, cur, depth, ss, sl, ps, pl, info),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_sac(
@@ -850,8 +832,7 @@ public machine inspect_build_tokens(
             };
             transition {
                 depth == 0 && tk == |lex|::TOK_COMMA && cur + 1 <= ts.count -> record_sp(buf, ts, cur + 1, ss, sl, ps, pl, info),
-                (depth == 0 && tk == |lex|::TOK_RPAREN) || tk == |lex|::TOK_SEMI -> {
-                },
+                (depth == 0 && tk == |lex|::TOK_RPAREN) || tk == |lex|::TOK_SEMI -> {},
                 _ -> scan_sp_arg_comma(buf, ts, cur + 1, nd, ss, sl, ps, pl, info)
             }
         }
@@ -897,8 +878,7 @@ public machine inspect_build_tokens(
                     info.sp_mode[idx] = mode;
                     info.sp_count = idx + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -944,22 +924,19 @@ public machine inspect_build_tokens(
             true -> {
                 info.is_application = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_pkg {
             true -> {
                 info.is_package = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_non_app {
             true -> {
                 info.is_non_app_product = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         scan_prod_fields(buf, ts, i, i + 4, 1, is_interp, is_pkg, uses, info)
     }
@@ -1009,8 +986,7 @@ public machine inspect_build_tokens(
         let is_field: bool = depth == 1 && j + 2 <= ts.count && ts.tokens[j].kind == |lex|::TOK_IDENT && ts.tokens[j + 1].kind == |lex|::TOK_COLON;
         match is_field {
             true -> apply_pf(buf, ts, prod_i, j, is_interp, is_pkg, info),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> scan_prod_fields(buf, ts, prod_i, j + 1, nd, is_interp, is_pkg, uses, info)
@@ -1054,8 +1030,7 @@ public machine inspect_build_tokens(
                 info.interp_s = vs;
                 info.interp_l = vl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_pkg && is_name_f && got_str {
             true -> {
@@ -1063,16 +1038,14 @@ public machine inspect_build_tokens(
                 info.pkg_name_s = vs;
                 info.pkg_name_l = vl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match !is_interp && is_name_f && got_str && info.app_name_l == 0 {
             true -> {
                 info.app_name_s = vs;
                 info.app_name_l = vl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1164,8 +1137,7 @@ public machine parse_build_deps_loader(
     {
         match dvs.cur_var_l > 0 {
             true -> upd_or_add(dvs, dep_idx, 0),
-            _ -> {
-            }
+            _ -> {}
         };
         machine upd_or_add(
             dvs: @mutable |pl_pool|::DepVarBindState,
@@ -1189,8 +1161,7 @@ public machine parse_build_deps_loader(
                     dvs.var_dep_idx[nv] = dep_idx;
                     dvs.var_count = nv + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1258,8 +1229,7 @@ public machine parse_build_deps_loader(
                         dvs.cur_var_s = 0;
                         dvs.cur_var_l = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         let is_src: bool = tok.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(buf, tok.start, tok.len, "Source") && i + 3 <= ts.count
@@ -1281,8 +1251,7 @@ public machine parse_build_deps_loader(
             && i + 2 <= ts.count && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN;
         match is_dep_call {
             true -> bind_dep_arg_or_last(buf, ts, i + 2, out.count - 1, dvs),
-            _ -> {
-            }
+            _ -> {}
         };
         let is_inp_dot: bool = i >= 2 && ts.tokens[i - 1].kind == |lex|::TOK_DOT && ts.tokens[i - 2].kind == |lex|::TOK_IDENT;
         let dot_dep_idx: u64 = match is_inp_dot {
@@ -1362,8 +1331,7 @@ public machine parse_build_deps_loader(
             {
                 transition k <= ts.count && k < 4090 && k <= base + 12 {
                     true -> scan_step(buf, ts, base, k, def_idx, dvs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
             machine scan_step(
@@ -1384,8 +1352,7 @@ public machine parse_build_deps_loader(
                 };
                 transition {
                     matched < 16 -> bind_cur_dep_var(dvs, matched),
-                    tk.kind == |lex|::TOK_SEMI || tk.kind == |lex|::TOK_RPAREN -> {
-                    },
+                    tk.kind == |lex|::TOK_SEMI || tk.kind == |lex|::TOK_RPAREN -> {},
                     _ -> scan(buf, ts, base, k + 1, def_idx, dvs)
                 }
             }
@@ -1500,8 +1467,7 @@ public machine parse_build_deps_loader(
                             out.entries[idx].alias_start = t.start + 1;
                             out.entries[idx].alias_len = t.len - 2;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     walk(buf, ts, cur + 1, out, dvs)
                 },
@@ -1511,8 +1477,7 @@ public machine parse_build_deps_loader(
                             out.entries[idx].alias_start = as_s;
                             out.entries[idx].alias_len = as_l;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     walk(buf, ts, cur + 1, out, dvs)
                 },
@@ -1522,8 +1487,7 @@ public machine parse_build_deps_loader(
                             out.entries[idx].alias_start = as_s;
                             out.entries[idx].alias_len = as_l;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     walk(buf, ts, cur + 2, out, dvs)
                 },
@@ -1630,20 +1594,17 @@ public machine parse_build_deps_loader(
                         nls = vs;
                         nll = vl;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match got && want_al && vl > 0 {
                     true -> {
                         nas = vs;
                         nal = vl;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         scan_path_or_bund_fields(buf, ts, src_i, j + 1, nd, is_path, nls, nll, nas, nal, out, dvs)
     }
@@ -1762,8 +1723,7 @@ public machine parse_build_deps_loader(
             true -> {
                 out.is_sum_case_call = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let nso: bool = match bad_sel {
             true -> false,
@@ -1792,8 +1752,7 @@ public machine materialize_stream_stubs_for_file_ex(
     };
     transition sidx.active != 0 && sidx.count > 0 && cur_fid > 0 && cur_fid < |arena|::MAX_FILES {
         true -> run_mat(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, scan_bodies),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine run_mat(
@@ -1836,54 +1795,45 @@ public machine materialize_stream_stubs_for_file_ex(
                     @mutable seen_qual
                 );
             },
-            _ -> {
-            }
+            _ -> {}
         };
         scan_members(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_members, 1, @bloom);
         match orig_decls < |arena|::MAX_DECLS {
             true -> hydrate_bloom_fields(prog, sidx, orig_decls + 1, @bloom, true),
-            _ -> {
-            }
+            _ -> {}
         };
         match prog.type_count < 31 {
             true -> |arena|::seed_builtin_types(prog),
-            _ -> {
-            }
+            _ -> {}
         };
         match orig_decls < |arena|::MAX_DECLS {
             true -> finalize_stub_mach_rets(pool, src, prog, sidx, cur_fid, orig_decls + 1),
-            _ -> {
-            }
+            _ -> {}
         };
         match orig_members < |arena|::MAX_MEMBERS {
             true -> finalize_stub_fields(src, prog, sidx, cur_fid, orig_members + 1, @bloom),
-            _ -> {
-            }
+            _ -> {}
         };
         // Second hydration pass for nested stub structs discovered by `finalize_stub_fields`
         // (e.g. `ProgramArena.callables: CallableTable`, `TerminalMachine.vals: [Val; 1024]`).
         let pre_h2_m: u64 = prog.member_count;
         match orig_decls < |arena|::MAX_DECLS {
             true -> hydrate_bloom_fields(prog, sidx, orig_decls + 1, @bloom, true),
-            _ -> {
-            }
+            _ -> {}
         };
         match prog.member_count > pre_h2_m && pre_h2_m < |arena|::MAX_MEMBERS {
             true -> finalize_stub_fields(src, prog, sidx, cur_fid, pre_h2_m + 1, @bloom),
-            _ -> {
-            }
+            _ -> {}
         };
         // Fallback pass for small (`<= 4` field) stub structs if member table still has headroom.
         let pre_h3_m: u64 = prog.member_count;
         match orig_decls < |arena|::MAX_DECLS && prog.member_count < |arena|::MAX_MEMBERS - 64 {
             true -> hydrate_bloom_fields(prog, sidx, orig_decls + 1, @bloom, false),
-            _ -> {
-            }
+            _ -> {}
         };
         match prog.member_count > pre_h3_m && pre_h3_m < |arena|::MAX_MEMBERS {
             true -> finalize_stub_fields(src, prog, sidx, cur_fid, pre_h3_m + 1, @bloom),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1898,8 +1848,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_hbf(prog, sidx, did, bloom, bloom_only),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_hbf(
             prog: @mutable |pops|::ProgramArena,
@@ -1933,8 +1882,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     prog.decls[did].member_count = mc;
                     prog.decls[did].body_start = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> hydrate_bloom_fields(prog, sidx, did + 1, bloom, bloom_only)
@@ -1972,8 +1920,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_mr(pool, src, prog, sidx, cur_fid, did),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_mr(
             pool: @|pl_pool|::ProjectPool,
@@ -2018,8 +1965,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     };
                     prog.decls[did].byte_size = fin_ty as u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> finalize_stub_mach_rets(pool, src, prog, sidx, cur_fid, did + 1)
@@ -2482,8 +2428,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition mslot <= prog.member_count && mslot < |arena|::MAX_MEMBERS {
             true -> step_fin(src, prog, sidx, cur_fid, mslot, bloom),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_fin(
             src: @[u8],
@@ -2506,8 +2451,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     };
                     resolve_one(src, prog, sidx, cur_fid, mslot, fslot, is_var, bloom);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> finalize_stub_fields(src, prog, sidx, cur_fid, mslot + 1, bloom)
@@ -3023,8 +2967,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition prog.decl_count < |arena|::MAX_DECLS - 1 && fid > 0 && fid < |arena|::MAX_FILES {
             true -> do_push(src, prog, sidx, fid, ns, nl, e, with_fields),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_push(
             src: @[u8],
@@ -3183,8 +3126,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> {
                     _ = |arena|::index_decl(src, prog, new_did);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -3269,12 +3211,10 @@ public machine materialize_stream_stubs_for_file_ex(
                 let already: u64 = |arena|::lookup_decl_scoped(src, prog, 0, cur_fid, 0, false, ns, nl);
                 match already == 0 {
                     true -> push_stub_decl(src, prog, sidx, cur_fid, ns, nl, sidx.entries[slot], with_fields),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -3345,8 +3285,7 @@ public machine materialize_stream_stubs_for_file_ex(
         };
         transition imp > 0 && imp < |arena|::MAX_IMPORTS {
             true -> mat_from_imp(src, prog, sidx, cur_fid, cur_pkg, imp, ns, nl, with_fields),
-            _ -> {
-            }
+            _ -> {}
         }
         machine mat_from_imp(
             src: @[u8],
@@ -3382,12 +3321,10 @@ public machine materialize_stream_stubs_for_file_ex(
                     let tfid: u64 = ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
                     match tfid > 0 && tfid < |arena|::MAX_FILES {
                         true -> push_stub_decl(src, prog, sidx, tfid, ns, nl, sidx.entries[slot], with_fields),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -3409,8 +3346,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         match as_l > 0 && car_l > 0 {
             true -> ensure_qual_stub(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, car_s, car_l, false),
-            _ -> {
-            }
+            _ -> {}
         };
         let imp: u64 = match as_l > 0 && car_l > 0 && dom_l > 0 {
             true -> |arena|::find_file_import(src, prog, cur_fid, as_s, as_l),
@@ -3418,8 +3354,7 @@ public machine materialize_stream_stubs_for_file_ex(
         };
         transition imp > 0 && imp < |arena|::MAX_IMPORTS {
             true -> mat_dom_imp(src, prog, sidx, cur_fid, cur_pkg, imp, car_s, car_l, dom_s, dom_l),
-            _ -> {
-            }
+            _ -> {}
         }
         machine mat_dom_imp(
             src: @[u8],
@@ -3464,8 +3399,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> add_dom_entry(src, prog, tgt_pkg, rel_s, rel_l, car_s, car_l, dom_s, dom_l, dom_nh, sidx.entries[slot]),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine find_dom_sidx_slot(
@@ -3545,8 +3479,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition tfid > 0 && tfid < |arena|::MAX_FILES && cty != 0 && !has_d && next_bit >= 4 && next_bit < 64 && prog.decl_count < |arena|::MAX_DECLS - 1 {
                 true -> commit_dom(prog, tfid, car_s, car_l, dom_s, dom_l, e.flags, cty, next_bit),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine has_dom_already(
@@ -3654,8 +3587,7 @@ public machine materialize_stream_stubs_for_file_ex(
                         alias_len: 0
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -3685,8 +3617,7 @@ public machine materialize_stream_stubs_for_file_ex(
         };
         transition imp > 0 && imp < |arena|::MAX_IMPORTS && bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
             true -> mat_bnd(src, prog, sidx, cur_fid, cur_pkg, imp, bnd_did, bnd_s, bnd_l, op_s, op_l),
-            _ -> {
-            }
+            _ -> {}
         }
         machine mat_bnd(
             src: @[u8],
@@ -3718,12 +3649,10 @@ public machine materialize_stream_stubs_for_file_ex(
                             prog.effects.boundary_bit[bnd_did] = bit;
                             prog.effects.boundary_parent_mask[bnd_did] = |arena|::bit_u64(bit);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, imp);
             let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, imp);
@@ -3734,8 +3663,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> find_and_push_op(src, prog, sidx, bnd_did, sidx.entries[slot], bnd_s, bnd_l, op_s, op_l),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine find_and_push_op(
@@ -3761,8 +3689,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition op_slot1 > 0 && op_slot1 < 16384 {
                 true -> commit_bnd_op(src, prog, sidx, bnd_did, op_slot1 - 1, lim, bnd_s, bnd_l, op_s, op_l),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine walk_ops(
@@ -3882,8 +3809,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             match sig_did > 0 && sig_did < |arena|::MAX_DECLS && bfid > 0 && bfid < |arena|::MAX_FILES {
                 true -> mat_task_sats(src, prog, sidx, bnd_did, sig_did, bfid, bnd_s, bnd_l, op_s, op_l, has_f2, f2),
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine push_op_decl(
@@ -3947,8 +3873,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> {
                     _ = |arena|::index_decl(src, prog, ndid);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match ndid > 0 && ndid < |arena|::MAX_DECLS && has_f2 {
                 true -> {
@@ -3957,8 +3882,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     prog.effects.decl_crashes[ndid] = (f2.type_id & 255) as u8;
                     prog.effects.decl_reaches[ndid] = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             ndid
         }
@@ -3990,8 +3914,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "FixedTaskLifecycle");
                     ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "SplitTaskLifecycle");
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine ensure_sat_impl(
@@ -4062,12 +3985,10 @@ public machine materialize_stream_stubs_for_file_ex(
                                 op_s
                             );
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine find_sat_by_nh(
@@ -4192,8 +4113,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition l > 0 && s < 1000000000 && l < 1000000000 && s + l <= src.length {
             true -> skip_pfx(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, s, s + l, with_fields),
-            _ -> {
-            }
+            _ -> {}
         }
         machine skip_pfx(
             src: @[u8],
@@ -4211,8 +4131,7 @@ public machine materialize_stream_stubs_for_file_ex(
         {
             transition i < e {
                 true -> chk_pfx(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, i, e, with_fields),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine chk_pfx(
@@ -4337,8 +4256,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ ->
                     match end_i > i {
                         true -> ensure_local_stub(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, i, end_i - i, with_fields),
-                        _ -> {
-                        }
+                        _ -> {}
                     }
             };
             let next_i: u64 = match end_i > i {
@@ -4347,8 +4265,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition next_i < e {
                 true -> skip_pfx(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, next_i, e, false),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine scan_end(
@@ -4436,8 +4353,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition pid <= prog.param_count && pid < |arena|::MAX_PARAMS {
             true -> step_p(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, pid),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_p(
             src: @[u8],
@@ -4474,8 +4390,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition mid <= lim && mid < |arena|::MAX_MEMBERS {
             true -> step_m(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, mid, bloom),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_m(
             src: @[u8],
@@ -4495,8 +4410,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let wf: bool = m.name_len > 0 && |pl_pool|::dot_bloom_has(bloom, |arena|::fnv1a_span(src, m.name_start, m.name_len));
             match m.type_len > 0 {
                 true -> scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, m.type_start, m.type_len, wf),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> scan_members(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, mid + 1, bloom)
@@ -4518,8 +4432,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition did <= lim && did < |arena|::MAX_DECLS {
             true -> step_r(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, did),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_r(
             src: @[u8],
@@ -4561,8 +4474,7 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition did <= lim && did < |arena|::MAX_DECLS {
             true -> step_b(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did, bloom, covered, seen_local, seen_qual),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_b(
             src: @[u8],
@@ -4597,14 +4509,12 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> {
                     covered[did] = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 {
                 true ->
                     scan_decl_contracts(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, d.first_contract, d.contract_count, 0, bloom, seen_local, seen_qual),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did + 1, bloom, covered, seen_local, seen_qual)
@@ -4629,8 +4539,7 @@ public machine materialize_stream_stubs_for_file_ex(
         {
             transition k < ccnt && first_c < |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && first_c + k < |arena|::MAX_CONTRACTS {
                 true -> step_c(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, first_c, ccnt, k, first_c + k, bloom, seen_local, seen_qual),
-                _ -> {
-                }
+                _ -> {}
             }
             machine step_c(
                 src: @[u8],
@@ -4656,8 +4565,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     true -> {
                         let _ok: bool = lex_and_scan(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, c.start, c.len, bloom, seen_local, seen_qual);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition {
                     _ -> scan_decl_contracts(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, first_c, ccnt, k + 1, bloom, seen_local, seen_qual)
@@ -4685,8 +4593,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let ok: bool = |lex|::lex_slice(@src[base..base + blen], ts);
             match ok || ts.count > 0 {
                 true -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, 1, bloom, seen_local, seen_qual),
-                _ -> {
-                }
+                _ -> {}
             };
             |lex|::reset_tokens(ts);
             ok
@@ -4710,8 +4617,7 @@ public machine materialize_stream_stubs_for_file_ex(
         {
             transition i <= ts.count && i < 4095 {
                 true -> step_t(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i, bloom, seen_local, seen_qual),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_t(
@@ -4765,8 +4671,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let nt: |lex|::Token = ts.tokens[i];
             match nt.start < 1000000000 {
                 true -> |pl_pool|::dot_bloom_add(bloom, |arena|::fnv1a_span(src, base + nt.start, nt.len)),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i + 1, bloom, seen_local, seen_qual)
@@ -4798,8 +4703,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     let qh: u64 = ah ^ (nh >> 7) ^ (nh >> 19);
                     let qidx: u64 = qh & 63;
                     match qh != 0 && seen_qual[qidx] == qh {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             seen_qual[qidx] = qh;
                             ensure_qual_stub(src, prog, sidx, cur_fid, cur_pkg, base + at.start, at.len, base + nt.start, nt.len, false);
@@ -4837,16 +4741,13 @@ public machine materialize_stream_stubs_for_file_ex(
                                         dt.len
                                     );
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i + 5, bloom, seen_local, seen_qual)
@@ -4876,22 +4777,19 @@ public machine materialize_stream_stubs_for_file_ex(
                     let nh: u64 = |arena|::fnv1a_span(src, ns, nt.len);
                     let idx: u64 = nh & 127;
                     match idx < seen_local.length && seen_local[idx] == nh {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             match idx < seen_local.length {
                                 true -> {
                                     seen_local[idx] = nh;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             ensure_local_stub_hashed(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, ns, nt.len, nh, false);
                         }
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i + 1, bloom, seen_local, seen_qual)

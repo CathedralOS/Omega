@@ -6,6 +6,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use cli/optimization_selection.omg as optsel;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
@@ -69,8 +70,7 @@ machine parse_build_call_with_scan(
             || |sa_cor|::span_eq(src, mtok.start, mtok.len, "require_wire_compatibility"));
         match is_non_prov {
             true -> |sa_cor|::mark_non_prov_m(st),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_bind) -> do_bind(src, ts, idx + 3, cfg, st),
@@ -105,8 +105,7 @@ machine parse_build_call_with_scan(
                 cm >= 64 && cm < 128 -> {
                     st.dep_reg_m_hi = st.dep_reg_m_hi | (1u64 << ((cm as u64) - 64));
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -425,8 +424,7 @@ machine parse_build_call_with_scan(
                 let slot_idx: u64 = cfg.sel_prov_count;
                 match slot_idx < 64 {
                     true -> write_sel(cfg, slot_idx, r_slot, r_impl, tgt, owner_m),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 cfg.provider_count = match cfg.provider_count < 64 {
                     true -> cfg.provider_count + 1,
@@ -908,8 +906,7 @@ machine parse_build_call_with_scan(
             };
             match linux && (locator_parts & 248) == 248 && locator_field && value.len > 2 {
                 true -> record_elf_field(src, token, value, elf),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 depth == 0 && (token.kind == |lex|::TOK_RPAREN || token.kind == |lex|::TOK_SEMI) -> {
@@ -984,14 +981,12 @@ machine parse_build_call_with_scan(
                 st.nat_bind_owner_m[nc] = st.cur_m;
                 st.nat_bind_count = nc + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let cn: u64 = cfg.nat_bind_count;
         match r_slot.ok && op_l > 0 && cn < 32 {
             true -> write_nat_cfg(cfg, cn, r_slot, op_s, op_l, tgt, sym, elf, st.cur_m),
-            _ -> {
-            }
+            _ -> {}
         };
         next_i
     }
@@ -1050,12 +1045,10 @@ machine parse_build_call_with_scan(
                         elf.version_start = start;
                         elf.version_len = len;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine find_lparen(
@@ -1126,18 +1119,19 @@ public machine parse_build_file(
 ) -> bool
     terminates?
 {
-    parse_build_file_ex(src, ts, cfg, prov, false)
+    parse_build_file_ex(src, ts, cfg, prov, false, 0)
 }
 
 public machine parse_build_file_policies(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |ptab|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable,
+    requested_disabled: u64
 ) -> bool
     terminates?
 {
-    parse_build_file_ex(src, ts, cfg, prov, true)
+    parse_build_file_ex(src, ts, cfg, prov, true, requested_disabled)
 }
 
 machine parse_build_file_ex(
@@ -1145,7 +1139,8 @@ machine parse_build_file_ex(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
-    allow_dup_bind: bool
+    allow_dup_bind: bool,
+    requested_disabled: u64
 ) -> bool
     terminates?
 {
@@ -1154,6 +1149,7 @@ machine parse_build_file_ex(
     mutable st: |sa_cor|::BuildScanState;
     |sa_cor|::reset_build_scan(@mutable st);
     st.allow_dup_bind = allow_dup_bind;
+    st.requested_disabled = requested_disabled;
     transition |lex|::lex_slice(src, ts) {
         true -> walk(src, ts, 1, cfg, prov, @mutable st),
         _ -> false
@@ -1219,8 +1215,7 @@ machine parse_build_file_ex(
                     true -> {
                         st.m_stack[nd] = next_m;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 st.pending_m = 253;
                 st.cur_m = next_m;
@@ -1250,8 +1245,7 @@ machine parse_build_file_ex(
                         st.cur_m = st.m_stack[st.brace_depth];
                         st.pending_m = 253;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 i + 1
             },
@@ -1296,8 +1290,7 @@ machine parse_build_file_ex(
                 cm >= 64 && cm < 128 -> {
                     st.sys_dep_m_hi = st.sys_dep_m_hi | (1u64 << ((cm as u64) - 64));
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1321,8 +1314,7 @@ machine parse_build_file_ex(
                 cm >= 64 && cm < 128 -> {
                     st.dep_reg_m_hi = st.dep_reg_m_hi | (1u64 << ((cm as u64) - 64));
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1346,8 +1338,7 @@ machine parse_build_file_ex(
             && stok.kind == |lex|::TOK_STRING && stok.len == 8 && stok.start < 18446744073709551615 && |sa_cor|::span_eq(src, stok.start + 1, 6, "system");
         match ok {
             true -> mark_sys_dep_m(st),
-            _ -> {
-            }
+            _ -> {}
         };
         i + 1
     }
@@ -1394,8 +1385,7 @@ machine parse_build_file_ex(
             true -> {
                 st.prog_launch_pos = pos;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         set_pl_bit(st, cm);
         machine set_pl_bit(
@@ -1411,8 +1401,7 @@ machine parse_build_file_ex(
                 cm >= 64 && cm < 128 -> {
                     st.prog_launch_m_hi = st.prog_launch_m_hi | (1u64 << ((cm as u64) - 64));
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1442,18 +1431,15 @@ machine parse_build_file_ex(
         ) || |sa_cor|::span_eq(src, ts.tokens[i + 4].start, ts.tokens[i + 4].len, "ProgramLauncher"));
         match is_add {
             true -> mark_dep_reg_m(st),
-            _ -> {
-            }
+            _ -> {}
         };
         match is_inp {
             true -> mark_sys_dep_m(st),
-            _ -> {
-            }
+            _ -> {}
         };
         match is_pl {
             true -> mark_prog_launch_m(st, ts.tokens[i + 4].start),
-            _ -> {
-            }
+            _ -> {}
         };
         i + 1
     }
@@ -1485,18 +1471,15 @@ machine parse_build_file_ex(
         let is_pl: bool = is_pl_ty || (is_lp && |sa_cor|::span_eq(src, mtok.start, mtok.len, "launch_program"));
         match is_add {
             true -> mark_dep_reg_m(st),
-            _ -> {
-            }
+            _ -> {}
         };
         match is_inp {
             true -> mark_sys_dep_m(st),
-            _ -> {
-            }
+            _ -> {}
         };
         match is_pl {
             true -> mark_prog_launch_m(st, ts.tokens[i].start),
-            _ -> {
-            }
+            _ -> {}
         };
         i + 1
     }
@@ -1562,6 +1545,7 @@ machine parse_build_file_ex(
             terminates?
         {
             st.m_name_start[idx] = nt.start;
+            st.optimizations[idx] = |sa_cor|::BuildOptimizations { .. };
             st.expansion_position[idx] = 0;
             st.expansion_terms[idx] = 0;
             st.m_name_len[idx] = nt.len;
@@ -1574,8 +1558,7 @@ machine parse_build_file_ex(
                     cfg.has_build_machine = true;
                     cfg.build_machine_idx = idx;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -1718,8 +1701,7 @@ machine parse_build_file_ex(
                     st.interp_cand_len[ic] = el;
                     st.interp_cand_count = ic + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             i + 3
         }
@@ -1752,8 +1734,7 @@ machine parse_build_file_ex(
         };
         match sf_kind != 0 {
             true -> check_setting_assign(src, ts, i + 2, mt, sf_kind, st, 0),
-            _ -> {
-            }
+            _ -> {}
         };
         check_dot_retired(src, ts, i, cfg, prov)
 
@@ -1804,8 +1785,7 @@ machine parse_build_file_ex(
                         _ -> 0
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let is_def: bool = match is_assign {
                 true -> is_default_setting_rhs(src, ts, k + 1, sf_kind),
@@ -1815,8 +1795,7 @@ machine parse_build_file_ex(
                 true -> {
                     |sa_cor|::mark_non_prov_m(st);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine is_default_setting_rhs(
@@ -1900,13 +1879,11 @@ machine parse_build_file_ex(
             true -> {
                 |sa_cor|::mark_non_prov_m(st);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_en {
             true -> scan_opt_variant(src, ts, i + 3, 0, st),
-            _ -> {
-            }
+            _ -> {}
         };
         i + 1
         machine scan_opt_variant(
@@ -1920,8 +1897,7 @@ machine parse_build_file_ex(
         {
             transition steps < 16 && k < 4093 && k + 2 <= ts.count {
                 true -> step_ov(src, ts, k, steps, st),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_ov(
@@ -1938,34 +1914,35 @@ machine parse_build_file_ex(
             let is_opt_var: bool = tk.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, tk.start, tk.len, "Optimization") && ts.tokens[k + 1].kind == |lex|::TOK_COLON2
                 && ts.tokens[k + 2].kind == |lex|::TOK_IDENT;
             transition {
-                tk.kind == |lex|::TOK_SEMI || tk.kind == |lex|::TOK_RPAREN -> {
-                },
+                tk.kind == |lex|::TOK_SEMI || tk.kind == |lex|::TOK_RPAREN -> {},
                 is_opt_var -> {
                     let vt: |lex|::Token = ts.tokens[k + 2];
-                    let bo_idx: u64 = st.bad_opt_count;
-                    match !|sa_cor|::is_supported_psi_opt_name(src, vt.start, vt.len) && bo_idx < 16 {
-                        true -> rec_bad_opt(st, bo_idx, vt.start, vt.len),
-                        _ -> {
-                        }
+                    let owner: u64 = st.cur_m as u64;
+                    match owner < 128 {
+                        true -> record_selection(src, vt, st.requested_disabled, @mutable st.optimizations[owner]),
+                        _ -> {}
                     };
                 },
                 _ -> scan_opt_variant(src, ts, k + 1, steps + 1, st)
             }
         }
-        machine rec_bad_opt(
-            st: @mutable |sa_cor|::BuildScanState,
-            idx: u64,
-            vs: u64,
-            vl: u64
-        )
-            requires idx < 16
-            terminates?
-        {
-            st.bad_opt_owner_m[idx] = st.cur_m;
-            st.bad_opt_start[idx] = vs;
-            st.bad_opt_len[idx] = vl;
-            st.bad_opt_pos[idx] = vs;
-            st.bad_opt_count = idx + 1;
+        machine record_selection(
+            src: @[u8],
+            name: |lex|::Token,
+            disabled: u64,
+            selection: @mutable |sa_cor|::BuildOptimizations
+        ) {
+            let bit: u64 = |optsel|::named_rule(src, name.start, name.len);
+            transition {
+                |optsel|::supported(bit) || (disabled & bit) != 0 -> {
+                    selection.mask = selection.mask | bit;
+                },
+                selection.invalid_len != 0 -> {},
+                _ -> {
+                    selection.invalid_start = name.start;
+                    selection.invalid_len = name.len;
+                }
+            }
         }
     }
     machine check_build_c2(
@@ -2011,7 +1988,6 @@ machine parse_build_file_ex(
                 cfg.has_interp_disallowed_policy = (st.non_prov_m_lo & rm.lo) != 0 || (st.non_prov_m_hi & rm.hi) != 0;
                 cfg.uses_program_launch = (st.prog_launch_m_lo & rm.lo) != 0 || (st.prog_launch_m_hi & rm.hi) != 0;
                 cfg.prog_launch_pos = st.prog_launch_pos;
-                reapply_bad_opts(cfg, st, rm, 0);
                 cfg.interp_entry_start = 0;
                 cfg.interp_entry_len = 0;
                 reapply_interp_cands(cfg, st, rm, 0);
@@ -2024,13 +2000,13 @@ machine parse_build_file_ex(
                 prov.admitted_unsafe_mask = 0;
                 reapply_eu(cfg, prov, 0);
                 cfg.admitted_unsafe_mask = prov.admitted_unsafe_mask;
-                let proof_ok: bool = binds_ok && apply_expansion_policy(cfg, st, rm, 0);
+                let proof_ok: bool = binds_ok && apply_machine_policies(cfg, st, rm, 0);
                 cfg.ok = proof_ok;
                 proof_ok
             }
         }
     }
-    machine apply_expansion_policy(
+    machine apply_machine_policies(
         cfg: @mutable |sa_cor|::BuildConfig,
         st: @|sa_cor|::BuildScanState,
         reachable: |sa_cor|::ReachMask128,
@@ -2041,7 +2017,23 @@ machine parse_build_file_ex(
         transition {
             owner >= st.m_count || owner >= 128 -> true,
             _ -> {
-                let active: bool = st.expansion_position[owner] != 0 && |sa_cor|::reach128_has(reachable, owner);
+                let selected: |sa_cor|::BuildOptimizations = st.optimizations[owner];
+                let included: bool = |sa_cor|::reach128_has(reachable, owner);
+                match included {
+                    true -> {
+                        cfg.optimizations = cfg.optimizations | selected.mask;
+                        match cfg.bad_opt_len == 0 && selected.invalid_len != 0 {
+                            true -> {
+                                cfg.bad_opt_start = selected.invalid_start;
+                                cfg.bad_opt_len = selected.invalid_len;
+                                cfg.bad_opt_pos = selected.invalid_start;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                let active: bool = st.expansion_position[owner] != 0 && included;
                 let terms: u64 = st.expansion_terms[owner];
                 transition active && |sa_cor|::validate_index_expansion_terms(terms, true, |sa_cor|::DEFAULT_INDEX_EXPANSION_TERMS) != 0 {
                     true -> {
@@ -2054,50 +2046,11 @@ machine parse_build_file_ex(
                             true -> {
                                 cfg.index_expansion_terms = terms;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
-                        apply_expansion_policy(cfg, st, reachable, owner + 1)
+                        apply_machine_policies(cfg, st, reachable, owner + 1)
                     }
                 }
-            }
-        }
-    }
-    machine reapply_bad_opts(
-        cfg: @mutable |sa_cor|::BuildConfig,
-        st: @|sa_cor|::BuildScanState,
-        rm: |sa_cor|::ReachMask128,
-        k: u64
-    )
-        terminates?
-    {
-        transition k < st.bad_opt_count && k < 16 && cfg.bad_opt_len == 0 {
-            true -> step_bo(cfg, st, rm, k),
-            _ -> {
-            }
-        }
-        machine step_bo(
-            cfg: @mutable |sa_cor|::BuildConfig,
-            st: @|sa_cor|::BuildScanState,
-            rm: |sa_cor|::ReachMask128,
-            k: u64
-        )
-            requires k < 16
-            terminates?
-        {
-            let om: u8 = st.bad_opt_owner_m[k];
-            let active: bool = om == 255 || (om < 128 && |sa_cor|::reach128_has(rm, om as u64));
-            match active {
-                true -> {
-                    cfg.bad_opt_start = st.bad_opt_start[k];
-                    cfg.bad_opt_len = st.bad_opt_len[k];
-                    cfg.bad_opt_pos = st.bad_opt_pos[k];
-                },
-                _ -> {
-                }
-            };
-            transition {
-                _ -> reapply_bad_opts(cfg, st, rm, k + 1)
             }
         }
     }
@@ -2111,8 +2064,7 @@ machine parse_build_file_ex(
     {
         transition k < st.interp_cand_count && k < 32 {
             true -> step_ic(cfg, st, rm, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_ic(
             cfg: @mutable |sa_cor|::BuildConfig,
@@ -2129,8 +2081,7 @@ machine parse_build_file_ex(
                     cfg.interp_entry_start = st.interp_cand_start[k];
                     cfg.interp_entry_len = st.interp_cand_len[k];
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> reapply_interp_cands(cfg, st, rm, k + 1)
@@ -2197,8 +2148,7 @@ machine parse_build_file_ex(
     {
         transition k < st.nat_bind_count && k < 32 {
             true -> step_nb(cfg, st, rm, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_nb(
             cfg: @mutable |sa_cor|::BuildConfig,
@@ -2215,8 +2165,7 @@ machine parse_build_file_ex(
                 true -> {
                     cfg.native_bind_count = cfg.native_bind_count + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> reapply_nat_binds(cfg, st, rm, k + 1)
@@ -2323,8 +2272,7 @@ machine parse_build_file_ex(
     {
         transition k < cfg.enable_unsafe_count && k < 16 {
             true -> step_eu(cfg, prov, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_eu(
             cfg: @|sa_cor|::BuildConfig,
@@ -2340,8 +2288,7 @@ machine parse_build_file_ex(
                 true -> {
                     let _ok: bool = |arena|::enable_unsafe_atom(prov, cfg.enable_unsafe_bit[k]);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             reapply_eu(cfg, prov, k + 1);
         }
@@ -4774,8 +4721,7 @@ machine remap_build_host_calls(
     {
         transition oi <= m.op_count && oi < |psi_wire|::PSI_MAX_OPS {
             true -> step_op(src, prog, m, oi),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_op(
@@ -4791,8 +4737,7 @@ machine remap_build_host_calls(
         let cid: u64 = m.op_arg0[oi];
         match (tag == |psi_wire|::P_OP_CALL || tag == |psi_wire|::P_OP_CALL_UNIT) && cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS {
             true -> check_remap(src, prog, m, oi, cid),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk_ops(src, prog, m, oi + 1)
@@ -4814,8 +4759,7 @@ machine remap_build_host_calls(
             true -> {
                 m.op_arg0[oi] = hid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }

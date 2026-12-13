@@ -10,6 +10,8 @@ use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use cli/optimization_selection.omg as optsel;
+use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -20,6 +22,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use cli/standalone.omg as cli;
+use cli/standalone_build.omg as build_scan;
 use cli/standalone_core.omg as hosted;
 use cli/diagnostics.omg as diag;
 use app_test_fixtures.omg as fix;
@@ -177,13 +180,15 @@ machine test_g2_unsupported_and_recheck_defect(
     // Negative twin 3: LoopInvariantScalarMotion refused
     let s3: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, false);
 
+    let disabled: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, true);
+
     // Positive run then inject a post-opt defect (corrupt opcode to invalid 250) and verify recheck catches CHK_OPT_DEFECT:
     let s_ok: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     ir.insts[1].op = 250;
     let rc_bad: u8 = |s2p_drv|::recheck_opt_ir(prog, ir, cs);
 
     !s1.ok && s1.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s2.ok && s2.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s3.ok && s3.err_code == |cst|::CHK_OPT_UNSUPPORTED
-        && s_ok.ok && rc_bad == |cst|::CHK_OPT_DEFECT && !cs.ok && cs.err_kind == |cst|::CHK_OPT_DEFECT
+        && disabled.ok && disabled.rolled_back && disabled.passes_run == 0 && s_ok.ok && rc_bad == |cst|::CHK_OPT_DEFECT && !cs.ok && cs.err_kind == |cst|::CHK_OPT_DEFECT
 }
 
 // --- G3: Empty Selection Identity, --disable-optimization Rollback, PreOptHistory & Protected Proof Values ---
@@ -225,9 +230,13 @@ machine named_layout_rollbacks(
 {
     let thread: [u8; 23] = "X86ThreadDirectBranches";
     let elide: [u8; 24] = "X86ElideFallthroughJumps";
-    let first: u64 = |popt|::psi_opt_pass_bit(@thread[..]);
-    let second: u64 = |popt|::psi_opt_pass_bit(@elide[..]);
-    first == (1u64 << 58) && second == (1u64 << 59) && ((first | second) & |popt|::OPT_ALL_MASK) == (first | second)
+    let first: u64 = |optsel|::named_rule(@thread[..], 0, 23);
+    let second: u64 = |optsel|::named_rule(@elide[..], 0, 24);
+    let licm: u64 = |optsel|::named_rule("LoopInvariantScalarMotion", 0, 25);
+    let native: u64 = |optsel|::named_rule("SelectedIncomingU12ExactAddImmediate", 0, 36);
+    first == |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES) && second == |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)
+        && native != 0 && |optsel|::psi_passes(first | second | native) == 0 && |optsel|::psi_passes(licm | native) == |popt|::OPT_LICM && !|optsel|::supported(licm)
+        && |optsel|::named_rule("CopyPropagation", 1, 15) == 0
 }
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
@@ -986,6 +995,33 @@ machine proof_elision_preserves_establishment(
     |fix|::require_true(body.insts[11].op == |psi|::OP_NOP && stats.proofs_elided == 2);
 }
 
+machine build_selects_psi_passes(
+    tokens: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable config: |hosted|::BuildConfig;
+    mutable providers: |tables|::ProviderTable;
+    let selected: @[u8] = "machine unused(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision); } machine choose(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation); } machine build(builder: @mutable BuildPlan) { choose(builder); Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); }";
+    |fix|::require_true(|cli|::parse_build_file_policies(selected, tokens, @mutable config, @mutable providers));
+    |fix|::require_true(config.bad_opt_len == 0 && |optsel|::psi_passes(config.optimizations) == (|popt|::OPT_CFG_CLEANUP | |popt|::OPT_COPY_PROP));
+    |fix|::require_true(|popt|::psi_opt_effective_mask(|optsel|::psi_passes(config.optimizations), |popt|::OPT_COPY_PROP as u64) == |popt|::OPT_CFG_CLEANUP);
+    let motion: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotion); }";
+    let disabled: u64 = |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION);
+    |fix|::require_true(|build_scan|::parse_build_file_policies(motion, tokens, @mutable config, @mutable providers, 0));
+    |fix|::require_true(config.bad_opt_len == 25);
+    |fix|::require_true(|build_scan|::parse_build_file_policies(motion, tokens, @mutable config, @mutable providers, disabled));
+    |fix|::require_true(config.bad_opt_len == 0 && config.optimizations == disabled);
+    let typo: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotoin); }";
+    |fix|::require_true(|build_scan|::parse_build_file_policies(typo, tokens, @mutable config, @mutable providers, disabled));
+    |fix|::require_true(config.bad_opt_len == 25);
+    let empty: @[u8] = "machine build(builder: @mutable BuildPlan) {}";
+    |fix|::require_true(|cli|::parse_build_file_policies(empty, tokens, @mutable config, @mutable providers));
+    |fix|::require_true(|optsel|::psi_passes(config.optimizations) == 0 && config.bad_opt_len == 0);
+}
+
 machine streamed_psi_optimization(
     program: @mutable |pops|::ProgramArena,
     body: @mutable |psi|::TerminalMachine,
@@ -1001,15 +1037,23 @@ machine streamed_psi_optimization(
     |hosted|::reset_excl_facts(@mutable exclusions);
     build_opt_sample_ir(program, body);
     let branch: u8 = body.insts[12].op;
+    |fix|::require_true(program.psi_optimizations == 0);
+    |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, false, body, state, @mutable exclusions));
+    |fix|::require_true(body.insts[12].op == branch && program.preopt.opt_enabled_mask[1] == 0);
+
+    |hosted|::reset_excl_facts(@mutable exclusions);
+    build_opt_sample_ir(program, body);
+    program.psi_optimizations = |popt|::OPT_ALL_CORE;
     |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, true, body, state, @mutable exclusions));
     |fix|::require_true(state.ok && exclusions.dirty == 1 && body.insts[12].op == branch);
     |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == 0 && program.preopt.history_retained[1] == 1);
 
     |hosted|::reset_excl_facts(@mutable exclusions);
     build_opt_sample_ir(program, body);
+    program.psi_optimizations = |popt|::OPT_CFG_CLEANUP;
     |fix|::require_true(|cli|::cli_stream_opt_and_check_prov("", program, @providers, 1, true, false, body, state, @mutable exclusions));
     |fix|::require_true(state.ok && exclusions.dirty == 1 && body.insts[12].op == |psi|::OP_JUMP);
-    |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == |popt|::OPT_ALL_CORE);
+    |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == |popt|::OPT_CFG_CLEANUP);
 }
 
 machine m25_g1_all_six_psi_passes(

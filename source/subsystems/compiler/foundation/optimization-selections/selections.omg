@@ -304,8 +304,20 @@ public machine opt_selections_project_psi(
     sel: OptimizationSelections
 ) -> PsiOptimizationSelectionProjection {
     let complete: [u8; 32] = opt_selections_identity(enc, sel);
+    let psi_mask: u16 = opt_selections_psi_mask(sel);
+    PsiOptimizationSelectionProjection {
+        complete_selection: complete,
+        selected: |psi|::PsiOptimizationSelections { mask: psi_mask }
+    }
+}
+
+// Pass execution uses the publication projection before the complete
+// selection is settled and needs no digest.
+public machine opt_selections_psi_mask(
+    sel: OptimizationSelections
+) -> u16 {
     let psi_bits: u64 = sel.mask & |cat|::OPT_PHASE_MASK_PSI;
-    let psi_mask: u16 = match psi_bits == 0u64 {
+    match psi_bits == 0u64 {
         true -> 0u16,
         _ -> {
             let low_six: u16 = (psi_bits & 126u64) as u16;
@@ -323,10 +335,6 @@ public machine opt_selections_project_psi(
             };
             low_six | bit_state | bit_repr | bit_licm
         }
-    };
-    PsiOptimizationSelectionProjection {
-        complete_selection: complete,
-        selected: |psi|::PsiOptimizationSelections { mask: psi_mask }
     }
 }
 

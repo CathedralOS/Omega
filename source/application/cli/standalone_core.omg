@@ -55,6 +55,7 @@ public const MAX_BUILD_MCALLS: u64 = 512;
 
 public data BuildConfig {
     index_expansion_terms: u64;
+    optimizations: u64;
     product_name_start: u64;
     product_name_len: u64;
     bound_targets: u16; // Bitmask (1 << TGT_*) of bound ProgramEntry targets
@@ -290,6 +291,7 @@ public machine reset_build_config(
     cfg.interp_entry_len = 0;
     cfg.has_build_machine = false;
     cfg.build_machine_idx = 0;
+    cfg.optimizations = 0;
     cfg.index_expansion_terms = DEFAULT_INDEX_EXPANSION_TERMS;
     cfg.reachable_m_lo = 0;
     cfg.reachable_m_hi = 0;
@@ -407,45 +409,6 @@ public machine parse_build_target_or_mode(
     terminates?
 {
     |tn|::parse_build_target_or_mode(src, start, len)
-}
-
-public machine is_supported_psi_opt_name(
-    src: @[u8],
-    s: u64,
-    l: u64
-) -> bool
-    terminates?
-{
-    let core: bool = span_eq(src, s, l, "ControlFlowCleanup") || span_eq(src, s, l, "SparseConditionalConstantPropagation") || span_eq(
-        src,
-        s,
-        l,
-        "CopyPropagation"
-    ) || span_eq(src, s, l, "GlobalValueNumbering") || span_eq(src, s, l, "DeadPureScalarElimination") || span_eq(src, s, l, "ProofCheckElision")
-        || span_eq(src, s, l, "LoopInvariantScalarMotion");
-    let target_and_sel: bool = span_eq(src, s, l, "UnsignedPowerOfTwoRemainderMask") || span_eq(src, s, l, "SelectedAcyclicCallInlining") || span_eq(
-        src,
-        s,
-        l,
-        "SelectedPackedVectorPromotion"
-    ) || span_eq(src, s, l, "X86ScaledIndexedLoad") || span_eq(src, s, l, "X86ThreadDirectBranches") || span_eq(src, s, l, "X86ElideFallthroughJumps");
-    let prealloc: bool = span_eq(src, s, l, "SelectedSameBlockCopyI64Removal") || span_eq(src, s, l, "SelectedRedundantExtensionRemoval") || span_eq(
-        src,
-        s,
-        l,
-        "SelectedAddressOffsetFold"
-    ) || span_eq(src, s, l, "SelectedConstantBooleanFold") || span_eq(src, s, l, "SelectedConstantBranchFold") || span_eq(
-        src,
-        s,
-        l,
-        "SelectedDeadCompareRemoval"
-    ) || span_eq(src, s, l, "SelectedRedundantCompareRemoval") || span_eq(src, s, l, "SelectedEquivalentCompareRemoval") || span_eq(
-        src,
-        s,
-        l,
-        "SelectedCopiedCallOperandFold"
-    ) || span_eq(src, s, l, "SelectedStoredLoadForwarding");
-    core || target_and_sel || prealloc
 }
 
 public machine target_bit(
@@ -596,6 +559,13 @@ public data TypeRefRes [copy] {
     has_type_args: bool;
 }
 
+// Collect selections by declaring machine until the Build call graph is known.
+public data BuildOptimizations [copy] {
+    mask: u64;
+    invalid_start: u64;
+    invalid_len: u64;
+}
+
 public data BuildScanState {
     brace_depth: u64;
     cur_m: u8;
@@ -619,12 +589,9 @@ public data BuildScanState {
     prog_launch_m_lo: u64;
     prog_launch_m_hi: u64;
     prog_launch_pos: u64;
-    bad_opt_count: u64;
-    bad_opt_owner_m: [u8; 16];
-    bad_opt_start: [u64; 16];
-    bad_opt_len: [u64; 16];
-    bad_opt_pos: [u64; 16];
+    optimizations: [BuildOptimizations; 128];
     allow_dup_bind: bool;
+    requested_disabled: u64;
     interp_cand_count: u64;
     interp_cand_owner_m: [u8; 32];
     interp_cand_start: [u64; 32];
@@ -662,8 +629,8 @@ public machine reset_build_scan(
     st.prog_launch_m_lo = 0;
     st.prog_launch_m_hi = 0;
     st.prog_launch_pos = 0;
-    st.bad_opt_count = 0;
     st.allow_dup_bind = false;
+    st.requested_disabled = 0;
     st.interp_cand_count = 0;
     st.bind_count = 0;
     st.nat_bind_count = 0;
