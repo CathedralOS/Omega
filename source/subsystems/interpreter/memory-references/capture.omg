@@ -226,7 +226,7 @@ machine compare_u64(
 }
 
 machine qualification_segment_at(
-    row: PathQualificationRow,
+    row: @PathQualificationRow,
     segment_index: u64
 ) -> u64 {
     transition (segment_index == 0u64) {
@@ -246,8 +246,8 @@ machine qualification_segment_at(
 }
 
 machine compare_qualification_segments_loop(
-    left_row: PathQualificationRow,
-    right_row: PathQualificationRow,
+    left_row: @PathQualificationRow,
+    right_row: @PathQualificationRow,
     segment_index: u64,
     common_limit: u64
 ) -> u8
@@ -280,8 +280,8 @@ machine min_u64_capture(
 
 // Total lexicographic ordering matching `StructuralPathQualification::cmp`.
 public machine compare_qualification_rows(
-    left_row: PathQualificationRow,
-    right_row: PathQualificationRow
+    left_row: @PathQualificationRow,
+    right_row: @PathQualificationRow
 ) -> u8 {
     let clamped_left: u64 = min_u64_capture(left_row.segment_count, CAPTURE_MAX_PATH_SEGMENTS);
     let clamped_right: u64 = min_u64_capture(right_row.segment_count, CAPTURE_MAX_PATH_SEGMENTS);
@@ -294,11 +294,11 @@ public machine compare_qualification_rows(
 }
 
 machine binary_search_qualification_loop(
-    projected: [PathQualificationRow; 8],
+    projected: @[PathQualificationRow; 8],
     count: u64,
     lower_bound: u64,
     span: u64,
-    target: PathQualificationRow
+    target: @PathQualificationRow
 ) -> bool
     requires count <= CAPTURE_MAX_QUALIFICATIONS
     requires lower_bound <= count
@@ -314,7 +314,7 @@ machine binary_search_qualification_loop(
                 false -> false,
                 true -> {
                     let middle_index: u64 = lower_bound + half;
-                    let order: u8 = compare_qualification_rows(projected[middle_index], target);
+                    let order: u8 = compare_qualification_rows(@projected[middle_index], target);
                     match order == CMP_EQUAL {
                         true -> true,
                         false ->
@@ -331,44 +331,24 @@ machine binary_search_qualification_loop(
 
 // Mirrors `contains_sorted_qualification` with boundary fast paths and interior binary search.
 public machine contains_sorted_qualification(
-    projected: [PathQualificationRow; 8],
+    projected: @[PathQualificationRow; 8],
     count: u64,
-    target: PathQualificationRow
+    target: @PathQualificationRow
 ) -> bool
     requires count <= CAPTURE_MAX_QUALIFICATIONS
 {
     transition (count == 0u64) {
         true -> false,
         false -> {
-            let first_order: u8 = compare_qualification_rows(target, projected[0u64]);
-            transition (first_order == CMP_LESS) {
-                true -> false,
+            let first_order: u8 = compare_qualification_rows(target, @projected[0u64]);
+            transition (first_order != CMP_GREATER || count == 1u64) {
+                true -> first_order == CMP_EQUAL,
                 false -> {
-                    transition (first_order == CMP_EQUAL) {
-                        true -> true,
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            transition (last_index == 0u64) {
-                                true -> false,
-                                false -> {
-                                    let last_order: u8 = compare_qualification_rows(target, projected[last_index]);
-                                    transition (last_order == CMP_GREATER) {
-                                        true -> false,
-                                        false -> {
-                                            transition (last_order == CMP_EQUAL) {
-                                                true -> true,
-                                                false -> {
-                                                    transition (last_index <= 1u64) {
-                                                        true -> false,
-                                                        false -> binary_search_qualification_loop(projected, count, 1u64, last_index - 1u64, target)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let last_index: u64 = count - 1u64;
+                    let last_order: u8 = compare_qualification_rows(target, @projected[last_index]);
+                    transition (last_order != CMP_LESS || last_index == 1u64) {
+                        true -> last_order == CMP_EQUAL,
+                        false -> binary_search_qualification_loop(projected, count, 1u64, last_index - 1u64, target)
                     }
                 }
             }
@@ -377,7 +357,7 @@ public machine contains_sorted_qualification(
 }
 
 machine binary_search_domain_loop(
-    domains: [StructuralDomainRecord; 8],
+    domains: @[StructuralDomainRecord; 8],
     count: u64,
     lower_bound: u64,
     span: u64,
@@ -414,7 +394,7 @@ machine binary_search_domain_loop(
 
 // Mirrors `lookup_structural_domain`: first/last checks, dense index fast path, and binary search.
 public machine lookup_structural_domain(
-    domains: [StructuralDomainRecord; 8],
+    domains: @[StructuralDomainRecord; 8],
     count: u64,
     domain_identity: u64
 ) -> DomainLookupResult
@@ -474,7 +454,7 @@ public machine lookup_structural_domain(
 
 // Mirrors the `observable` closure for shared borrow capture in `capture_reference`.
 public machine domain_is_observable_for_shared_borrow(
-    domains: [StructuralDomainRecord; 8],
+    domains: @[StructuralDomainRecord; 8],
     count: u64,
     domain_identity: u64
 ) -> bool
@@ -1103,7 +1083,7 @@ public machine validate_resident_array_region(
 }
 
 machine all_requested_start_with_referent_loop(
-    requested: [PathQualificationRow; 8],
+    requested: @[PathQualificationRow; 8],
     requested_count: u64,
     row_index: u64
 ) -> bool
@@ -1122,10 +1102,10 @@ machine all_requested_start_with_referent_loop(
 }
 
 machine all_required_in_observed_loop(
-    required_rows: [PathQualificationRow; 8],
+    required_rows: @[PathQualificationRow; 8],
     required_count: u64,
     row_index: u64,
-    observed_rows: [PathQualificationRow; 8],
+    observed_rows: @[PathQualificationRow; 8],
     observed_count: u64
 ) -> bool
     requires required_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= required_count
@@ -1135,7 +1115,7 @@ machine all_required_in_observed_loop(
     transition (row_index == required_count) {
         true -> true,
         false -> {
-            transition (!contains_sorted_qualification(observed_rows, observed_count, required_rows[row_index])) {
+            transition (!contains_sorted_qualification(observed_rows, observed_count, @required_rows[row_index])) {
                 true -> false,
                 false -> all_required_in_observed_loop(required_rows, required_count, row_index + 1u64, observed_rows, observed_count)
             }
@@ -1144,13 +1124,13 @@ machine all_required_in_observed_loop(
 }
 
 machine extra_observed_are_pure_predicates_loop(
-    observed_rows: [PathQualificationRow; 8],
-    observed_carrier_matches: [bool; 8],
+    observed_rows: @[PathQualificationRow; 8],
+    observed_carrier_matches: @[bool; 8],
     observed_count: u64,
     row_index: u64,
-    required_rows: [PathQualificationRow; 8],
+    required_rows: @[PathQualificationRow; 8],
     required_count: u64,
-    domains: [StructuralDomainRecord; 8],
+    domains: @[StructuralDomainRecord; 8],
     domain_count: u64
 ) -> bool
     requires observed_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= observed_count
@@ -1161,7 +1141,7 @@ machine extra_observed_are_pure_predicates_loop(
     transition (row_index == observed_count) {
         true -> true,
         false -> {
-            let candidate: PathQualificationRow = observed_rows[row_index];
+            let candidate: @PathQualificationRow = @observed_rows[row_index];
             transition (contains_sorted_qualification(required_rows, required_count, candidate)) {
                 true ->
                     extra_observed_are_pure_predicates_loop(
@@ -1200,14 +1180,14 @@ machine extra_observed_are_pure_predicates_loop(
 public machine validate_captured_reference_contract(
     source_access: u8,
     reference_access: u8,
-    requested_rows: [PathQualificationRow; 8],
+    requested_rows: @[PathQualificationRow; 8],
     requested_count: u64,
-    required_rows: [PathQualificationRow; 8],
+    required_rows: @[PathQualificationRow; 8],
     required_count: u64,
-    observed_rows: [PathQualificationRow; 8],
-    observed_carrier_matches: [bool; 8],
+    observed_rows: @[PathQualificationRow; 8],
+    observed_carrier_matches: @[bool; 8],
     observed_count: u64,
-    domains: [StructuralDomainRecord; 8],
+    domains: @[StructuralDomainRecord; 8],
     domain_count: u64,
     has_aggregate_view: bool,
     field_compatible: bool,

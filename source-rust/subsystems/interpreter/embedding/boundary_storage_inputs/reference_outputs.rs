@@ -1,6 +1,7 @@
 use super::structural_buffer::{ReferenceOutputWrite, TerminalBoundaryReferenceSelection};
 use super::{CapturedReferenceInput, StructuralLoanBinding, TerminalBoundaryStorageBuffer};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::structural_inputs::case_membership::active_projected_qualifications;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::record::storage::ConstructorStorage;
 use crate::storage::structural_storage::contents::StorageLeafKind;
@@ -324,12 +325,13 @@ pub(crate) fn stage(
                 &required,
                 &[StructuralPathSegment::Referent],
             );
-            let required_paths =
-            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+            let required_paths = active_projected_qualifications(
                 &types,
                 &actual,
-                &execution.array_initialization.cases(&execution.structural_cases),
-                &required_paths,
+                &execution
+                    .array_initialization
+                    .cases(&execution.structural_cases),
+                required_paths,
             )?;
             if required_whole
                 .iter()
