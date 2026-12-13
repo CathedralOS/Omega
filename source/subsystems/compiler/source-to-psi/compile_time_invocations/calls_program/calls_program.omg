@@ -214,49 +214,105 @@ machine supplies_are_sorted(
     }
 }
 
-machine insert_supply_back(
+machine sift_down_supplies(
     supplies: @mutable [SupplyRow],
-    pos: u64
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < supplies.length
+    requires heap_count <= supplies.length
+    requires root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-        },
-        false -> {
-            let prev: SupplyRow = supplies[pos - 1u64];
-            let cur: SupplyRow = supplies[pos];
-            match supply_lt(cur, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < supplies.length {
+                false -> {},
                 true -> {
-                    supplies[pos - 1u64] = cur;
-                    supplies[pos] = prev;
-                    insert_supply_back(supplies, pos - 1u64)
-                },
-                false -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match supply_lt(supplies[root_index], supplies[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < supplies.length {
+                        true ->
+                            match supply_lt(supplies[largest_with_left], supplies[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SupplyRow = supplies[root_index];
+                            supplies[root_index] = supplies[largest_index];
+                            supplies[largest_index] = saved_root;
+                            sift_down_supplies(supplies, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine insertion_sort_supplies(
+machine build_supplies_heap(
     supplies: @mutable [SupplyRow],
-    count: u64,
-    idx: u64
+    heap_count: u64,
+    next_root: u64
+)
+    requires heap_count <= supplies.length
+    requires next_root <= heap_count
+    reaches none
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_supplies(supplies, heap_count, root_index, 64u64);
+            build_supplies_heap(supplies, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_supplies_heap(
+    supplies: @mutable [SupplyRow],
+    heap_count: u64
+)
+    requires heap_count <= supplies.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_supply: SupplyRow = supplies[0u64];
+            supplies[0u64] = supplies[last_index];
+            supplies[last_index] = top_supply;
+            sift_down_supplies(supplies, last_index, 0u64, 64u64);
+            extract_supplies_heap(supplies, last_index)
+        }
+    }
+}
+
+machine sort_supplies_heapsort(
+    supplies: @mutable [SupplyRow],
+    count: u64
 )
     requires count <= supplies.length
-    requires idx <= count
     reaches none
-    terminates by count - idx
 {
-    match idx == count {
-        true -> {
-        },
+    match count <= 1u64 {
+        true -> {},
         false -> {
-            insert_supply_back(supplies, idx);
-            insertion_sort_supplies(supplies, count, idx + 1u64)
+            build_supplies_heap(supplies, count, count / 2u64);
+            extract_supplies_heap(supplies, count);
         }
     }
 }
@@ -305,9 +361,8 @@ public machine sort_and_dedup_supplies(
         true -> count,
         false -> {
             match supplies_are_sorted(@supplies[..], count, 0u64) {
-                true -> {
-                },
-                false -> insertion_sort_supplies(supplies, count, 1u64)
+                true -> {},
+                false -> sort_supplies_heapsort(supplies, count)
             };
             dedup_sorted_supplies(supplies, count, 1u64, 1u64)
         }
@@ -346,8 +401,7 @@ public machine validate_selection_operands(
         terminates by len - idx
     {
         match idx == len {
-            true -> {
-            },
+            true -> {},
             false -> {
                 visited[idx] = 0u8;
                 zero_visited(visited, idx + 1u64, len)

@@ -65,48 +65,99 @@ machine targets_contains_loop(
     }
 }
 
-machine shift_insert_loop(
+machine sift_down_targets(
     out: @mutable [ResolvedInvocationTarget],
-    item: ResolvedInvocationTarget,
-    pos: u64
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < out.length
-    terminates by pos
+    requires heap_count <= out.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            out[0u64] = item;
-        },
-        false -> {
-            let prev: ResolvedInvocationTarget = out[pos - 1u64];
-            match target_less(item, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < out.length {
+                false -> {},
                 true -> {
-                    out[pos] = prev;
-                    shift_insert_loop(out, item, pos - 1u64)
-                },
-                false -> {
-                    out[pos] = item;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match target_less(out[root_index], out[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < out.length {
+                        true ->
+                            match target_less(out[largest_with_left], out[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: ResolvedInvocationTarget = out[root_index];
+                            out[root_index] = out[largest_index];
+                            out[largest_index] = saved_root;
+                            sift_down_targets(out, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine insertion_sort_targets_loop(
+machine build_targets_heap(
     out: @mutable [ResolvedInvocationTarget],
-    len: u64,
-    idx: u64
+    heap_count: u64,
+    next_root: u64
 )
-    requires idx <= len && len <= out.length
-    terminates by len - idx
+    requires heap_count <= out.length && next_root <= heap_count
+    terminates by next_root
 {
-    match idx < len {
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let item: ResolvedInvocationTarget = out[idx];
-            shift_insert_loop(out, item, idx);
-            insertion_sort_targets_loop(out, len, idx + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_targets(out, heap_count, root_index, 64u64);
+            build_targets_heap(out, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_targets_heap(
+    out: @mutable [ResolvedInvocationTarget],
+    heap_count: u64
+)
+    requires heap_count <= out.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_target: ResolvedInvocationTarget = out[0u64];
+            out[0u64] = out[last_index];
+            out[last_index] = top_target;
+            sift_down_targets(out, last_index, 0u64, 64u64);
+            extract_targets_heap(out, last_index)
+        }
+    }
+}
+
+machine sort_targets_heapsort(
+    out: @mutable [ResolvedInvocationTarget],
+    len: u64
+)
+    requires len <= out.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            build_targets_heap(out, len, len / 2u64);
+            extract_targets_heap(out, len);
         }
     }
 }
@@ -172,7 +223,7 @@ public machine resolve_declared_invocations(
             let res: InvocationResolveSummary = resolve_invocations_loop(decls, param_symbols, out, 0u64, 0u64);
             match res.ok && res.count > 1u64 && res.count <= out.length {
                 true -> {
-                    insertion_sort_targets_loop(out, res.count, 1u64);
+                    sort_targets_heapsort(out, res.count);
                     res
                 },
                 false -> res
@@ -226,8 +277,7 @@ machine remap_records_in_place_loop(
     terminates by records.length - idx
 {
     match idx < records.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let rec: StaticMemberRecord = records[idx];
             let new_sym: u64 = lookup_remap_loop(map, rec.symbol_id, 0u64);

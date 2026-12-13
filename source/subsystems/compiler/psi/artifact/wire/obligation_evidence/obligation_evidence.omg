@@ -156,7 +156,7 @@ machine is_u64_sorted(
     }
 }
 
-// Guarded insertion sort for small dense u64 slices (O(n) check when already sorted).
+// Guarded O(n log n) heapsort for dense u64 slices (O(n) check when already sorted).
 public machine sort_u64_guarded(
     items: @mutable [u64],
     count: u64
@@ -164,52 +164,92 @@ public machine sort_u64_guarded(
     requires count <= items.length
 {
     match count > 1 && !is_u64_sorted(@items[..], count) {
-        true -> outer(items, count, 1),
-        _ -> {
-        }
+        true -> {
+            build_heap(items, count, count / 2);
+            extract_heap(items, count);
+        },
+        _ -> {}
     }
 
-    machine outer(
+    machine sift_down(
         items: @mutable [u64],
-        count: u64,
-        i: u64
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires count <= items.length, i >= 1, i <= count
-        terminates by count - i
+        requires heap_count <= items.length && root_index < heap_count
+        terminates by steps_remaining
     {
-        transition i < count {
+        transition steps_remaining > 0 && root_index < 1073741824 {
             true -> {
-                let key: u64 = items[i];
-                shift(items, i, key);
-                outer(items, count, i + 1)
+                let left_child: u64 = root_index * 2 + 1;
+                transition left_child < heap_count && left_child < items.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1;
+                        let largest_with_left: u64 = match items[root_index] < items[left_child] {
+                            true -> left_child,
+                            _ -> root_index
+                        };
+                        let largest_index: u64 = match right_child < heap_count && right_child < items.length {
+                            true ->
+                                match items[largest_with_left] < items[right_child] {
+                                    true -> right_child,
+                                    _ -> largest_with_left
+                                },
+                            _ -> largest_with_left
+                        };
+                        transition largest_index == root_index {
+                            true -> {},
+                            _ -> {
+                                let saved_root: u64 = items[root_index];
+                                items[root_index] = items[largest_index];
+                                items[largest_index] = saved_root;
+                                sift_down(items, heap_count, largest_index, steps_remaining - 1)
+                            }
+                        }
+                    },
+                    _ -> {}
+                }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
-    machine shift(
+    machine build_heap(
         items: @mutable [u64],
-        j: u64,
-        key: u64
+        heap_count: u64,
+        next_root: u64
     )
-        requires j < items.length
-        terminates by j
+        requires heap_count <= items.length && next_root <= heap_count
+        terminates by next_root
     {
-        transition j > 0 {
-            true ->
-                match items[j - 1] > key {
-                    true -> {
-                        items[j] = items[j - 1];
-                        shift(items, j - 1, key)
-                    },
-                    _ -> {
-                        items[j] = key;
-                    }
-                },
-            _ -> {
-                items[0] = key;
-            }
+        transition next_root > 0 {
+            true -> {
+                let root_index: u64 = next_root - 1;
+                sift_down(items, heap_count, root_index, 64);
+                build_heap(items, heap_count, root_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine extract_heap(
+        items: @mutable [u64],
+        heap_count: u64
+    )
+        requires heap_count <= items.length
+        terminates by heap_count
+    {
+        transition heap_count > 1 {
+            true -> {
+                let last_index: u64 = heap_count - 1;
+                let top_item: u64 = items[0];
+                items[0] = items[last_index];
+                items[last_index] = top_item;
+                sift_down(items, last_index, 0, 64);
+                extract_heap(items, last_index)
+            },
+            _ -> {}
         }
     }
 }
@@ -427,12 +467,10 @@ public machine weighted_seal_ranges(
                 out.count = idx + 1;
                 match end > start && end <= seal_count && seal_count - end < seal_count - start {
                     true -> build_ranges(seals, seal_count, target_weight, end, out),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -447,8 +485,7 @@ public machine normalize_machine_goals(
     machine_goals.site_count = sc;
     match sc > 1 && !sites_sorted(@machine_goals.sites, sc) {
         true -> sort_sites(@mutable machine_goals.sites, sc, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     let gc: u64 = match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
         true -> MAX_GOALS_PER_MACHINE,
@@ -457,8 +494,7 @@ public machine normalize_machine_goals(
     machine_goals.goal_count = gc;
     match gc > 1 && !goals_sorted(@machine_goals.goals, gc) {
         true -> sort_goals(@mutable machine_goals.goals, gc, 1),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine sites_sorted(
@@ -505,8 +541,7 @@ public machine normalize_machine_goals(
                 shift(sites, i, key);
                 sort_sites(sites, count, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine shift(
             sites: @mutable [ExecutionSite; 64],
@@ -578,8 +613,7 @@ public machine normalize_machine_goals(
                 shift(goals, i, key);
                 sort_goals(goals, count, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine shift(
             goals: @mutable [ExecutionEvidenceGoal; 64],
@@ -712,8 +746,7 @@ machine build_sorted_machine_order(
     init(order, mc, 0);
     match mc > 1 && !order_sorted(table, @order[..], mc) {
         true -> sort_order(table, order, mc, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     mc
 
@@ -730,8 +763,7 @@ machine build_sorted_machine_order(
                 order[i] = i;
                 init(order, mc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -785,8 +817,7 @@ machine build_sorted_machine_order(
                 shift(table, order, i, key_idx);
                 sort_order(table, order, mc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine shift(
             table: @ModuleEvidenceTable,
@@ -894,8 +925,7 @@ machine build_sorted_seal_order(
     init(order, sc, 0);
     match sc > 1 && !order_sorted(bundle, @order[..], sc) {
         true -> sort_order(bundle, order, sc, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     sc
 
@@ -912,8 +942,7 @@ machine build_sorted_seal_order(
                 order[i] = i;
                 init(order, sc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -967,8 +996,7 @@ machine build_sorted_seal_order(
                 shift(bundle, order, i, key_idx);
                 sort_order(bundle, order, sc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine shift(
             bundle: @EvidenceBundle,
@@ -1328,8 +1356,7 @@ public machine project_for_machines(
                 available[i] = table.machines[i].machine_id;
                 fill_available(table, available, mc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1369,8 +1396,7 @@ public machine project_for_machines(
                 dst[i] = selected[i];
                 copy_selected(selected, dst, count, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

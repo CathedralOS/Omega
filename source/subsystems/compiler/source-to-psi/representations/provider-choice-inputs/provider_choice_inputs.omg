@@ -258,7 +258,7 @@ public machine build_provider_operator_family_coordinates(
             match validate_spans(coords, text_pool, 0u64) {
                 false -> OP_FAM_ERR_INVALID_ID,
                 true -> {
-                    insertion_sort(coords, text_pool, 1u64);
+                    sort_coords_heapsort(coords, text_pool);
                     check_unique(coords, text_pool, 1u64)
                 }
             }
@@ -285,59 +285,123 @@ public machine build_provider_operator_family_coordinates(
         }
     }
 
-    machine shift_down(
-        coords: @mutable [ProviderOperatorFamilyCoordinate],
+    machine coord_less(
         pool: @[u8],
-        j: u64
-    )
-        requires j < coords.length
+        left: ProviderOperatorFamilyCoordinate,
+        right: ProviderOperatorFamilyCoordinate
+    ) -> bool
         reaches none
-        terminates by j
     {
-        transition j > 0u64 {
-            true -> {
-                let prev_idx: u64 = j - 1u64;
-                let left: ProviderOperatorFamilyCoordinate = coords[prev_idx];
-                let right: ProviderOperatorFamilyCoordinate = coords[j];
-                let ls: |cu|::TextSpan = left.requirement_identity;
-                let rs: |cu|::TextSpan = right.requirement_identity;
-                match ls.start <= MAX_POOL_LEN && ls.len <= MAX_POOL_LEN && ls.start + ls.len <= pool.length && rs.start <= MAX_POOL_LEN && rs.len <= MAX_POOL_LEN
-                        && rs.start + rs.len <= pool.length {
-                    true ->
-                        match span_cmp_in_pool(pool, ls, rs) == 2u8 {
-                            true -> {
-                                coords[prev_idx] = right;
-                                coords[j] = left;
-                                shift_down(coords, pool, prev_idx)
-                            },
-                            _ -> {
-                            }
-                        },
-                    _ -> {
-                    }
-                }
-            },
-            _ -> {
-            }
+        let ls: |cu|::TextSpan = left.requirement_identity;
+        let rs: |cu|::TextSpan = right.requirement_identity;
+        match ls.start <= MAX_POOL_LEN && ls.len <= MAX_POOL_LEN && ls.start + ls.len <= pool.length && rs.start <= MAX_POOL_LEN && rs.len <= MAX_POOL_LEN
+                && rs.start + rs.len <= pool.length {
+            true -> span_cmp_in_pool(pool, ls, rs) == 1u8,
+            _ -> false
         }
     }
 
-    machine insertion_sort(
+    machine sift_down_coords(
         coords: @mutable [ProviderOperatorFamilyCoordinate],
         pool: @[u8],
-        i: u64
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires i <= coords.length
+        requires heap_count <= coords.length && root_index < heap_count
         reaches none
-        terminates by coords.length - i
+        terminates by steps_remaining
     {
-        transition i < coords.length {
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                shift_down(coords, pool, i);
-                insertion_sort(coords, pool, i + 1u64)
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                transition left_child < heap_count && left_child < coords.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_with_left: u64 = match coord_less(pool, coords[root_index], coords[left_child]) {
+                            true -> left_child,
+                            _ -> root_index
+                        };
+                        let largest_index: u64 = match right_child < heap_count && right_child < coords.length {
+                            true ->
+                                match coord_less(pool, coords[largest_with_left], coords[right_child]) {
+                                    true -> right_child,
+                                    _ -> largest_with_left
+                                },
+                            _ -> largest_with_left
+                        };
+                        transition largest_index == root_index {
+                            true -> {},
+                            _ -> {
+                                let saved_root: ProviderOperatorFamilyCoordinate = coords[root_index];
+                                coords[root_index] = coords[largest_index];
+                                coords[largest_index] = saved_root;
+                                sift_down_coords(coords, pool, heap_count, largest_index, steps_remaining - 1u64)
+                            }
+                        }
+                    },
+                    _ -> {}
+                }
             },
-            _ -> {
-            }
+            _ -> {}
+        }
+    }
+
+    machine build_coords_heap(
+        coords: @mutable [ProviderOperatorFamilyCoordinate],
+        pool: @[u8],
+        heap_count: u64,
+        next_root: u64
+    )
+        requires heap_count <= coords.length && next_root <= heap_count
+        reaches none
+        terminates by next_root
+    {
+        transition next_root > 0u64 {
+            true -> {
+                let root_index: u64 = next_root - 1u64;
+                sift_down_coords(coords, pool, heap_count, root_index, 64u64);
+                build_coords_heap(coords, pool, heap_count, root_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine extract_coords_heap(
+        coords: @mutable [ProviderOperatorFamilyCoordinate],
+        pool: @[u8],
+        heap_count: u64
+    )
+        requires heap_count <= coords.length
+        reaches none
+        terminates by heap_count
+    {
+        transition heap_count > 1u64 {
+            true -> {
+                let last_index: u64 = heap_count - 1u64;
+                let top_coord: ProviderOperatorFamilyCoordinate = coords[0u64];
+                coords[0u64] = coords[last_index];
+                coords[last_index] = top_coord;
+                sift_down_coords(coords, pool, last_index, 0u64, 64u64);
+                extract_coords_heap(coords, pool, last_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine sort_coords_heapsort(
+        coords: @mutable [ProviderOperatorFamilyCoordinate],
+        pool: @[u8]
+    )
+        reaches none
+    {
+        let count: u64 = coords.length;
+        transition count > 1u64 {
+            true -> {
+                build_coords_heap(coords, pool, count, count / 2u64);
+                extract_coords_heap(coords, pool, count);
+            },
+            _ -> {}
         }
     }
 
