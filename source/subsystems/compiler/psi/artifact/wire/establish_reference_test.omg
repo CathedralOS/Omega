@@ -1,0 +1,153 @@
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use establish_reference.omg as refs;
+
+public trait EstablishReferenceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_rust_scalar_reference_and_next_operation()
+    satisfies EstablishReferenceTests::run
+    crashes? Trap
+{
+    // Rust exports of @value as @i64 (value: u64), then @value. Reading
+    // only the integer tag leaves the next opcode three bytes out of place.
+    let records: [u8; 41] = "\x6f\x01\0\0\0\0\0\0\0\x02\0\0\0\0\x03\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x45\x01\0\0\0\0\0\0\0\x02\0\0\0\0";
+    mutable reader: |wire|::WireReader;
+    mutable operation: |refs|::EstablishReference;
+    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 27 && operation.source.place == 1 && operation.source.access == |tags|::ACCESS_SHARED_BORROW);
+    assert_true(operation.has_storage && operation.storage_view.byte_offset == 3 && operation.storage_view.has_scalar && !operation.storage_view.has_window);
+    let scalar: |places|::ScalarTypeWire = operation.storage_view.stored_scalar;
+    assert_true(scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == 2 && scalar.width_bits == 64);
+    mutable output: [u8; 41];
+    mutable writer: |wire|::WireWriter;
+    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 27);
+    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 41 && !operation.has_storage && !operation.storage_view.has_scalar && operation.source.place == 1);
+    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 41);
+    assert_true(matches_export(@records[..], @output[..], 41));
+}
+
+machine matches_export(
+    expected: @[u8],
+    output: @[u8],
+    count: u64
+) -> bool
+    requires count <= expected.length && count <= output.length
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        expected[count - 1] != output[count - 1] -> false,
+        _ -> matches_export(expected, output, count - 1)
+    }
+}
+
+public machine test_runtime_window_and_aggregate()
+    satisfies EstablishReferenceTests::run
+    crashes? Trap
+{
+    // Rust byte window @bytes[start..start + 2u64] as @Pair and a
+    // fixed-range aggregate reference from fixed_layout_byte_roundtrip.
+    let records: [u8; 79] = "\x6f\x01\0\0\0\0\0\0\0\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x6f\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\x04\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0";
+    mutable reader: |wire|::WireReader;
+    mutable operation: |refs|::EstablishReference;
+    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 39 && operation.has_storage && operation.storage_view.byte_offset == 1 && operation.storage_view.has_window && !operation.storage_view.has_scalar);
+    assert_true(operation.storage_view.window_end == 4 && operation.storage_view.window_obligation == 2);
+    mutable writer: |wire|::WireWriter;
+    mutable output: [u8; 79];
+    output[0] = 77;
+    operation.storage_view.has_scalar = true;
+    operation.storage_view.stored_scalar.tag = |places|::SCALAR_BOOLEAN;
+    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_true(writer.offset == 0 && output[0] == 77);
+    operation.storage_view.has_scalar = false;
+    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 39);
+    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 79 && operation.has_storage && !operation.storage_view.has_scalar && !operation.storage_view.has_window);
+    assert_true(operation.source.access == |tags|::ACCESS_MUTABLE_BORROW && operation.source.path.len == 1 && operation.source.path.segments[0].tag == |places|::SEG_FIXED_RANGE);
+    assert_true(operation.source.path.segments[0].u64_a == 1 && operation.source.path.segments[0].u64_b == 6);
+    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 79);
+    assert_true(matches_export(@records[..], @output[..], 79));
+}
+
+public machine test_reference_refusals()
+    satisfies EstablishReferenceTests::run
+    crashes? Trap
+{
+    mutable input: [u8; 40];
+    input[1] = 111;
+    input[2] = 1;
+    input[10] = |tags|::ACCESS_SHARED_BORROW;
+    input[15] = 3;
+    input[23] = 2;
+    input[24] = 20;
+    input[32] = 30;
+    assert_true(truncated(@input[..], 39));
+    input[32] = 0;
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    input[32] = 30;
+    input[24] = 0;
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    input[23] = 3;
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+
+    input[23] = 1;
+    input[24] = |places|::SCALAR_INTEGER;
+    input[25] = 2;
+    input[26] = 64;
+    assert_true(truncated(@input[..], 27));
+    input[26] = 0;
+    // Rust decode_integer_type reports malformed input for zero width.
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION));
+    input[24] = 99;
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_INVALID_TAG));
+    input[15] = 0;
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    input[1] = 70;
+    assert_true(reject(@input[..], |codec|::CODEC_ERR_INVALID_TAG));
+
+    machine reject(
+        bytes: @[u8],
+        expected: u8
+    ) -> bool {
+        mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+        mutable operation: |refs|::EstablishReference;
+        operation.source.place = 17;
+        operation.storage_view.byte_offset = 19;
+        let status: u8 = |refs|::decode_establish_reference(@mutable cursor, bytes, @mutable operation);
+        status == expected && cursor.offset == 1 && operation.source.place == 17 && operation.storage_view.byte_offset == 19
+    }
+
+    machine truncated(
+        bytes: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= bytes.length
+        terminates by length
+    {
+        transition {
+            length == 0 -> true,
+            !reject(@bytes[..length], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
+            _ -> truncated(bytes, length - 1)
+        }
+    }
+}

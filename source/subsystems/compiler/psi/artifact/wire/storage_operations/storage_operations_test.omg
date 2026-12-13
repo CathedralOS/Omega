@@ -18,40 +18,10 @@ machine assert_true(
     }
 }
 
-public machine test_reference_storage_view_and_store_opcodes()
+public machine test_store_opcodes()
     satisfies StorageOperationsTests::run
     crashes? Trap
 {
-    mutable buf: [u8; 64];
-
-    // Window storage view round-trips cleanly.
-    let win: |so|::ReferenceStorageViewSpec = |so|::ReferenceStorageViewSpec {
-        byte_offset: 10u64,
-        has_scalar: false,
-        scalar_tag: 0u8,
-        has_window: true,
-        window_end: 20u64,
-        window_obligation: 30u64
-    };
-    let w0: |so|::WireCursor = |so|::encode_reference_storage_view(@mutable buf[..], 0u64, win);
-    assert_true(w0.code == |so|::OK && w0.offset == 25u64);
-    let d0: |so|::DecodeStorageViewSpec = |so|::decode_reference_storage_view(@buf[..], 0u64);
-    assert_true(d0.code == |so|::OK && d0.offset == 25u64 && d0.value.byte_offset == 10u64 && d0.value.has_window && d0.value.window_end == 20u64
-        && d0.value.window_obligation == 30u64);
-
-    // Byte window carrying a scalar storage codec fails BEFORE writing any bytes.
-    _ = |so|::write_u8(@mutable buf[..], 32u64, 77u8);
-    let bad: |so|::ReferenceStorageViewSpec = |so|::ReferenceStorageViewSpec {
-        byte_offset: 10u64,
-        has_scalar: true,
-        scalar_tag: 1u8,
-        has_window: true,
-        window_end: 20u64,
-        window_obligation: 30u64
-    };
-    let w_bad: |so|::WireCursor = |so|::encode_reference_storage_view(@mutable buf[..], 32u64, bad);
-    assert_true(w_bad.code == |so|::ERR_WINDOW_CARRIES_SCALAR && w_bad.offset == 32u64 && buf[32u64] == 77u8);
-
     // StoreStructuralField opcode selection: Vacant+streaming rejected.
     let s_vac: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_VACANT, false);
     assert_true(s_vac.code == |so|::OK && s_vac.opcode == 78u8);
