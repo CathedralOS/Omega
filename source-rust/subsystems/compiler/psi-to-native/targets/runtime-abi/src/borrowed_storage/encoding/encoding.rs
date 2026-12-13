@@ -5,6 +5,7 @@ use semantic_vocabulary::{
     identity_encoding::{encode_integer_type, encode_scalar_type},
     structural_path_encoding::encode_canonical_structural_path_segment,
 };
+use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 
 mod decoding;
@@ -48,6 +49,24 @@ impl NativeBorrowedStorageLayouts {
     pub fn seal(
         layouts: Vec<NativeBorrowedStorageLayout>,
     ) -> Result<Self, BorrowedStorageEncodingError> {
+        if layouts.len() > 1
+            && !layouts
+                .windows(2)
+                .all(|pair| pair[0].structural_type < pair[1].structural_type)
+        {
+            let mut identities: Vec<_> = layouts
+                .iter()
+                .enumerate()
+                .map(|(layout_index, layout)| (layout.structural_type, layout_index))
+                .collect();
+            identities.sort_unstable();
+            if let Some(duplicate) = identities.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(BorrowedStorageEncodingError {
+                    layout: duplicate[1].1,
+                    reason: "duplicate structural type",
+                });
+            }
+        }
         let explicit_widths = layouts
             .iter()
             .flat_map(|layout| layout.discriminators())
@@ -60,24 +79,10 @@ impl NativeBorrowedStorageLayouts {
             ORDINARY
         });
         count(&mut canonical, layouts.len());
-        if layouts.len() > 1 {
-            let mut identities: Vec<_> = layouts
-                .iter()
-                .enumerate()
-                .map(|(index, layout)| (layout.structural_type, index))
-                .collect();
-            identities.sort_unstable();
-            if let Some(duplicate) = identities.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-                return Err(BorrowedStorageEncodingError {
-                    layout: duplicate[1].1,
-                    reason: "duplicate structural type",
-                });
-            }
-        }
-        for (index, layout) in layouts.iter().enumerate() {
+        for (layout_index, layout) in layouts.iter().enumerate() {
             encode_layout(&mut canonical, layout, explicit_widths).map_err(|reason| {
                 BorrowedStorageEncodingError {
-                    layout: index,
+                    layout: layout_index,
                     reason,
                 }
             })?;
@@ -219,19 +224,36 @@ fn stored_scalar_size(scalar: ScalarType) -> Result<u64, &'static str> {
 
 fn unique_paths(
     layout: &NativeBorrowedStorageLayout,
-    mut spans: impl Iterator<Item = HandleSpan<NativeStoragePathStep>>,
+    spans: impl Iterator<Item = HandleSpan<NativeStoragePathStep>> + Clone,
 ) -> Result<(), &'static str> {
-    let Some(first) = spans.next() else {
+    let mut count = 0usize;
+    let mut previous_path: Option<&[NativeStoragePathStep]> = None;
+    let mut strictly_increasing = true;
+    let mut has_adjacent_duplicate = false;
+    for span in spans.clone() {
+        let current_path = rows(&layout.paths, span)?;
+        count += 1;
+        if let Some(previous) = previous_path {
+            match previous.cmp(current_path) {
+                Ordering::Less => {}
+                Ordering::Equal => {
+                    has_adjacent_duplicate = true;
+                    strictly_increasing = false;
+                }
+                Ordering::Greater => {
+                    strictly_increasing = false;
+                }
+            }
+        }
+        previous_path = Some(current_path);
+    }
+    if count <= 1 || strictly_increasing {
         return Ok(());
-    };
-    let first_path = rows(&layout.paths, first)?;
-    let Some(second) = spans.next() else {
-        return Ok(());
-    };
-    let second_path = rows(&layout.paths, second)?;
-    let mut paths = Vec::with_capacity(2 + spans.size_hint().0);
-    paths.push(first_path);
-    paths.push(second_path);
+    }
+    if has_adjacent_duplicate {
+        return Err("duplicate storage path");
+    }
+    let mut paths = Vec::with_capacity(count);
     for span in spans {
         paths.push(rows(&layout.paths, span)?);
     }
@@ -270,18 +292,9 @@ fn encode_layout(
         scalar(bytes, field.stored_scalar)?;
     }
     let discriminators = rows(&layout.discriminator_storage, layout.discriminators)?;
-    let check_disc_paths = discriminators.len() > 1;
-    let mut discriminator_paths = if check_disc_paths {
-        Vec::with_capacity(discriminators.len())
-    } else {
-        Vec::new()
-    };
     count(bytes, discriminators.len());
     for slot in discriminators {
         let discriminator = slot.0.as_ref().ok_or("missing discriminator row")?;
-        if check_disc_paths {
-            discriminator_paths.push(discriminator.path);
-        }
         let width = usize::from(discriminator.tag_byte_size);
         if !(1..=8).contains(&width) {
             return Err("invalid discriminator width");
@@ -301,20 +314,66 @@ fn encode_layout(
         }
         let cases = rows(&layout.cases, discriminator.cases)?;
         if cases.len() > 1 {
-            let mut mappings = cases
-                .iter()
-                .map(|slot| slot.0.ok_or("missing discriminator case row"))
-                .collect::<Result<Vec<_>, _>>()?;
-            mappings.sort_unstable_by_key(|mapping| mapping.case);
-            if mappings.windows(2).any(|pair| pair[0].case == pair[1].case) {
-                return Err("duplicate discriminator case");
+            let mut previous_case: Option<StructuralCaseId> = None;
+            let mut cases_strictly_increasing = true;
+            let mut has_adjacent_duplicate_case = false;
+            let mut previous_tag: Option<u64> = None;
+            let mut tags_strictly_increasing = true;
+            let mut has_adjacent_duplicate_tag = false;
+            for case_slot in cases {
+                let mapping = case_slot.0.ok_or("missing discriminator case row")?;
+                if let Some(previous) = previous_case {
+                    match previous.cmp(&mapping.case) {
+                        Ordering::Less => {}
+                        Ordering::Equal => {
+                            has_adjacent_duplicate_case = true;
+                            cases_strictly_increasing = false;
+                        }
+                        Ordering::Greater => {
+                            cases_strictly_increasing = false;
+                        }
+                    }
+                }
+                previous_case = Some(mapping.case);
+                if let Some(previous) = previous_tag {
+                    match previous.cmp(&mapping.native_tag) {
+                        Ordering::Less => {}
+                        Ordering::Equal => {
+                            has_adjacent_duplicate_tag = true;
+                            tags_strictly_increasing = false;
+                        }
+                        Ordering::Greater => {
+                            tags_strictly_increasing = false;
+                        }
+                    }
+                }
+                previous_tag = Some(mapping.native_tag);
             }
-            mappings.sort_unstable_by_key(|mapping| mapping.native_tag);
-            if mappings
-                .windows(2)
-                .any(|pair| pair[0].native_tag == pair[1].native_tag)
-            {
-                return Err("duplicate native discriminator tag");
+            if !cases_strictly_increasing {
+                if has_adjacent_duplicate_case {
+                    return Err("duplicate discriminator case");
+                }
+                let mut case_ids: Vec<StructuralCaseId> = cases
+                    .iter()
+                    .filter_map(|case_slot| case_slot.0.map(|mapping| mapping.case))
+                    .collect();
+                case_ids.sort_unstable();
+                if case_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err("duplicate discriminator case");
+                }
+            }
+            if !tags_strictly_increasing {
+                if has_adjacent_duplicate_tag {
+                    return Err("duplicate native discriminator tag");
+                }
+                let mut native_tags: Vec<u64> = cases
+                    .iter()
+                    .filter_map(|case_slot| case_slot.0.map(|mapping| mapping.native_tag))
+                    .collect();
+                native_tags.sort_unstable();
+                if native_tags.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err("duplicate native discriminator tag");
+                }
             }
         }
         count(bytes, cases.len());
@@ -327,8 +386,13 @@ fn encode_layout(
             bytes.extend_from_slice(&case.native_tag.to_le_bytes()[..width]);
         }
     }
-    if check_disc_paths {
-        unique_paths(layout, discriminator_paths.into_iter())?;
+    if discriminators.len() > 1 {
+        unique_paths(
+            layout,
+            discriminators
+                .iter()
+                .filter_map(|slot| slot.0.as_ref().map(|discriminator| discriminator.path)),
+        )?;
     }
     let regions = rows(&layout.opaque_storage, layout.opaque_regions)?;
     unique_paths(layout, regions.iter().map(|region| region.path))?;

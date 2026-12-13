@@ -481,6 +481,71 @@ machine path_steps_eq(
     }
 }
 
+// Returns 0u8 if path_a == path_b, 1u8 if path_a < path_b, 2u8 if path_a > path_b.
+machine path_steps_cmp(
+    paths: @[NativeStoragePathStep],
+    start_a: u64,
+    len_a: u64,
+    start_b: u64,
+    len_b: u64
+) -> u8
+    requires start_a <= paths.length
+    requires len_a <= paths.length - start_a
+    requires start_b <= paths.length
+    requires len_b <= paths.length - start_b
+{
+    step(paths, start_a, len_a, start_b, len_b, 0u64)
+
+    machine step(
+        paths: @[NativeStoragePathStep],
+        start_a: u64,
+        len_a: u64,
+        start_b: u64,
+        len_b: u64,
+        step_index: u64
+    ) -> u8
+        requires start_a <= paths.length
+        requires len_a <= paths.length - start_a
+        requires start_b <= paths.length
+        requires len_b <= paths.length - start_b
+        requires step_index <= len_a
+        requires step_index <= len_b
+        terminates by len_a - step_index
+    {
+        transition step_index < len_a && step_index < len_b {
+            true -> {
+                let left_step: NativeStoragePathStep = paths[start_a + step_index];
+                let right_step: NativeStoragePathStep = paths[start_b + step_index];
+                match left_step.tag < right_step.tag {
+                    true -> 1u8,
+                    false ->
+                        match left_step.tag > right_step.tag {
+                            true -> 2u8,
+                            false ->
+                                match left_step.value < right_step.value {
+                                    true -> 1u8,
+                                    false ->
+                                        match left_step.value > right_step.value {
+                                            true -> 2u8,
+                                            false -> step(paths, start_a, len_a, start_b, len_b, step_index + 1u64)
+                                        }
+                                }
+                        }
+                }
+            },
+            _ ->
+                match len_a < len_b {
+                    true -> 1u8,
+                    false ->
+                        match len_a > len_b {
+                            true -> 2u8,
+                            false -> 0u8
+                        }
+                }
+        }
+    }
+}
+
 machine encode_path_step(
     step: NativeStoragePathStep,
     out: @mutable [u8],
@@ -838,23 +903,71 @@ data DupCheckResult [copy] {
     second_index: u64;
 }
 
+data PathOrderScan [copy] {
+    error: u8;
+    strict: bool;
+    has_adjacent_dup: bool;
+}
+
+data CaseOrderScan [copy] {
+    error: u8;
+    cases_strict: bool;
+    has_adjacent_dup_case: bool;
+    tags_strict: bool;
+    has_adjacent_dup_tag: bool;
+}
+
 machine find_duplicate_structural_type(
     layouts: @[NativeBorrowedStorageLayout],
     layout_index: u64
 ) -> DupCheckResult
     requires layout_index <= layouts.length
-    terminates by layouts.length - layout_index
 {
-    transition layout_index < layouts.length {
-        true -> {
-            let st: u64 = layouts[layout_index].structural_type;
-            let found_j: u64 = scan_j(layouts, st, layout_index + 1u64);
-            transition found_j < layouts.length {
-                true -> DupCheckResult { found: true, second_index: found_j },
-                _ -> find_duplicate_structural_type(layouts, layout_index + 1u64)
+    match layouts.length - layout_index <= 1u64 {
+        true -> DupCheckResult { found: false, second_index: 0u64 },
+        false ->
+            match is_strictly_increasing(layouts, layout_index + 1u64) {
+                true -> DupCheckResult { found: false, second_index: 0u64 },
+                false -> scan_outer(layouts, layout_index)
             }
-        },
-        _ -> DupCheckResult { found: false, second_index: 0u64 }
+    }
+
+    machine is_strictly_increasing(
+        layouts: @[NativeBorrowedStorageLayout],
+        position: u64
+    ) -> bool
+        requires position >= 1u64
+        requires position <= layouts.length
+        terminates by layouts.length - position
+    {
+        transition position < layouts.length {
+            true ->
+                match layouts[position - 1u64].structural_type < layouts[position].structural_type {
+                    true -> is_strictly_increasing(layouts, position + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine scan_outer(
+        layouts: @[NativeBorrowedStorageLayout],
+        outer_index: u64
+    ) -> DupCheckResult
+        requires outer_index <= layouts.length
+        terminates by layouts.length - outer_index
+    {
+        transition outer_index < layouts.length {
+            true -> {
+                let st: u64 = layouts[outer_index].structural_type;
+                let found_j: u64 = scan_j(layouts, st, outer_index + 1u64);
+                transition found_j < layouts.length {
+                    true -> DupCheckResult { found: true, second_index: found_j },
+                    _ -> scan_outer(layouts, outer_index + 1u64)
+                }
+            },
+            _ -> DupCheckResult { found: false, second_index: 0u64 }
+        }
     }
 
     machine scan_j(
@@ -886,7 +999,67 @@ machine check_unique_field_paths(
     requires start <= fields.length
     requires len <= fields.length - start
 {
-    outer(fields, paths, start, len, 0u64)
+    let scan: PathOrderScan = scan_order(fields, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
+    match scan.error != BS_ERR_OK {
+        true -> scan.error,
+        false ->
+            match scan.strict {
+                true -> BS_ERR_OK,
+                false ->
+                    match scan.has_adjacent_dup {
+                        true -> BS_ERR_DUPLICATE_STORAGE_PATH,
+                        false -> outer(fields, paths, start, len, 0u64)
+                    }
+            }
+    }
+
+    machine scan_order(
+        fields: @[NativeBorrowedStorageField],
+        paths: @[NativeStoragePathStep],
+        start: u64,
+        len: u64,
+        field_index: u64,
+        has_previous: bool,
+        previous_start: u64,
+        previous_len: u64,
+        strict: bool,
+        has_adjacent_dup: bool
+    ) -> PathOrderScan
+        requires start <= fields.length
+        requires len <= fields.length - start
+        requires field_index <= len
+        requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
+        terminates by len - field_index
+    {
+        transition field_index < len {
+            true -> {
+                let row: NativeBorrowedStorageField = fields[start + field_index];
+                let ps: u64 = row.path_start;
+                let pl: u64 = row.path_len;
+                match ps > paths.length || pl > paths.length - ps {
+                    true -> PathOrderScan {
+                            error: BS_ERR_UNREADABLE_ARENA_SPAN,
+                            strict: false,
+                            has_adjacent_dup: false
+                        },
+                    false -> {
+                        let order: u8 = match has_previous {
+                            true -> path_steps_cmp(paths, previous_start, previous_len, ps, pl),
+                            false -> 1u8
+                        };
+                        let next_strict: bool = strict && order == 1u8;
+                        let next_adj_dup: bool = has_adjacent_dup || (has_previous && order == 0u8);
+                        scan_order(fields, paths, start, len, field_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
+                    }
+                }
+            },
+            _ -> PathOrderScan {
+                    error: BS_ERR_OK,
+                    strict: strict,
+                    has_adjacent_dup: has_adjacent_dup
+                }
+        }
+    }
 
     machine outer(
         fields: @[NativeBorrowedStorageField],
@@ -965,7 +1138,67 @@ machine check_unique_disc_paths(
     requires start <= discriminators.length
     requires len <= discriminators.length - start
 {
-    outer(discriminators, paths, start, len, 0u64)
+    let scan: PathOrderScan = scan_order(discriminators, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
+    match scan.error != BS_ERR_OK {
+        true -> scan.error,
+        false ->
+            match scan.strict {
+                true -> BS_ERR_OK,
+                false ->
+                    match scan.has_adjacent_dup {
+                        true -> BS_ERR_DUPLICATE_STORAGE_PATH,
+                        false -> outer(discriminators, paths, start, len, 0u64)
+                    }
+            }
+    }
+
+    machine scan_order(
+        discriminators: @[NativeBorrowedStorageDiscriminator],
+        paths: @[NativeStoragePathStep],
+        start: u64,
+        len: u64,
+        disc_index: u64,
+        has_previous: bool,
+        previous_start: u64,
+        previous_len: u64,
+        strict: bool,
+        has_adjacent_dup: bool
+    ) -> PathOrderScan
+        requires start <= discriminators.length
+        requires len <= discriminators.length - start
+        requires disc_index <= len
+        requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
+        terminates by len - disc_index
+    {
+        transition disc_index < len {
+            true -> {
+                let row: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
+                let ps: u64 = row.path_start;
+                let pl: u64 = row.path_len;
+                match ps > paths.length || pl > paths.length - ps {
+                    true -> PathOrderScan {
+                            error: BS_ERR_UNREADABLE_ARENA_SPAN,
+                            strict: false,
+                            has_adjacent_dup: false
+                        },
+                    false -> {
+                        let order: u8 = match has_previous {
+                            true -> path_steps_cmp(paths, previous_start, previous_len, ps, pl),
+                            false -> 1u8
+                        };
+                        let next_strict: bool = strict && order == 1u8;
+                        let next_adj_dup: bool = has_adjacent_dup || (has_previous && order == 0u8);
+                        scan_order(discriminators, paths, start, len, disc_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
+                    }
+                }
+            },
+            _ -> PathOrderScan {
+                    error: BS_ERR_OK,
+                    strict: strict,
+                    has_adjacent_dup: has_adjacent_dup
+                }
+        }
+    }
 
     machine outer(
         discriminators: @[NativeBorrowedStorageDiscriminator],
@@ -1044,7 +1277,67 @@ machine check_unique_opaque_paths(
     requires start <= regions.length
     requires len <= regions.length - start
 {
-    outer(regions, paths, start, len, 0u64)
+    let scan: PathOrderScan = scan_order(regions, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
+    match scan.error != BS_ERR_OK {
+        true -> scan.error,
+        false ->
+            match scan.strict {
+                true -> BS_ERR_OK,
+                false ->
+                    match scan.has_adjacent_dup {
+                        true -> BS_ERR_DUPLICATE_STORAGE_PATH,
+                        false -> outer(regions, paths, start, len, 0u64)
+                    }
+            }
+    }
+
+    machine scan_order(
+        regions: @[NativeBorrowedStorageOpaqueRegion],
+        paths: @[NativeStoragePathStep],
+        start: u64,
+        len: u64,
+        region_index: u64,
+        has_previous: bool,
+        previous_start: u64,
+        previous_len: u64,
+        strict: bool,
+        has_adjacent_dup: bool
+    ) -> PathOrderScan
+        requires start <= regions.length
+        requires len <= regions.length - start
+        requires region_index <= len
+        requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
+        terminates by len - region_index
+    {
+        transition region_index < len {
+            true -> {
+                let row: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
+                let ps: u64 = row.path_start;
+                let pl: u64 = row.path_len;
+                match ps > paths.length || pl > paths.length - ps {
+                    true -> PathOrderScan {
+                            error: BS_ERR_UNREADABLE_ARENA_SPAN,
+                            strict: false,
+                            has_adjacent_dup: false
+                        },
+                    false -> {
+                        let order: u8 = match has_previous {
+                            true -> path_steps_cmp(paths, previous_start, previous_len, ps, pl),
+                            false -> 1u8
+                        };
+                        let next_strict: bool = strict && order == 1u8;
+                        let next_adj_dup: bool = has_adjacent_dup || (has_previous && order == 0u8);
+                        scan_order(regions, paths, start, len, region_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
+                    }
+                }
+            },
+            _ -> PathOrderScan {
+                    error: BS_ERR_OK,
+                    strict: strict,
+                    has_adjacent_dup: has_adjacent_dup
+                }
+        }
+    }
 
     machine outer(
         regions: @[NativeBorrowedStorageOpaqueRegion],
@@ -1122,24 +1415,46 @@ machine check_discriminator_cases(
     requires start <= cases.length
     requires len <= cases.length - start
 {
-    let err_p: u8 = check_present(cases, start, len, 0u64);
-    transition err_p != BS_ERR_OK {
-        true -> err_p,
-        _ -> {
-            let err_c: u8 = check_dup_case(cases, start, len, 0u64);
-            transition err_c != BS_ERR_OK {
+    let scan: CaseOrderScan = scan_cases(cases, start, len, 0u64, false, 0u64, true, false, 0u64, true, false);
+    match scan.error != BS_ERR_OK {
+        true -> scan.error,
+        false -> {
+            let err_c: u8 = match scan.cases_strict {
+                true -> BS_ERR_OK,
+                false ->
+                    match scan.has_adjacent_dup_case {
+                        true -> BS_ERR_DUPLICATE_DISCRIMINATOR_CASE,
+                        false -> check_dup_case(cases, start, len, 0u64)
+                    }
+            };
+            match err_c != BS_ERR_OK {
                 true -> err_c,
-                _ -> check_dup_tag(cases, start, len, 0u64)
+                false ->
+                    match scan.tags_strict {
+                        true -> BS_ERR_OK,
+                        false ->
+                            match scan.has_adjacent_dup_tag {
+                                true -> BS_ERR_DUPLICATE_NATIVE_TAG,
+                                false -> check_dup_tag(cases, start, len, 0u64)
+                            }
+                    }
             }
         }
     }
 
-    machine check_present(
+    machine scan_cases(
         cases: @[NativeStorageCaseTag],
         start: u64,
         len: u64,
-        case_index: u64
-    ) -> u8
+        case_index: u64,
+        has_previous: bool,
+        previous_case_id: u64,
+        cases_strict: bool,
+        has_adjacent_dup_case: bool,
+        previous_tag: u64,
+        tags_strict: bool,
+        has_adjacent_dup_tag: bool
+    ) -> CaseOrderScan
         requires start <= cases.length
         requires len <= cases.length - start
         requires case_index <= len
@@ -1147,12 +1462,51 @@ machine check_discriminator_cases(
     {
         transition case_index < len {
             true -> {
-                transition !cases[start + case_index].present {
-                    true -> BS_ERR_MISSING_DISCRIMINATOR_CASE_ROW,
-                    _ -> check_present(cases, start, len, case_index + 1u64)
+                let row: NativeStorageCaseTag = cases[start + case_index];
+                match !row.present {
+                    true ->
+                        CaseOrderScan {
+                            error: BS_ERR_MISSING_DISCRIMINATOR_CASE_ROW,
+                            cases_strict: false,
+                            has_adjacent_dup_case: false,
+                            tags_strict: false,
+                            has_adjacent_dup_tag: false
+                        },
+                    false -> {
+                        let next_cases_strict: bool = match has_previous {
+                            true -> cases_strict && previous_case_id < row.case_id,
+                            false -> cases_strict
+                        };
+                        let next_adj_dup_case: bool = has_adjacent_dup_case || (has_previous && previous_case_id == row.case_id);
+                        let next_tags_strict: bool = match has_previous {
+                            true -> tags_strict && previous_tag < row.native_tag,
+                            false -> tags_strict
+                        };
+                        let next_adj_dup_tag: bool = has_adjacent_dup_tag || (has_previous && previous_tag == row.native_tag);
+                        scan_cases(
+                            cases,
+                            start,
+                            len,
+                            case_index + 1u64,
+                            true,
+                            row.case_id,
+                            next_cases_strict,
+                            next_adj_dup_case,
+                            row.native_tag,
+                            next_tags_strict,
+                            next_adj_dup_tag
+                        )
+                    }
                 }
             },
-            _ -> BS_ERR_OK
+            _ ->
+                CaseOrderScan {
+                    error: BS_ERR_OK,
+                    cases_strict: cases_strict,
+                    has_adjacent_dup_case: has_adjacent_dup_case,
+                    tags_strict: tags_strict,
+                    has_adjacent_dup_tag: has_adjacent_dup_tag
+                }
         }
     }
 
@@ -2277,8 +2631,7 @@ machine read_tag_u64(
                 dst[byte_index] = src[start + byte_index];
                 copy_bytes(src, start, width, byte_index + 1u64, dst)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
