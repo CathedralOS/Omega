@@ -82,7 +82,7 @@ public machine store(
 public machine splat(
     value: f32
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     let half: |simd|::Lanes<f32, 8> = |f32x8|::splat(value);
     from_halves(@half, @half)
@@ -116,7 +116,7 @@ public machine add(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable values: [f32; 16];
     asm { add_f32x16 values, left.values, right.values }
@@ -127,7 +127,7 @@ public machine sub(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
@@ -142,7 +142,7 @@ public machine mul(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable values: [f32; 16];
     asm { mul_f32x16 values, left.values, right.values }
@@ -154,7 +154,8 @@ public machine fma(
     right: @|simd|::Lanes<f32, 16>,
     accumulator: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2))
+        || (|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma))
 {
     mutable values: [f32; 16];
     asm { fma_f32x16 values, accumulator.values, left.values, right.values }
@@ -197,7 +198,7 @@ public machine sqrt(
 public machine from_i32x16(
     input: @|simd|::Lanes<i32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let lo: |simd|::Lanes<i32, 8> = |simd|::Lanes {
         values: [
@@ -231,7 +232,7 @@ public machine from_i32x16(
 public machine to_i32x16_saturating(
     input: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<i32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let l0: |simd|::Lanes<f32, 8> = low(input);
     let l1: |simd|::Lanes<f32, 8> = high(input);
@@ -273,7 +274,7 @@ public machine min(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
@@ -288,7 +289,7 @@ public machine max(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
@@ -304,7 +305,7 @@ public machine clamp(
     lo: @|simd|::Lanes<f32, 16>,
     hi: @|simd|::Lanes<f32, 16>
 ) -> |simd|::Lanes<f32, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let bounded_lo: |simd|::Lanes<f32, 16> = max(input, lo);
     min(@bounded_lo, hi)
@@ -394,7 +395,7 @@ public machine select(
 public machine reduce_sum(
     input: @|simd|::Lanes<f32, 16>
 ) -> f32
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     let lo: |simd|::Lanes<f32, 8> = low(input);
     let hi: |simd|::Lanes<f32, 8> = high(input);

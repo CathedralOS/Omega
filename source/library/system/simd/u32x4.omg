@@ -215,7 +215,7 @@ public machine wrapping_mul(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let l: [i32; 4] = to_i32_array(left);
     let r: [i32; 4] = to_i32_array(right);
@@ -245,7 +245,7 @@ public machine cmp_gt(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |mask|::Mask<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let le: |mask|::Mask<u32, 4> = cmp_le(left, right);
     |mask|::not_u32x4(@le)
@@ -255,7 +255,7 @@ public machine cmp_lt(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |mask|::Mask<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     cmp_gt(right, left)
 }
@@ -264,7 +264,7 @@ public machine cmp_ge(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |mask|::Mask<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable lo: [u32; 4];
     mutable out: [u32; 4];
@@ -277,7 +277,7 @@ public machine cmp_le(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |mask|::Mask<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable hi: [u32; 4];
     mutable out: [u32; 4];
@@ -298,7 +298,7 @@ public machine min(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u32; 4];
     asm { vpminud out, left.values, right.values }
@@ -309,7 +309,7 @@ public machine max(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u32; 4];
     asm { vpmaxud out, left.values, right.values }
@@ -321,7 +321,7 @@ public machine clamp(
     lo: @|simd|::Lanes<u32, 4>,
     hi: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let bounded_lo: |simd|::Lanes<u32, 4> = max(input, lo);
     min(@bounded_lo, hi)

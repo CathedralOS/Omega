@@ -1147,7 +1147,7 @@ public machine vminq_s8(
     a: @Int8x16,
     b: @Int8x16
 ) -> Int8x16
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
@@ -1161,7 +1161,7 @@ public machine vmaxq_s8(
     a: @Int8x16,
     b: @Int8x16
 ) -> Int8x16
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
@@ -1174,7 +1174,7 @@ public machine vmaxq_s8(
 public machine vabsq_s8(
     a: @Int8x16
 ) -> Int8x16
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     mutable out: [u8; 16];
@@ -1223,7 +1223,7 @@ public machine vqtbl1q_u8(
     table: @Uint8x16,
     indices: @Uint8x16
 ) -> Uint8x16
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpshufb out, table.lanes, indices.lanes }
@@ -1235,7 +1235,7 @@ public machine vtbl2q_u8(
     t1: @Uint8x16,
     indices: @Uint8x16
 ) -> Uint8x16
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vtbl2_u8x16 out, t0.lanes, t1.lanes, indices.lanes }
@@ -1326,7 +1326,7 @@ public machine vqrdmulhq_s16(
     a: @Int16x8,
     b: @Int16x8
 ) -> Int16x8
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [i16; 8];
     asm { vpmulhrsw out, a.lanes, b.lanes }
@@ -1369,7 +1369,7 @@ public machine vmadd_s16_s32(
 public machine vabsq_s16(
     a: @Int16x8
 ) -> Int16x8
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [i16; 8];
     asm { vpabsw out, a.lanes }
@@ -1407,7 +1407,7 @@ public machine vminq_u16(
     a: @Uint16x8,
     b: @Uint16x8
 ) -> Uint16x8
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
@@ -1421,7 +1421,7 @@ public machine vmaxq_u16(
     a: @Uint16x8,
     b: @Uint16x8
 ) -> Uint16x8
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
@@ -1560,7 +1560,7 @@ public machine vmulq_s32(
     a: @Int32x4,
     b: @Int32x4
 ) -> Int32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
     asm { vpmulld out, a.lanes, b.lanes }
@@ -1571,7 +1571,7 @@ public machine vminq_s32(
     a: @Int32x4,
     b: @Int32x4
 ) -> Int32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
     asm { vpminsd out, a.lanes, b.lanes }
@@ -1582,7 +1582,7 @@ public machine vmaxq_s32(
     a: @Int32x4,
     b: @Int32x4
 ) -> Int32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
     asm { vpmaxsd out, a.lanes, b.lanes }
@@ -1593,7 +1593,7 @@ public machine vminq_u32(
     a: @Uint32x4,
     b: @Uint32x4
 ) -> Uint32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u32; 4];
     asm { vpminud out, a.lanes, b.lanes }
@@ -1604,7 +1604,7 @@ public machine vmaxq_u32(
     a: @Uint32x4,
     b: @Uint32x4
 ) -> Uint32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u32; 4];
     asm { vpmaxud out, a.lanes, b.lanes }
@@ -1614,7 +1614,7 @@ public machine vmaxq_u32(
 public machine vabsq_s32(
     a: @Int32x4
 ) -> Int32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [i32; 4];
     asm { vpabsd out, a.lanes }
@@ -1700,7 +1700,7 @@ public machine vceqq_u64(
     a: @Uint64x2,
     b: @Uint64x2
 ) -> Uint64x2
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u64; 2];
     asm { vpcmpeqq out, a.lanes, b.lanes }
@@ -1711,7 +1711,7 @@ public machine vceqq_s64(
     a: @Int64x2,
     b: @Int64x2
 ) -> Uint64x2
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let ua: Uint64x2 = vreinterpretq_u64_s64(a);
     let ub: Uint64x2 = vreinterpretq_u64_s64(b);
@@ -1722,7 +1722,7 @@ public machine vcgtq_s64(
     a: @Int64x2,
     b: @Int64x2
 ) -> Uint64x2
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
 {
     let ua: Uint64x2 = vreinterpretq_u64_s64(a);
     let ub: Uint64x2 = vreinterpretq_u64_s64(b);
@@ -1993,7 +1993,7 @@ public machine vfmaq_f32(
     a: @Float32x4,
     b: @Float32x4
 ) -> Float32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable out: [f32; 4];
     asm { vfmaddps out, a.lanes, b.lanes, acc.lanes }
@@ -2006,7 +2006,7 @@ public machine vfmaq_f64(
     a: @Float64x2,
     b: @Float64x2
 ) -> Float64x2
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable out: [f64; 2];
     asm { vfmaddpd out, a.lanes, b.lanes, acc.lanes }
@@ -2050,7 +2050,7 @@ public machine vextq_u8<const Count: u64>(
     b: @Uint8x16
 ) -> Uint8x16
     requires Count < 16u64
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpalignr out, b.lanes, a.lanes, Count }
@@ -2063,7 +2063,7 @@ public machine vextq_s8<const Count: u64>(
     b: @Int8x16
 ) -> Int8x16
     requires Count < 16u64
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);

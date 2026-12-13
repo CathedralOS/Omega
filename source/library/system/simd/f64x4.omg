@@ -126,7 +126,7 @@ public machine fma(
     b: @|simd|::Lanes<f64, 4>,
     c: @|simd|::Lanes<f64, 4>
 ) -> |simd|::Lanes<f64, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     let a0: |simd|::Lanes<f64, 2> = low(a);
     let b0: |simd|::Lanes<f64, 2> = low(b);

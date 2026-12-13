@@ -206,7 +206,7 @@ public machine cmp_eq(
     left: @|simd|::Lanes<u64, 8>,
     right: @|simd|::Lanes<u64, 8>
 ) -> |mask|::Mask<u64, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let l0: |simd|::Lanes<u64, 4> = low(left);
     let r0: |simd|::Lanes<u64, 4> = low(right);
@@ -221,7 +221,7 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u64, 8>,
     right: @|simd|::Lanes<u64, 8>
 ) -> |mask|::Mask<u64, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let eq: |mask|::Mask<u64, 8> = cmp_eq(left, right);
     |mask|::not_u64x8(@eq)

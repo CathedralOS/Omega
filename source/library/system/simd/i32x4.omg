@@ -117,7 +117,7 @@ public machine wrapping_mul(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i32; 4];
     asm { vpmulld values, left.values, right.values }
@@ -134,7 +134,7 @@ public machine wrapping_neg(
 public machine wrapping_abs(
     input: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable values: [i32; 4];
     asm { vpabsd values, input.values }
@@ -229,7 +229,7 @@ public machine rounding_shift_right_arithmetic<const Count: u64>(
 public machine widen_i16x4(
     input: @[i16; 4]
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i32; 4];
     asm { vpmovsxwd_low4 values, input }
@@ -370,7 +370,7 @@ public machine min(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
     asm { vpminsd out, left.values, right.values }
@@ -381,7 +381,7 @@ public machine max(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
     asm { vpmaxsd out, left.values, right.values }
@@ -393,7 +393,7 @@ public machine clamp(
     lo: @|simd|::Lanes<i32, 4>,
     hi: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let bounded_lo: |simd|::Lanes<i32, 4> = max(input, lo);
     min(@bounded_lo, hi)
@@ -610,7 +610,7 @@ public machine dot_add_u8_i8_x16(
     a: @[u8; 16],
     b: @[i8; 16]
 ) -> |simd|::Lanes<i32, 4>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable values: [i32; 4];
     asm { vusdot_add values, a, b, acc.values }
