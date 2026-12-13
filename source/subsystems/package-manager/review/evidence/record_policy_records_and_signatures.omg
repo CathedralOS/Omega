@@ -1,0 +1,390 @@
+// Policy record projections, calling lifetime scope & target validation,
+// terminal-permission service-parameter identity matching, representation
+// movement/placement records, and external/public signature records.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{baseline/getters.rs,calling/*,package/{package.rs,boundary_policy.rs,callable_policy/getters.rs,providers.rs,provider_policy/{methods.rs,plans.rs},terminal_permissions/generics.rs},public_policy/{declarations.rs,getters.rs,public_policy.rs,validation/signatures.rs},representation/{mod.rs,movement.rs,policy.rs,target.rs},signatures/*}` 1:1.
+
+use encode_callable_and_calling.omg as enc;
+
+// Boundary value classes (`record/representation/movement.rs`).
+public const VALUE_CLASS_BORROWED_SCALAR_REF: u8 = 0u8;
+public const VALUE_CLASS_INTEGER_AGGREGATE: u8 = 1u8;
+public const VALUE_CLASS_INTEGER: u8 = 2u8;
+public const VALUE_CLASS_FLOAT: u8 = 3u8;
+public const VALUE_CLASS_BORROWED_REF: u8 = 4u8;
+public const VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE: u8 = 5u8;
+public const VALUE_CLASS_SYSTEM_V_AGGREGATE: u8 = 6u8;
+
+public const SYSV_EIGHTBYTE_INTEGER: u8 = 0u8;
+public const SYSV_EIGHTBYTE_SSE: u8 = 1u8;
+
+public const INDIRECT_PTR_REGISTER: u8 = 0u8;
+public const INDIRECT_PTR_STACK: u8 = 1u8;
+
+public const VALUE_LOC_REGISTER: u8 = 0u8;
+public const VALUE_LOC_STACK: u8 = 1u8;
+public const VALUE_LOC_INDIRECT: u8 = 2u8;
+
+// Record validation status codes.
+public const RECORD_VALID_OK: u8 = 0u8;
+public const RECORD_ERR_LIFETIME_SCOPE_OVERFLOW: u8 = 1u8;
+public const RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH: u8 = 2u8;
+public const RECORD_ERR_SERVICE_PARAM_IDENTITY_MISMATCH: u8 = 3u8;
+public const RECORD_ERR_EMPTY_BUFFER: u8 = 4u8;
+public const RECORD_ERR_INVALID_TARGET_ALIGNMENT: u8 = 5u8;
+public const RECORD_ERR_UNRESOLVED_DECLARATION: u8 = 6u8;
+
+public data BoundaryValueShapeRecord [copy] {
+    value_class: u8;
+    hfa_member_count: u8;
+    sysv_first_class: u8;
+    sysv_second_class: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data BoundaryValueLocationRecord [copy] {
+    location_kind: u8;
+    register_code: u16;
+    stack_byte_offset: u32;
+    value_byte_offset: u32;
+    has_copy_stack_offset: bool;
+    copy_stack_byte_offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data CallingLifetimeScopeResult [copy] {
+    status: u8;
+    outer_lifetime_count: u32;
+    total_lifetime_count: u32;
+}
+
+public data CallingPlanLifetimeHeader [copy] {
+    boundary_lifetime_parameter_count: u32;
+    application_lifetime_parameter_count: u32;
+    requirement_lifetime_parameter_count: u32;
+}
+
+public data RepresentationTargetSummary [copy] {
+    target_profile_code: u8;
+    pointer_byte_size: u32;
+    pointer_alignment: u32;
+    max_scalar_alignment: u32;
+}
+
+public data BaselineSummaryCounts [copy] {
+    schema_version: u16;
+    public_declaration_count: u64;
+    callable_count: u64;
+    provider_plan_count: u64;
+    provider_family_count: u64;
+    terminal_service_count: u64;
+    external_supply_count: u64;
+    restricted_build_count: u64;
+}
+
+public data TerminalServiceMethodHeader [copy] {
+    schema_lifetime_parameter_count: u32;
+    application_lifetime_parameter_count: u32;
+    schema_argument_count: u64;
+    calling_plan_count: u64;
+    parameter_count: u64;
+    has_result: bool;
+}
+
+public data ServiceParameterFormatResult [copy] {
+    ok: bool;
+    written_length: u64;
+}
+
+// --- `record/calling/application.rs` (`lifetime_scope`) ---
+
+public machine calling_plan_lifetime_scope(
+    plan: CallingPlanLifetimeHeader
+) -> CallingLifetimeScopeResult
+    reaches none
+{
+    let outer_wide: u64 = (plan.boundary_lifetime_parameter_count as u64) + (plan.application_lifetime_parameter_count as u64);
+    let total_wide: u64 = outer_wide + (plan.requirement_lifetime_parameter_count as u64);
+    match total_wide > 4294967295u64 {
+        true -> CallingLifetimeScopeResult {
+                status: RECORD_ERR_LIFETIME_SCOPE_OVERFLOW,
+                outer_lifetime_count: 0u32,
+                total_lifetime_count: 0u32
+            },
+        false -> CallingLifetimeScopeResult {
+                status: RECORD_VALID_OK,
+                outer_lifetime_count: outer_wide as u32,
+                total_lifetime_count: total_wide as u32
+            }
+    }
+}
+
+// --- `record/representation/target.rs` & `movement.rs` ---
+
+public machine is_power_of_two_u32(
+    value: u32
+) -> bool
+    reaches none
+{
+    value > 0u32 && (value & (value - 1u32)) == 0u32
+}
+
+public machine validate_representation_target_summary(
+    summary: RepresentationTargetSummary
+) -> u8
+    reaches none
+{
+    let valid_pointer: bool = (summary.pointer_byte_size == 4u32 || summary.pointer_byte_size == 8u32) && summary.pointer_alignment == summary.pointer_byte_size;
+    let valid_max_align: bool = is_power_of_two_u32(summary.max_scalar_alignment) && summary.max_scalar_alignment >= summary.pointer_alignment;
+    match valid_pointer && valid_max_align {
+        true -> RECORD_VALID_OK,
+        false -> RECORD_ERR_INVALID_TARGET_ALIGNMENT
+    }
+}
+
+public machine validate_boundary_value_shape(
+    shape: BoundaryValueShapeRecord
+) -> u8
+    reaches none
+{
+    let align_ok: bool = is_power_of_two_u32(shape.alignment as u32);
+    let class_ok: bool = match shape.value_class {
+        5u8 -> shape.hfa_member_count >= 1u8 && shape.hfa_member_count <= 4u8,
+        6u8 -> shape.sysv_first_class <= SYSV_EIGHTBYTE_SSE && shape.sysv_second_class <= SYSV_EIGHTBYTE_SSE,
+        _ -> shape.value_class <= VALUE_CLASS_SYSTEM_V_AGGREGATE
+    };
+    match align_ok && class_ok {
+        true -> RECORD_VALID_OK,
+        false -> RECORD_ERR_INVALID_TARGET_ALIGNMENT
+    }
+}
+
+// --- `record/package/terminal_permissions/generics.rs` ---
+// Formats exact framed identity:
+//   "signature-type(named(name(service-parameter:<ordinal>)),named)"
+// using the same framed identity grammar as `record::write_framed_identity`.
+
+machine append_slice(
+    output_buffer: @mutable [u8],
+    write_offset: u64,
+    source_bytes: @[u8]
+) -> ServiceParameterFormatResult
+    reaches none
+{
+    match write_offset <= output_buffer.length && source_bytes.length <= output_buffer.length - write_offset {
+        false -> ServiceParameterFormatResult { ok: false, written_length: write_offset },
+        true -> {
+            copy_loop(output_buffer, write_offset, source_bytes, 0u64);
+            ServiceParameterFormatResult { ok: true, written_length: write_offset + source_bytes.length }
+        }
+    }
+
+    machine copy_loop(
+        inner_output: @mutable [u8],
+        base_offset: u64,
+        inner_source: @[u8],
+        byte_index: u64
+    )
+        requires base_offset <= inner_output.length && inner_source.length <= inner_output.length - base_offset && byte_index <= inner_source.length
+        terminates by inner_source.length - byte_index
+        reaches none
+    {
+        match byte_index == inner_source.length {
+            true -> {},
+            false -> {
+                inner_output[base_offset + byte_index] = inner_source[byte_index];
+                copy_loop(inner_output, base_offset, inner_source, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_decimal_u64(
+    output_buffer: @mutable [u8],
+    write_offset: u64,
+    value: u64
+) -> ServiceParameterFormatResult
+    reaches none
+{
+    mutable digits: [u8; 20];
+    let digit_count: u64 = extract_digits(value, @mutable digits, 0u64);
+    match digit_count <= 20u64 && write_offset <= output_buffer.length && digit_count <= output_buffer.length - write_offset {
+        false -> ServiceParameterFormatResult { ok: false, written_length: write_offset },
+        true -> {
+            write_reversed(output_buffer, write_offset, @digits, digit_count, 0u64);
+            ServiceParameterFormatResult { ok: true, written_length: write_offset + digit_count }
+        }
+    }
+
+    machine extract_digits(
+        remaining_value: u64,
+        digit_buffer: @mutable [u8; 20],
+        count: u64
+    ) -> u64
+        requires count <= 20u64
+        terminates by 20u64 - count
+        reaches none
+    {
+        match count == 20u64 {
+            true -> count,
+            false -> {
+                let remainder_digit: u8 = ((remaining_value % 10u64) as u8) + 48u8;
+                digit_buffer[count] = remainder_digit;
+                let quotient: u64 = remaining_value / 10u64;
+                match quotient == 0u64 {
+                    true -> count + 1u64,
+                    false -> extract_digits(quotient, digit_buffer, count + 1u64)
+                }
+            }
+        }
+    }
+
+    machine write_reversed(
+        inner_output: @mutable [u8],
+        base_offset: u64,
+        digit_buffer: @[u8; 20],
+        total_digits: u64,
+        step_index: u64
+    )
+        requires total_digits <= 20u64 && base_offset <= inner_output.length && total_digits <= inner_output.length - base_offset && step_index <= total_digits
+        terminates by total_digits - step_index
+        reaches none
+    {
+        match step_index == total_digits {
+            true -> {},
+            false -> {
+                inner_output[base_offset + step_index] = digit_buffer[total_digits - 1u64 - step_index];
+                write_reversed(inner_output, base_offset, digit_buffer, total_digits, step_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine format_service_parameter_identity(
+    ordinal: u64,
+    output_buffer: @mutable [u8]
+) -> ServiceParameterFormatResult
+    reaches none
+{
+    let step_one: ServiceParameterFormatResult = append_slice(output_buffer, 0u64, "signature-type(named(name(service-parameter:");
+    match !step_one.ok {
+        true -> step_one,
+        false -> {
+            let step_two: ServiceParameterFormatResult = append_decimal_u64(output_buffer, step_one.written_length, ordinal);
+            match !step_two.ok {
+                true -> step_two,
+                false -> append_slice(output_buffer, step_two.written_length, ")),named)")
+            }
+        }
+    }
+}
+
+public machine matches_service_parameter_identity(
+    candidate_bytes: @[u8],
+    ordinal: u64
+) -> bool
+    reaches none
+{
+    mutable expected_buffer: [u8; 96];
+    let formatted: ServiceParameterFormatResult = format_service_parameter_identity(ordinal, @mutable expected_buffer[0u64..96u64]);
+    match formatted.ok && formatted.written_length == candidate_bytes.length && formatted.written_length <= 96u64 {
+        false -> false,
+        true -> bytes_equal(candidate_bytes, @expected_buffer[0u64..formatted.written_length], 0u64)
+    }
+
+    machine bytes_equal(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        terminates by left.length - byte_index
+        reaches none
+    {
+        match byte_index == left.length {
+            true -> true,
+            false ->
+                match left[byte_index] == right[byte_index] {
+                    false -> false,
+                    true -> bytes_equal(left, right, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_terminal_service_method_telescope(
+    service_lifetime_count: u32,
+    service_static_param_count: u64,
+    method_header: TerminalServiceMethodHeader,
+    schema_lifetime_arguments: @[u32],
+    parameter_identities_match: bool,
+    result_identity_matches: bool
+) -> u8
+    reaches none
+{
+    let counts_match: bool = method_header.schema_lifetime_parameter_count == service_lifetime_count && method_header.application_lifetime_parameter_count == 0u32
+        && method_header.schema_argument_count == service_static_param_count && !(service_static_param_count > 0u64 && method_header.calling_plan_count > 0u64)
+        && parameter_identities_match && result_identity_matches;
+    match !counts_match || schema_lifetime_arguments.length != (service_lifetime_count as u64) {
+        true -> RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH,
+        false ->
+            match is_identity_lifetime_sequence(schema_lifetime_arguments, 0u64) {
+                true -> RECORD_VALID_OK,
+                false -> RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH
+            }
+    }
+
+    machine is_identity_lifetime_sequence(
+        lifetimes: @[u32],
+        position_index: u64
+    ) -> bool
+        requires position_index <= lifetimes.length
+        terminates by lifetimes.length - position_index
+        reaches none
+    {
+        match position_index == lifetimes.length {
+            true -> true,
+            false ->
+                match (lifetimes[position_index] as u64) == position_index {
+                    false -> false,
+                    true -> is_identity_lifetime_sequence(lifetimes, position_index + 1u64)
+                }
+        }
+    }
+}
+
+// --- `record/baseline/getters.rs` & `record/signatures/*` ---
+
+machine saturating_add_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64
+    reaches none
+{
+    match right_value <= 18446744073709551615u64 - left_value {
+        true -> left_value + right_value,
+        false -> 18446744073709551615u64
+    }
+}
+
+public machine baseline_total_policy_entries(
+    counts: BaselineSummaryCounts
+) -> u64
+    reaches none
+{
+    let total_one: u64 = saturating_add_u64(counts.public_declaration_count, counts.callable_count);
+    let total_two: u64 = saturating_add_u64(total_one, counts.provider_plan_count);
+    let total_three: u64 = saturating_add_u64(total_two, counts.provider_family_count);
+    let total_four: u64 = saturating_add_u64(total_three, counts.terminal_service_count);
+    let total_five: u64 = saturating_add_u64(total_four, counts.external_supply_count);
+    saturating_add_u64(total_five, counts.restricted_build_count)
+}
+
+public machine nominal_identity_is_resolved(
+    identity: |enc|::NominalIdentityRecord
+) -> bool
+    reaches none
+{
+    (identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE) && identity.path_length > 0u64
+}

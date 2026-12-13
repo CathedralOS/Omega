@@ -1,0 +1,728 @@
+// Source-acquisition facade: retained storage lanes & framed-byte decoding,
+// sealed Git command error projection & output budget reconciliation, retained
+// Git snapshot verification, exact-object `cat-file --batch-check` OID &
+// protocol parsing, exact-revision acquisition modes, canonical LE digest
+// framing & hex encoding, and local/resolved tree observation records.
+// Mirrors `source-rust/subsystems/package-manager/source-acquisition/{source_acquisition.rs,git/git_command/git_command.rs,git/cache/snapshots.rs,git/objects/batch/availability.rs,git/resolution/exact_revision.rs,identity/digest.rs,local/resolution_observations.rs,tree/resolved_tree.rs}` 1:1.
+// --- Source acquisition status & error projections (`source_acquisition.rs`, `git_command.rs`) ---
+
+public const ACQ_OK: u8 = 0u8;
+public const ACQ_ERR_GIT_UNAVAILABLE: u8 = 1u8;
+public const ACQ_ERR_STORAGE_REPLACED: u8 = 2u8;
+public const ACQ_ERR_OUTSIDE_RETAINED_PARENT: u8 = 3u8;
+public const ACQ_ERR_GIT_COMMAND: u8 = 4u8;
+public const ACQ_ERR_GIT_OUTPUT_OVERFLOW: u8 = 5u8;
+public const ACQ_ERR_GIT_AGGREGATE_OUTPUT_LIMIT: u8 = 6u8;
+public const ACQ_ERR_GIT_TIMED_OUT: u8 = 7u8;
+public const ACQ_ERR_GIT_CLEANUP_FAILED: u8 = 8u8;
+public const ACQ_ERR_GIT_BOUNDARY_INVALID: u8 = 9u8;
+public const ACQ_ERR_CACHE_INVALID: u8 = 10u8;
+public const ACQ_ERR_OBJECT_INVALID: u8 = 11u8;
+public const ACQ_ERR_TRUNCATED_FRAME: u8 = 12u8;
+public const ACQ_ERR_BUFFER_FULL: u8 = 13u8;
+
+// `BoundedProcessRunError` tags (`git_command.rs::project_error`).
+public const PROC_ERR_SPAWN: u8 = 0u8;
+public const PROC_ERR_WORKER_SPAWN: u8 = 1u8;
+public const PROC_ERR_STREAM_CAPTURE: u8 = 2u8;
+public const PROC_ERR_INPUT_TRANSFER: u8 = 3u8;
+public const PROC_ERR_OUTPUT_OVERFLOW: u8 = 4u8;
+public const PROC_ERR_AGGREGATE_OUTPUT_OVERFLOW: u8 = 5u8;
+public const PROC_ERR_TIMED_OUT: u8 = 6u8;
+public const PROC_ERR_WAIT: u8 = 7u8;
+public const PROC_ERR_CLEANUP: u8 = 8u8;
+public const PROC_ERR_FINALIZE: u8 = 9u8;
+public const PROC_ERR_INVALID_LIMITS: u8 = 10u8;
+public const PROC_ERR_WORKERS_ENDED_EARLY: u8 = 11u8;
+
+// Exact Git object availability (`git/objects/batch/availability.rs`).
+public const MAXIMUM_BATCH_CHECK_RESPONSE_BYTES: u64 = 93u64;
+
+public const GIT_OBJ_COMMIT: u8 = 0u8;
+public const GIT_OBJ_TREE: u8 = 1u8;
+public const GIT_OBJ_BLOB: u8 = 2u8;
+public const GIT_OBJ_TAG: u8 = 3u8;
+
+public const GIT_AVAIL_PRESENT: u8 = 0u8;
+public const GIT_AVAIL_MISSING: u8 = 1u8;
+
+// Exact revision acquisition modes (`git/resolution/exact_revision.rs`).
+public const EXACT_REV_OFFLINE: u8 = 0u8;
+public const EXACT_REV_ALLOW_FETCH: u8 = 1u8;
+
+// Verified package source entry kinds (`tree/resolved_tree.rs`).
+public const TREE_ENTRY_DIRECTORY: u8 = 0u8;
+public const TREE_ENTRY_FILE: u8 = 1u8;
+public const TREE_ENTRY_SYMLINK: u8 = 2u8;
+
+// Snapshot publication check (`git/cache/snapshots.rs`).
+public const SNAPSHOT_ABSENT: u8 = 0u8;
+public const SNAPSHOT_PRESENT: u8 = 1u8;
+public const SNAPSHOT_ERR_NOT_CONCRETE_DIR: u8 = 2u8;
+public const SNAPSHOT_ERR_IDENTITY_DRIFT: u8 = 3u8;
+
+public data SourceResolverCustodyState [copy] {
+    root_identity_ok: bool;
+    git_lane_ok: bool;
+    git_lane_parent_ok: bool;
+    workspace_lane_ok: bool;
+    workspace_lane_parent_ok: bool;
+    external_local_lane_ok: bool;
+    external_local_lane_parent_ok: bool;
+    has_primary_git: bool;
+}
+
+public data FramedSliceDecodeResult [copy] {
+    status: u8;
+    payload_start: u64;
+    payload_length: u64;
+    next_offset: u64;
+}
+
+public data ExactObjectAvailabilityResult [copy] {
+    status: u8;
+    availability_kind: u8;
+    object_kind: u8;
+    object_size: u64;
+}
+
+public data DigestFrameWriteResult [copy] {
+    status: u8;
+    written_length: u64;
+}
+
+public data ResolvedSourceTreeRecord [copy] {
+    root_path_id: u64;
+    file_count: u64;
+    byte_count: u64;
+    content_identity_digest: [u8; 32];
+}
+
+public data LocalResolutionObservationRecord [copy] {
+    schema_version: u32;
+    identity_digest: [u8; 32];
+    custody_identity_digest: [u8; 32];
+}
+
+public data ResolvedLocalSnapshotRecord [copy] {
+    requested_root_id: u64;
+    canonical_live_root_id: u64;
+    snapshot_root_id: u64;
+    normalized: ResolvedSourceTreeRecord;
+    observation: LocalResolutionObservationRecord;
+}
+
+public data VerifiedSourceEntryHeader [copy] {
+    entry_kind: u8;
+    relative_path_start: u64;
+    relative_path_length: u64;
+    payload_length: u64;
+    is_executable: bool;
+}
+
+// --- `source_acquisition.rs` ---
+
+public machine git_sources_lane_name(
+) -> @[u8]
+    reaches none
+{
+    "git-sources"
+}
+
+public machine workspace_members_lane_name(
+) -> @[u8]
+    reaches none
+{
+    "workspace-members"
+}
+
+public machine external_local_sources_lane_name(
+) -> @[u8]
+    reaches none
+{
+    "external-local-sources"
+}
+
+public machine resolver_require_primary_git(
+    state: SourceResolverCustodyState
+) -> u8
+    reaches none
+{
+    match state.has_primary_git {
+        true -> ACQ_OK,
+        false -> ACQ_ERR_GIT_UNAVAILABLE
+    }
+}
+
+public machine resolver_verify_path_identity(
+    state: SourceResolverCustodyState,
+    enforce_sibling_parent: bool
+) -> u8
+    reaches none
+{
+    match !state.root_identity_ok {
+        true -> ACQ_ERR_STORAGE_REPLACED,
+        false ->
+            match !state.git_lane_ok || !state.workspace_lane_ok || !state.external_local_lane_ok {
+                true -> ACQ_ERR_STORAGE_REPLACED,
+                false ->
+                    match enforce_sibling_parent && (!state.git_lane_parent_ok || !state.workspace_lane_parent_ok || !state.external_local_lane_parent_ok) {
+                        true -> ACQ_ERR_OUTSIDE_RETAINED_PARENT,
+                        false -> ACQ_OK
+                    }
+            }
+    }
+}
+
+machine read_u64_le_window(
+    window: @[u8]
+) -> u64
+    requires window.length >= 8u64
+    reaches none
+{
+    (window[0u64] as u64) | ((window[1u64] as u64) << 8u64) | ((window[2u64] as u64) << 16u64) | ((window[3u64] as u64) << 24u64) | ((window[4u64] as u64) << 32u64) | ((window[5u64] as u64) << 40u64) | ((window[6u64] as u64) << 48u64) | ((window[7u64] as u64) << 56u64)
+}
+
+public machine take_framed_bytes_le(
+    input_bytes: @[u8],
+    offset: u64
+) -> FramedSliceDecodeResult
+    reaches none
+{
+    let total_len: u64 = input_bytes.length;
+    match offset <= total_len {
+        false -> FramedSliceDecodeResult {
+                status: ACQ_ERR_TRUNCATED_FRAME,
+                payload_start: 0u64,
+                payload_length: 0u64,
+                next_offset: offset
+            },
+        true ->
+            match 8u64 <= total_len - offset {
+                false -> FramedSliceDecodeResult {
+                        status: ACQ_ERR_TRUNCATED_FRAME,
+                        payload_start: 0u64,
+                        payload_length: 0u64,
+                        next_offset: offset
+                    },
+                true -> {
+                    let body_start: u64 = offset + 8u64;
+                    let payload_len: u64 = read_u64_le_window(@input_bytes[offset..body_start]);
+                    match payload_len <= total_len - body_start {
+                        false -> FramedSliceDecodeResult {
+                                status: ACQ_ERR_TRUNCATED_FRAME,
+                                payload_start: 0u64,
+                                payload_length: 0u64,
+                                next_offset: offset
+                            },
+                        true ->
+                            match payload_len <= 18446744073709551615u64 - body_start {
+                                false ->
+                                    FramedSliceDecodeResult {
+                                        status: ACQ_ERR_TRUNCATED_FRAME,
+                                        payload_start: 0u64,
+                                        payload_length: 0u64,
+                                        next_offset: offset
+                                    },
+                                true ->
+                                    FramedSliceDecodeResult {
+                                        status: ACQ_OK,
+                                        payload_start: body_start,
+                                        payload_length: payload_len,
+                                        next_offset: body_start + payload_len
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// --- `git/git_command/git_command.rs` ---
+
+public machine project_bounded_process_error(
+    process_error_kind: u8
+) -> u8
+    reaches none
+{
+    match process_error_kind {
+        0u8 -> ACQ_ERR_GIT_COMMAND,
+        1u8 -> ACQ_ERR_GIT_COMMAND,
+        2u8 -> ACQ_ERR_GIT_COMMAND,
+        3u8 -> ACQ_ERR_GIT_COMMAND,
+        4u8 -> ACQ_ERR_GIT_OUTPUT_OVERFLOW,
+        5u8 -> ACQ_ERR_GIT_AGGREGATE_OUTPUT_LIMIT,
+        6u8 -> ACQ_ERR_GIT_TIMED_OUT,
+        7u8 -> ACQ_ERR_GIT_COMMAND,
+        8u8 -> ACQ_ERR_GIT_CLEANUP_FAILED,
+        9u8 -> ACQ_ERR_GIT_BOUNDARY_INVALID,
+        10u8 -> ACQ_ERR_GIT_BOUNDARY_INVALID,
+        11u8 -> ACQ_ERR_GIT_COMMAND,
+        _ -> ACQ_ERR_GIT_COMMAND
+    }
+}
+
+public machine check_git_exit_status(
+    exit_success: bool,
+    budget_status: u8
+) -> u8
+    reaches none
+{
+    match !exit_success {
+        true -> ACQ_ERR_GIT_COMMAND,
+        false -> budget_status
+    }
+}
+
+// --- `git/cache/snapshots.rs` ---
+
+public machine check_retained_snapshot_publication(
+    directory_identity_ok: bool,
+    entry_exists: bool,
+    entry_is_symlink: bool,
+    entry_is_directory: bool
+) -> u8
+    reaches none
+{
+    match !directory_identity_ok {
+        true -> SNAPSHOT_ERR_IDENTITY_DRIFT,
+        false ->
+            match !entry_exists {
+                true -> SNAPSHOT_ABSENT,
+                false ->
+                    match entry_is_symlink || !entry_is_directory {
+                        true -> SNAPSHOT_ERR_NOT_CONCRETE_DIR,
+                        false -> SNAPSHOT_PRESENT
+                    }
+            }
+    }
+}
+
+// --- `git/objects/batch/availability.rs` ---
+
+public machine validate_requested_git_oid(
+    oid_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    match oid_bytes.length != 40u64 && oid_bytes.length != 64u64 {
+        true -> ACQ_ERR_OBJECT_INVALID,
+        false -> scan_hex(oid_bytes, 0u64)
+    }
+
+    machine scan_hex(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches none
+    {
+        match byte_index == bytes.length {
+            true -> ACQ_OK,
+            false -> {
+                let current_byte: u8 = bytes[byte_index];
+                let is_canonical_lower_hex: bool = (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8);
+                match is_canonical_lower_hex {
+                    false -> ACQ_ERR_OBJECT_INVALID,
+                    true -> scan_hex(bytes, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine slice_matches(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        left_slice: @[u8],
+        right_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_slice.length == right_slice.length && byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index
+        reaches none
+    {
+        match byte_index == left_slice.length {
+            true -> true,
+            false ->
+                match left_slice[byte_index] == right_slice[byte_index] {
+                    false -> false,
+                    true -> compare_loop(left_slice, right_slice, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+machine find_byte(
+    bytes: @[u8],
+    start_offset: u64,
+    needle: u8
+) -> u64
+    requires start_offset <= bytes.length
+    reaches none
+{
+    scan_loop(bytes, start_offset, needle)
+
+    machine scan_loop(
+        slice: @[u8],
+        byte_index: u64,
+        target: u8
+    ) -> u64
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index
+        reaches none
+    {
+        match byte_index == slice.length {
+            true -> slice.length,
+            false ->
+                match slice[byte_index] == target {
+                    true -> byte_index,
+                    false -> scan_loop(slice, byte_index + 1u64, target)
+                }
+        }
+    }
+}
+
+public data DecimalParseResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine parse_decimal_u64(
+    digits: @[u8]
+) -> DecimalParseResult
+    reaches none
+{
+    match digits.length == 0u64 || digits.length > 20u64 {
+        true -> DecimalParseResult { ok: false, value: 0u64 },
+        false -> parse_loop(digits, 0u64, 0u64)
+    }
+
+    machine parse_loop(
+        slice: @[u8],
+        byte_index: u64,
+        accumulated: u64
+    ) -> DecimalParseResult
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index
+        reaches none
+    {
+        match byte_index == slice.length {
+            true -> DecimalParseResult { ok: true, value: accumulated },
+            false -> {
+                let current_byte: u8 = slice[byte_index];
+                match current_byte >= 48u8 && current_byte <= 57u8 {
+                    false -> DecimalParseResult { ok: false, value: 0u64 },
+                    true -> {
+                        let digit: u64 = (current_byte - 48u8) as u64;
+                        match accumulated <= 1844674407370955160u64 {
+                            true -> parse_loop(slice, byte_index + 1u64, accumulated * 10u64 + digit),
+                            false ->
+                                match accumulated == 1844674407370955161u64 && digit <= 5u64 {
+                                    true -> parse_loop(slice, byte_index + 1u64, 18446744073709551610u64 + digit),
+                                    false -> DecimalParseResult { ok: false, value: 0u64 }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parses exact `git cat-file --batch-check` stdout line:
+//   `<oid> missing\n` -> Missing (only on zero exit status!)
+//   `<oid> <commit|tree|blob|tag> <decimal-size>\n` -> Present { kind, size }
+public machine parse_batch_check_response(
+    expected_oid: @[u8],
+    exit_success: bool,
+    stdout_bytes: @[u8]
+) -> ExactObjectAvailabilityResult
+    reaches none
+{
+    let oid_status: u8 = validate_requested_git_oid(expected_oid);
+    match oid_status != ACQ_OK {
+        true -> ExactObjectAvailabilityResult {
+                status: oid_status,
+                availability_kind: 0u8,
+                object_kind: 0u8,
+                object_size: 0u64
+            },
+        false ->
+            match !exit_success {
+                true -> ExactObjectAvailabilityResult {
+                        status: ACQ_ERR_GIT_COMMAND,
+                        availability_kind: 0u8,
+                        object_kind: 0u8,
+                        object_size: 0u64
+                    },
+                false ->
+                    match expected_oid.length <= 64u64 && stdout_bytes.length >= expected_oid.length + 2u64 && stdout_bytes.length <= MAXIMUM_BATCH_CHECK_RESPONSE_BYTES {
+                        false -> ExactObjectAvailabilityResult {
+                                status: ACQ_ERR_OBJECT_INVALID,
+                                availability_kind: 0u8,
+                                object_kind: 0u8,
+                                object_size: 0u64
+                            },
+                        true ->
+                            match stdout_bytes[stdout_bytes.length - 1u64] != 10u8 {
+                                true ->
+                                    ExactObjectAvailabilityResult {
+                                        status: ACQ_ERR_OBJECT_INVALID,
+                                        availability_kind: 0u8,
+                                        object_kind: 0u8,
+                                        object_size: 0u64
+                                    },
+                                false -> {
+                                    let oid_matches: bool = slice_matches(@stdout_bytes[0u64..expected_oid.length], expected_oid);
+                                    match !oid_matches || stdout_bytes[expected_oid.length] != 32u8 {
+                                        true ->
+                                            ExactObjectAvailabilityResult {
+                                                status: ACQ_ERR_OBJECT_INVALID,
+                                                availability_kind: 0u8,
+                                                object_kind: 0u8,
+                                                object_size: 0u64
+                                            },
+                                        false -> {
+                                            let tail_start: u64 = expected_oid.length + 1u64;
+                                            let line_end: u64 = stdout_bytes.length - 1u64;
+                                            let tail_slice: @[u8] = @stdout_bytes[tail_start..line_end];
+                                            match slice_matches(tail_slice, "missing") {
+                                                true ->
+                                                    ExactObjectAvailabilityResult {
+                                                        status: ACQ_OK,
+                                                        availability_kind: GIT_AVAIL_MISSING,
+                                                        object_kind: 0u8,
+                                                        object_size: 0u64
+                                                    },
+                                                false -> {
+                                                    let space_pos: u64 = find_byte(tail_slice, 0u64, 32u8);
+                                                    match space_pos < tail_slice.length && space_pos + 1u64 < tail_slice.length {
+                                                        false ->
+                                                            ExactObjectAvailabilityResult {
+                                                                status: ACQ_ERR_OBJECT_INVALID,
+                                                                availability_kind: 0u8,
+                                                                object_kind: 0u8,
+                                                                object_size: 0u64
+                                                            },
+                                                        true -> {
+                                                            let kind_slice: @[u8] = @tail_slice[0u64..space_pos];
+                                                            let size_slice: @[u8] = @tail_slice[space_pos + 1u64..tail_slice.length];
+                                                            let parsed_size: DecimalParseResult = parse_decimal_u64(size_slice);
+                                                            match !parsed_size.ok {
+                                                                true ->
+                                                                    ExactObjectAvailabilityResult {
+                                                                        status: ACQ_ERR_OBJECT_INVALID,
+                                                                        availability_kind: 0u8,
+                                                                        object_kind: 0u8,
+                                                                        object_size: 0u64
+                                                                    },
+                                                                false ->
+                                                                    match slice_matches(kind_slice, "commit") {
+                                                                        true ->
+                                                                            ExactObjectAvailabilityResult {
+                                                                                status: ACQ_OK,
+                                                                                availability_kind: GIT_AVAIL_PRESENT,
+                                                                                object_kind: GIT_OBJ_COMMIT,
+                                                                                object_size: parsed_size.value
+                                                                            },
+                                                                        false ->
+                                                                            match slice_matches(kind_slice, "tree") {
+                                                                                true ->
+                                                                                    ExactObjectAvailabilityResult {
+                                                                                        status: ACQ_OK,
+                                                                                        availability_kind: GIT_AVAIL_PRESENT,
+                                                                                        object_kind: GIT_OBJ_TREE,
+                                                                                        object_size: parsed_size.value
+                                                                                    },
+                                                                                false ->
+                                                                                    match slice_matches(kind_slice, "blob") {
+                                                                                        true ->
+                                                                                            ExactObjectAvailabilityResult {
+                                                                                                status: ACQ_OK,
+                                                                                                availability_kind: GIT_AVAIL_PRESENT,
+                                                                                                object_kind: GIT_OBJ_BLOB,
+                                                                                                object_size: parsed_size.value
+                                                                                            },
+                                                                                        false ->
+                                                                                            match slice_matches(kind_slice, "tag") {
+                                                                                                true ->
+                                                                                                    ExactObjectAvailabilityResult {
+                                                                                                        status: ACQ_OK,
+                                                                                                        availability_kind: GIT_AVAIL_PRESENT,
+                                                                                                        object_kind: GIT_OBJ_TAG,
+                                                                                                        object_size: parsed_size.value
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    ExactObjectAvailabilityResult {
+                                                                                                        status: ACQ_ERR_OBJECT_INVALID,
+                                                                                                        availability_kind: 0u8,
+                                                                                                        object_kind: 0u8,
+                                                                                                        object_size: 0u64
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// --- `git/resolution/exact_revision.rs` ---
+
+public machine exact_revision_allows_network_fetch(
+    acquisition_mode: u8
+) -> bool
+    reaches none
+{
+    acquisition_mode == EXACT_REV_ALLOW_FETCH
+}
+
+// --- `identity/digest.rs` ---
+
+machine write_u64_le_window(
+    window: @mutable [u8],
+    value: u64
+)
+    requires window.length >= 8u64
+    reaches none
+{
+    window[0u64] = (value & 255u64) as u8;
+    window[1u64] = ((value >> 8u64) & 255u64) as u8;
+    window[2u64] = ((value >> 16u64) & 255u64) as u8;
+    window[3u64] = ((value >> 24u64) & 255u64) as u8;
+    window[4u64] = ((value >> 32u64) & 255u64) as u8;
+    window[5u64] = ((value >> 40u64) & 255u64) as u8;
+    window[6u64] = ((value >> 48u64) & 255u64) as u8;
+    window[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+public machine append_framed_bytes_le(
+    output_buffer: @mutable [u8],
+    write_offset: u64,
+    payload: @[u8]
+) -> DigestFrameWriteResult
+    reaches none
+{
+    let total_cap: u64 = output_buffer.length;
+    match write_offset <= total_cap {
+        false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
+        true ->
+            match 8u64 <= total_cap - write_offset {
+                false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
+                true -> {
+                    let body_offset: u64 = write_offset + 8u64;
+                    let payload_len: u64 = payload.length;
+                    match payload_len <= total_cap - body_offset {
+                        false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
+                        true ->
+                            match payload_len <= 18446744073709551615u64 - body_offset {
+                                false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
+                                true -> {
+                                    write_u64_le_window(@mutable output_buffer[write_offset..body_offset], payload_len);
+                                    copy_payload(output_buffer, body_offset, payload, 0u64);
+                                    DigestFrameWriteResult { status: ACQ_OK, written_length: body_offset + payload_len }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine copy_payload(
+        inner_output: @mutable [u8],
+        base_offset: u64,
+        inner_payload: @[u8],
+        byte_index: u64
+    )
+        requires base_offset <= inner_output.length && inner_payload.length <= inner_output.length - base_offset && byte_index <= inner_payload.length
+        terminates by inner_payload.length - byte_index
+        reaches none
+    {
+        match byte_index == inner_payload.length {
+            true -> {},
+            false -> {
+                inner_output[base_offset + byte_index] = inner_payload[byte_index];
+                copy_payload(inner_output, base_offset, inner_payload, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine hex_nibble(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+    reaches none
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+public machine format_lowercase_hex(
+    input_bytes: @[u8],
+    output_buffer: @mutable [u8]
+) -> DigestFrameWriteResult
+    reaches none
+{
+    match input_bytes.length <= 4611686018427387903u64 && input_bytes.length * 2u64 <= output_buffer.length {
+        false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: 0u64 },
+        true -> {
+            encode_loop(input_bytes, output_buffer, 0u64, 0u64);
+            DigestFrameWriteResult { status: ACQ_OK, written_length: input_bytes.length * 2u64 }
+        }
+    }
+
+    machine encode_loop(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64,
+        output_index: u64
+    )
+        requires byte_index <= source.length && output_index <= destination.length
+        terminates by source.length - byte_index
+        reaches none
+    {
+        match byte_index == source.length {
+            true -> {},
+            false ->
+                match output_index < destination.length {
+                    false -> {},
+                    true -> {
+                        let next_index: u64 = output_index + 1u64;
+                        match next_index < destination.length {
+                            false -> {},
+                            true -> {
+                                let current_byte: u8 = source[byte_index];
+                                destination[output_index] = hex_nibble((current_byte >> 4u8) & 15u8);
+                                destination[next_index] = hex_nibble(current_byte & 15u8);
+                                encode_loop(source, destination, byte_index + 1u64, next_index + 1u64)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}

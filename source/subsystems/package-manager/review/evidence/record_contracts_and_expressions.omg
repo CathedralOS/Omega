@@ -1,0 +1,999 @@
+// Policy record accessors, closed structural runtime-requirement expressions,
+// callable contract records, and structural/contract/proposition validation.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{accessors.rs,authority_expressions.rs,contracts/*,package/callable_policy/validation/{structural.rs,signature_contracts.rs,signature_expressions.rs,signature_parameters.rs}}` 1:1.
+
+use encode_callable_and_calling.omg as enc;
+use encode_public_providers_and_values.omg as epv;
+
+// Validation status codes.
+public const STRUCT_VALID_OK: u8 = 0u8;
+public const STRUCT_ERR_NESTING_LIMIT: u8 = 1u8;
+public const STRUCT_ERR_PRIVATE_LOCAL: u8 = 2u8;
+public const STRUCT_ERR_PRIVATE_RUNTIME_INDEX: u8 = 3u8;
+public const STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS: u8 = 4u8;
+public const STRUCT_ERR_NON_FLOAT_IEEE_TYPE: u8 = 5u8;
+public const STRUCT_ERR_EMPTY_CASE: u8 = 6u8;
+public const STRUCT_ERR_EMPTY_LITERAL: u8 = 7u8;
+public const STRUCT_ERR_EMPTY_CAST_RANGE: u8 = 8u8;
+public const STRUCT_ERR_EMPTY_PATH_SEGMENT: u8 = 9u8;
+public const STRUCT_ERR_INTEGER_BINARY_CARRIER_MISMATCH: u8 = 10u8;
+public const STRUCT_ERR_NODE_OUT_OF_BOUNDS: u8 = 11u8;
+
+public const CONTRACT_VALID_OK: u8 = 0u8;
+public const CONTRACT_ERR_RETIRED_REQUIRES_BINDING: u8 = 1u8;
+public const CONTRACT_ERR_EMPTY_TEXT: u8 = 2u8;
+public const CONTRACT_ERR_NO_RESULT_SCOPE: u8 = 3u8;
+public const CONTRACT_ERR_UNRESOLVED_OWNER: u8 = 4u8;
+public const CONTRACT_ERR_OWNER_MISMATCH: u8 = 5u8;
+public const CONTRACT_ERR_NOT_PROPOSITION_BINDER: u8 = 6u8;
+public const CONTRACT_ERR_ARGUMENT_COUNT_MISMATCH: u8 = 7u8;
+public const CONTRACT_ERR_TELESCOPE_MISMATCH: u8 = 8u8;
+public const CONTRACT_ERR_BINDER_KIND_MISMATCH: u8 = 9u8;
+public const CONTRACT_ERR_GENERIC_BINDER_ESCAPE: u8 = 10u8;
+public const CONTRACT_ERR_VALUE_CATEGORY_MISMATCH: u8 = 11u8;
+
+public const MAX_STRUCTURAL_NESTING: u64 = 128u64;
+
+// Primitive type carriers (`PackageReviewPrimitiveType`).
+public const PRIMITIVE_NONE: u8 = 0u8;
+public const PRIMITIVE_BOOL: u8 = 1u8;
+public const PRIMITIVE_U8: u8 = 2u8;
+public const PRIMITIVE_U16: u8 = 3u8;
+public const PRIMITIVE_U32: u8 = 4u8;
+public const PRIMITIVE_U64: u8 = 5u8;
+public const PRIMITIVE_I8: u8 = 6u8;
+public const PRIMITIVE_I16: u8 = 7u8;
+public const PRIMITIVE_I32: u8 = 8u8;
+public const PRIMITIVE_I64: u8 = 9u8;
+public const PRIMITIVE_WIDE_INT: u8 = 10u8;
+public const PRIMITIVE_ADDR: u8 = 11u8;
+public const PRIMITIVE_F32: u8 = 12u8;
+public const PRIMITIVE_F64: u8 = 13u8;
+
+// Integer binary kinds (`PackageReviewIntegerBinaryKind`).
+public const INT_BIN_EXACT_ADD: u8 = 0u8;
+public const INT_BIN_EXACT_SUBTRACT: u8 = 1u8;
+public const INT_BIN_WRAPPING_ADD: u8 = 2u8;
+public const INT_BIN_WRAPPING_SUBTRACT: u8 = 3u8;
+public const INT_BIN_WRAPPING_SHIFT_LEFT: u8 = 4u8;
+public const INT_BIN_WRAPPING_SHIFT_RIGHT: u8 = 5u8;
+public const INT_BIN_SATURATING_SHIFT_LEFT: u8 = 6u8;
+public const INT_BIN_SATURATING_SHIFT_RIGHT: u8 = 7u8;
+public const INT_BIN_TRAPPING_SHIFT_LEFT: u8 = 8u8;
+public const INT_BIN_TRAPPING_SHIFT_RIGHT: u8 = 9u8;
+public const INT_BIN_EXACT_SHIFT_LEFT: u8 = 10u8;
+public const INT_BIN_EXACT_SHIFT_RIGHT: u8 = 11u8;
+
+// Structural predicate path segments (`PackageReviewStructuralPredicatePathSegment`).
+public const PATH_SEG_REFERENT: u8 = 0u8;
+public const PATH_SEG_FIELD: u8 = 1u8;
+public const PATH_SEG_CASE: u8 = 2u8;
+public const PATH_SEG_FIXED_INDEX: u8 = 3u8;
+public const PATH_SEG_RUNTIME_INDEX: u8 = 4u8;
+
+// Runtime index kinds (`PackageReviewRuntimeIndex`).
+public const RUNTIME_IDX_PARAMETER: u8 = 0u8;
+public const RUNTIME_IDX_ASSIGNMENT_INDEX: u8 = 1u8;
+public const RUNTIME_IDX_STRUCTURAL_FIELD: u8 = 2u8;
+public const RUNTIME_IDX_LOCAL: u8 = 3u8;
+
+// Structural scalar expression kinds (`PackageReviewScalarExpression`).
+public const STRUCT_SCALAR_PARAMETER: u8 = 0u8;
+public const STRUCT_SCALAR_LOCAL: u8 = 1u8;
+public const STRUCT_SCALAR_FIELD: u8 = 2u8;
+public const STRUCT_SCALAR_BYTE_LENGTH: u8 = 3u8;
+public const STRUCT_SCALAR_INTEGER_LITERAL: u8 = 4u8;
+public const STRUCT_SCALAR_FLOAT32_LITERAL: u8 = 5u8;
+public const STRUCT_SCALAR_FLOAT64_LITERAL: u8 = 6u8;
+public const STRUCT_SCALAR_INTEGER_BINARY: u8 = 7u8;
+public const STRUCT_SCALAR_BITWISE_NOT: u8 = 8u8;
+public const STRUCT_SCALAR_WIDEN: u8 = 9u8;
+public const STRUCT_SCALAR_EXACT_CAST: u8 = 10u8;
+public const STRUCT_SCALAR_REPR_VIEW: u8 = 11u8;
+
+// Structural boolean expression kinds (`PackageReviewBooleanExpression`).
+public const STRUCT_BOOL_CONSTANT: u8 = 0u8;
+public const STRUCT_BOOL_PARAMETER: u8 = 1u8;
+public const STRUCT_BOOL_LOCAL: u8 = 2u8;
+public const STRUCT_BOOL_FIELD: u8 = 3u8;
+public const STRUCT_BOOL_NOT: u8 = 4u8;
+public const STRUCT_BOOL_AND: u8 = 5u8;
+public const STRUCT_BOOL_OR: u8 = 6u8;
+public const STRUCT_BOOL_INT_CMP: u8 = 7u8;
+public const STRUCT_BOOL_IEEE_FLOAT_CMP: u8 = 8u8;
+public const STRUCT_BOOL_BYTE_SEQ_EQ: u8 = 9u8;
+public const STRUCT_BOOL_CASE_MEMBERSHIP: u8 = 10u8;
+
+// Static scope binder kinds (`BinderKind`).
+public const SCOPE_BINDER_TYPE: u8 = 0u8;
+public const SCOPE_BINDER_CONST: u8 = 1u8;
+public const SCOPE_BINDER_MACHINE: u8 = 2u8;
+public const SCOPE_BINDER_PROPOSITION: u8 = 3u8;
+
+public data StructuralPathSegmentRecord [copy] {
+    segment_kind: u8;
+    name_length: u64;
+    runtime_index_kind: u8;
+    runtime_index_position: u32;
+}
+
+public data StructuralScalarNode [copy] {
+    node_kind: u8;
+    primitive_type: u8;
+    binary_kind: u8;
+    parameter_position: u64;
+    text_length: u64;
+    range_min_length: u64;
+    range_max_length: u64;
+    left_index: u64;
+    right_index: u64;
+    path_start: u64;
+    path_length: u64;
+}
+
+public data StructuralBooleanNode [copy] {
+    node_kind: u8;
+    primitive_type: u8;
+    parameter_position: u64;
+    case_length: u64;
+    left_index: u64;
+    right_index: u64;
+    path_start: u64;
+    path_length: u64;
+}
+
+public data ScopeStaticBinderRecord [copy] {
+    binder_kind: u8;
+    proposition_parameter_count: u64;
+}
+
+public data PropositionBinderDescriptor [copy] {
+    expected_kind: u8;
+    has_valid_const_carrier: bool;
+}
+
+public data PropositionBinderArgumentDescriptor [copy] {
+    argument_kind: u8;
+    value_kind: u8;
+    generic_binder_ordinal: u32;
+    has_valid_value: bool;
+}
+
+// --- `record/package/callable_policy/validation/structural.rs` ---
+
+public machine primitive_is_integer(
+    primitive_type: u8
+) -> bool
+    reaches none
+{
+    primitive_type >= PRIMITIVE_U8 && primitive_type <= PRIMITIVE_WIDE_INT
+}
+
+public machine primitive_is_float(
+    primitive_type: u8
+) -> bool
+    reaches none
+{
+    primitive_type == PRIMITIVE_F32 || primitive_type == PRIMITIVE_F64
+}
+
+machine carrier_matches(
+    actual: u8,
+    expected: u8
+) -> bool
+    reaches none
+{
+    actual == PRIMITIVE_NONE || actual == expected
+}
+
+machine binary_pair_matches(
+    left_actual: u8,
+    right_actual: u8,
+    left_expected: u8,
+    right_expected: u8
+) -> bool
+    reaches none
+{
+    carrier_matches(left_actual, left_expected) && carrier_matches(right_actual, right_expected)
+}
+
+public machine is_shift_binary_kind(
+    binary_kind: u8
+) -> bool
+    reaches none
+{
+    binary_kind >= INT_BIN_WRAPPING_SHIFT_LEFT && binary_kind <= INT_BIN_EXACT_SHIFT_RIGHT
+}
+
+public machine validate_integer_binary_types(
+    binary_kind: u8,
+    result_type: u8,
+    left_type: u8,
+    right_type: u8
+) -> bool
+    reaches none
+{
+    match result_type == PRIMITIVE_ADDR {
+        true ->
+            match binary_kind {
+                0u8 ->
+                    binary_pair_matches(left_type, right_type, PRIMITIVE_ADDR, PRIMITIVE_U64) || binary_pair_matches(
+                        left_type,
+                        right_type,
+                        PRIMITIVE_U64,
+                        PRIMITIVE_ADDR
+                    ),
+                1u8 -> binary_pair_matches(left_type, right_type, PRIMITIVE_ADDR, PRIMITIVE_U64),
+                _ -> false
+            },
+        false ->
+            match primitive_is_integer(result_type) {
+                false -> false,
+                true ->
+                    match binary_kind == INT_BIN_EXACT_SUBTRACT && result_type == PRIMITIVE_U64 {
+                        true ->
+                            binary_pair_matches(left_type, right_type, PRIMITIVE_U64, PRIMITIVE_U64) || binary_pair_matches(
+                                left_type,
+                                right_type,
+                                PRIMITIVE_ADDR,
+                                PRIMITIVE_ADDR
+                            ),
+                        false ->
+                            match is_shift_binary_kind(binary_kind) {
+                                true -> carrier_matches(left_type, result_type) && (right_type == PRIMITIVE_NONE || primitive_is_integer(right_type)),
+                                false -> binary_pair_matches(left_type, right_type, result_type, result_type)
+                            }
+                    }
+            }
+    }
+}
+
+public machine scalar_node_carrier(
+    node: StructuralScalarNode
+) -> u8
+    reaches none
+{
+    match node.node_kind {
+        3u8 -> PRIMITIVE_U64,
+        4u8 -> node.primitive_type,
+        5u8 -> PRIMITIVE_F32,
+        6u8 -> PRIMITIVE_F64,
+        _ -> node.primitive_type
+    }
+}
+
+public machine validate_structural_path_segments(
+    segments: @[StructuralPathSegmentRecord],
+    path_start: u64,
+    path_length: u64,
+    parameter_count: u64,
+    depth: u64
+) -> u8
+    reaches none
+{
+    match depth < MAX_STRUCTURAL_NESTING {
+        false -> STRUCT_ERR_NESTING_LIMIT,
+        true ->
+            match path_start <= segments.length && path_length <= segments.length - path_start {
+                false -> STRUCT_ERR_NODE_OUT_OF_BOUNDS,
+                true -> scan_segments(segments, path_start, path_length, parameter_count, depth, 0u64)
+            }
+    }
+
+    machine scan_segments(
+        inner_segments: @[StructuralPathSegmentRecord],
+        start_offset: u64,
+        segment_count: u64,
+        inner_param_count: u64,
+        inner_depth: u64,
+        step_index: u64
+    ) -> u8
+        requires inner_depth < MAX_STRUCTURAL_NESTING
+            && start_offset <= inner_segments.length
+            && segment_count <= inner_segments.length - start_offset
+            && step_index <= segment_count
+        terminates by segment_count - step_index
+        reaches none
+    {
+        match step_index == segment_count {
+            true -> STRUCT_VALID_OK,
+            false -> {
+                let seg: StructuralPathSegmentRecord = inner_segments[start_offset + step_index];
+                let seg_status: u8 = match seg.segment_kind {
+                    1u8 ->
+                        match seg.name_length == 0u64 {
+                            true -> STRUCT_ERR_EMPTY_PATH_SEGMENT,
+                            false -> STRUCT_VALID_OK
+                        },
+                    2u8 ->
+                        match seg.name_length == 0u64 {
+                            true -> STRUCT_ERR_EMPTY_PATH_SEGMENT,
+                            false -> STRUCT_VALID_OK
+                        },
+                    4u8 ->
+                        match inner_depth + 1u64 >= MAX_STRUCTURAL_NESTING {
+                            true -> STRUCT_ERR_NESTING_LIMIT,
+                            false ->
+                                match seg.runtime_index_kind {
+                                    0u8 ->
+                                        match (seg.runtime_index_position as u64) >= inner_param_count {
+                                            true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                            false -> STRUCT_VALID_OK
+                                        },
+                                    2u8 ->
+                                        match (seg.runtime_index_position as u64) >= inner_param_count {
+                                            true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                            false -> STRUCT_VALID_OK
+                                        },
+                                    _ -> STRUCT_ERR_PRIVATE_RUNTIME_INDEX
+                                }
+                        },
+                    _ -> STRUCT_VALID_OK
+                };
+                match seg_status != STRUCT_VALID_OK {
+                    true -> seg_status,
+                    false -> scan_segments(inner_segments, start_offset, segment_count, inner_param_count, inner_depth, step_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_scalar(
+    scalar_nodes: @[StructuralScalarNode],
+    path_segments: @[StructuralPathSegmentRecord],
+    root_index: u64,
+    parameter_count: u64,
+    initial_depth: u64
+) -> u8
+    requires initial_depth <= MAX_STRUCTURAL_NESTING
+    reaches none
+{
+    mutable work_node: [u64; 128];
+    mutable work_depth: [u64; 128];
+    work_node[0u64] = root_index;
+    work_depth[0u64] = initial_depth;
+    step_scalar(scalar_nodes, path_segments, @mutable work_node, @mutable work_depth, 1u64, parameter_count, 512u64)
+
+    machine step_scalar(
+        nodes: @[StructuralScalarNode],
+        segments: @[StructuralPathSegmentRecord],
+        stack_nodes: @mutable [u64; 128],
+        stack_depths: @mutable [u64; 128],
+        stack_len: u64,
+        param_count: u64,
+        step_budget: u64
+    ) -> u8
+        requires stack_len <= 128u64
+        terminates by step_budget
+        reaches none
+    {
+        match stack_len == 0u64 {
+            true -> STRUCT_VALID_OK,
+            false ->
+                match step_budget == 0u64 {
+                    true -> STRUCT_ERR_NESTING_LIMIT,
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let current_node_index: u64 = stack_nodes[top_index];
+                        let current_depth: u64 = stack_depths[top_index];
+                        match current_depth >= MAX_STRUCTURAL_NESTING {
+                            true -> STRUCT_ERR_NESTING_LIMIT,
+                            false ->
+                                match current_node_index < nodes.length {
+                                    false -> STRUCT_ERR_NODE_OUT_OF_BOUNDS,
+                                    true -> {
+                                        let node: StructuralScalarNode = nodes[current_node_index];
+                                        match node.node_kind {
+                                            0u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64)
+                                                },
+                                            1u8 -> STRUCT_ERR_PRIVATE_LOCAL,
+                                            2u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false -> {
+                                                        let path_status: u8 = validate_structural_path_segments(
+                                                            segments,
+                                                            node.path_start,
+                                                            node.path_length,
+                                                            param_count,
+                                                            current_depth + 1u64
+                                                        );
+                                                        match path_status != STRUCT_VALID_OK {
+                                                            true -> path_status,
+                                                            false ->
+                                                                step_scalar(
+                                                                    nodes,
+                                                                    segments,
+                                                                    stack_nodes,
+                                                                    stack_depths,
+                                                                    top_index,
+                                                                    param_count,
+                                                                    step_budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            3u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false -> {
+                                                        let path_status: u8 = validate_structural_path_segments(
+                                                            segments,
+                                                            node.path_start,
+                                                            node.path_length,
+                                                            param_count,
+                                                            current_depth + 1u64
+                                                        );
+                                                        match path_status != STRUCT_VALID_OK {
+                                                            true -> path_status,
+                                                            false ->
+                                                                step_scalar(
+                                                                    nodes,
+                                                                    segments,
+                                                                    stack_nodes,
+                                                                    stack_depths,
+                                                                    top_index,
+                                                                    param_count,
+                                                                    step_budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            4u8 ->
+                                                match node.text_length == 0u64 {
+                                                    true -> STRUCT_ERR_EMPTY_LITERAL,
+                                                    false -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64)
+                                                },
+                                            5u8 -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64),
+                                            6u8 -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64),
+                                            7u8 ->
+                                                match node.left_index < nodes.length && node.right_index < nodes.length {
+                                                    false -> STRUCT_ERR_NODE_OUT_OF_BOUNDS,
+                                                    true -> {
+                                                        let left_carrier: u8 = scalar_node_carrier(nodes[node.left_index]);
+                                                        let right_carrier: u8 = scalar_node_carrier(nodes[node.right_index]);
+                                                        match validate_integer_binary_types(node.binary_kind, node.primitive_type, left_carrier, right_carrier) {
+                                                            false -> STRUCT_ERR_INTEGER_BINARY_CARRIER_MISMATCH,
+                                                            true ->
+                                                                match top_index + 2u64 > 128u64 {
+                                                                    true -> STRUCT_ERR_NESTING_LIMIT,
+                                                                    false -> {
+                                                                        stack_nodes[top_index] = node.right_index;
+                                                                        stack_depths[top_index] = current_depth + 1u64;
+                                                                        stack_nodes[top_index + 1u64] = node.left_index;
+                                                                        stack_depths[top_index + 1u64] = current_depth + 1u64;
+                                                                        step_scalar(
+                                                                            nodes,
+                                                                            segments,
+                                                                            stack_nodes,
+                                                                            stack_depths,
+                                                                            top_index + 2u64,
+                                                                            param_count,
+                                                                            step_budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            8u8 -> {
+                                                stack_nodes[top_index] = node.left_index;
+                                                stack_depths[top_index] = current_depth + 1u64;
+                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, step_budget - 1u64)
+                                            },
+                                            9u8 -> {
+                                                stack_nodes[top_index] = node.left_index;
+                                                stack_depths[top_index] = current_depth + 1u64;
+                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, step_budget - 1u64)
+                                            },
+                                            10u8 ->
+                                                match node.range_min_length == 0u64 || node.range_max_length == 0u64 {
+                                                    true -> STRUCT_ERR_EMPTY_CAST_RANGE,
+                                                    false -> {
+                                                        stack_nodes[top_index] = node.left_index;
+                                                        stack_depths[top_index] = current_depth + 1u64;
+                                                        step_scalar(
+                                                            nodes,
+                                                            segments,
+                                                            stack_nodes,
+                                                            stack_depths,
+                                                            top_index + 1u64,
+                                                            param_count,
+                                                            step_budget - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            11u8 -> {
+                                                stack_nodes[top_index] = node.left_index;
+                                                stack_depths[top_index] = current_depth + 1u64;
+                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, step_budget - 1u64)
+                                            },
+                                            _ -> STRUCT_ERR_NODE_OUT_OF_BOUNDS
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine validate_structural_boolean(
+    boolean_nodes: @[StructuralBooleanNode],
+    scalar_nodes: @[StructuralScalarNode],
+    path_segments: @[StructuralPathSegmentRecord],
+    root_index: u64,
+    parameter_count: u64,
+    initial_depth: u64
+) -> u8
+    requires initial_depth <= MAX_STRUCTURAL_NESTING
+    reaches none
+{
+    mutable work_node: [u64; 128];
+    mutable work_depth: [u64; 128];
+    work_node[0u64] = root_index;
+    work_depth[0u64] = initial_depth;
+    step_boolean(boolean_nodes, scalar_nodes, path_segments, @mutable work_node, @mutable work_depth, 1u64, parameter_count, 512u64)
+
+    machine step_boolean(
+        bool_nodes: @[StructuralBooleanNode],
+        scalars: @[StructuralScalarNode],
+        segments: @[StructuralPathSegmentRecord],
+        stack_nodes: @mutable [u64; 128],
+        stack_depths: @mutable [u64; 128],
+        stack_len: u64,
+        param_count: u64,
+        step_budget: u64
+    ) -> u8
+        requires stack_len <= 128u64
+        terminates by step_budget
+        reaches none
+    {
+        match stack_len == 0u64 {
+            true -> STRUCT_VALID_OK,
+            false ->
+                match step_budget == 0u64 {
+                    true -> STRUCT_ERR_NESTING_LIMIT,
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let current_node_index: u64 = stack_nodes[top_index];
+                        let current_depth: u64 = stack_depths[top_index];
+                        match current_depth >= MAX_STRUCTURAL_NESTING {
+                            true -> STRUCT_ERR_NESTING_LIMIT,
+                            false ->
+                                match current_node_index < bool_nodes.length {
+                                    false -> STRUCT_ERR_NODE_OUT_OF_BOUNDS,
+                                    true -> {
+                                        let node: StructuralBooleanNode = bool_nodes[current_node_index];
+                                        match node.node_kind {
+                                            0u8 ->
+                                                step_boolean(
+                                                    bool_nodes,
+                                                    scalars,
+                                                    segments,
+                                                    stack_nodes,
+                                                    stack_depths,
+                                                    top_index,
+                                                    param_count,
+                                                    step_budget - 1u64
+                                                ),
+                                            1u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false ->
+                                                        step_boolean(
+                                                            bool_nodes,
+                                                            scalars,
+                                                            segments,
+                                                            stack_nodes,
+                                                            stack_depths,
+                                                            top_index,
+                                                            param_count,
+                                                            step_budget - 1u64
+                                                        )
+                                                },
+                                            2u8 -> STRUCT_ERR_PRIVATE_LOCAL,
+                                            3u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false -> {
+                                                        let path_status: u8 = validate_structural_path_segments(
+                                                            segments,
+                                                            node.path_start,
+                                                            node.path_length,
+                                                            param_count,
+                                                            current_depth + 1u64
+                                                        );
+                                                        match path_status != STRUCT_VALID_OK {
+                                                            true -> path_status,
+                                                            false ->
+                                                                step_boolean(
+                                                                    bool_nodes,
+                                                                    scalars,
+                                                                    segments,
+                                                                    stack_nodes,
+                                                                    stack_depths,
+                                                                    top_index,
+                                                                    param_count,
+                                                                    step_budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            4u8 -> {
+                                                stack_nodes[top_index] = node.left_index;
+                                                stack_depths[top_index] = current_depth + 1u64;
+                                                step_boolean(
+                                                    bool_nodes,
+                                                    scalars,
+                                                    segments,
+                                                    stack_nodes,
+                                                    stack_depths,
+                                                    top_index + 1u64,
+                                                    param_count,
+                                                    step_budget - 1u64
+                                                )
+                                            },
+                                            5u8 ->
+                                                match top_index + 2u64 > 128u64 {
+                                                    true -> STRUCT_ERR_NESTING_LIMIT,
+                                                    false -> {
+                                                        stack_nodes[top_index] = node.right_index;
+                                                        stack_depths[top_index] = current_depth + 1u64;
+                                                        stack_nodes[top_index + 1u64] = node.left_index;
+                                                        stack_depths[top_index + 1u64] = current_depth + 1u64;
+                                                        step_boolean(
+                                                            bool_nodes,
+                                                            scalars,
+                                                            segments,
+                                                            stack_nodes,
+                                                            stack_depths,
+                                                            top_index + 2u64,
+                                                            param_count,
+                                                            step_budget - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            6u8 ->
+                                                match top_index + 2u64 > 128u64 {
+                                                    true -> STRUCT_ERR_NESTING_LIMIT,
+                                                    false -> {
+                                                        stack_nodes[top_index] = node.right_index;
+                                                        stack_depths[top_index] = current_depth + 1u64;
+                                                        stack_nodes[top_index + 1u64] = node.left_index;
+                                                        stack_depths[top_index + 1u64] = current_depth + 1u64;
+                                                        step_boolean(
+                                                            bool_nodes,
+                                                            scalars,
+                                                            segments,
+                                                            stack_nodes,
+                                                            stack_depths,
+                                                            top_index + 2u64,
+                                                            param_count,
+                                                            step_budget - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            7u8 -> {
+                                                let left_status: u8 = validate_structural_scalar(
+                                                    scalars,
+                                                    segments,
+                                                    node.left_index,
+                                                    param_count,
+                                                    current_depth + 1u64
+                                                );
+                                                match left_status != STRUCT_VALID_OK {
+                                                    true -> left_status,
+                                                    false -> {
+                                                        let right_status: u8 = validate_structural_scalar(
+                                                            scalars,
+                                                            segments,
+                                                            node.right_index,
+                                                            param_count,
+                                                            current_depth + 1u64
+                                                        );
+                                                        match right_status != STRUCT_VALID_OK {
+                                                            true -> right_status,
+                                                            false ->
+                                                                step_boolean(
+                                                                    bool_nodes,
+                                                                    scalars,
+                                                                    segments,
+                                                                    stack_nodes,
+                                                                    stack_depths,
+                                                                    top_index,
+                                                                    param_count,
+                                                                    step_budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            8u8 ->
+                                                match primitive_is_float(node.primitive_type) {
+                                                    false -> STRUCT_ERR_NON_FLOAT_IEEE_TYPE,
+                                                    true -> {
+                                                        let left_status: u8 = validate_structural_scalar(
+                                                            scalars,
+                                                            segments,
+                                                            node.left_index,
+                                                            param_count,
+                                                            current_depth + 1u64
+                                                        );
+                                                        match left_status != STRUCT_VALID_OK {
+                                                            true -> left_status,
+                                                            false -> {
+                                                                let right_status: u8 = validate_structural_scalar(
+                                                                    scalars,
+                                                                    segments,
+                                                                    node.right_index,
+                                                                    param_count,
+                                                                    current_depth + 1u64
+                                                                );
+                                                                match right_status != STRUCT_VALID_OK {
+                                                                    true -> right_status,
+                                                                    false ->
+                                                                        step_boolean(
+                                                                            bool_nodes,
+                                                                            scalars,
+                                                                            segments,
+                                                                            stack_nodes,
+                                                                            stack_depths,
+                                                                            top_index,
+                                                                            param_count,
+                                                                            step_budget - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            9u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false -> {
+                                                        let path_status: u8 = validate_structural_path_segments(
+                                                            segments,
+                                                            node.path_start,
+                                                            node.path_length,
+                                                            param_count,
+                                                            current_depth + 1u64
+                                                        );
+                                                        match path_status != STRUCT_VALID_OK {
+                                                            true -> path_status,
+                                                            false ->
+                                                                step_boolean(
+                                                                    bool_nodes,
+                                                                    scalars,
+                                                                    segments,
+                                                                    stack_nodes,
+                                                                    stack_depths,
+                                                                    top_index,
+                                                                    param_count,
+                                                                    step_budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            10u8 ->
+                                                match node.parameter_position >= param_count {
+                                                    true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
+                                                    false ->
+                                                        match node.case_length == 0u64 {
+                                                            true -> STRUCT_ERR_EMPTY_CASE,
+                                                            false -> {
+                                                                let path_status: u8 = validate_structural_path_segments(
+                                                                    segments,
+                                                                    node.path_start,
+                                                                    node.path_length,
+                                                                    param_count,
+                                                                    current_depth + 1u64
+                                                                );
+                                                                match path_status != STRUCT_VALID_OK {
+                                                                    true -> path_status,
+                                                                    false ->
+                                                                        step_boolean(
+                                                                            bool_nodes,
+                                                                            scalars,
+                                                                            segments,
+                                                                            stack_nodes,
+                                                                            stack_depths,
+                                                                            top_index,
+                                                                            param_count,
+                                                                            step_budget - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                },
+                                            _ -> STRUCT_ERR_NODE_OUT_OF_BOUNDS
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// --- `record/package/callable_policy/validation/signature_contracts.rs` ---
+
+machine digest_equals(
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool
+    reaches none
+{
+    compare_loop(left, right, 0u64)
+
+    machine compare_loop(
+        left_digest: [u8; 32],
+        right_digest: [u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none
+    {
+        match byte_index == 32u64 {
+            true -> true,
+            false ->
+                match left_digest[byte_index] == right_digest[byte_index] {
+                    false -> false,
+                    true -> compare_loop(left_digest, right_digest, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_owned_nominal_pair(
+    parent_identity: |enc|::NominalIdentityRecord,
+    member_identity: |enc|::NominalIdentityRecord
+) -> u8
+    reaches none
+{
+    let parent_resolved: bool = parent_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || parent_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
+    let member_resolved: bool = member_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || member_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
+    match parent_resolved && member_resolved && parent_identity.path_length > 0u64 && member_identity.path_length > 0u64 {
+        false -> CONTRACT_ERR_UNRESOLVED_OWNER,
+        true ->
+            match parent_identity.owner_kind == member_identity.owner_kind && digest_equals(parent_identity.owner_digest, member_identity.owner_digest) {
+                true -> CONTRACT_VALID_OK,
+                false -> CONTRACT_ERR_OWNER_MISMATCH
+            }
+    }
+}
+
+public machine validate_callable_contract_header(
+    contract: |epv|::CallableContractHeader,
+    scope_has_result: bool
+) -> u8
+    reaches none
+{
+    match contract.contract_kind == |epv|::CONTRACT_KIND_REQUIRES && contract.has_binding {
+        true -> CONTRACT_ERR_RETIRED_REQUIRES_BINDING,
+        false ->
+            match contract.has_binding && contract.binding_length == 0u64 {
+                true -> CONTRACT_ERR_EMPTY_TEXT,
+                false ->
+                    match contract.has_result_case {
+                        false -> CONTRACT_VALID_OK,
+                        true ->
+                            match contract.contract_kind != |epv|::CONTRACT_KIND_ENSURES || !scope_has_result {
+                                true -> CONTRACT_ERR_NO_RESULT_SCOPE,
+                                false -> validate_owned_nominal_pair(contract.result_data, contract.result_case)
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_proposition_parameter_application(
+    scope_binders: @[ScopeStaticBinderRecord],
+    binder_ordinal: u32,
+    supplied_argument_count: u64
+) -> u8
+    reaches none
+{
+    let ordinal_index: u64 = binder_ordinal as u64;
+    match ordinal_index >= scope_binders.length {
+        true -> CONTRACT_ERR_NOT_PROPOSITION_BINDER,
+        false -> {
+            let binder: ScopeStaticBinderRecord = scope_binders[ordinal_index];
+            match binder.binder_kind != SCOPE_BINDER_PROPOSITION {
+                true -> CONTRACT_ERR_NOT_PROPOSITION_BINDER,
+                false ->
+                    match supplied_argument_count != binder.proposition_parameter_count {
+                        true -> CONTRACT_ERR_ARGUMENT_COUNT_MISMATCH,
+                        false -> CONTRACT_VALID_OK
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_proposition_application_binders(
+    scope_binders: @[ScopeStaticBinderRecord],
+    declaration_binders: @[PropositionBinderDescriptor],
+    supplied_binder_arguments: @[PropositionBinderArgumentDescriptor],
+    parameter_type_count: u64,
+    value_argument_count: u64
+) -> u8
+    reaches none
+{
+    match declaration_binders.length != supplied_binder_arguments.length || parameter_type_count != value_argument_count {
+        true -> CONTRACT_ERR_TELESCOPE_MISMATCH,
+        false -> check_binders_loop(scope_binders, declaration_binders, supplied_binder_arguments, 0u64)
+    }
+
+    machine check_binders_loop(
+        inner_scope: @[ScopeStaticBinderRecord],
+        inner_decl: @[PropositionBinderDescriptor],
+        inner_args: @[PropositionBinderArgumentDescriptor],
+        binder_index: u64
+    ) -> u8
+        requires inner_decl.length == inner_args.length && binder_index <= inner_decl.length
+        terminates by inner_decl.length - binder_index
+        reaches none
+    {
+        match binder_index == inner_decl.length {
+            true -> CONTRACT_VALID_OK,
+            false -> {
+                let expected: PropositionBinderDescriptor = inner_decl[binder_index];
+                let actual: PropositionBinderArgumentDescriptor = inner_args[binder_index];
+                let entry_status: u8 = match expected.expected_kind == |epv|::PROP_BINDER_ARG_CONST && !expected.has_valid_const_carrier {
+                    true -> CONTRACT_ERR_EMPTY_TEXT,
+                    false ->
+                        match actual.argument_kind != expected.expected_kind {
+                            true -> CONTRACT_ERR_BINDER_KIND_MISMATCH,
+                            false ->
+                                match actual.value_kind {
+                                    1u8 -> {
+                                        let scope_ordinal: u64 = actual.generic_binder_ordinal as u64;
+                                        match scope_ordinal >= inner_scope.length {
+                                            true -> CONTRACT_ERR_GENERIC_BINDER_ESCAPE,
+                                            false -> {
+                                                let scope_kind: u8 = inner_scope[scope_ordinal].binder_kind;
+                                                let matches_scope: bool = (expected.expected_kind == |epv|::PROP_BINDER_ARG_TYPE && scope_kind == SCOPE_BINDER_TYPE)
+                                                    || (expected.expected_kind == |epv|::PROP_BINDER_ARG_CONST && scope_kind == SCOPE_BINDER_CONST)
+                                                    || (expected.expected_kind == |epv|::PROP_BINDER_ARG_MACHINE && scope_kind == SCOPE_BINDER_MACHINE);
+                                                match matches_scope {
+                                                    true -> CONTRACT_VALID_OK,
+                                                    false -> CONTRACT_ERR_GENERIC_BINDER_ESCAPE
+                                                }
+                                            }
+                                        }
+                                    },
+                                    0u8 ->
+                                        match expected.expected_kind == |epv|::PROP_BINDER_ARG_TYPE && actual.has_valid_value {
+                                            true -> CONTRACT_VALID_OK,
+                                            false -> CONTRACT_ERR_VALUE_CATEGORY_MISMATCH
+                                        },
+                                    2u8 ->
+                                        match expected.expected_kind == |epv|::PROP_BINDER_ARG_CONST && actual.has_valid_value {
+                                            true -> CONTRACT_VALID_OK,
+                                            false -> CONTRACT_ERR_VALUE_CATEGORY_MISMATCH
+                                        },
+                                    3u8 ->
+                                        match expected.expected_kind == |epv|::PROP_BINDER_ARG_MACHINE && actual.has_valid_value {
+                                            true -> CONTRACT_VALID_OK,
+                                            false -> CONTRACT_ERR_VALUE_CATEGORY_MISMATCH
+                                        },
+                                    _ -> CONTRACT_ERR_VALUE_CATEGORY_MISMATCH
+                                }
+                        }
+                };
+                match entry_status != CONTRACT_VALID_OK {
+                    true -> entry_status,
+                    false -> check_binders_loop(inner_scope, inner_decl, inner_args, binder_index + 1u64)
+                }
+            }
+        }
+    }
+}

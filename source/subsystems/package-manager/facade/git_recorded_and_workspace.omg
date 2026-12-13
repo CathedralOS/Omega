@@ -1,0 +1,493 @@
+// Recorded Git pin recovery checks, authenticated Git workspace declaration
+// commitments & member selection plans, and capability-handle directory custody.
+// Mirrors `source-rust/subsystems/package-manager/{dependencies/source/git/{recorded.rs,workspace.rs},lockfile/publication/directory.rs}` 1:1.
+
+use {omega}/language/core/cryptography/blake3.omg;
+
+// --- Git workspace declaration ceilings (`dependencies/source/git/workspace.rs`) ---
+
+public const MAX_BUILD_DECLARATION_BYTES: u64 = 1048576u64;
+public const MAX_TOTAL_BUILD_DECLARATION_BYTES: u64 = 33554432u64;
+public const MAX_WORKSPACE_MEMBERS: u64 = 4096u64;
+
+public const BUILD_DECL_PACKAGE: u8 = 0u8;
+public const BUILD_DECL_APPLICATION: u8 = 1u8;
+public const BUILD_DECL_SHARED_LIBRARY: u8 = 2u8;
+public const BUILD_DECL_WORKSPACE: u8 = 3u8;
+
+public const WORKSPACE_OK: u8 = 0u8;
+public const WORKSPACE_ERR_DECLARATION_BYTES_LIMIT: u8 = 1u8;
+public const WORKSPACE_ERR_TOTAL_BYTES_LIMIT: u8 = 2u8;
+public const WORKSPACE_ERR_EVIDENCE_CHANGED: u8 = 3u8;
+public const WORKSPACE_ERR_ROOT_UNSETTLED: u8 = 4u8;
+public const WORKSPACE_ERR_NOT_WORKSPACE: u8 = 5u8;
+public const WORKSPACE_ERR_ROSTER_MISMATCH: u8 = 6u8;
+public const WORKSPACE_ERR_INVENTORY_MISMATCH: u8 = 7u8;
+public const WORKSPACE_ERR_RECURSIVE_WORKSPACE: u8 = 8u8;
+public const WORKSPACE_ERR_DUPLICATE_PACKAGE_NAME: u8 = 9u8;
+public const WORKSPACE_ERR_SELECTED_MISSING: u8 = 10u8;
+
+// --- Recorded Git pin recovery (`dependencies/source/git/recorded.rs`) ---
+
+public const RESOLUTION_KIND_BUNDLED: u8 = 0u8;
+public const RESOLUTION_KIND_LOCAL: u8 = 1u8;
+public const RESOLUTION_KIND_GIT: u8 = 2u8;
+
+public const RECORDED_NAV_ROOT: u8 = 0u8;
+public const RECORDED_NAV_MEMBER: u8 = 1u8;
+
+public const RECORDED_GIT_OK: u8 = 0u8;
+public const RECORDED_GIT_ERR_LINEAGE_MISMATCH: u8 = 1u8;
+public const RECORDED_GIT_ERR_NON_GIT_RESOLUTION: u8 = 2u8;
+public const RECORDED_GIT_ERR_CUSTODY_DRIFT: u8 = 3u8;
+public const RECORDED_GIT_ERR_STORAGE_IDENTITY: u8 = 4u8;
+
+// --- Publication directory custody (`lockfile/publication/directory.rs`) ---
+
+public const DIR_CUSTODY_OK: u8 = 0u8;
+public const DIR_CUSTODY_ERR_DIRECTORY_CHANGED: u8 = 1u8;
+public const DIR_CUSTODY_ERR_SYMLINK_REFUSED: u8 = 2u8;
+public const DIR_CUSTODY_ERR_NOT_FOUND: u8 = 3u8;
+
+public data DeclarationByteAccountingResult [copy] {
+    status: u8;
+    observed_bytes: u64;
+    maximum_bytes: u64;
+}
+
+public data WorkspaceMemberObservationSummary [copy] {
+    member_path_id: u64;
+    package_name_id: u64;
+    declaration_kind: u8;
+    inventory_matches_root_subtree: bool;
+    declaration_byte_length: u64;
+    declaration_commitment: [u8; 32];
+}
+
+public data WorkspaceSelectionPlanResult [copy] {
+    status: u8;
+    selected_member_index: u64;
+    selected_member_path_id: u64;
+    total_declaration_bytes: u64;
+    root_commitment: [u8; 32];
+}
+
+public data RecordedGitVerificationInput [copy] {
+    request_lineage_id: u64;
+    accepted_lineage_id: u64;
+    resolution_kind: u8;
+    recorded_nav_kind: u8;
+    recorded_member_path_id: u64;
+    storage_identity_before_ok: bool;
+    storage_identity_after_ok: bool;
+    recovered_lineage_id: u64;
+    recovered_commit_matches: bool;
+    recovered_tree_matches: bool;
+    recovered_has_member: bool;
+    recovered_member_path_id: u64;
+}
+
+public data DirectoryIdentityToken [copy] {
+    device_id: u64;
+    inode_id: u64;
+    is_symlink: bool;
+    is_directory: bool;
+}
+
+public data ProjectDirectoriesState [copy] {
+    root_identity: DirectoryIdentityToken;
+    build_identity: DirectoryIdentityToken;
+    state_identity: DirectoryIdentityToken;
+}
+
+public machine build_declaration_commitment_domain(
+) -> @[u8]
+    reaches none
+{
+    "omega-git-workspace-build-declaration-v1"
+}
+
+public machine publication_state_directory_name(
+) -> @[u8]
+    reaches none
+{
+    "package-manager"
+}
+
+machine update_be_u64(
+    hasher: @mutable |blake3|::Hasher,
+    value: u64
+)
+    reaches none
+{
+    mutable encoded: [u8; 8];
+    encoded[0u64] = ((value >> 56u64) & 255u64) as u8;
+    encoded[1u64] = ((value >> 48u64) & 255u64) as u8;
+    encoded[2u64] = ((value >> 40u64) & 255u64) as u8;
+    encoded[3u64] = ((value >> 32u64) & 255u64) as u8;
+    encoded[4u64] = ((value >> 24u64) & 255u64) as u8;
+    encoded[5u64] = ((value >> 16u64) & 255u64) as u8;
+    encoded[6u64] = ((value >> 8u64) & 255u64) as u8;
+    encoded[7u64] = (value & 255u64) as u8;
+    |blake3|::update_slice(hasher, @encoded[0u64..8u64]);
+}
+
+// Exact 1:1 port of `BuildDeclarationCommitment::derive(bytes)`.
+public machine derive_build_declaration_commitment(
+    declaration_bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher;
+    |blake3|::reset(@mutable hasher);
+    let domain_bytes: @[u8] = build_declaration_commitment_domain();
+    update_be_u64(@mutable hasher, domain_bytes.length);
+    |blake3|::update_slice(@mutable hasher, domain_bytes);
+    update_be_u64(@mutable hasher, declaration_bytes.length);
+    match declaration_bytes.length > 0u64 {
+        true -> |blake3|::update_slice(@mutable hasher, declaration_bytes),
+        false -> {}
+    };
+    |blake3|::finalize(@hasher)
+}
+
+public machine commitments_equal(
+    left_digest: [u8; 32],
+    right_digest: [u8; 32]
+) -> bool
+    reaches none
+{
+    compare_loop(left_digest, right_digest, 0u64)
+
+    machine compare_loop(
+        left_bytes: [u8; 32],
+        right_bytes: [u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none
+    {
+        match byte_index == 32u64 {
+            true -> true,
+            false ->
+                match left_bytes[byte_index] == right_bytes[byte_index] {
+                    false -> false,
+                    true -> compare_loop(left_bytes, right_bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine account_declaration_bytes(
+    current_total: u64,
+    declaration_length: u64
+) -> DeclarationByteAccountingResult
+    reaches none
+{
+    match declaration_length > MAX_BUILD_DECLARATION_BYTES {
+        true ->
+            DeclarationByteAccountingResult {
+                status: WORKSPACE_ERR_DECLARATION_BYTES_LIMIT,
+                observed_bytes: declaration_length,
+                maximum_bytes: MAX_BUILD_DECLARATION_BYTES
+            },
+        false -> {
+            let max_remaining: u64 = 18446744073709551615u64 - current_total;
+            let observed: u64 = match declaration_length > max_remaining {
+                true -> 18446744073709551615u64,
+                false -> current_total + declaration_length
+            };
+            match observed > MAX_TOTAL_BUILD_DECLARATION_BYTES {
+                true ->
+                    DeclarationByteAccountingResult {
+                        status: WORKSPACE_ERR_TOTAL_BYTES_LIMIT,
+                        observed_bytes: observed,
+                        maximum_bytes: MAX_TOTAL_BUILD_DECLARATION_BYTES
+                    },
+                false -> DeclarationByteAccountingResult {
+                        status: WORKSPACE_OK,
+                        observed_bytes: observed,
+                        maximum_bytes: MAX_TOTAL_BUILD_DECLARATION_BYTES
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_executed_workspace_selection_plan(
+    selected_package_name_id: u64,
+    root_is_settled: bool,
+    root_declaration_kind: u8,
+    declared_member_count: u64,
+    root_declaration_bytes: @[u8],
+    observed_members: @[WorkspaceMemberObservationSummary]
+) -> WorkspaceSelectionPlanResult
+    reaches none
+{
+    mutable zero_digest: [u8; 32];
+    match !root_is_settled {
+        true ->
+            WorkspaceSelectionPlanResult {
+                status: WORKSPACE_ERR_ROOT_UNSETTLED,
+                selected_member_index: 0u64,
+                selected_member_path_id: 0u64,
+                total_declaration_bytes: 0u64,
+                root_commitment: zero_digest
+            },
+        false ->
+            match root_declaration_kind != BUILD_DECL_WORKSPACE {
+                true ->
+                    WorkspaceSelectionPlanResult {
+                        status: WORKSPACE_ERR_NOT_WORKSPACE,
+                        selected_member_index: 0u64,
+                        selected_member_path_id: 0u64,
+                        total_declaration_bytes: 0u64,
+                        root_commitment: zero_digest
+                    },
+                false ->
+                    match declared_member_count != observed_members.length || declared_member_count > MAX_WORKSPACE_MEMBERS {
+                        true ->
+                            WorkspaceSelectionPlanResult {
+                                status: WORKSPACE_ERR_ROSTER_MISMATCH,
+                                selected_member_index: 0u64,
+                                selected_member_path_id: 0u64,
+                                total_declaration_bytes: 0u64,
+                                root_commitment: zero_digest
+                            },
+                        false -> {
+                            let root_accounting: DeclarationByteAccountingResult = account_declaration_bytes(0u64, root_declaration_bytes.length);
+                            match root_accounting.status != WORKSPACE_OK {
+                                true ->
+                                    WorkspaceSelectionPlanResult {
+                                        status: root_accounting.status,
+                                        selected_member_index: 0u64,
+                                        selected_member_path_id: 0u64,
+                                        total_declaration_bytes: root_accounting.observed_bytes,
+                                        root_commitment: zero_digest
+                                    },
+                                false -> {
+                                    let root_hash: [u8; 32] = derive_build_declaration_commitment(root_declaration_bytes);
+                                    scan_members(selected_package_name_id, observed_members, root_accounting.observed_bytes, false, 0u64, 0u64, root_hash, 0u64)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine has_duplicate_name_before(
+        members: @[WorkspaceMemberObservationSummary],
+        target_name_id: u64,
+        limit_index: u64,
+        scan_index: u64
+    ) -> bool
+        requires limit_index <= members.length && scan_index <= limit_index
+        terminates by limit_index - scan_index
+        reaches none
+    {
+        match scan_index == limit_index {
+            true -> false,
+            false ->
+                match members[scan_index].package_name_id == target_name_id {
+                    true -> true,
+                    false -> has_duplicate_name_before(members, target_name_id, limit_index, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine scan_members(
+        target_pkg_id: u64,
+        members: @[WorkspaceMemberObservationSummary],
+        running_bytes: u64,
+        found_selected: bool,
+        selected_idx: u64,
+        selected_path: u64,
+        root_hash: [u8; 32],
+        member_index: u64
+    ) -> WorkspaceSelectionPlanResult
+        requires member_index <= members.length
+        terminates by members.length - member_index
+        reaches none
+    {
+        match member_index == members.length {
+            true ->
+                match found_selected {
+                    true ->
+                        WorkspaceSelectionPlanResult {
+                            status: WORKSPACE_OK,
+                            selected_member_index: selected_idx,
+                            selected_member_path_id: selected_path,
+                            total_declaration_bytes: running_bytes,
+                            root_commitment: root_hash
+                        },
+                    false ->
+                        WorkspaceSelectionPlanResult {
+                            status: WORKSPACE_ERR_SELECTED_MISSING,
+                            selected_member_index: 0u64,
+                            selected_member_path_id: 0u64,
+                            total_declaration_bytes: running_bytes,
+                            root_commitment: root_hash
+                        }
+                },
+            false -> {
+                let member: WorkspaceMemberObservationSummary = members[member_index];
+                match !member.inventory_matches_root_subtree {
+                    true ->
+                        WorkspaceSelectionPlanResult {
+                            status: WORKSPACE_ERR_INVENTORY_MISMATCH,
+                            selected_member_index: 0u64,
+                            selected_member_path_id: 0u64,
+                            total_declaration_bytes: running_bytes,
+                            root_commitment: root_hash
+                        },
+                    false -> {
+                        let member_accounting: DeclarationByteAccountingResult = account_declaration_bytes(running_bytes, member.declaration_byte_length);
+                        match member_accounting.status != WORKSPACE_OK {
+                            true ->
+                                WorkspaceSelectionPlanResult {
+                                    status: member_accounting.status,
+                                    selected_member_index: 0u64,
+                                    selected_member_path_id: 0u64,
+                                    total_declaration_bytes: member_accounting.observed_bytes,
+                                    root_commitment: root_hash
+                                },
+                            false ->
+                                match member.declaration_kind == BUILD_DECL_WORKSPACE {
+                                    true ->
+                                        WorkspaceSelectionPlanResult {
+                                            status: WORKSPACE_ERR_RECURSIVE_WORKSPACE,
+                                            selected_member_index: 0u64,
+                                            selected_member_path_id: 0u64,
+                                            total_declaration_bytes: member_accounting.observed_bytes,
+                                            root_commitment: root_hash
+                                        },
+                                    false ->
+                                        match has_duplicate_name_before(members, member.package_name_id, member_index, 0u64) {
+                                            true ->
+                                                WorkspaceSelectionPlanResult {
+                                                    status: WORKSPACE_ERR_DUPLICATE_PACKAGE_NAME,
+                                                    selected_member_index: 0u64,
+                                                    selected_member_path_id: 0u64,
+                                                    total_declaration_bytes: member_accounting.observed_bytes,
+                                                    root_commitment: root_hash
+                                                },
+                                            false -> {
+                                                let now_found: bool = found_selected || member.package_name_id == target_pkg_id;
+                                                let next_idx: u64 = match member.package_name_id == target_pkg_id {
+                                                    true -> member_index,
+                                                    false -> selected_idx
+                                                };
+                                                let next_path: u64 = match member.package_name_id == target_pkg_id {
+                                                    true -> member.member_path_id,
+                                                    false -> selected_path
+                                                };
+                                                scan_members(
+                                                    target_pkg_id,
+                                                    members,
+                                                    member_accounting.observed_bytes,
+                                                    now_found,
+                                                    next_idx,
+                                                    next_path,
+                                                    root_hash,
+                                                    member_index + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine revalidate_workspace_selection_plan(
+    original_plan: WorkspaceSelectionPlanResult,
+    replayed_plan: WorkspaceSelectionPlanResult
+) -> u8
+    reaches none
+{
+    match original_plan.status != WORKSPACE_OK || replayed_plan.status != WORKSPACE_OK {
+        true -> WORKSPACE_ERR_EVIDENCE_CHANGED,
+        false ->
+            match original_plan.selected_member_index == replayed_plan.selected_member_index && original_plan.selected_member_path_id == replayed_plan.selected_member_path_id
+                    && original_plan.total_declaration_bytes == replayed_plan.total_declaration_bytes && commitments_equal(
+                    original_plan.root_commitment,
+                    replayed_plan.root_commitment
+                ) {
+                true -> WORKSPACE_OK,
+                false -> WORKSPACE_ERR_EVIDENCE_CHANGED
+            }
+    }
+}
+
+// --- `dependencies/source/git/recorded.rs` ---
+
+public machine verify_recorded_git_recovery(
+    input: RecordedGitVerificationInput
+) -> u8
+    reaches none
+{
+    match input.request_lineage_id != input.accepted_lineage_id {
+        true -> RECORDED_GIT_ERR_LINEAGE_MISMATCH,
+        false ->
+            match input.resolution_kind != RESOLUTION_KIND_GIT {
+                true -> RECORDED_GIT_ERR_NON_GIT_RESOLUTION,
+                false ->
+                    match !input.storage_identity_before_ok || !input.storage_identity_after_ok {
+                        true -> RECORDED_GIT_ERR_STORAGE_IDENTITY,
+                        false -> {
+                            let navigation_agrees: bool = match input.recorded_nav_kind {
+                                0u8 -> !input.recovered_has_member,
+                                1u8 -> input.recovered_has_member && input.recovered_member_path_id == input.recorded_member_path_id,
+                                _ -> false
+                            };
+                            match input.recovered_lineage_id == input.accepted_lineage_id && input.recovered_commit_matches && input.recovered_tree_matches
+                                    && navigation_agrees {
+                                true -> RECORDED_GIT_OK,
+                                false -> RECORDED_GIT_ERR_CUSTODY_DRIFT
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// --- `lockfile/publication/directory.rs` ---
+
+public machine same_directory_identity(
+    left: DirectoryIdentityToken,
+    right: DirectoryIdentityToken
+) -> u8
+    reaches none
+{
+    match left.is_symlink || right.is_symlink || !left.is_directory || !right.is_directory {
+        true -> DIR_CUSTODY_ERR_SYMLINK_REFUSED,
+        false ->
+            match left.device_id == right.device_id && left.inode_id == right.inode_id {
+                true -> DIR_CUSTODY_OK,
+                false -> DIR_CUSTODY_ERR_DIRECTORY_CHANGED
+            }
+    }
+}
+
+public machine verify_project_directories(
+    retained: ProjectDirectoriesState,
+    reopened_root: DirectoryIdentityToken,
+    reopened_build: DirectoryIdentityToken,
+    reopened_state: DirectoryIdentityToken
+) -> u8
+    reaches none
+{
+    let root_status: u8 = same_directory_identity(retained.root_identity, reopened_root);
+    match root_status != DIR_CUSTODY_OK {
+        true -> root_status,
+        false ->
+            match reopened_build.is_symlink || !reopened_build.is_directory {
+                true -> DIR_CUSTODY_ERR_SYMLINK_REFUSED,
+                false -> same_directory_identity(retained.state_identity, reopened_state)
+            }
+    }
+}
