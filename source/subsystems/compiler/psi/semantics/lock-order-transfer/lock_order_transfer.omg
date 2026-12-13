@@ -1,11 +1,13 @@
 // 1:1 Omega port of `storage/synchronization/lock_order/transfer.rs`:
-// - `structural_type_is_purely_owned`: dense-visited DFS rejecting references, views,
+// - `structural_type_is_purely_owned`: catalog bitsets rejecting references, views,
 //   opaque types, borrowed byte sequences, and erased lifetimes
 // - `union_held_locks` / `intersect_sorted_stores`: sorted held-lock union and
 //   O(M + N) two-pointer definite-store intersection
 // - `compute_must_execute_without_crash`: precomputed CSR successor traversal with
 //   bypass-exit early-out and divergence-cycle detection
 // - `compute_rpo_reachable_blocks`: iterative DFS reverse-postorder traversal
+
+use {omega}/language/core/numeric/integer.omg;
 
 public const SHAPE_OWNED_LEAF: u8 = 0u8;
 public const SHAPE_FIXED_ARRAY: u8 = 1u8;
@@ -69,75 +71,11 @@ public machine structural_type_is_purely_owned(
     fields_pool: @[OwnedField],
     root_type: u64
 ) -> bool {
-    mutable stack: [u64; 32] = [
-        root_type,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable visited: [bool; 32] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    owned_dfs(types, fields_pool, @mutable stack[..], 1u64, @mutable visited[..], MAX_TYPES)
+    let root: u64 = owned_type_bit(types, root_type, 0u64);
+    match root == 0u64 {
+        true -> false,
+        false -> check_owned_types(types, fields_pool, root, root, MAX_TYPES)
+    }
 }
 
 /// 1:1 port of `union_held`: inserts missing sorted `(resource_id, condition)`
@@ -229,130 +167,104 @@ public machine compute_rpo_reachable_blocks(
     }
 }
 
-machine owned_dfs(
+// A bit names a catalog row. Zero signals a missing or out-of-range row,
+// including when the caller supplies an actual type identity of zero.
+machine owned_type_bit(
     types: @[OwnedType],
-    fields_pool: @[OwnedField],
-    stack: @mutable [u64],
-    sp: u64,
-    visited: @mutable [bool],
-    unvisited: u64
-) -> bool
-    requires sp <= MAX_TYPES && unvisited <= MAX_TYPES
-    terminates by 33u64 * unvisited + sp
+    identity: u64,
+    index: u64
+) -> u64
+    requires index <= types.length
+    terminates by types.length - index
 {
-    match sp == 0u64 || stack.length < MAX_TYPES || visited.length < MAX_TYPES {
-        true -> sp == 0u64,
-        _ -> {
-            let cur_id: u64 = stack[sp - 1u64];
-            let next_sp: u64 = sp - 1u64;
-            let tidx: u64 = find_owned_type(types, cur_id, 0u64);
-            match tidx >= types.length || tidx >= MAX_TYPES {
-                true -> false,
-                _ ->
-                    match visited[tidx] {
-                        true -> owned_dfs(types, fields_pool, stack, next_sp, visited, unvisited),
-                        _ ->
-                            match unvisited > 0u64 {
-                                false -> false,
-                                _ -> {
-                                    visited[tidx] = true;
-                                    let next_u: u64 = unvisited - 1u64;
-                                    let t: OwnedType = types[tidx];
-                                    match t.has_erased_lifetimes || t.shape == SHAPE_BORROW_OR_OPAQUE {
-                                        true -> false,
-                                        _ ->
-                                            match t.shape == SHAPE_OWNED_LEAF {
-                                                true -> owned_dfs(types, fields_pool, stack, next_sp, visited, next_u),
-                                                _ ->
-                                                    match t.shape == SHAPE_FIXED_ARRAY {
-                                                        true -> {
-                                                            stack[next_sp] = t.element_type;
-                                                            owned_dfs(types, fields_pool, stack, next_sp + 1u64, visited, next_u)
-                                                        },
-                                                        _ -> {
-                                                            let flen: u64 = t.fields_len;
-                                                            let res: QueueFieldsOut = queue_owned_fields(
-                                                                fields_pool,
-                                                                t.fields_start,
-                                                                flen,
-                                                                stack,
-                                                                next_sp,
-                                                                0u64
-                                                            );
-                                                            match res.ok && res.new_sp <= MAX_TYPES && 33u64 * next_u + res.new_sp < 33u64 * unvisited + sp {
-                                                                false -> false,
-                                                                _ -> owned_dfs(types, fields_pool, stack, res.new_sp, visited, next_u)
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
+    match {
+        index >= types.length || index >= MAX_TYPES -> 0u64,
+        types[index].id == identity -> 1u64 << index,
+        _ -> owned_type_bit(types, identity, index + 1u64)
+    }
+}
+
+data OwnedChildren [copy] {
+    valid: bool;
+    mask: u64;
+}
+
+machine owned_field_children(
+    types: @[OwnedType],
+    fields: @[OwnedField],
+    index: u64,
+    children: u64
+) -> OwnedChildren
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    match index == fields.length {
+        true -> OwnedChildren { valid: true, mask: children },
+        false -> {
+            let field: OwnedField = fields[index];
+            match {
+                field.is_erased || field.kind == FIELD_OWNED_SCALAR -> owned_field_children(types, fields, index + 1u64, children),
+                field.kind == FIELD_STRUCTURAL -> {
+                    let child: u64 = owned_type_bit(types, field.target_type, 0u64);
+                    match child == 0u64 {
+                        true -> OwnedChildren { valid: false, mask: 0u64 },
+                        false -> owned_field_children(types, fields, index + 1u64, children | child)
                     }
+                },
+                _ -> OwnedChildren { valid: false, mask: 0u64 }
             }
         }
     }
 }
 
-public data QueueFieldsOut [copy] {
-    ok: bool;
-    new_sp: u64;
-}
-
-machine queue_owned_fields(
-    fields_pool: @[OwnedField],
-    start: u64,
-    len: u64,
-    stack: @mutable [u64],
-    sp: u64,
-    off: u64
-) -> QueueFieldsOut
-    requires off <= len
-    terminates by len - off
-{
-    match off >= len || stack.length < MAX_TYPES {
-        true -> QueueFieldsOut { ok: true, new_sp: sp },
-        _ ->
-            match start <= fields_pool.length && off < fields_pool.length - start {
-                false -> QueueFieldsOut { ok: true, new_sp: sp },
-                _ -> {
-                    let f: OwnedField = fields_pool[start + off];
-                    match f.is_erased {
-                        true -> queue_owned_fields(fields_pool, start, len, stack, sp, off + 1u64),
-                        _ ->
-                            match f.kind == FIELD_BORROWED_BYTES {
-                                true -> QueueFieldsOut { ok: false, new_sp: sp },
-                                _ ->
-                                    match f.kind == FIELD_STRUCTURAL && sp < MAX_TYPES {
-                                        true -> {
-                                            stack[sp] = f.target_type;
-                                            queue_owned_fields(fields_pool, start, len, stack, sp + 1u64, off + 1u64)
-                                        },
-                                        _ -> queue_owned_fields(fields_pool, start, len, stack, sp, off + 1u64)
-                                    }
-                            }
-                    }
-                }
-            }
+machine owned_children(
+    types: @[OwnedType],
+    fields: @[OwnedField],
+    declaration: OwnedType
+) -> OwnedChildren {
+    let start: u64 = declaration.fields_start;
+    let length: u64 = declaration.fields_len;
+    match {
+        declaration.has_erased_lifetimes -> OwnedChildren { valid: false, mask: 0u64 },
+        declaration.shape == SHAPE_OWNED_LEAF -> OwnedChildren { valid: true, mask: 0u64 },
+        declaration.shape == SHAPE_FIXED_ARRAY -> {
+            let element: u64 = owned_type_bit(types, declaration.element_type, 0u64);
+            OwnedChildren { valid: element != 0u64, mask: element }
+        },
+        declaration.shape == SHAPE_RECORD && start <= fields.length && length <= fields.length - start ->
+            owned_field_children(types, @fields[start..start + length], 0u64, 0u64),
+        _ -> OwnedChildren { valid: false, mask: 0u64 }
     }
 }
 
-machine find_owned_type(
+// Each step removes one row. Only newly discovered children enter pending.
+machine check_owned_types(
     types: @[OwnedType],
-    id: u64,
-    idx: u64
-) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx
+    fields: @[OwnedField],
+    pending: u64,
+    seen: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
 {
-    match idx >= types.length {
-        true -> types.length,
-        _ ->
-            match types[idx].id == id {
-                true -> idx,
-                _ -> find_owned_type(types, id, idx + 1u64)
+    match {
+        pending == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let slot: u64 = |integer|::trailing_zeros_u64(pending);
+            match slot < types.length {
+                false -> false,
+                true -> {
+                    let children: OwnedChildren = owned_children(types, fields, types[slot]);
+                    let fresh: u64 = children.mask & (children.mask ^ seen);
+                    let rest: u64 = pending & (pending - 1u64);
+                    match children.valid {
+                        false -> false,
+                        true -> check_owned_types(types, fields, rest | fresh, seen | fresh, remaining - 1u64)
+                    }
+                }
             }
+        }
     }
 }
 
