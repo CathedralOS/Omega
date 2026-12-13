@@ -29,6 +29,9 @@ public const FLAG_PUBLIC: u8 = 1;
 // On DECL_CONST, preserve the literal sign independently of the raw u64 bits.
 // Positive out-of-range literals must never be reinterpreted as negatives.
 public const FLAG_CONST_NEGATIVE: u8 = 2;
+// On streamed DECL_CONST rows, the initializer still needs evaluation.
+// The source window can expire before an importing file reads the row.
+public const FLAG_CONST_DEFERRED: u8 = 8;
 public const FLAG_COPY: u8 = 2;
 public const FLAG_HAS_BODY: u8 = 4;
 public const FLAG_IS_SUM: u8 = 8;

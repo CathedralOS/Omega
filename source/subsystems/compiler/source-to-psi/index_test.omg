@@ -1805,6 +1805,50 @@ machine index_integer_expression_values(
     require_true(prog.decls[1].const_val == 9 && prog.decls[1].alias_type_len == 0);
 }
 
+machine index_stream_integer_operands(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let path: @[u8] = "limits.omg";
+    let origin: @[u8] = "public const WIDTH: u64 = 8; public const ZERO: u64 = WIDTH - 8; public const BAD: u64 = 1 / 0; public const SMALL: u8 = 4;";
+    require_true(|index|::scan_file(origin, tokens, program));
+    |arena|::stream_decl_record_batch(origin, program, 0, |arena|::fnv1a_span32(path, 0, path.length), true, @mutable declarations);
+    |arena|::stream_decl_begin_file(@mutable declarations, 0, 1);
+
+    // Resolve each operand in its own file, including after an operator.
+    let source: @[u8] = "use limits.omg as sizes; const WIDTH: u64 = 2; const TOTAL: u64 = WIDTH + 3 * (|sizes|::WIDTH - |sizes|::ZERO);";
+    require_true(|index|::scan_file(source, tokens, program) && program.decl_count == 2);
+    |index|::resolve_stream_const_expr(source, tokens, program, @declarations);
+    require_true(program.decls[2].alias_type_len == 0 && program.decls[2].const_val == 26);
+    let bits: @[u8] = "use limits.omg; const FLAGS: u64 = |limits|::WIDTH | 1;";
+    require_true(|index|::scan_file(bits, tokens, program));
+    |index|::resolve_stream_const_expr(bits, tokens, program, @declarations);
+    require_true(program.decls[1].alias_type_len == 0 && program.decls[1].const_val == 9);
+
+    let pending: @[u8] = "use limits.omg; const TOTAL: u64 = 1 + |limits|::BAD;";
+    require_true(|index|::scan_file(pending, tokens, program));
+    |index|::resolve_stream_const_expr(pending, tokens, program, @declarations);
+    require_true(program.decls[1].alias_type_len > 0);
+    let mismatch: @[u8] = "use limits.omg; const TOTAL: u64 = 1 + |limits|::SMALL;";
+    require_true(|index|::scan_file(mismatch, tokens, program));
+    |index|::resolve_stream_const_expr(mismatch, tokens, program, @declarations);
+    require_true(program.decls[1].alias_type_len > 0);
+    let overflow: @[u8] = "use limits.omg; const TOTAL: u64 = 18446744073709551615 + |limits|::WIDTH;";
+    require_true(|index|::scan_file(overflow, tokens, program));
+    |index|::resolve_stream_const_expr(overflow, tokens, program, @declarations);
+    require_true(program.decls[1].alias_type_len > 0 && program.decls[1].const_val == 0);
+    let unknown: @[u8] = "use limits.omg; const WIDTH: u64 = 2; const TOTAL: u64 = 1 + |other|::WIDTH;";
+    require_true(|index|::scan_file(unknown, tokens, program));
+    |index|::resolve_stream_const_expr(unknown, tokens, program, @declarations);
+    require_true(program.decls[2].alias_type_len > 0);
+}
+
 machine index_literal_constant_carriers(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena

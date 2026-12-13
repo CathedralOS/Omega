@@ -167,7 +167,9 @@ public data Evaluation {
     carrier: u16;
     limit: u64;
     exact: bool;
+    // Name token and optional import alias of the next unresolved operand.
     missing: u64;
+    qualifier: u64;
     value_count: u64;
     operator_count: u64;
 }
@@ -447,6 +449,20 @@ machine push_op_loop(
         _ -> ConstStackStep { ok: false, vn: vn, on: on }
     }
 }
+machine unresolved_operand(
+    state: @mutable Evaluation,
+    name: u64,
+    qualifier: u64,
+    values: u64,
+    operators: u64
+) -> |icor|::ConstTokRes {
+    state.missing = name;
+    state.qualifier = qualifier;
+    state.value_count = values;
+    state.operator_count = operators;
+    |icor|::ConstTokRes { ok: false, val: 0, next_i: name }
+}
+
 public machine evaluate(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -494,6 +510,10 @@ public machine evaluate(
                         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
                     }
                 },
+                // A bar in operator position remains bitwise OR. Consume the
+                // complete qualified operand before suspending evaluation.
+                want_val && k == |lex|::TOK_PIPE && vn < 32 && i + 4 < end_i && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT ->
+                    unresolved_operand(state, i + 4, i + 1, vn, on),
                 want_val && k == |lex|::TOK_IDENT && vn < 32 -> {
                     let ns: u64 = |icor|::tok_start(ts, i);
                     let nl: u64 = ts.tokens[i].len;
@@ -516,15 +536,8 @@ public machine evaluate(
                             state.values[vn] = d.const_val;
                             evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
                         },
-                        _ -> {
-                            state.missing = match cid == 0 {
-                                true -> i,
-                                _ -> 0
-                            };
-                            state.value_count = vn;
-                            state.operator_count = on;
-                            |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                        }
+                        cid == 0 -> unresolved_operand(state, i, 0, vn, on),
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
                     }
                 },
                 !want_val && k == |lex|::TOK_AS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT -> {
