@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -240,8 +239,8 @@ machine calling_storage_extents_and_slots_test()
     ];
     let roots: [u64; 2] = [1u64, 2u64];
     mutable states: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
-    let ef: |calling|::DfsStepFrame = |calling|::DfsStepFrame { is_finish: false, type_id: 0u64 };
-    mutable stack: [|calling|::DfsStepFrame; 16] = [ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef];
+    let empty: |calling|::DfsStepFrame = |calling|::DfsStepFrame { .. };
+    mutable stack: [|calling|::DfsStepFrame; 3] = [empty, empty, empty];
     mutable apps: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let ext: |calling|::ExtentDepResult = |calling|::foreign_storage_extent_dependencies(
@@ -262,4 +261,97 @@ machine calling_storage_extents_and_slots_test()
     mutable clear: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let has_slots: u8 = |calling|::callback_storage_has_slots(@types[..], @fields[..], 1u64, @mutable sstack[..], @mutable clear[..], 32u64);
     assert_true(has_slots == |calling|::SLOT_TRUE);
+}
+
+data WideRecord {
+    fields: [|calling|::RecordFieldEdge; 128];
+}
+
+machine wide_record_extent_test()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+{
+    let types: [|calling|::ForeignTypeRow; 3] = [
+        |calling|::ForeignTypeRow {
+            type_id: 91u64,
+            shape_kind: |calling|::CALL_SHAPE_RECORD,
+            field_len: 128u64,
+            ..
+        },
+        |calling|::ForeignTypeRow {
+            type_id: 17u64,
+            shape_kind: |calling|::CALL_SHAPE_FIXED_ARRAY,
+            element_type_id: 50u64,
+            has_extent_app: true,
+            extent_app_id: 77u64,
+            ..
+        },
+        |calling|::ForeignTypeRow { type_id: 50u64, shape_kind: |calling|::CALL_SHAPE_LEAF, .. }
+    ];
+    mutable record: WideRecord = WideRecord { .. };
+    fill(@mutable record.fields[..], 0u64);
+    record.fields[127u64] = edge(17u64);
+    // 129 entries from the root and its fields, one array element,
+    // and three finishes. Every sibling reuses the same stack slot.
+    check(@types[..], @record.fields[..], 3u64, 133u64, |calling|::EXT_OK);
+    check(@types[..], @record.fields[..], 3u64, 132u64, |calling|::EXT_ERR_CAPACITY);
+    check(@types[..], @record.fields[..], 2u64, 133u64, |calling|::EXT_ERR_CAPACITY);
+    check(@types[..], @record.fields[..127u64], 3u64, 133u64, |calling|::EXT_ERR_CAPACITY);
+    record.fields[0u64] = edge(91u64);
+    check(@types[..], @record.fields[..], 3u64, 133u64, |calling|::EXT_ERR_CYCLE);
+    record.fields[0u64] = edge(0u64);
+    check(@types[..], @record.fields[..], 3u64, 133u64, |calling|::EXT_ERR_MISSING);
+    record.fields[0u64] = |calling|::RecordFieldEdge { is_structural: true, is_erased: true, .. };
+    record.fields[1u64] = |calling|::RecordFieldEdge { is_structural: true, stored_as_scalar: true, .. };
+    check(@types[..], @record.fields[..], 3u64, 131u64, |calling|::EXT_OK)
+
+    machine edge(
+        child: u64
+    ) -> |calling|::RecordFieldEdge {
+        |calling|::RecordFieldEdge { is_structural: true, child_type_id: child, .. }
+    }
+
+    machine fill(
+        fields: @mutable [|calling|::RecordFieldEdge],
+        position: u64
+    )
+        requires position <= fields.length
+        terminates by fields.length - position
+    {
+        transition position < fields.length {
+            true -> {
+                fields[position] = edge(50u64);
+                fill(fields, position + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check(
+        types: @[|calling|::ForeignTypeRow],
+        fields: @[|calling|::RecordFieldEdge],
+        capacity: u64,
+        fuel: u64,
+        expected: u8
+    )
+        requires types.length == 3u64 && capacity <= 3u64
+        crashes? Trap
+    {
+        let empty: |calling|::DfsStepFrame = |calling|::DfsStepFrame { .. };
+        mutable stack: [|calling|::DfsStepFrame; 3] = [empty, empty, empty];
+        mutable states: [u8; 3] = [0u8, 0u8, 0u8];
+        mutable applications: [u64; 1] = [0u64];
+        let roots: [u64; 1] = [91u64];
+        let result: |calling|::ExtentDepResult = |calling|::foreign_storage_extent_dependencies(
+            types,
+            fields,
+            @roots[..],
+            @mutable states[..],
+            @mutable stack[..capacity],
+            @mutable applications[..],
+            fuel
+        );
+        assert_true(result.error == expected);
+        assert_true(expected != |calling|::EXT_OK || (result.count == 1u64 && applications[0u64] == 77u64))
+    }
 }

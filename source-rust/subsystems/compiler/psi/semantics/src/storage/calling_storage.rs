@@ -60,18 +60,67 @@ impl StorageVisits {
     }
 }
 
+// Check the entire layout before following a child. A missing live field
+// takes precedence over errors in a nested type.
+fn push_target_scalars(
+    masks: &mut Vec<u64>,
+    fields: &[terminal_psi::StructuralFieldDeclaration],
+    selected: &terminal_psi::layouts::record_storage::ForeignRecordStorage<'_>,
+) -> Result<(), String> {
+    masks.reserve(fields.len().div_ceil(64));
+    for block in fields.chunks(64) {
+        let mut mask = 0u64;
+        for (position, field) in block.iter().enumerate() {
+            if !field.relevance.is_erased()
+                && selected
+                    .field(field)?
+                    .is_some_and(|storage| storage.stored_scalar().is_some())
+            {
+                mask |= 1u64 << position;
+            }
+        }
+        masks.push(mask);
+    }
+    Ok(())
+}
+
+fn next_extent_child(
+    fields: &[terminal_psi::StructuralFieldDeclaration],
+    next_field: usize,
+    target_scalars: &[u64],
+) -> Option<(usize, StructuralTypeId)> {
+    for (position, field) in fields.iter().enumerate().skip(next_field) {
+        let terminal_psi::StructuralFieldType::Structural(child) = field.field_type else {
+            continue;
+        };
+        if field.relevance.is_erased() {
+            continue;
+        }
+        let scalar = if target_scalars.is_empty() {
+            field
+                .storage
+                .as_ref()
+                .and_then(|storage| storage.stored_scalar())
+                .is_some()
+        } else {
+            target_scalars[position / 64] & (1u64 << (position % 64)) != 0
+        };
+        if !scalar {
+            return Some((position, child));
+        }
+    }
+    None
+}
+
 pub(crate) fn foreign_storage_extent_dependencies(
     module: &TerminalModule,
     roots: impl IntoIterator<Item = StructuralTypeId>,
     target: &str,
 ) -> Result<Vec<ScalarApplicationId>, String> {
-    enum Frame<'module> {
+    enum Frame {
         Enter(StructuralTypeId),
         Finish(usize),
-        Fields {
-            remaining: std::slice::Iter<'module, terminal_psi::StructuralFieldDeclaration>,
-            selected: terminal_psi::layouts::record_storage::ForeignRecordStorage<'module>,
-        },
+        Fields { slot: usize, next_field: usize },
     }
     let mut roots = roots.into_iter();
     let Some(first_root) = roots.next() else {
@@ -80,37 +129,40 @@ pub(crate) fn foreign_storage_extent_dependencies(
     let catalog = &module.types.structural_types;
     let mut visits = StorageVisits::new(catalog.len());
     let mut applications = Vec::new();
-    let mut stack: Vec<Frame> = Vec::new();
+    let mut stack = Vec::new();
+    // Each active target layout owns a suffix of the mask stack. Ordinary
+    // records already carry their storage decisions in the field table.
+    let mut target_scalars: Vec<u64> = Vec::new();
     for root in std::iter::once(first_root).chain(roots) {
         stack.push(Frame::Enter(root));
         while let Some(frame) = stack.pop() {
             match frame {
                 Frame::Finish(slot) => visits.finish(slot),
-                Frame::Fields {
-                    mut remaining,
-                    selected,
-                } => {
-                    // Resume this record only after the current child's subtree.
-                    // The pending stack grows with depth even for very wide records.
-                    for field in remaining.by_ref() {
-                        if field.relevance.is_erased() {
-                            continue;
-                        }
-                        let storage = selected.field(field)?;
-                        if storage
-                            .as_ref()
-                            .and_then(|storage| storage.stored_scalar())
-                            .is_none()
-                            && let terminal_psi::StructuralFieldType::Structural(child) =
-                                field.field_type
-                        {
-                            stack.push(Frame::Fields {
-                                remaining,
-                                selected,
-                            });
-                            stack.push(Frame::Enter(child));
-                            break;
-                        }
+                Frame::Fields { slot, next_field } => {
+                    let StructuralTypeShape::Record { fields, storage } = &catalog[slot].shape
+                    else {
+                        unreachable!("field cursors are installed only for records");
+                    };
+                    let target_layout = matches!(
+                        storage,
+                        terminal_psi::StructuralRecordStorage::TargetLayout(_)
+                    );
+                    let mask_start = if target_layout {
+                        target_scalars.len() - fields.len().div_ceil(64)
+                    } else {
+                        target_scalars.len()
+                    };
+                    let child =
+                        next_extent_child(fields, next_field, &target_scalars[mask_start..]);
+                    if let Some((position, child)) = child {
+                        stack.push(Frame::Fields {
+                            slot,
+                            next_field: position + 1,
+                        });
+                        stack.push(Frame::Enter(child));
+                    } else {
+                        target_scalars.truncate(mask_start);
+                        visits.finish(slot);
                     }
                 }
                 Frame::Enter(subject) => {
@@ -127,8 +179,8 @@ pub(crate) fn foreign_storage_extent_dependencies(
                         Visit::New => {}
                     }
                     let declaration = &catalog[slot];
-                    stack.push(Frame::Finish(slot));
                     if let Some((_, selected)) = foreign_opaque_carrier(module, declaration)? {
+                        stack.push(Frame::Finish(slot));
                         stack.push(Frame::Enter(selected.carrier));
                     } else {
                         match &declaration.shape {
@@ -148,20 +200,27 @@ pub(crate) fn foreign_storage_extent_dependencies(
                             | StructuralTypeShape::AtomicCell(_)
                             | StructuralTypeShape::Reference { .. }
                             | StructuralTypeShape::ByteSequence(_)
-                            | StructuralTypeShape::ElementView { .. } => {}
+                            | StructuralTypeShape::ElementView { .. } => visits.finish(slot),
                             StructuralTypeShape::FixedArray { element, length } => {
                                 if let terminal_psi::ArrayExtent::Application(application) = length
                                 {
                                     applications.push(*application);
                                 }
+                                stack.push(Frame::Finish(slot));
                                 stack.push(Frame::Enter(*element));
                             }
                             StructuralTypeShape::Record { fields, storage } => {
                                 let selected =
                                     foreign_record_storage(module, subject, *storage, target)?;
+                                if matches!(
+                                    storage,
+                                    terminal_psi::StructuralRecordStorage::TargetLayout(_)
+                                ) {
+                                    push_target_scalars(&mut target_scalars, fields, &selected)?;
+                                }
                                 stack.push(Frame::Fields {
-                                    remaining: fields.iter(),
-                                    selected,
+                                    slot,
+                                    next_field: 0,
                                 });
                             }
                             StructuralTypeShape::Sum { .. }
