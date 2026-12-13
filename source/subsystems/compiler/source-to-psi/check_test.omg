@@ -6471,6 +6471,10 @@ machine check_type_equality_clause_boundaries(
     require_true(!compile_and_check_mono(@separate_requirement[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TYPE_EQ_FAILED);
     let ordinary_comparison: [u8; 125] = "machine accept<Kind>(value: u64) -> u64 requires value < 10, Kind == u32 { value } machine main() -> u64 { accept::<u32>(1) }";
     require_true(compile_and_check_mono(@ordinary_comparison[..], ts, prog, mono, ir, cs));
+    let later_nested: @[u8] = "data Pair<L, R> { left: L; right: R; } data Box<T> { item: T; } machine visit<Kind>() -> u64 requires Kind == u8 || Kind == Box<Pair<u32, u64>> || Kind == i32 { 7 } machine calc() -> u64 { visit::<Box<Pair<u32, u64>>>() }";
+    require_true(compile_and_check_mono(later_nested, ts, prog, mono, ir, cs));
+    let wrong_nested: @[u8] = "data Pair<L, R> { left: L; right: R; } data Box<T> { item: T; } machine visit<Kind>() -> u64 requires Kind == u8 || Kind == Box<Pair<u32, u64>> || Kind == i32 { 7 } machine calc() -> u64 { visit::<Box<Pair<u64, u32>>>() }";
+    require_true(!compile_and_check_mono(wrong_nested, ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TYPE_EQ_FAILED);
     let at_limit: [u8; 100] = "machine visit<Kind>() requires Kind == Box<Box<Box<Box<Box<Box<Box<Box<u64>>>>>>>> || Kind == u32 {}";
     require_true(|index|::scan_file(@at_limit[..], ts, prog) && prog.req_count == 2);
     let over_limit: [u8; 105] = "machine visit<Kind>() requires Kind == Box<Box<Box<Box<Box<Box<Box<Box<Box<u64>>>>>>>>> || Kind == u32 {}";
