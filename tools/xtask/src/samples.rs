@@ -578,6 +578,7 @@ pub(super) enum CliCommand {
     Build,
     PackageUpdate,
     Run,
+    RunSaved,
 }
 
 #[derive(Clone, Copy)]
@@ -593,12 +594,13 @@ struct CliFlagSpec {
 }
 
 impl CliFlagSpec {
-    const fn allows(self, kind: CliCommand) -> bool {
+    fn allows(self, kind: CliCommand) -> bool {
         match kind {
             CliCommand::Check => self.check,
             CliCommand::Build => self.build,
             CliCommand::PackageUpdate => self.package_update,
             CliCommand::Run => self.run,
+            CliCommand::RunSaved => self.run && !self.name.starts_with("--build-"),
         }
     }
 }
@@ -1369,14 +1371,20 @@ fn match_rejection_fragments(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GateMode {
     Full,
+    SavedPsi,
     CheckOnly,
     SourceOnly,
 }
 
 impl GateMode {
+    fn executes(self) -> bool {
+        matches!(self, Self::Full | Self::SavedPsi)
+    }
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Full => "full gate",
+            Self::SavedPsi => "full gate with saved Psi",
             Self::CheckOnly => "check-only",
             Self::SourceOnly => "source-only",
         }
@@ -1478,7 +1486,7 @@ fn verify_sample_in_mode(
     let build = project.directory.join("build.omg");
     let product_entry = if build.is_file() { &build } else { entry };
 
-    if mode == GateMode::Full
+    if mode.executes()
         && let Some(fragments) = &project.native_rejection
     {
         return verify_native_rejection(
@@ -1495,7 +1503,7 @@ fn verify_sample_in_mode(
     }
 
     let source_only_role = matches!(project.role.as_str(), "check-only" | "library");
-    if mode != GateMode::Full || source_only_role {
+    if !mode.executes() || source_only_role {
         let check_entry = if mode != GateMode::SourceOnly
             && project.package_workflow == PackageWorkflow::Locked
         {
@@ -1517,7 +1525,7 @@ fn verify_sample_in_mode(
         return Ok("checked".to_owned());
     }
 
-    if mode == GateMode::Full && is_wasm_target(target) {
+    if mode.executes() && is_wasm_target(target) {
         wasm::discover_wasmtime()
             .map_err(|reason| format!("wasmtime unavailable for --target {target}: {reason}"))?;
     }
@@ -1550,6 +1558,7 @@ fn verify_sample_in_mode(
         evidence,
         has_input.then_some(input.as_path()),
         &oracle,
+        mode == GateMode::SavedPsi,
     )
 }
 
@@ -1653,19 +1662,19 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[argument_index].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only | --saved-psi] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
             "--no-cache" => use_cache = false,
-            "--check-only" | "--source-only" => {
-                let selected = if args[argument_index] == "--check-only" {
-                    GateMode::CheckOnly
-                } else {
-                    GateMode::SourceOnly
+            "--check-only" | "--source-only" | "--saved-psi" => {
+                let selected = match args[argument_index].as_str() {
+                    "--check-only" => GateMode::CheckOnly,
+                    "--source-only" => GateMode::SourceOnly,
+                    _ => GateMode::SavedPsi,
                 };
                 if mode != GateMode::Full && mode != selected {
-                    eprintln!("sample-gate: select one check mode");
+                    eprintln!("sample-gate: select one verification mode");
                     return Err(2);
                 }
                 mode = selected;
@@ -3510,6 +3519,8 @@ esac
         );
 
         let run_args = routed(CliCommand::Run);
+        // Artifact execution has no Build phase or source directory grants.
+        assert_eq!(routed(CliCommand::RunSaved), &run_args[4..]);
         assert_eq!(
             run_args,
             vec![

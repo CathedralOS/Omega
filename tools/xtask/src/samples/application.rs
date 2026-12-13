@@ -399,6 +399,63 @@ fn run_artifact(
         .map_err(|e| format!("{}: {e}", directory.display()))
 }
 
+// A saved execution consumes only the published artifact. Keep its build
+// separate from both execution directories so no guest can observe its files.
+fn emit_psi(
+    cli: SampleCompiler<'_>,
+    project: &SampleProject,
+    entry: &Path,
+    target: &str,
+    evidence: &Path,
+) -> Result<std::path::PathBuf, String> {
+    let scratch = evidence.join("emit-psi-cwd");
+    fs::create_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+    let artifact = evidence.join("program.psi");
+    let mut compiler = cli.command();
+    compiler
+        .args(["build", "--target", target, "--emit-psi"])
+        .arg(&artifact);
+    with_cli_args(&mut compiler, &project.cli_args, CliCommand::Build);
+    with_source_inputs(&mut compiler, &project.source_inputs);
+    compiler
+        .arg(entry)
+        .current_dir(scratch)
+        .stdin(Stdio::null());
+    let output = execution::output(&mut compiler, evidence, "emit-psi")?;
+    if !output.status.success() {
+        return Err(format!(
+            "publication {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    if !artifact.is_file() {
+        return Err("publication did not produce program.psi".into());
+    }
+    Ok(artifact)
+}
+
+fn same_psi(source: &Observation, saved: &Observation) -> Result<(), String> {
+    // Native exit statuses can lose information. Both interpreters have
+    // the complete termination record, including return versus exit zero.
+    if source.termination != saved.termination {
+        return Err(format!(
+            "source {} vs saved {}",
+            source.termination, saved.termination
+        ));
+    }
+    equal_bytes("stdout", &source.stdout, &saved.stdout)?;
+    equal_bytes("stderr", &source.stderr, &saved.stderr)?;
+    file_outputs::compare(&source.files, &saved.files)
+}
+
+#[derive(Clone, Copy)]
+enum Execution {
+    Native,
+    SourcePsi,
+    SavedPsi,
+}
+
 pub(super) fn compare(
     cli: SampleCompiler<'_>,
     project: &SampleProject,
@@ -407,6 +464,7 @@ pub(super) fn compare(
     evidence: &Path,
     input: Option<&Path>,
     oracle: &Oracle,
+    saved_psi: bool,
 ) -> Result<String, String> {
     if (target != host_target() && !super::wasm::is_wasm_target(target)) || target == "unsupported"
     {
@@ -420,22 +478,31 @@ pub(super) fn compare(
     if let Some(path) = input {
         fs::copy(path, &snapshot).map_err(|e| format!("capture {}: {e}", path.display()))?;
     }
-    let run = |source: &str| -> Result<Observation, String> {
-        let scratch = evidence.join(format!("{source}-cwd"));
+    let run = |execution: Execution| -> Result<Observation, String> {
+        let (name, source) = match execution {
+            Execution::Native => ("native", "native"),
+            Execution::SourcePsi => ("psi", "psi"),
+            Execution::SavedPsi => ("saved-psi", "psi"),
+        };
+        let scratch = evidence.join(format!("{name}-cwd"));
         fs::create_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-        let directory = evidence.join(format!("{source}-outputs"));
+        let directory = evidence.join(format!("{name}-outputs"));
         let stdin = match input {
             Some(_) => fs::File::open(&snapshot)
                 .map(Stdio::from)
                 .map_err(|e| format!("{}: {e}", snapshot.display()))?,
             None => Stdio::null(),
         };
-        if source == "native" {
+        if matches!(execution, Execution::Native) {
             run_artifact(
                 cli, project, entry, target, &scratch, &directory, evidence, stdin,
             )?;
         } else {
+            let saved = matches!(execution, Execution::SavedPsi);
             let mut cmd = if let Some(fixture) = cli.fixture {
+                if saved {
+                    return Err("fixture host requires source and cannot execute saved Psi".into());
+                }
                 let mut cmd = Command::new(&fixture.host);
                 cli.configure(&mut cmd);
                 fixture.configure_loader(&mut cmd)?;
@@ -471,13 +538,19 @@ pub(super) fn compare(
                 if let Some(budget) = project.psi_work_budget {
                     cmd.arg("--psi-work-budget").arg(budget.to_string());
                 }
-                with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run);
-                with_source_inputs(&mut cmd, &project.source_inputs);
-                cmd.arg(entry);
+                if saved {
+                    let artifact = emit_psi(cli, project, entry, target, evidence)?;
+                    with_cli_args(&mut cmd, &project.cli_args, CliCommand::RunSaved);
+                    cmd.arg(artifact);
+                } else {
+                    with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run);
+                    with_source_inputs(&mut cmd, &project.source_inputs);
+                    cmd.arg(entry);
+                }
                 cmd
             };
             cmd.current_dir(&scratch).stdin(stdin);
-            let output = execution::output(&mut cmd, evidence, "run-psi")?;
+            let output = execution::output(&mut cmd, evidence, &format!("run-{name}"))?;
             if !output.status.success() {
                 return Err(format!(
                     "command {}: {} {}",
@@ -494,10 +567,14 @@ pub(super) fn compare(
             file_outputs::collect(&scratch, &oracle.files, &directory.join("files"))?;
         Ok(observation)
     };
-    let native = run("native");
-    let psi = run("psi");
+    let native = run(Execution::Native);
+    let psi = run(Execution::SourcePsi);
+    let saved = saved_psi.then(|| run(Execution::SavedPsi));
     let mut failures = Vec::new();
-    for (name, observation) in [("native", &native), ("Psi", &psi)] {
+    for (name, observation) in [("native", &native), ("Psi", &psi)]
+        .into_iter()
+        .chain(saved.as_ref().map(|out| ("saved Psi", out)))
+    {
         match observation {
             Ok(observation) => {
                 if let Err(reason) = oracle.check(observation) {
@@ -506,6 +583,11 @@ pub(super) fn compare(
             }
             Err(reason) => failures.push(format!("{name} execution: {reason}")),
         }
+    }
+    if let (Ok(source), Some(Ok(artifact))) = (&psi, &saved)
+        && let Err(reason) = same_psi(source, artifact)
+    {
+        failures.push(format!("saved Psi comparison: {reason}"));
     }
     let comparison = match (&native, &psi) {
         (Ok(native), Ok(psi)) => agreement(native, psi),
@@ -543,6 +625,16 @@ mod tests {
         let native_zero =
             read("native", "native\texit\t0\tother\tprocess-exit-possible\n").unwrap();
         let psi_return = read("psi", "psi\treturn\n").unwrap();
+        let mut saved = read("psi", "psi\treturn\n").unwrap();
+        same_psi(&psi_return, &saved).unwrap();
+        saved.stderr.push(0xff);
+        assert!(
+            same_psi(&psi_return, &saved)
+                .unwrap_err()
+                .contains("stderr differs")
+        );
+        let zero = read("psi", "psi\texit\t0\n").unwrap();
+        assert!(same_psi(&psi_return, &zero).is_err());
         for code in [0, 326] {
             let native = read(
                 "native",

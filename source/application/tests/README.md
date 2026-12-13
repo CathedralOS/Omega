@@ -12,6 +12,14 @@ python3 source/application/tests/spec_parity.py /path/to/rust-cli /path/to/omega
 
 The scorecard's `oracle_agree` count uses the executed samples as its denominator. It counts positive checks and runs when both CLIs meet the expectations for the selected mode. For intended rejections, both compilers must reject with the required diagnostic and any required source location. Runs without an oracle and rejections with a different diagnostic contribute only to the broader verdict count. The JSON report records compiler SHA-256 digests and the missed expectation on each semantic-only rejection.
 
+To check whether publication changes a program's behavior, run the sample gate with its current-source Rust compiler.
+
+```sh
+mbx xtask sample-gate --saved-psi --filter samples/spec/language/trapping_probe/result_contracts --no-cache
+```
+
+Omit the filter to cover the full sample inventory for the selected target. For each sample that reaches execution, the gate compares native execution and source Psi, publishes `program.psi`, then runs that artifact with the same stdin and runtime grants in a fresh directory. The saved program must meet the sample expectations and reproduce the source Psi termination, stdout, stderr and declared files. The gate retains commands and observations under `build/sample-gate-runs/`. A fixture host that accepts only source reports a failure for saved execution. Check-only, rejection and no-oracle samples retain their usual checks.
+
 The domain checks combine the shared facts samples with the authored scalar, record and array programs in `tests/fixtures/domains/`. The atomic checks use the shared synchronization samples, the observable cell reads in `tests/fixtures/synchronization/run/observed_private_atomic_cells/`, and the Omega project in `tests/fixtures/synchronization/authoring/private_atomic_retry/`. That project writes the programs with repeated borrows, nested calls and different release sites in one Psi batch. The host runs each resulting source file through both compilers and checks their diagnostics and execution outcomes.
 
 Run the borrowed-record fixtures from source and from emitted Psi artifacts. The projected case checks the fields on both sides of the replacement and traps when its expected neighbor changes.
