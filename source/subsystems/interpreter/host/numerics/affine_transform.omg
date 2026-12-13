@@ -1,0 +1,322 @@
+// Interpret macOS CoreGraphics `_CGAffineTransformMake` (`AffineTransformImport`)
+// as a shared six-double C word-record admission returning a materialized
+// six-field aggregate over IEEE-754 Binary64 bit words.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/affine_transform.rs` 1:1.
+
+public const TARGET_PROFILE_OTHER: u8 = 0u8;
+public const TARGET_PROFILE_MACOS_ARM64: u8 = 1u8;
+public const TARGET_PROFILE_MACOS_X64: u8 = 2u8;
+
+public const LOCATOR_KIND_NONE: u8 = 0u8;
+public const LOCATOR_KIND_MACHO_DYLIB_SYMBOL: u8 = 1u8;
+public const LOCATOR_KIND_OTHER: u8 = 2u8;
+
+public const SCALAR_KIND_BINARY64: u8 = 1u8;
+public const SCALAR_KIND_OTHER: u8 = 2u8;
+
+public const AFFINE_STATUS_NOT_APPLICABLE: u8 = 0u8;
+public const AFFINE_STATUS_ADMITTED: u8 = 1u8;
+public const AFFINE_STATUS_OK: u8 = 2u8;
+public const AFFINE_ERR_INVALID_PROVISION: u8 = 3u8;
+public const AFFINE_ERR_INVALID_OPERANDS: u8 = 4u8;
+public const AFFINE_ERR_HOST_UNAVAILABLE: u8 = 5u8;
+
+public data AffineTransformAdmissionInput [copy] {
+    locator_kind: u8;
+    target_profile: u8;
+    host_supplies_target: bool;
+    c_word_record_admitted: bool;
+    structural_type_id: u64;
+    result_signature_digest: u64;
+    field_ids: [u64; 6];
+}
+
+public data AffineTransformImport [copy] {
+    structural_type_id: u64;
+    result_signature_digest: u64;
+    field_ids: [u64; 6];
+}
+
+public data AffineTransformAdmissionOutcome [copy] {
+    status: u8;
+    admitted: AffineTransformImport;
+}
+
+public data AffineScalarArgument [copy] {
+    scalar_kind: u8;
+    bits: u64;
+}
+
+public data AffineEffectInput [copy] {
+    argument_count: u64;
+    arguments: [AffineScalarArgument; 6];
+    structural_argument_count: u64;
+    result_signature_digest: u64;
+    host_available: bool;
+}
+
+public data AffineAggregateField [copy] {
+    field_id: u64;
+    binary64_bits: u64;
+}
+
+public data AffineEffectOutcome [copy] {
+    status: u8;
+    structural_type_id: u64;
+    fields: [AffineAggregateField; 6];
+}
+
+public machine empty_affine_import(
+) -> AffineTransformImport {
+    AffineTransformImport {
+        structural_type_id: 0u64,
+        result_signature_digest: 0u64,
+        field_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine empty_affine_fields(
+) -> [AffineAggregateField; 6] {
+    let empty_field: AffineAggregateField = AffineAggregateField { field_id: 0u64, binary64_bits: 0u64 };
+    [
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field
+    ]
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length
+        requires byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        match byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] != second_slice[byte_index] {
+                    true -> false,
+                    false -> compare_loop(first_slice, second_slice, byte_index + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+// Matches `/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics`
+// and `_CGAffineTransformMake` (`affine_transform.rs:36-46`).
+public machine matches_core_graphics_affine_symbol(
+    install_name: @[u8],
+    symbol_name: @[u8]
+) -> bool {
+    let expected_install_name: [u8; 74] = [
+        47u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        47u8,
+        76u8,
+        105u8,
+        98u8,
+        114u8,
+        97u8,
+        114u8,
+        121u8,
+        47u8,
+        70u8,
+        114u8,
+        97u8,
+        109u8,
+        101u8,
+        119u8,
+        111u8,
+        114u8,
+        107u8,
+        115u8,
+        47u8,
+        67u8,
+        111u8,
+        114u8,
+        101u8,
+        71u8,
+        114u8,
+        97u8,
+        112u8,
+        104u8,
+        105u8,
+        99u8,
+        115u8,
+        46u8,
+        102u8,
+        114u8,
+        97u8,
+        109u8,
+        101u8,
+        119u8,
+        111u8,
+        114u8,
+        107u8,
+        47u8,
+        86u8,
+        101u8,
+        114u8,
+        115u8,
+        105u8,
+        111u8,
+        110u8,
+        115u8,
+        47u8,
+        65u8,
+        47u8,
+        67u8,
+        111u8,
+        114u8,
+        101u8,
+        71u8,
+        114u8,
+        97u8,
+        112u8,
+        104u8,
+        105u8,
+        99u8,
+        115u8,
+        0u8
+    ];
+    let expected_symbol: [u8; 22] = [
+        95u8,
+        67u8,
+        71u8,
+        65u8,
+        102u8,
+        102u8,
+        105u8,
+        110u8,
+        101u8,
+        84u8,
+        114u8,
+        97u8,
+        110u8,
+        115u8,
+        102u8,
+        111u8,
+        114u8,
+        109u8,
+        77u8,
+        97u8,
+        107u8,
+        101u8
+    ];
+    bytes_equal(install_name, @expected_install_name[0u64..73u64]) && bytes_equal(symbol_name, @expected_symbol[..])
+}
+
+// Mirrors `AffineTransformImport::admit` (`affine_transform.rs:21-57`).
+public machine admit_affine_transform(
+    admission_input: AffineTransformAdmissionInput,
+    install_name: @[u8],
+    symbol_name: @[u8]
+) -> AffineTransformAdmissionOutcome {
+    let target_is_macos: bool = admission_input.target_profile == TARGET_PROFILE_MACOS_ARM64 || admission_input.target_profile == TARGET_PROFILE_MACOS_X64;
+    match admission_input.locator_kind != LOCATOR_KIND_MACHO_DYLIB_SYMBOL || !target_is_macos || !admission_input.host_supplies_target {
+        true -> AffineTransformAdmissionOutcome {
+                status: AFFINE_STATUS_NOT_APPLICABLE,
+                admitted: empty_affine_import()
+            },
+        false ->
+            match !matches_core_graphics_affine_symbol(install_name, symbol_name) {
+                true -> AffineTransformAdmissionOutcome {
+                        status: AFFINE_STATUS_NOT_APPLICABLE,
+                        admitted: empty_affine_import()
+                    },
+                false ->
+                    match !admission_input.c_word_record_admitted {
+                        true -> AffineTransformAdmissionOutcome {
+                                status: AFFINE_ERR_INVALID_PROVISION,
+                                admitted: empty_affine_import()
+                            },
+                        false ->
+                            AffineTransformAdmissionOutcome {
+                                status: AFFINE_STATUS_ADMITTED,
+                                admitted: AffineTransformImport {
+                                    structural_type_id: admission_input.structural_type_id,
+                                    result_signature_digest: admission_input.result_signature_digest,
+                                    field_ids: admission_input.field_ids
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `AffineTransformImport::handle_effect_result` (`affine_transform.rs:67-109`).
+public machine handle_affine_transform_effect(
+    adapter: AffineTransformImport,
+    effect_input: AffineEffectInput
+) -> AffineEffectOutcome {
+    let operands_valid: bool = effect_input.argument_count == 6u64 && effect_input.structural_argument_count == 0u64 && effect_input.result_signature_digest == adapter.result_signature_digest
+        && effect_input.arguments[0u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[1u64].scalar_kind == SCALAR_KIND_BINARY64
+        && effect_input.arguments[2u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[3u64].scalar_kind == SCALAR_KIND_BINARY64
+        && effect_input.arguments[4u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[5u64].scalar_kind == SCALAR_KIND_BINARY64;
+    match !operands_valid {
+        true -> AffineEffectOutcome {
+                status: AFFINE_ERR_INVALID_OPERANDS,
+                structural_type_id: 0u64,
+                fields: empty_affine_fields()
+            },
+        false ->
+            match !effect_input.host_available {
+                true -> AffineEffectOutcome {
+                        status: AFFINE_ERR_HOST_UNAVAILABLE,
+                        structural_type_id: 0u64,
+                        fields: empty_affine_fields()
+                    },
+                false ->
+                    AffineEffectOutcome {
+                        status: AFFINE_STATUS_OK,
+                        structural_type_id: adapter.structural_type_id,
+                        fields: [
+                            AffineAggregateField {
+                                field_id: adapter.field_ids[0u64],
+                                binary64_bits: effect_input.arguments[0u64].bits
+                            },
+                            AffineAggregateField {
+                                field_id: adapter.field_ids[1u64],
+                                binary64_bits: effect_input.arguments[1u64].bits
+                            },
+                            AffineAggregateField {
+                                field_id: adapter.field_ids[2u64],
+                                binary64_bits: effect_input.arguments[2u64].bits
+                            },
+                            AffineAggregateField {
+                                field_id: adapter.field_ids[3u64],
+                                binary64_bits: effect_input.arguments[3u64].bits
+                            },
+                            AffineAggregateField {
+                                field_id: adapter.field_ids[4u64],
+                                binary64_bits: effect_input.arguments[4u64].bits
+                            },
+                            AffineAggregateField {
+                                field_id: adapter.field_ids[5u64],
+                                binary64_bits: effect_input.arguments[5u64].bits
+                            }
+                        ]
+                    }
+            }
+    }
+}

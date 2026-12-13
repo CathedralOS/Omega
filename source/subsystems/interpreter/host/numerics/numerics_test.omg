@@ -1,0 +1,485 @@
+use affine_transform.omg as affine;
+use c_integer_word.omg as cword;
+use integer_division.omg as idiv;
+
+public trait InterpreterHostNumericsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_affine_transform_admission_and_effect_dispatch()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let cg_install: [u8; 73] = [
+        47u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        47u8,
+        76u8,
+        105u8,
+        98u8,
+        114u8,
+        97u8,
+        114u8,
+        121u8,
+        47u8,
+        70u8,
+        114u8,
+        97u8,
+        109u8,
+        101u8,
+        119u8,
+        111u8,
+        114u8,
+        107u8,
+        115u8,
+        47u8,
+        67u8,
+        111u8,
+        114u8,
+        101u8,
+        71u8,
+        114u8,
+        97u8,
+        112u8,
+        104u8,
+        105u8,
+        99u8,
+        115u8,
+        46u8,
+        102u8,
+        114u8,
+        97u8,
+        109u8,
+        101u8,
+        119u8,
+        111u8,
+        114u8,
+        107u8,
+        47u8,
+        86u8,
+        101u8,
+        114u8,
+        115u8,
+        105u8,
+        111u8,
+        110u8,
+        115u8,
+        47u8,
+        65u8,
+        47u8,
+        67u8,
+        111u8,
+        114u8,
+        101u8,
+        71u8,
+        114u8,
+        97u8,
+        112u8,
+        104u8,
+        105u8,
+        99u8,
+        115u8
+    ];
+    let cg_symbol: [u8; 22] = [
+        95u8,
+        67u8,
+        71u8,
+        65u8,
+        102u8,
+        102u8,
+        105u8,
+        110u8,
+        101u8,
+        84u8,
+        114u8,
+        97u8,
+        110u8,
+        115u8,
+        102u8,
+        111u8,
+        114u8,
+        109u8,
+        77u8,
+        97u8,
+        107u8,
+        101u8
+    ];
+    let wrong_symbol: [u8; 4] = [95u8, 102u8, 111u8, 111u8];
+
+    require_true(|affine|::matches_core_graphics_affine_symbol(@cg_install[..], @cg_symbol[..]));
+    require_true(!|affine|::matches_core_graphics_affine_symbol(@cg_install[..], @wrong_symbol[..]));
+
+    let valid_input: |affine|::AffineTransformAdmissionInput = |affine|::AffineTransformAdmissionInput {
+        locator_kind: |affine|::LOCATOR_KIND_MACHO_DYLIB_SYMBOL,
+        target_profile: |affine|::TARGET_PROFILE_MACOS_ARM64,
+        host_supplies_target: true,
+        c_word_record_admitted: true,
+        structural_type_id: 77u64,
+        result_signature_digest: 888u64,
+        field_ids: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64]
+    };
+    let admitted: |affine|::AffineTransformAdmissionOutcome = |affine|::admit_affine_transform(valid_input, @cg_install[..], @cg_symbol[..]);
+    require_true(admitted.status == |affine|::AFFINE_STATUS_ADMITTED);
+    require_true(admitted.admitted.structural_type_id == 77u64);
+
+    // Non-macOS target returns NotApplicable.
+    let non_macos_input: |affine|::AffineTransformAdmissionInput = |affine|::AffineTransformAdmissionInput {
+        locator_kind: |affine|::LOCATOR_KIND_MACHO_DYLIB_SYMBOL,
+        target_profile: |affine|::TARGET_PROFILE_OTHER,
+        host_supplies_target: true,
+        c_word_record_admitted: true,
+        structural_type_id: 77u64,
+        result_signature_digest: 888u64,
+        field_ids: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64]
+    };
+    require_true(|affine|::admit_affine_transform(non_macos_input, @cg_install[..], @cg_symbol[..]).status == |affine|::AFFINE_STATUS_NOT_APPLICABLE);
+
+    // Failing C word record admission yields InvalidProvision.
+    let bad_record_input: |affine|::AffineTransformAdmissionInput = |affine|::AffineTransformAdmissionInput {
+        locator_kind: |affine|::LOCATOR_KIND_MACHO_DYLIB_SYMBOL,
+        target_profile: |affine|::TARGET_PROFILE_MACOS_X64,
+        host_supplies_target: true,
+        c_word_record_admitted: false,
+        structural_type_id: 77u64,
+        result_signature_digest: 888u64,
+        field_ids: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64]
+    };
+    require_true(|affine|::admit_affine_transform(bad_record_input, @cg_install[..], @cg_symbol[..]).status == |affine|::AFFINE_ERR_INVALID_PROVISION);
+
+    // Handle 6 Binary64 arguments and materialize exact IEEE-754 bit patterns into all 6 fields.
+    let effect_ok_input: |affine|::AffineEffectInput = |affine|::AffineEffectInput {
+        argument_count: 6u64,
+        arguments: [
+            |affine|::AffineScalarArgument {
+                scalar_kind: |affine|::SCALAR_KIND_BINARY64,
+                bits: 4607182418800017408u64
+            },
+            |affine|::AffineScalarArgument { scalar_kind: |affine|::SCALAR_KIND_BINARY64, bits: 0u64 },
+            |affine|::AffineScalarArgument { scalar_kind: |affine|::SCALAR_KIND_BINARY64, bits: 0u64 },
+            |affine|::AffineScalarArgument {
+                scalar_kind: |affine|::SCALAR_KIND_BINARY64,
+                bits: 4611686018427387904u64
+            },
+            |affine|::AffineScalarArgument {
+                scalar_kind: |affine|::SCALAR_KIND_BINARY64,
+                bits: 4621819117588971520u64
+            },
+            |affine|::AffineScalarArgument {
+                scalar_kind: |affine|::SCALAR_KIND_BINARY64,
+                bits: 4626322717216342016u64
+            }
+        ],
+        structural_argument_count: 0u64,
+        result_signature_digest: 888u64,
+        host_available: true
+    };
+    let effect_ok: |affine|::AffineEffectOutcome = |affine|::handle_affine_transform_effect(admitted.admitted, effect_ok_input);
+    require_true(effect_ok.status == |affine|::AFFINE_STATUS_OK);
+    require_true(effect_ok.structural_type_id == 77u64);
+    require_true(effect_ok.fields[0u64].field_id == 1u64 && effect_ok.fields[0u64].binary64_bits == 4607182418800017408u64);
+    require_true(effect_ok.fields[5u64].field_id == 6u64 && effect_ok.fields[5u64].binary64_bits == 4626322717216342016u64);
+
+    // Unavailable CoreGraphics host is refused cleanly.
+    let host_missing_input: |affine|::AffineEffectInput = |affine|::AffineEffectInput {
+        argument_count: 6u64,
+        arguments: effect_ok_input.arguments,
+        structural_argument_count: 0u64,
+        result_signature_digest: 888u64,
+        host_available: false
+    };
+    require_true(|affine|::handle_affine_transform_effect(admitted.admitted, host_missing_input).status == |affine|::AFFINE_ERR_HOST_UNAVAILABLE);
+
+    // Wrong argument count or non-Binary64 operand is refused.
+    let bad_arg_count_input: |affine|::AffineEffectInput = |affine|::AffineEffectInput {
+        argument_count: 5u64,
+        arguments: effect_ok_input.arguments,
+        structural_argument_count: 0u64,
+        result_signature_digest: 888u64,
+        host_available: true
+    };
+    require_true(|affine|::handle_affine_transform_effect(admitted.admitted, bad_arg_count_input).status == |affine|::AFFINE_ERR_INVALID_OPERANDS);
+}
+
+public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let lib_msvcrt: [u8; 10] = [
+        109u8,
+        115u8,
+        118u8,
+        99u8,
+        114u8,
+        116u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let lib_kernel32: [u8; 12] = [
+        107u8,
+        101u8,
+        114u8,
+        110u8,
+        101u8,
+        108u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let sym_abs: [u8; 3] = [97u8, 98u8, 115u8];
+    let sym_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
+    let sym_labs: [u8; 4] = [108u8, 97u8, 98u8, 115u8];
+    let sym_tolower: [u8; 7] = [116u8, 111u8, 108u8, 111u8, 119u8, 101u8, 114u8];
+
+    // Mirrors `windows_x64_and_arm64_match_msvcrt_int_functions_and_reject_other_exports`.
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_abs[..]) == |cword|::C_INT_FUNC_ABS);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_toupper[..]) == |cword|::C_INT_FUNC_TOUPPER);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_kernel32[..], @sym_abs[..]) == |cword|::C_INT_FUNC_NONE);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_labs[..]) == |cword|::C_INT_FUNC_NONE);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_tolower[..]) == |cword|::C_INT_FUNC_NONE);
+
+    // Mirrors `toupper_maps_only_ascii_lowercase_and_refuses_values_c_leaves_undefined`.
+    let upper_f: |cword|::CIntegerWordEvalOutcome = |cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 102i64);
+    require_true(upper_f.status == |cword|::C_INT_STATUS_OK_SCALAR && upper_f.value == 70i64);
+    let upper_z: |cword|::CIntegerWordEvalOutcome = |cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 122i64);
+    require_true(upper_z.status == |cword|::C_INT_STATUS_OK_SCALAR && upper_z.value == 90i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, -1i64).value == -1i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 0i64).value == 0i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 52i64).value == 52i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 70i64).value == 70i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 233i64).value == 233i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 255i64).value == 255i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, -2i64).status == |cword|::C_INT_ERR_TOUPPER_OUT_OF_DOMAIN);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 256i64).status == |cword|::C_INT_ERR_TOUPPER_OUT_OF_DOMAIN);
+
+    let abs_neg7: |cword|::CIntegerWordEvalOutcome = |cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -7i64);
+    require_true(abs_neg7.status == |cword|::C_INT_STATUS_OK_SCALAR && abs_neg7.value == 7i64);
+    require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, |cword|::I32_MIN_VALUE).status == |cword|::C_INT_ERR_ABS_UNREPRESENTABLE);
+
+    // Admit structural one-scalar record envelope for `abs` returning Unit (explicitly discarding return register).
+    let envelope_admission: |cword|::CIntegerWordAdmissionInput = |cword|::CIntegerWordAdmissionInput {
+        locator_kind: |cword|::PLATFORM_LOCATOR_ELF_LIBC,
+        result_kind: |cword|::RESULT_KIND_UNIT,
+        scalar_parameter_count: 0u64,
+        scalar_parameter_is_i32: false,
+        structural_parameter_count: 1u64,
+        parameter_order_is_single_scalar: false,
+        parameter_order_is_single_structural: true,
+        structural_parameter_access: |cword|::ACCESS_OWNED,
+        structural_parameter_type_id: 500u64,
+        payload_path_valid: true,
+        payload_path_digest: 600u64,
+        has_calling_application: true,
+        application_plan_matches: true,
+        application_commitment_nonzero: true,
+        opaque_application_count: 0u64,
+        application_parameter_count: 1u64,
+        application_has_result: false,
+        parameter_envelope_byte_size: 4u16,
+        parameter_envelope_alignment: 4u16,
+        result_envelope_byte_size: 0u16,
+        result_envelope_alignment: 0u16,
+        result_envelope_contains_record: false,
+        exact_foreign_call_admitted: true
+    };
+    let admitted_envelope: |cword|::CIntegerWordAdmissionOutcome = |cword|::admit_c_integer_word(envelope_admission, @lib_msvcrt[..], @sym_abs[..]);
+    require_true(admitted_envelope.status == |cword|::C_INT_STATUS_ADMITTED);
+    require_true(|cword|::c_integer_word_requires_argument_zero_storage(admitted_envelope.admitted));
+
+    let envelope_effect_ok: |cword|::CIntegerWordEffectOutcome = |cword|::handle_c_integer_word_effect(
+        admitted_envelope.admitted,
+        |cword|::CIntegerWordEffectInput {
+            result_is_unit: true,
+            byte_buffer_count: 0u64,
+            scalar_argument_count: 0u64,
+            scalar_argument_is_signed_i32: false,
+            scalar_argument_value: 0i64,
+            structural_argument_count: 1u64,
+            structural_argument_type_id: 500u64,
+            storage_buffer_count: 1u64,
+            storage_is_structural: true,
+            storage_cell_count: 1u64,
+            storage_argument_index: 0u64,
+            storage_access: |cword|::ACCESS_OWNED,
+            storage_structural_type_id: 500u64,
+            storage_cell_path_digest: 600u64,
+            storage_cell_is_signed_i32: true,
+            storage_cell_value: -42i64
+        }
+    );
+    require_true(envelope_effect_ok.status == |cword|::C_INT_STATUS_OK_UNIT);
+
+    // Direct scalar `i32 -> i32` admission for `toupper`.
+    let scalar_admission: |cword|::CIntegerWordAdmissionInput = |cword|::CIntegerWordAdmissionInput {
+        locator_kind: |cword|::PLATFORM_LOCATOR_PE_BY_NAME,
+        result_kind: |cword|::RESULT_KIND_SIGNED_I32,
+        scalar_parameter_count: 1u64,
+        scalar_parameter_is_i32: true,
+        structural_parameter_count: 0u64,
+        parameter_order_is_single_scalar: true,
+        parameter_order_is_single_structural: false,
+        structural_parameter_access: |cword|::ACCESS_OWNED,
+        structural_parameter_type_id: 0u64,
+        payload_path_valid: false,
+        payload_path_digest: 0u64,
+        has_calling_application: true,
+        application_plan_matches: true,
+        application_commitment_nonzero: true,
+        opaque_application_count: 0u64,
+        application_parameter_count: 1u64,
+        application_has_result: true,
+        parameter_envelope_byte_size: 4u16,
+        parameter_envelope_alignment: 4u16,
+        result_envelope_byte_size: 4u16,
+        result_envelope_alignment: 4u16,
+        result_envelope_contains_record: false,
+        exact_foreign_call_admitted: true
+    };
+    let admitted_scalar: |cword|::CIntegerWordAdmissionOutcome = |cword|::admit_c_integer_word(scalar_admission, @lib_msvcrt[..], @sym_toupper[..]);
+    require_true(admitted_scalar.status == |cword|::C_INT_STATUS_ADMITTED);
+    require_true(!|cword|::c_integer_word_requires_argument_zero_storage(admitted_scalar.admitted));
+
+    let scalar_effect_ok: |cword|::CIntegerWordEffectOutcome = |cword|::handle_c_integer_word_effect(
+        admitted_scalar.admitted,
+        |cword|::CIntegerWordEffectInput {
+            result_is_unit: false,
+            byte_buffer_count: 0u64,
+            scalar_argument_count: 1u64,
+            scalar_argument_is_signed_i32: true,
+            scalar_argument_value: 97i64,
+            structural_argument_count: 0u64,
+            structural_argument_type_id: 0u64,
+            storage_buffer_count: 0u64,
+            storage_is_structural: false,
+            storage_cell_count: 0u64,
+            storage_argument_index: 0u64,
+            storage_access: |cword|::ACCESS_OWNED,
+            storage_structural_type_id: 0u64,
+            storage_cell_path_digest: 0u64,
+            storage_cell_is_signed_i32: false,
+            storage_cell_value: 0i64
+        }
+    );
+    require_true(scalar_effect_ok.status == |cword|::C_INT_STATUS_OK_SCALAR && scalar_effect_ok.scalar_value == 65i64);
+}
+
+public machine test_integer_division_lldiv_admission_and_semantics()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let lib_win_crt: [u8; 33] = [
+        97u8,
+        112u8,
+        105u8,
+        45u8,
+        109u8,
+        115u8,
+        45u8,
+        119u8,
+        105u8,
+        110u8,
+        45u8,
+        99u8,
+        114u8,
+        116u8,
+        45u8,
+        117u8,
+        116u8,
+        105u8,
+        108u8,
+        105u8,
+        116u8,
+        121u8,
+        45u8,
+        108u8,
+        49u8,
+        45u8,
+        49u8,
+        45u8,
+        48u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let sym_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
+    let sym_div: [u8; 3] = [100u8, 105u8, 118u8];
+
+    require_true(|idiv|::matches_lldiv_locator(|idiv|::LLDIV_LOCATOR_PE_BY_NAME, @lib_win_crt[..], @sym_lldiv[..]));
+    require_true(!|idiv|::matches_lldiv_locator(|idiv|::LLDIV_LOCATOR_PE_BY_NAME, @lib_win_crt[..], @sym_div[..]));
+    require_true(|idiv|::matches_lldiv_locator(|idiv|::LLDIV_LOCATOR_ELF_LIBC, @lib_win_crt[..], @sym_lldiv[..]));
+
+    let admitted: |idiv|::IntegerDivisionAdmissionOutcome = |idiv|::admit_integer_division(
+        |idiv|::IntegerDivisionAdmissionInput {
+            locator_kind: |idiv|::LLDIV_LOCATOR_ELF_LIBC,
+            c_word_record_admitted: true,
+            structural_type_id: 91u64,
+            result_signature_digest: 404u64,
+            quotient_field_id: 10u64,
+            remainder_field_id: 20u64
+        },
+        @lib_win_crt[..],
+        @sym_lldiv[..]
+    );
+    require_true(admitted.status == |idiv|::LLDIV_STATUS_ADMITTED);
+
+    // -23 / 5 == -4, remainder -3 (C99 truncation toward zero).
+    let effect_ok: |idiv|::IntegerDivisionEffectOutcome = |idiv|::handle_integer_division_effect(
+        admitted.admitted,
+        |idiv|::IntegerDivisionEffectInput {
+            scalar_argument_count: 2u64,
+            left_is_signed_i64: true,
+            left_value: -23i64,
+            right_is_signed_i64: true,
+            right_value: 5i64,
+            structural_argument_count: 0u64,
+            result_signature_digest: 404u64,
+            host_available: true
+        }
+    );
+    require_true(effect_ok.status == |idiv|::LLDIV_STATUS_OK);
+    require_true(effect_ok.quotient_field_id == 10u64 && effect_ok.quotient_value == -4i64);
+    require_true(effect_ok.remainder_field_id == 20u64 && effect_ok.remainder_value == -3i64);
+
+    // Division by zero and i64::MIN / -1 are refused cleanly.
+    require_true(!|idiv|::evaluate_host_integer_division(10i64, 0i64).defined);
+    require_true(!|idiv|::evaluate_host_integer_division(|idiv|::I64_MIN_VALUE, -1i64).defined);
+    let effect_div_zero: |idiv|::IntegerDivisionEffectOutcome = |idiv|::handle_integer_division_effect(
+        admitted.admitted,
+        |idiv|::IntegerDivisionEffectInput {
+            scalar_argument_count: 2u64,
+            left_is_signed_i64: true,
+            left_value: 10i64,
+            right_is_signed_i64: true,
+            right_value: 0i64,
+            structural_argument_count: 0u64,
+            result_signature_digest: 404u64,
+            host_available: true
+        }
+    );
+    require_true(effect_div_zero.status == |idiv|::LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED);
+}

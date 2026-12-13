@@ -1,0 +1,333 @@
+// Admit and execute libc `lldiv` calls returning typed signed 64-bit quotient and
+// remainder fields over the shared two-word C record admission.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/integer_division.rs` 1:1.
+
+public const LLDIV_LOCATOR_ELF_LIBC: u8 = 1u8;
+public const LLDIV_LOCATOR_MACHO_DYLIB: u8 = 2u8;
+public const LLDIV_LOCATOR_PE_BY_NAME: u8 = 3u8;
+public const LLDIV_LOCATOR_OTHER: u8 = 4u8;
+
+public const LLDIV_STATUS_NOT_APPLICABLE: u8 = 0u8;
+public const LLDIV_STATUS_ADMITTED: u8 = 1u8;
+public const LLDIV_STATUS_OK: u8 = 2u8;
+public const LLDIV_ERR_INVALID_PROVISION: u8 = 3u8;
+public const LLDIV_ERR_INVALID_OPERANDS: u8 = 4u8;
+public const LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED: u8 = 5u8;
+
+public const I64_MIN_VALUE: i64 = -9223372036854775807i64 - 1i64;
+
+public data IntegerDivisionAdmissionInput [copy] {
+    locator_kind: u8;
+    c_word_record_admitted: bool;
+    structural_type_id: u64;
+    result_signature_digest: u64;
+    quotient_field_id: u64;
+    remainder_field_id: u64;
+}
+
+public data IntegerDivisionImport [copy] {
+    structural_type_id: u64;
+    result_signature_digest: u64;
+    quotient_field_id: u64;
+    remainder_field_id: u64;
+}
+
+public data IntegerDivisionAdmissionOutcome [copy] {
+    status: u8;
+    admitted: IntegerDivisionImport;
+}
+
+public data IntegerDivisionEvalOutcome [copy] {
+    defined: bool;
+    quotient: i64;
+    remainder: i64;
+}
+
+public data IntegerDivisionEffectInput [copy] {
+    scalar_argument_count: u64;
+    left_is_signed_i64: bool;
+    left_value: i64;
+    right_is_signed_i64: bool;
+    right_value: i64;
+    structural_argument_count: u64;
+    result_signature_digest: u64;
+    host_available: bool;
+}
+
+public data IntegerDivisionEffectOutcome [copy] {
+    status: u8;
+    structural_type_id: u64;
+    quotient_field_id: u64;
+    quotient_value: i64;
+    remainder_field_id: u64;
+    remainder_value: i64;
+}
+
+public machine empty_integer_division_import(
+) -> IntegerDivisionImport {
+    IntegerDivisionImport {
+        structural_type_id: 0u64,
+        result_signature_digest: 0u64,
+        quotient_field_id: 0u64,
+        remainder_field_id: 0u64
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length
+        requires byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        match byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] != second_slice[byte_index] {
+                    true -> false,
+                    false -> compare_loop(first_slice, second_slice, byte_index + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+machine fold_ascii_lower(
+    raw_byte: u8
+) -> u8 {
+    match raw_byte >= 65u8 && raw_byte <= 90u8 {
+        true -> raw_byte + 32u8,
+        false -> raw_byte
+    }
+}
+
+machine bytes_equal_ascii_case_insensitive(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> compare_folded(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_folded(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length
+        requires byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        match byte_index < first_slice.length {
+            true ->
+                match fold_ascii_lower(first_slice[byte_index]) != fold_ascii_lower(second_slice[byte_index]) {
+                    true -> false,
+                    false -> compare_folded(first_slice, second_slice, byte_index + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+// Mirrors `matches_platform_c_symbol(binding, b"lldiv", &[b"/usr/lib/libSystem.B.dylib"], Some(b"api-ms-win-crt-utility-l1-1-0.dll"))`
+// (`integer_division.rs:27-34`).
+public machine matches_lldiv_locator(
+    locator_kind: u8,
+    library_name: @[u8],
+    symbol_name: @[u8]
+) -> bool {
+    let sym_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
+    let sym_lldiv_macho: [u8; 6] = [95u8, 108u8, 108u8, 100u8, 105u8, 118u8];
+    let lib_system_macos: [u8; 26] = [
+        47u8,
+        117u8,
+        115u8,
+        114u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ];
+    let lib_win_crt_utility: [u8; 33] = [
+        97u8,
+        112u8,
+        105u8,
+        45u8,
+        109u8,
+        115u8,
+        45u8,
+        119u8,
+        105u8,
+        110u8,
+        45u8,
+        99u8,
+        114u8,
+        116u8,
+        45u8,
+        117u8,
+        116u8,
+        105u8,
+        108u8,
+        105u8,
+        116u8,
+        121u8,
+        45u8,
+        108u8,
+        49u8,
+        45u8,
+        49u8,
+        45u8,
+        48u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    match locator_kind == LLDIV_LOCATOR_ELF_LIBC {
+        true -> bytes_equal(symbol_name, @sym_lldiv[..]),
+        false ->
+            match locator_kind == LLDIV_LOCATOR_MACHO_DYLIB {
+                true ->
+                    bytes_equal(library_name, @lib_system_macos[..]) && (bytes_equal(symbol_name, @sym_lldiv_macho[..]) || bytes_equal(
+                        symbol_name,
+                        @sym_lldiv[..]
+                    )),
+                false ->
+                    match locator_kind == LLDIV_LOCATOR_PE_BY_NAME {
+                        true -> bytes_equal_ascii_case_insensitive(library_name, @lib_win_crt_utility[..]) && bytes_equal(symbol_name, @sym_lldiv[..]),
+                        false -> false
+                    }
+            }
+    }
+}
+
+// Mirrors `IntegerDivisionImport::admit` (`integer_division.rs:21-47`).
+public machine admit_integer_division(
+    admission_input: IntegerDivisionAdmissionInput,
+    library_name: @[u8],
+    symbol_name: @[u8]
+) -> IntegerDivisionAdmissionOutcome {
+    match !matches_lldiv_locator(admission_input.locator_kind, library_name, symbol_name) {
+        true -> IntegerDivisionAdmissionOutcome {
+                status: LLDIV_STATUS_NOT_APPLICABLE,
+                admitted: empty_integer_division_import()
+            },
+        false ->
+            match !admission_input.c_word_record_admitted {
+                true -> IntegerDivisionAdmissionOutcome {
+                        status: LLDIV_ERR_INVALID_PROVISION,
+                        admitted: empty_integer_division_import()
+                    },
+                false ->
+                    IntegerDivisionAdmissionOutcome {
+                        status: LLDIV_STATUS_ADMITTED,
+                        admitted: IntegerDivisionImport {
+                            structural_type_id: admission_input.structural_type_id,
+                            result_signature_digest: admission_input.result_signature_digest,
+                            quotient_field_id: admission_input.quotient_field_id,
+                            remainder_field_id: admission_input.remainder_field_id
+                        }
+                    }
+            }
+    }
+}
+
+// Computes exact C99 `lldiv(numerator, denominator)` truncating toward zero; refuses
+// zero denominator and signed `i64::MIN / -1` overflow (`integer_division.rs:87-90`).
+public machine evaluate_host_integer_division(
+    numerator: i64,
+    denominator: i64
+) -> IntegerDivisionEvalOutcome {
+    match denominator == 0i64 || (numerator == I64_MIN_VALUE && denominator == -1i64) {
+        true -> IntegerDivisionEvalOutcome { defined: false, quotient: 0i64, remainder: 0i64 },
+        false -> IntegerDivisionEvalOutcome {
+                defined: true,
+                quotient: numerator / denominator,
+                remainder: numerator % denominator
+            }
+    }
+}
+
+// Mirrors `IntegerDivisionImport::handle_effect_result` (`integer_division.rs:56-113`).
+public machine handle_integer_division_effect(
+    adapter: IntegerDivisionImport,
+    effect_input: IntegerDivisionEffectInput
+) -> IntegerDivisionEffectOutcome {
+    let operands_valid: bool = effect_input.scalar_argument_count == 2u64 && effect_input.left_is_signed_i64 && effect_input.right_is_signed_i64
+        && effect_input.structural_argument_count == 0u64 && effect_input.result_signature_digest == adapter.result_signature_digest;
+    match !operands_valid {
+        true ->
+            IntegerDivisionEffectOutcome {
+                status: LLDIV_ERR_INVALID_OPERANDS,
+                structural_type_id: 0u64,
+                quotient_field_id: 0u64,
+                quotient_value: 0i64,
+                remainder_field_id: 0u64,
+                remainder_value: 0i64
+            },
+        false ->
+            match !effect_input.host_available {
+                true ->
+                    IntegerDivisionEffectOutcome {
+                        status: LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED,
+                        structural_type_id: 0u64,
+                        quotient_field_id: 0u64,
+                        quotient_value: 0i64,
+                        remainder_field_id: 0u64,
+                        remainder_value: 0i64
+                    },
+                false -> {
+                    let computed: IntegerDivisionEvalOutcome = evaluate_host_integer_division(effect_input.left_value, effect_input.right_value);
+                    match !computed.defined {
+                        true ->
+                            IntegerDivisionEffectOutcome {
+                                status: LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED,
+                                structural_type_id: 0u64,
+                                quotient_field_id: 0u64,
+                                quotient_value: 0i64,
+                                remainder_field_id: 0u64,
+                                remainder_value: 0i64
+                            },
+                        false ->
+                            IntegerDivisionEffectOutcome {
+                                status: LLDIV_STATUS_OK,
+                                structural_type_id: adapter.structural_type_id,
+                                quotient_field_id: adapter.quotient_field_id,
+                                quotient_value: computed.quotient,
+                                remainder_field_id: adapter.remainder_field_id,
+                                remainder_value: computed.remainder
+                            }
+                    }
+                }
+            }
+    }
+}

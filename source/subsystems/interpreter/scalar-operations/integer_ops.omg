@@ -1,0 +1,640 @@
+// Terminal Psi scalar integer execution: host-address ordering, comparisons,
+// bitwise and bit-counting operations, widen/exact casts, shifts, exact/wrapping/
+// saturating arithmetic, and obligation-bearing unrepresentable-result reporting.
+// Mirrors `source-rust/subsystems/interpreter/instructions/execution/scalar_operations/integer.rs` 1:1.
+
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/integer_types.omg as types;
+
+public const SCALAR_CELL_BOOLEAN: u8 = 0u8;
+public const SCALAR_CELL_INTEGER: u8 = 1u8;
+public const SCALAR_CELL_HOST_ADDRESS: u8 = 2u8;
+public const SCALAR_CELL_OTHER: u8 = 3u8;
+
+public const SCALAR_FLOW_ADVANCE: u8 = 0u8;
+public const SCALAR_ERR_MALFORMED: u8 = 1u8;
+public const SCALAR_ERR_HOST_ADDRESS_MIXED: u8 = 2u8;
+public const SCALAR_ERR_OBLIGATION_VIOLATED: u8 = 3u8;
+
+public const HOST_ORD_NONE: u8 = 0u8;
+public const HOST_ORD_LESS: u8 = 1u8;
+public const HOST_ORD_EQUAL: u8 = 2u8;
+public const HOST_ORD_GREATER: u8 = 3u8;
+public const HOST_ORD_MIXED: u8 = 4u8;
+public const HOST_ORD_MALFORMED: u8 = 5u8;
+
+public const BIT_OP_TRAILING_ZEROS: u8 = 0u8;
+public const BIT_OP_LEADING_ZEROS: u8 = 1u8;
+public const BIT_OP_SWAP_BYTES: u8 = 2u8;
+
+public const BITWISE_OP_AND: u8 = 0u8;
+public const BITWISE_OP_OR: u8 = 1u8;
+public const BITWISE_OP_XOR: u8 = 2u8;
+
+public const SHIFT_OP_WRAPPING_LEFT: u8 = 0u8;
+public const SHIFT_OP_WRAPPING_RIGHT: u8 = 1u8;
+public const SHIFT_OP_EXACT_LEFT: u8 = 2u8;
+public const SHIFT_OP_EXACT_RIGHT: u8 = 3u8;
+
+public const INT_OP_EXACT_ADD: u8 = 0u8;
+public const INT_OP_WRAPPING_ADD: u8 = 1u8;
+public const INT_OP_SATURATING_ADD: u8 = 2u8;
+public const INT_OP_EXACT_SUBTRACT: u8 = 3u8;
+public const INT_OP_WRAPPING_SUBTRACT: u8 = 4u8;
+public const INT_OP_SATURATING_SUBTRACT: u8 = 5u8;
+public const INT_OP_EXACT_MULTIPLY: u8 = 6u8;
+public const INT_OP_WRAPPING_MULTIPLY: u8 = 7u8;
+public const INT_OP_SATURATING_MULTIPLY: u8 = 8u8;
+public const INT_OP_EXACT_DIVIDE: u8 = 9u8;
+public const INT_OP_WRAPPING_DIVIDE: u8 = 10u8;
+public const INT_OP_SATURATING_DIVIDE: u8 = 11u8;
+public const INT_OP_EXACT_REMAINDER: u8 = 12u8;
+public const INT_OP_WRAPPING_REMAINDER: u8 = 13u8;
+public const INT_OP_SATURATING_REMAINDER: u8 = 14u8;
+public const INT_OP_EXACT_CAST: u8 = 15u8;
+public const INT_OP_EXACT_SHIFT_LEFT: u8 = 16u8;
+public const INT_OP_EXACT_SHIFT_RIGHT: u8 = 17u8;
+public const INT_OP_WRAPPING_SHIFT_LEFT: u8 = 18u8;
+public const INT_OP_WRAPPING_SHIFT_RIGHT: u8 = 19u8;
+public const INT_OP_WIDEN: u8 = 20u8;
+
+public data TerminalScalarCell [copy] {
+    cell_kind: u8;
+    boolean_value: bool;
+    integer_type: |types|::IntegerType;
+    integer_value: |types|::IntegerVal;
+    host_address: u64;
+}
+
+public data ScalarOpOutcome [copy] {
+    status: u8;
+    obligation_id: u64;
+    result_cell: TerminalScalarCell;
+}
+
+public machine make_boolean_cell(
+    value: bool
+) -> TerminalScalarCell {
+    TerminalScalarCell {
+        cell_kind: SCALAR_CELL_BOOLEAN,
+        boolean_value: value,
+        integer_type: |types|::int_type_width_binder(),
+        integer_value: |types|::int_val_u(0u64),
+        host_address: 0u64
+    }
+}
+
+public machine make_integer_cell(
+    integer_type: |types|::IntegerType,
+    integer_value: |types|::IntegerVal
+) -> TerminalScalarCell {
+    TerminalScalarCell {
+        cell_kind: SCALAR_CELL_INTEGER,
+        boolean_value: false,
+        integer_type: integer_type,
+        integer_value: integer_value,
+        host_address: 0u64
+    }
+}
+
+public machine make_host_address_cell(
+    address_type: |types|::IntegerType,
+    address_value: u64
+) -> TerminalScalarCell {
+    TerminalScalarCell {
+        cell_kind: SCALAR_CELL_HOST_ADDRESS,
+        boolean_value: false,
+        integer_type: address_type,
+        integer_value: |types|::int_val_u(0u64),
+        host_address: address_value
+    }
+}
+
+public machine empty_scalar_cell(
+) -> TerminalScalarCell {
+    make_boolean_cell(false)
+}
+
+public machine scalar_outcome_ok(
+    cell: TerminalScalarCell
+) -> ScalarOpOutcome {
+    ScalarOpOutcome {
+        status: SCALAR_FLOW_ADVANCE,
+        obligation_id: 0u64,
+        result_cell: cell
+    }
+}
+
+public machine scalar_outcome_error(
+    error_status: u8,
+    obligation_id: u64
+) -> ScalarOpOutcome {
+    ScalarOpOutcome {
+        status: error_status,
+        obligation_id: obligation_id,
+        result_cell: empty_scalar_cell()
+    }
+}
+
+// Mirrors `host_address_ordering` (`integer.rs:21-49`):
+// host addresses compare only with another host address or null address zero of the
+// same address type; null sorts strictly below every host address.
+public machine host_address_ordering_check(
+    left: TerminalScalarCell,
+    right: TerminalScalarCell
+) -> u8 {
+    let left_is_host: bool = left.cell_kind == SCALAR_CELL_HOST_ADDRESS;
+    let right_is_host: bool = right.cell_kind == SCALAR_CELL_HOST_ADDRESS;
+    match !left_is_host && !right_is_host {
+        true -> HOST_ORD_NONE,
+        false -> {
+            let left_is_null_addr: bool = left.cell_kind == SCALAR_CELL_INTEGER && !left.integer_value.is_signed && left.integer_value.unsigned_val == 0u64
+                && |types|::int_type_is_address(left.integer_type);
+            let right_is_null_addr: bool = right.cell_kind == SCALAR_CELL_INTEGER && !right.integer_value.is_signed && right.integer_value.unsigned_val == 0u64
+                && |types|::int_type_is_address(right.integer_type);
+            let left_valid: bool = left_is_host || left_is_null_addr;
+            let right_valid: bool = right_is_host || right_is_null_addr;
+            match !left_valid || !right_valid {
+                true -> HOST_ORD_MIXED,
+                false ->
+                    match {
+                        !|types|::int_type_eq(left.integer_type, right.integer_type) -> HOST_ORD_MALFORMED,
+                        left_is_null_addr -> HOST_ORD_LESS,
+                        right_is_null_addr -> HOST_ORD_GREATER,
+                        left.host_address < right.host_address -> HOST_ORD_LESS,
+                        left.host_address > right.host_address -> HOST_ORD_GREATER,
+                        _ -> HOST_ORD_EQUAL
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalExecution::unrepresentable_result` (`integer.rs:700-720`):
+// proof-bearing operations report `ScalarObligationViolated { obligation }`;
+// non-proof-bearing operations report `VerifiedOperationMalformed`.
+public machine unrepresentable_result_error(
+    operation_kind: u8,
+    obligation_id: u64
+) -> ScalarOpOutcome {
+    let is_obligation_bearing: bool = operation_kind == INT_OP_EXACT_CAST || operation_kind == INT_OP_EXACT_SHIFT_LEFT || operation_kind == INT_OP_EXACT_SHIFT_RIGHT
+        || operation_kind == INT_OP_EXACT_ADD || operation_kind == INT_OP_EXACT_SUBTRACT || operation_kind == INT_OP_EXACT_MULTIPLY || operation_kind == INT_OP_EXACT_DIVIDE
+        || operation_kind == INT_OP_EXACT_REMAINDER || operation_kind == INT_OP_WRAPPING_DIVIDE || operation_kind == INT_OP_WRAPPING_REMAINDER
+        || operation_kind == INT_OP_SATURATING_DIVIDE || operation_kind == INT_OP_SATURATING_REMAINDER;
+    match is_obligation_bearing {
+        true -> scalar_outcome_error(SCALAR_ERR_OBLIGATION_VIOLATED, obligation_id),
+        false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+    }
+}
+
+// Mirrors `execute_integer_constant` (`integer.rs:151-161`).
+public machine execute_integer_constant(
+    result_is_integer: bool,
+    scalar_type: |types|::IntegerType,
+    constant_value: |types|::IntegerVal
+) -> ScalarOpOutcome {
+    match !result_is_integer {
+        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        false -> scalar_outcome_ok(make_integer_cell(scalar_type, constant_value))
+    }
+}
+
+// Mirrors `execute_integer_equal` (`integer.rs:163-194`).
+public machine execute_integer_equal(
+    result_is_boolean: bool,
+    left: TerminalScalarCell,
+    right: TerminalScalarCell
+) -> ScalarOpOutcome {
+    match !result_is_boolean {
+        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        false ->
+            match left.cell_kind == SCALAR_CELL_INTEGER && right.cell_kind == SCALAR_CELL_INTEGER {
+                true -> {
+                    let ordering: u8 = |types|::int_type_compare_with(left.integer_type, left.integer_value, right.integer_type, right.integer_value);
+                    match ordering == |types|::INT_CMP_INVALID {
+                        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                        false -> scalar_outcome_ok(make_boolean_cell(ordering == |types|::INT_CMP_EQ))
+                    }
+                },
+                false -> {
+                    let host_order: u8 = host_address_ordering_check(left, right);
+                    match host_order == HOST_ORD_MIXED {
+                        true -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+                        false ->
+                            match host_order == HOST_ORD_NONE || host_order == HOST_ORD_MALFORMED {
+                                true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                                false -> scalar_outcome_ok(make_boolean_cell(host_order == HOST_ORD_EQUAL))
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `execute_integer_less_than` for `<` (`inclusive=false`) and `<=` (`inclusive=true`) (`integer.rs:196-241`).
+public machine execute_integer_order_compare(
+    result_is_boolean: bool,
+    inclusive: bool,
+    left: TerminalScalarCell,
+    right: TerminalScalarCell
+) -> ScalarOpOutcome {
+    match !result_is_boolean {
+        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        false ->
+            match left.cell_kind == SCALAR_CELL_INTEGER && right.cell_kind == SCALAR_CELL_INTEGER {
+                true -> {
+                    let ordering: u8 = |types|::int_type_compare_with(left.integer_type, left.integer_value, right.integer_type, right.integer_value);
+                    match ordering == |types|::INT_CMP_INVALID {
+                        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                        false -> {
+                            let holds: bool = match inclusive {
+                                true -> ordering != |types|::INT_CMP_GT,
+                                false -> ordering == |types|::INT_CMP_LT
+                            };
+                            scalar_outcome_ok(make_boolean_cell(holds))
+                        }
+                    }
+                },
+                false -> {
+                    let host_order: u8 = host_address_ordering_check(left, right);
+                    match host_order == HOST_ORD_MIXED {
+                        true -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+                        false ->
+                            match host_order == HOST_ORD_NONE || host_order == HOST_ORD_MALFORMED {
+                                true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                                false -> {
+                                    let holds: bool = match inclusive {
+                                        true -> host_order != HOST_ORD_GREATER,
+                                        false -> host_order == HOST_ORD_LESS
+                                    };
+                                    scalar_outcome_ok(make_boolean_cell(holds))
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `execute_integer_bitwise_not` (`integer.rs:243-271`).
+public machine execute_integer_bitwise_not(
+    scalar_type: |types|::IntegerType,
+    operand: TerminalScalarCell
+) -> ScalarOpOutcome {
+    match operand.cell_kind == SCALAR_CELL_HOST_ADDRESS {
+        true -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        false ->
+            match operand.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(operand.integer_type, scalar_type) {
+                true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                false -> {
+                    let computed: |types|::OptIntegerVal = |types|::int_type_bitwise_not(scalar_type, operand.integer_value);
+                    match !computed.some {
+                        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                        false -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value))
+                    }
+                }
+            }
+    }
+}
+
+machine count_trailing_zeros_bits(
+    raw_bits: u64,
+    bit_width: u64
+) -> u64
+    requires bit_width <= 64u64
+{
+    scan_low(raw_bits, bit_width, 0u64)
+
+    machine scan_low(
+        remaining_bits: u64,
+        total_width: u64,
+        bit_index: u64
+    ) -> u64
+        requires total_width <= 64u64
+        requires bit_index <= total_width
+        terminates by total_width - bit_index
+    {
+        match bit_index < total_width {
+            true ->
+                match (remaining_bits & 1u64) != 0u64 {
+                    true -> bit_index,
+                    false -> scan_low(remaining_bits >> 1u64, total_width, bit_index + 1u64)
+                },
+            false -> total_width
+        }
+    }
+}
+
+machine count_leading_zeros_bits(
+    raw_bits: u64,
+    bit_width: u64
+) -> u64
+    requires bit_width >= 1u64 && bit_width <= 64u64
+{
+    scan_high(raw_bits, bit_width, 0u64)
+
+    machine scan_high(
+        bits_value: u64,
+        total_width: u64,
+        zero_count: u64
+    ) -> u64
+        requires total_width >= 1u64 && total_width <= 64u64
+        requires zero_count <= total_width
+        terminates by total_width - zero_count
+    {
+        match zero_count < total_width {
+            true -> {
+                let shift_amount: u64 = total_width - 1u64 - zero_count;
+                match ((bits_value >> shift_amount) & 1u64) != 0u64 {
+                    true -> zero_count,
+                    false -> scan_high(bits_value, total_width, zero_count + 1u64)
+                }
+            },
+            false -> total_width
+        }
+    }
+}
+
+machine swap_bytes_u32(
+    raw_bits: u64
+) -> u64 {
+    let byte_zero: u64 = raw_bits & 255u64;
+    let byte_one: u64 = (raw_bits >> 8u64) & 255u64;
+    let byte_two: u64 = (raw_bits >> 16u64) & 255u64;
+    let byte_three: u64 = (raw_bits >> 24u64) & 255u64;
+    (byte_zero << 24u64) | (byte_one << 16u64) | (byte_two << 8u64) | byte_three
+}
+
+machine swap_bytes_u64(
+    raw_bits: u64
+) -> u64 {
+    let low_swapped: u64 = swap_bytes_u32(raw_bits & 4294967295u64) & 4294967295u64;
+    let high_swapped: u64 = swap_bytes_u32((raw_bits >> 32u64) & 4294967295u64) & 4294967295u64;
+    (low_swapped << 32u64) | high_swapped
+}
+
+// Mirrors `execute_integer_bit_op` (`integer.rs:273-326`):
+// supports `TrailingZeros`, `LeadingZeros`, and `SwapBytes` on unsigned computational
+// 32-bit and 64-bit carriers only.
+public machine execute_integer_bit_op(
+    bit_operation: u8,
+    scalar_type: |types|::IntegerType,
+    operand: TerminalScalarCell
+) -> ScalarOpOutcome {
+    let type_ok: bool = operand.cell_kind == SCALAR_CELL_INTEGER && !operand.integer_value.is_signed && |types|::int_type_eq(operand.integer_type, scalar_type)
+        && |types|::int_type_is_computational(scalar_type) && scalar_type.sign == |carrier|::SIGN_UNSIGNED;
+    match {
+        operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        !type_ok -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> {
+            let bits: u64 = operand.integer_value.unsigned_val;
+            let width: u16 = scalar_type.width.bits;
+            let low_word: u64 = bits & 4294967295u64;
+            match {
+                width == 64u16 && bit_operation == BIT_OP_TRAILING_ZEROS ->
+                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_trailing_zeros_bits(bits, 64u64)))),
+                width == 64u16 && bit_operation == BIT_OP_LEADING_ZEROS ->
+                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_leading_zeros_bits(bits, 64u64)))),
+                width == 64u16 && bit_operation == BIT_OP_SWAP_BYTES ->
+                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(swap_bytes_u64(bits)))),
+                width == 32u16 && bit_operation == BIT_OP_TRAILING_ZEROS ->
+                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_trailing_zeros_bits(low_word, 32u64)))),
+                width == 32u16 && bit_operation == BIT_OP_LEADING_ZEROS ->
+                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_leading_zeros_bits(low_word, 32u64)))),
+                width == 32u16 && bit_operation == BIT_OP_SWAP_BYTES ->
+                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(swap_bytes_u32(low_word)))),
+                _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `execute_integer_widen` (`integer.rs:328-352`).
+public machine execute_integer_widen(
+    target_type: |types|::IntegerType,
+    operand: TerminalScalarCell
+) -> ScalarOpOutcome {
+    match {
+        operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        operand.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> {
+            let widened: |types|::OptIntegerVal = |types|::int_type_widen_val(operand.integer_type, target_type, operand.integer_value);
+            match widened.some {
+                true -> scalar_outcome_ok(make_integer_cell(target_type, widened.value)),
+                false -> unrepresentable_result_error(INT_OP_WIDEN, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `execute_integer_exact_cast` (`integer.rs:354-378`).
+public machine execute_integer_exact_cast(
+    target_type: |types|::IntegerType,
+    operand: TerminalScalarCell,
+    obligation_id: u64
+) -> ScalarOpOutcome {
+    match {
+        operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        operand.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> {
+            let casted: |types|::OptIntegerVal = |types|::int_type_exact_cast_val(operand.integer_type, target_type, operand.integer_value);
+            match casted.some {
+                true -> scalar_outcome_ok(make_integer_cell(target_type, casted.value)),
+                false -> unrepresentable_result_error(INT_OP_EXACT_CAST, obligation_id)
+            }
+        }
+    }
+}
+
+// Mirrors `execute_integer_bitwise_and` (`And`, `Or`, `Xor`) (`integer.rs:397-461`).
+public machine execute_integer_bitwise_binary(
+    bitwise_kind: u8,
+    scalar_type: |types|::IntegerType,
+    left: TerminalScalarCell,
+    right: TerminalScalarCell
+) -> ScalarOpOutcome {
+    match {
+        left.cell_kind == SCALAR_CELL_HOST_ADDRESS || right.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(left.integer_type, scalar_type) || !|types|::int_type_eq(right.integer_type, scalar_type) ->
+            scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> {
+            let computed: |types|::OptIntegerVal = match {
+                bitwise_kind == BITWISE_OP_AND -> |types|::int_type_bitwise_and(scalar_type, left.integer_value, right.integer_value),
+                bitwise_kind == BITWISE_OP_OR -> |types|::int_type_bitwise_or(scalar_type, left.integer_value, right.integer_value),
+                _ -> |types|::int_type_bitwise_xor(scalar_type, left.integer_value, right.integer_value)
+            };
+            match computed.some {
+                true -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value)),
+                false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `execute_wrapping_integer_shift_left` (`Wrapping`/`Exact` left/right shifts) (`integer.rs:463-538`).
+public machine execute_integer_shift(
+    shift_kind: u8,
+    value_type: |types|::IntegerType,
+    value_operand: TerminalScalarCell,
+    count_operand: TerminalScalarCell,
+    obligation_id: u64
+) -> ScalarOpOutcome {
+    match {
+        value_operand.cell_kind == SCALAR_CELL_HOST_ADDRESS || count_operand.cell_kind == SCALAR_CELL_HOST_ADDRESS ->
+            scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        value_operand.cell_kind != SCALAR_CELL_INTEGER || count_operand.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(value_operand.integer_type, value_type) ->
+            scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> {
+            let computed: |types|::OptIntegerVal = match {
+                shift_kind == SHIFT_OP_WRAPPING_LEFT ->
+                    |types|::int_type_wrapping_shift_left(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value),
+                shift_kind == SHIFT_OP_WRAPPING_RIGHT ->
+                    |types|::int_type_wrapping_shift_right(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value),
+                shift_kind == SHIFT_OP_EXACT_LEFT ->
+                    |types|::int_type_exact_shift_left(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value),
+                _ -> |types|::int_type_exact_shift_right(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value)
+            };
+            match computed.some {
+                true -> scalar_outcome_ok(make_integer_cell(value_type, computed.value)),
+                false -> {
+                    let op_kind: u8 = match {
+                        shift_kind == SHIFT_OP_EXACT_LEFT -> INT_OP_EXACT_SHIFT_LEFT,
+                        shift_kind == SHIFT_OP_EXACT_RIGHT -> INT_OP_EXACT_SHIFT_RIGHT,
+                        _ -> INT_OP_WRAPPING_SHIFT_LEFT
+                    };
+                    unrepresentable_result_error(op_kind, obligation_id)
+                }
+            }
+        }
+    }
+}
+
+machine compute_wrapping_mul(
+    scalar_type: |types|::IntegerType,
+    left_value: |types|::IntegerVal,
+    right_value: |types|::IntegerVal
+) -> |types|::OptIntegerVal {
+    match !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(scalar_type, right_value) {
+        true -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) },
+        false -> |types|::int_type_from_bits(scalar_type, |types|::int_val_bits(left_value) *% |types|::int_val_bits(right_value))
+    }
+}
+
+machine compute_saturating_mul(
+    scalar_type: |types|::IntegerType,
+    left_value: |types|::IntegerVal,
+    right_value: |types|::IntegerVal
+) -> |types|::OptIntegerVal {
+    match !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(scalar_type, right_value) {
+        true -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) },
+        false -> {
+            let exact: |types|::OptIntegerVal = |types|::int_type_exact_mul(scalar_type, left_value, right_value);
+            match exact.some {
+                true -> exact,
+                false -> {
+                    let negative: bool = (left_value.is_signed && left_value.signed_val < 0i64) != (right_value.is_signed && right_value.signed_val < 0i64);
+                    match negative {
+                        true -> |types|::int_type_minimum_value(scalar_type),
+                        false -> |types|::int_type_maximum_value(scalar_type)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_policy_div_rem(
+    scalar_type: |types|::IntegerType,
+    left_value: |types|::IntegerVal,
+    right_value: |types|::IntegerVal,
+    is_remainder: bool,
+    is_wrapping: bool,
+    is_saturating: bool
+) -> |types|::OptIntegerVal {
+    let divisor_is_zero: bool = match right_value.is_signed {
+        true -> right_value.signed_val == 0i64,
+        false -> right_value.unsigned_val == 0u64
+    };
+    match divisor_is_zero || !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(scalar_type, right_value) {
+        true -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) },
+        false -> {
+            let exact: |types|::OptIntegerVal = |types|::int_type_exact_div_rem(scalar_type, left_value, right_value, is_remainder);
+            match {
+                exact.some -> exact,
+                is_remainder && (is_wrapping || is_saturating) -> |types|::int_type_from_bits(scalar_type, 0u64),
+                is_wrapping -> |types|::int_type_minimum_value(scalar_type),
+                is_saturating -> |types|::int_type_maximum_value(scalar_type),
+                _ -> exact
+            }
+        }
+    }
+}
+
+machine compute_add_or_sub(
+    operation_kind: u8,
+    scalar_type: |types|::IntegerType,
+    left_value: |types|::IntegerVal,
+    right_value: |types|::IntegerVal
+) -> |types|::OptIntegerVal {
+    match {
+        operation_kind == INT_OP_EXACT_ADD -> |types|::int_type_exact_add(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_WRAPPING_ADD -> |types|::int_type_wrapping_add(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_SATURATING_ADD -> |types|::int_type_saturating_add(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_EXACT_SUBTRACT -> |types|::int_type_exact_sub(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_WRAPPING_SUBTRACT -> |types|::int_type_wrapping_sub(scalar_type, left_value, right_value),
+        _ -> |types|::int_type_saturating_sub(scalar_type, left_value, right_value)
+    }
+}
+
+machine compute_mul_div_or_rem(
+    operation_kind: u8,
+    scalar_type: |types|::IntegerType,
+    left_value: |types|::IntegerVal,
+    right_value: |types|::IntegerVal
+) -> |types|::OptIntegerVal {
+    match {
+        operation_kind == INT_OP_EXACT_MULTIPLY -> |types|::int_type_exact_mul(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_WRAPPING_MULTIPLY -> compute_wrapping_mul(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_SATURATING_MULTIPLY -> compute_saturating_mul(scalar_type, left_value, right_value),
+        operation_kind == INT_OP_EXACT_DIVIDE -> compute_policy_div_rem(scalar_type, left_value, right_value, false, false, false),
+        operation_kind == INT_OP_WRAPPING_DIVIDE -> compute_policy_div_rem(scalar_type, left_value, right_value, false, true, false),
+        operation_kind == INT_OP_SATURATING_DIVIDE -> compute_policy_div_rem(scalar_type, left_value, right_value, false, false, true),
+        operation_kind == INT_OP_EXACT_REMAINDER -> compute_policy_div_rem(scalar_type, left_value, right_value, true, false, false),
+        operation_kind == INT_OP_WRAPPING_REMAINDER -> compute_policy_div_rem(scalar_type, left_value, right_value, true, true, false),
+        _ -> compute_policy_div_rem(scalar_type, left_value, right_value, true, false, true)
+    }
+}
+
+// Mirrors `execute_exact_integer_add` + `saturating_integer_op!` (`integer.rs:540-682`).
+public machine execute_integer_arithmetic(
+    operation_kind: u8,
+    scalar_type: |types|::IntegerType,
+    left: TerminalScalarCell,
+    right: TerminalScalarCell,
+    obligation_id: u64
+) -> ScalarOpOutcome {
+    match {
+        left.cell_kind == SCALAR_CELL_HOST_ADDRESS || right.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> {
+            let operands_match: bool = match {
+                operation_kind == INT_OP_EXACT_ADD -> |types|::int_type_admits_exact_add_operands(scalar_type, left.integer_type, right.integer_type),
+                operation_kind == INT_OP_EXACT_SUBTRACT -> |types|::int_type_admits_exact_subtract_operands(scalar_type, left.integer_type, right.integer_type),
+                _ -> |types|::int_type_eq(left.integer_type, scalar_type) && |types|::int_type_eq(right.integer_type, scalar_type)
+            };
+            match operands_match {
+                false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+                true -> {
+                    let computed: |types|::OptIntegerVal = match operation_kind <= INT_OP_SATURATING_SUBTRACT {
+                        true -> compute_add_or_sub(operation_kind, scalar_type, left.integer_value, right.integer_value),
+                        false -> compute_mul_div_or_rem(operation_kind, scalar_type, left.integer_value, right.integer_value)
+                    };
+                    match computed.some {
+                        true -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value)),
+                        false -> unrepresentable_result_error(operation_kind, obligation_id)
+                    }
+                }
+            }
+        }
+    }
+}
