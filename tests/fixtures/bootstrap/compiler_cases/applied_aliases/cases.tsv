@@ -10,7 +10,8 @@ excess	refuse	2
 dependent	refuse	2
 unknown	refuse	2
 private	refuse	1
-linear	refuse	2
+linear	exit	42
+linear-storage	refuse	2
 duplicate	refuse	1
 const	refuse	2
 width	refuse	1

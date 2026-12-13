@@ -1,0 +1,3 @@
+data Receipt [linear] { base: address; length: u64; }
+machine read(x: @Receipt) -> u64 { x.missing }
+machine main() -> u8 { 42 }

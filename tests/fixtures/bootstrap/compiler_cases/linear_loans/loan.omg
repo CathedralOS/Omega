@@ -1,0 +1,5 @@
+data Receipt [linear] { base: address; length: u64; }
+machine read(x: @Receipt) -> u64 { x.length }
+machine pair(a: @Receipt, b: @mutable Receipt) -> u64 { a.length }
+machine call(x: @mutable Receipt) -> u64 { pair(x, x) }
+machine main() -> u8 { 42 }
