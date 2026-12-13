@@ -4435,3 +4435,70 @@ public machine stream_decl_refresh_data(
         }
     }
 }
+
+public machine find_param_index(
+    source: @[u8],
+    program: @ProgramArena,
+    first_param: u64,
+    param_count: u64,
+    name_start: u64,
+    name_length: u64
+) -> u64 {
+    walk(source, program, first_param, param_count, name_start, name_length, 0)
+    machine walk(
+        source: @[u8],
+        program: @ProgramArena,
+        first_param: u64,
+        param_count: u64,
+        name_start: u64,
+        name_length: u64,
+        param_offset: u64
+    ) -> u64
+        requires param_offset <= |ptab|::MAX_PARAMS
+        terminates by |ptab|::MAX_PARAMS - param_offset
+    {
+        transition param_offset < param_count && first_param <= |ptab|::MAX_PARAMS && param_offset < |ptab|::MAX_PARAMS && first_param + param_offset < |ptab|::MAX_PARAMS {
+            true -> {
+                let param: |ptab|::Param = program.params[first_param + param_offset];
+                transition |ptab|::spans_equal_arena(source, param.name_start, param.name_len, name_start, name_length) {
+                    true -> (param_offset + 1), // 1-based parameter index
+                    _ -> walk(source, program, first_param, param_count, name_start, name_length, param_offset + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+public machine find_semi_at_depth0(
+    source: @[u8],
+    start: u64,
+    end: u64
+) -> u64 {
+    transition start <= end {
+        true -> walk(source, start, end, 0),
+        _ -> end
+    }
+    machine walk(
+        source: @[u8],
+        byte_index: u64,
+        end: u64,
+        nesting_depth: u64
+    ) -> u64
+        requires byte_index <= end
+        terminates by end - byte_index
+    {
+        transition byte_index < end && byte_index < source.length {
+            true -> {
+                let byte_value: u8 = source[byte_index];
+                transition {
+                    nesting_depth == 0 && byte_value == 59 -> byte_index,
+                    (byte_value == 91 || byte_value == 60 || byte_value == 40) && nesting_depth < 16 -> walk(source, byte_index + 1, end, nesting_depth + 1),
+                    (byte_value == 93 || byte_value == 62 || byte_value == 41) && nesting_depth > 0 -> walk(source, byte_index + 1, end, nesting_depth - 1),
+                    _ -> walk(source, byte_index + 1, end, nesting_depth)
+                }
+            },
+            _ -> end
+        }
+    }
+}

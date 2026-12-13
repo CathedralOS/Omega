@@ -22,12 +22,10 @@ public machine prepare_unsigned_roster(
             mutable tokens: |lex|::SmallTokenStream;
             transition |lex|::lex_slice_small(@source[span_start..span_start + span_length], @mutable tokens) {
                 true -> collect_rows(source, @tokens, span_start, span_length, binder, (~0u64) >>(64 - bit_width), 1, 0, roster),
-                false -> {
-                }
+                false -> {}
             }
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -72,20 +70,16 @@ machine collect_rows(
                                 },
                                 following_kind == |lex|::TOK_PIPE2 ->
                                     collect_rows(source, tokens, span_start, span_length, binder, carrier_maximum, token_index + 4, row_index + 1, roster),
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             }
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

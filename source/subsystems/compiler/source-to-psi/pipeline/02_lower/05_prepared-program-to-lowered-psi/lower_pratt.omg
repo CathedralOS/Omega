@@ -9,7 +9,7 @@ use {compiler_psi}/psi.omg;
 use representations/layout.omg as lay;
 use representations/mono.omg;
 use representations/prepared-source/finite_family.omg as family;
-use pipeline/01_analyze/04_typed-program-to-prepared-program/finite_family.omg as family_prepare;
+use representations/finite_family_prepare.omg as family_prepare;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
