@@ -5,7 +5,7 @@ use cli/project_capture.omg as capture;
 use cli/project_loader_pool.omg as pool;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {build_input_trees}/staged_output_tree.omg as tree;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as index;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as index;
 use {omega_source}/lexer.omg as lex;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as obs;

@@ -1,0 +1,928 @@
+/*
+Stage 00_ingest/00_source-files-to-tokens/simd_scan.omg:
+Stage 1 in-register SIMD 64-byte chunk classification and 16-byte delimiter
+scanners in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm) via
+`{system}/simd/u8x16`, `{system}/simd/u16x8`, and `{system}/simd/mask`.
+*/
+
+use {omega}/language/core/numeric/integer.omg as int_ops;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {system}/simd/simd.omg;
+use {system}/simd/mask.omg;
+use {system}/simd/u8x16.omg;
+use {system}/simd/u16x8.omg;
+
+public data ChunkMasks [copy] {
+    ws: u64;
+    ident_cont: u64;
+    digit: u64;
+    simple_punct: u64;
+    maybe_multi: u64;
+    colon: u64;
+    amp: u64;
+    operators: OperatorMasks;
+}
+
+const LO1_BYTES: [u8; 16] = [
+    22u8,
+    28u8,
+    28u8,
+    28u8,
+    28u8,
+    28u8,
+    156u8,
+    28u8,
+    28u8,
+    29u8,
+    89u8,
+    8u8,
+    8u8,
+    9u8,
+    8u8,
+    40u8
+];
+
+const HI1_BYTES: [u8; 16] = [
+    1u8,
+    0u8,
+    130u8,
+    68u8,
+    8u8,
+    48u8,
+    8u8,
+    16u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8
+];
+
+const LO2_BYTES: [u8; 16] = [
+    4u8,
+    32u8,
+    0u8,
+    1u8,
+    1u8,
+    32u8,
+    0u8,
+    0u8,
+    1u8,
+    1u8,
+    32u8,
+    58u8,
+    193u8,
+    120u8,
+    120u8,
+    34u8
+];
+
+const HI2_BYTES: [u8; 16] = [
+    0u8,
+    0u8,
+    33u8,
+    66u8,
+    4u8,
+    8u8,
+    0u8,
+    144u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8
+];
+
+const V_ZERO_BYTES: [u8; 16] = [
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8
+];
+
+const V_WS_BITS: [u8; 16] = [
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8
+];
+
+const V_IDENT_BITS: [u8; 16] = [
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8,
+    60u8
+];
+
+const V_DIGIT_BITS: [u8; 16] = [
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8,
+    4u8
+];
+
+const V_COLON_BITS: [u8; 16] = [
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8,
+    64u8
+];
+
+const V_SIMPLE_BITS: [u8; 16] = [
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8,
+    31u8
+];
+
+const V_MULTI_BITS: [u8; 16] = [
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8,
+    224u8
+];
+
+const V_NL_BYTES: [u8; 16] = [
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8
+];
+
+const V_QUOTE_BYTES: [u8; 16] = [
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8,
+    34u8
+];
+
+const V_BSLASH_BYTES: [u8; 16] = [
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8,
+    92u8
+];
+
+const V_SLASH_BYTES: [u8; 16] = [
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8,
+    47u8
+];
+
+const V_STAR_BYTES: [u8; 16] = [
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8,
+    42u8
+];
+
+data ChunkMasks16 [copy] {
+    ws: u64;
+    ident_cont: u64;
+    digit: u64;
+    simple_punct: u64;
+    maybe_multi: u64;
+    colon: u64;
+    amp: u64;
+}
+
+machine test_nonzero_mask16(
+    cls: @|simd|::Lanes<u8, 16>,
+    bits: @|simd|::Lanes<u8, 16>,
+    zero: @|simd|::Lanes<u8, 16>
+) -> u64 {
+    let masked: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(cls, bits);
+    let eq0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@masked, zero);
+    (|mask|::to_bitmask_u8x16(@eq0) & 65535u64) ^ 65535u64
+}
+
+// Both lookup callers supply low nibbles. On machines without SSSE3,
+// select the same sixteen table entries with bounded scalar indices.
+machine lookup_nibbles(
+    table: @|simd|::Lanes<u8, 16>,
+    indices: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+        true -> |u8x16|::shuffle_bytes(table, indices),
+        _ -> {
+            mutable output: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+            gather(table, indices, @mutable output, 0u64);
+            output
+        }
+    }
+
+    machine gather(
+        table: @|simd|::Lanes<u8, 16>,
+        indices: @|simd|::Lanes<u8, 16>,
+        output: @mutable |simd|::Lanes<u8, 16>,
+        lane: u64
+    )
+        requires lane <= 16u64
+        terminates by 16u64 - lane
+    {
+        transition lane < 16u64 {
+            true -> {
+                let index: u64 = (indices.values[lane] as u64) % 16u64;
+                output.values[lane] = table.values[index];
+                gather(table, indices, output, lane + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Concatenate the tail of this chunk with the head of the next.
+// The two zero-filling shifts occupy disjoint lanes.
+machine lookahead(
+    current: @|simd|::Lanes<u8, 16>,
+    following: @|simd|::Lanes<u8, 16>,
+    offset: u64
+) -> |simd|::Lanes<u8, 16>
+    requires offset == 1u64 || offset == 2u64
+{
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+        true ->
+            match offset == 1u64 {
+                true -> |u8x16|::ext::<1u64>(current, following),
+                _ -> |u8x16|::ext::<2u64>(current, following)
+            },
+        _ -> {
+            let low: |simd|::Lanes<u8, 16> = match offset == 1u64 {
+                true -> |u8x16|::shift_elements_left_const::<1u64>(current),
+                _ -> |u8x16|::shift_elements_left_const::<2u64>(current)
+            };
+            let high: |simd|::Lanes<u8, 16> = match offset == 1u64 {
+                true -> |u8x16|::shift_elements_right_const::<15u64>(following),
+                _ -> |u8x16|::shift_elements_right_const::<14u64>(following)
+            };
+            |u8x16|::bit_or(@low, @high)
+        }
+    }
+}
+
+machine classify_16(
+    v: @|simd|::Lanes<u8, 16>
+) -> ChunkMasks16 {
+    let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
+    let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI1_BYTES);
+    let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO2_BYTES);
+    let hi2: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI2_BYTES);
+    let mask0f: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
+    let zero: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_ZERO_BYTES);
+    let v_ws: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_WS_BITS);
+    let v_id: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_IDENT_BITS);
+    let v_dg: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_DIGIT_BITS);
+    let v_cl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_COLON_BITS);
+    let v_sp: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_SIMPLE_BITS);
+    let v_mm: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_MULTI_BITS);
+
+    let v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v.values[..], 0u64);
+    let hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@v16);
+    let hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@hi_shifted16);
+    let lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @mask0f);
+    let hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@hi_raw, @mask0f);
+
+    let t1_lo: |simd|::Lanes<u8, 16> = lookup_nibbles(@lo1, @lo);
+    let t1_hi: |simd|::Lanes<u8, 16> = lookup_nibbles(@hi1, @hi);
+    let c1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@t1_lo, @t1_hi);
+
+    let t2_lo: |simd|::Lanes<u8, 16> = lookup_nibbles(@lo2, @lo);
+    let t2_hi: |simd|::Lanes<u8, 16> = lookup_nibbles(@hi2, @hi);
+    let c2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@t2_lo, @t2_hi);
+
+    // Bit 7 of `c1` is directly `AMP_BITS` (`0x80`), so `to_bitmask_u8x16` extracts it with 0 compares.
+    let c1_raw_mask: |mask|::Mask<u8, 16> = |mask|::from_raw_u8x16(@c1);
+    let amp_m: u64 = |mask|::to_bitmask_u8x16(@c1_raw_mask) & 65535u64;
+
+    ChunkMasks16 {
+        ws: test_nonzero_mask16(@c1, @v_ws, @zero),
+        ident_cont: test_nonzero_mask16(@c1, @v_id, @zero),
+        digit: test_nonzero_mask16(@c1, @v_dg, @zero),
+        simple_punct: test_nonzero_mask16(@c2, @v_sp, @zero),
+        maybe_multi: test_nonzero_mask16(@c2, @v_mm, @zero),
+        colon: test_nonzero_mask16(@c1, @v_cl, @zero),
+        amp: amp_m
+    }
+}
+
+public machine classify_chunk64(
+    src: @[u8],
+    pos: u64
+) -> ChunkMasks
+    requires src.length >= 72u64 && pos <= src.length - 72u64
+{
+    mutable masks: ChunkMasks;
+    classify_chunk64_into(src, pos, @mutable masks);
+    masks
+}
+
+// The scanner supplies the mask storage so each 64-byte window is classified in place.
+public machine classify_chunk64_into(
+    src: @[u8],
+    pos: u64,
+    masks: @mutable ChunkMasks
+)
+    requires src.length >= 72u64 && pos <= src.length - 72u64
+{
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+    let m0: ChunkMasks16 = classify_16(@v0);
+    let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
+    let m1: ChunkMasks16 = classify_16(@v1);
+    let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
+    let m2: ChunkMasks16 = classify_16(@v2);
+    let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
+    let m3: ChunkMasks16 = classify_16(@v3);
+
+    let digits: u64 = m0.digit | (m1.digit <<% 16u64) | (m2.digit <<% 32u64) | (m3.digit <<% 48u64);
+    let ws: u64 = m0.ws | (m1.ws <<% 16u64) | (m2.ws <<% 32u64) | (m3.ws <<% 48u64);
+    let ident_cont: u64 = m0.ident_cont | (m1.ident_cont <<% 16u64) | (m2.ident_cont <<% 32u64) | (m3.ident_cont <<% 48u64);
+    let maybe_multi: u64 = m0.maybe_multi | (m1.maybe_multi <<% 16u64) | (m2.maybe_multi <<% 32u64) | (m3.maybe_multi <<% 48u64);
+    let colon: u64 = m0.colon | (m1.colon <<% 16u64) | (m2.colon <<% 32u64) | (m3.colon <<% 48u64);
+    let amp: u64 = m0.amp | (m1.amp <<% 16u64) | (m2.amp <<% 32u64) | (m3.amp <<% 48u64);
+    let possible_first: u64 = maybe_multi | colon | amp;
+    // Pairs and comments need adjacent punctuation, a leading dot needs
+    // a digit, and a radix prefix needs a digit followed by a letter.
+    // Keep lane 63 conservative because its successor is outside the masks.
+    let edge: u64 = 1u64 <<% 63u64;
+    let next_punct_or_digit: u64 = ((~(ws | ident_cont) | digits) >> 1u64) | edge;
+    let next_ident_nondigit: u64 = ((ident_cont & (~digits)) >> 1u64) | edge;
+    let candidates: u64 = (possible_first & next_punct_or_digit) | (digits & next_ident_nondigit);
+    let operators: OperatorMasks = match candidates != 0u64 {
+        true -> operator_masks64(src, pos, @v0, @v1, @v2, @v3, digits),
+        _ ->
+            OperatorMasks {
+                pairs: 0u64,
+                triples: 0u64,
+                comments: 0u64,
+                leading_float: 0u64,
+                short_radix: 0u64,
+                exponents: match (possible_first | digits) != 0u64 {
+                    true -> exponent_mask(@v0) | (exponent_mask(@v1) <<% 16u64) | (exponent_mask(@v2) <<% 32u64) | (exponent_mask(@v3) <<% 48u64),
+                    _ -> 0u64
+                }
+            }
+    };
+    masks.ws = ws;
+    masks.ident_cont = ident_cont;
+    masks.digit = digits;
+    masks.simple_punct = m0.simple_punct | (m1.simple_punct <<% 16u64) | (m2.simple_punct <<% 32u64) | (m3.simple_punct <<% 48u64);
+    masks.maybe_multi = maybe_multi;
+    masks.colon = colon;
+    masks.amp = amp;
+    masks.operators = operators;
+}
+
+public data OperatorMasks [copy] {
+    pairs: u64;
+    triples: u64;
+    comments: u64;
+    leading_float: u64;
+    short_radix: u64;
+    exponents: u64;
+}
+
+// Pair classes shared by the first and second bytes. The vertical bar
+// is outside the two ASCII rows and contributes its classes separately.
+const OP_FIRST_LOW: [u8; 16] = [
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    3u8,
+    64u8,
+    0u8,
+    0u8,
+    0u8,
+    3u8,
+    3u8,
+    0u8,
+    7u8,
+    32u8,
+    3u8
+];
+const OP_FIRST_HIGH: [u8; 16] = [
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    16u8,
+    0u8,
+    9u8,
+    1u8,
+    1u8,
+    0u8
+];
+const OP_SECOND_LOW: [u8; 16] = [
+    0u8,
+    2u8,
+    0u8,
+    0u8,
+    0u8,
+    2u8,
+    64u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    32u8,
+    0u8
+];
+const OP_SECOND_HIGH: [u8; 16] = [
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    16u8,
+    0u8,
+    8u8,
+    1u8,
+    4u8,
+    0u8
+];
+
+machine eq_byte(
+    v: @|simd|::Lanes<u8, 16>,
+    byte: u8
+) -> |mask|::Mask<u8, 16> {
+    let value: |simd|::Lanes<u8, 16> = |u8x16|::splat(byte);
+    |u8x16|::cmp_eq(v, @value)
+}
+
+machine operator_classes(
+    v: @|simd|::Lanes<u8, 16>,
+    low: @[u8; 16],
+    high: @[u8; 16],
+    pipe_classes: u8
+) -> |simd|::Lanes<u8, 16> {
+    let low_table: |simd|::Lanes<u8, 16> = |u8x16|::load(low);
+    let high_table: |simd|::Lanes<u8, 16> = |u8x16|::load(high);
+    let nibble: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
+    let index: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @nibble);
+    let low_values: |simd|::Lanes<u8, 16> = lookup_nibbles(@low_table, @index);
+    let high_values: |simd|::Lanes<u8, 16> = lookup_nibbles(@high_table, @index);
+    let row_mask: |simd|::Lanes<u8, 16> = |u8x16|::splat(240u8);
+    let row: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @row_mask);
+    let low_row: |mask|::Mask<u8, 16> = eq_byte(@row, 32u8);
+    let high_row: |mask|::Mask<u8, 16> = eq_byte(@row, 48u8);
+    let pipe: |mask|::Mask<u8, 16> = eq_byte(v, 124u8);
+    let pipe_values: |simd|::Lanes<u8, 16> = |u8x16|::splat(pipe_classes);
+    let zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::select(@low_row, @low_values, @zero);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::select(@high_row, @high_values, @a);
+    |u8x16|::select(@pipe, @pipe_values, @b)
+}
+
+machine exponent_mask(
+    current: @|simd|::Lanes<u8, 16>
+) -> u64 {
+    let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let folded: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(current, @case_bit);
+    let exponents: |mask|::Mask<u8, 16> = eq_byte(@folded, 101u8);
+    |mask|::to_bitmask_u8x16(@exponents) & 65535u64
+}
+
+machine operator_masks16(
+    current: @|simd|::Lanes<u8, 16>,
+    following: @|simd|::Lanes<u8, 16>,
+    current_second: @|simd|::Lanes<u8, 16>,
+    following_second: @|simd|::Lanes<u8, 16>,
+    next_digits: u64
+) -> OperatorMasks {
+    let first: |simd|::Lanes<u8, 16> = operator_classes(current, @OP_FIRST_LOW, @OP_FIRST_HIGH, 128u8);
+    let second: |simd|::Lanes<u8, 16> = lookahead(current_second, following_second, 1u64);
+    let third: |simd|::Lanes<u8, 16> = lookahead(current_second, following_second, 2u64);
+    let pair_class: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@first, @second);
+    let range_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let shift_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(8u8);
+    let equals_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(1u8);
+    let policy_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(2u8);
+    let zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+    let ranges: u64 = test_nonzero_mask16(@pair_class, @range_class, @zero);
+    let shifts: u64 = test_nonzero_mask16(@pair_class, @shift_class, @zero);
+    let third_equals: u64 = test_nonzero_mask16(@third, @equals_class, @zero);
+    let third_policy: u64 = test_nonzero_mask16(@third, @policy_class, @zero);
+    let next: |simd|::Lanes<u8, 16> = lookahead(current, following, 1u64);
+    let slash: |mask|::Mask<u8, 16> = eq_byte(current, 47u8);
+    let next_slash: |mask|::Mask<u8, 16> = eq_byte(@next, 47u8);
+    let next_star: |mask|::Mask<u8, 16> = eq_byte(@next, 42u8);
+    let comment_next: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@next_slash, @next_star);
+    let comments: |mask|::Mask<u8, 16> = |mask|::and_u8x16(@slash, @comment_next);
+    let dot: |mask|::Mask<u8, 16> = eq_byte(current, 46u8);
+    let zero_byte: |mask|::Mask<u8, 16> = eq_byte(current, 48u8);
+    let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let folded: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@next, @case_bit);
+    let binary: |mask|::Mask<u8, 16> = eq_byte(@folded, 98u8);
+    let octal: |mask|::Mask<u8, 16> = eq_byte(@folded, 111u8);
+    let short_base: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@binary, @octal);
+    let short_radix: |mask|::Mask<u8, 16> = |mask|::and_u8x16(@zero_byte, @short_base);
+    let nonzero: |mask|::Mask<u8, 16> = |u8x16|::cmp_ne(@pair_class, @zero);
+    OperatorMasks {
+        pairs: |mask|::to_bitmask_u8x16(@nonzero) & 65535u64,
+        triples: (ranges & third_equals) | (shifts & third_policy),
+        comments: |mask|::to_bitmask_u8x16(@comments) & 65535u64,
+        leading_float: |mask|::to_bitmask_u8x16(@dot) & next_digits & 65535u64,
+        short_radix: |mask|::to_bitmask_u8x16(@short_radix) & 65535u64,
+        exponents: exponent_mask(current)
+    }
+}
+
+machine operator_masks64(
+    win: @[u8],
+    pos: u64,
+    v0: @|simd|::Lanes<u8, 16>,
+    v1: @|simd|::Lanes<u8, 16>,
+    v2: @|simd|::Lanes<u8, 16>,
+    v3: @|simd|::Lanes<u8, 16>,
+    digits: u64
+) -> OperatorMasks
+    requires win.length >= 72u64 && pos <= win.length - 72u64
+{
+    let overlap: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(win, pos + 56u64);
+    let v4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@overlap);
+    let s0: |simd|::Lanes<u8, 16> = operator_classes(v0, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
+    let s1: |simd|::Lanes<u8, 16> = operator_classes(v1, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
+    let s2: |simd|::Lanes<u8, 16> = operator_classes(v2, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
+    let s3: |simd|::Lanes<u8, 16> = operator_classes(v3, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
+    let s4: |simd|::Lanes<u8, 16> = operator_classes(@v4, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
+    // Lane 63 reads its successor from the eight-byte lookahead.
+    let after: u8 = win[pos + 64u64];
+    let carry: u64 = match after >= 48u8 && after <= 57u8 {
+        true -> 1u64 <<% 63u64,
+        _ -> 0u64
+    };
+    let next_digits: u64 = (digits >> 1u64) | carry;
+    let m0: OperatorMasks = operator_masks16(v0, v1, @s0, @s1, next_digits);
+    let m1: OperatorMasks = operator_masks16(v1, v2, @s1, @s2, next_digits >> 16u64);
+    let m2: OperatorMasks = operator_masks16(v2, v3, @s2, @s3, next_digits >> 32u64);
+    let m3: OperatorMasks = operator_masks16(v3, @v4, @s3, @s4, next_digits >> 48u64);
+    OperatorMasks {
+        pairs: m0.pairs | (m1.pairs <<% 16u64) | (m2.pairs <<% 32u64) | (m3.pairs <<% 48u64),
+        triples: m0.triples | (m1.triples <<% 16u64) | (m2.triples <<% 32u64) | (m3.triples <<% 48u64),
+        comments: m0.comments | (m1.comments <<% 16u64) | (m2.comments <<% 32u64) | (m3.comments <<% 48u64),
+        leading_float: m0.leading_float | (m1.leading_float <<% 16u64) | (m2.leading_float <<% 32u64) | (m3.leading_float <<% 48u64),
+        short_radix: m0.short_radix | (m1.short_radix <<% 16u64) | (m2.short_radix <<% 32u64) | (m3.short_radix <<% 48u64),
+        exponents: m0.exponents | (m1.exponents <<% 16u64) | (m2.exponents <<% 32u64) | (m3.exponents <<% 48u64)
+    }
+}
+
+// Branchless SWAR popcount for 64-bit bitmasks.
+public machine popcount_u64(
+    x: u64
+) -> u64 {
+    let a: u64 = x -% ((x >> 1u64) & 6148914691236517205u64);
+    let b: u64 = (a & 3689348814741910323u64) +% ((a >> 2u64) & 3689348814741910323u64);
+    let c: u64 = (b +% (b >> 4u64)) & 1085102592571150095u64;
+    ((c *% 72340172838076673u64) >> 56u64) & 127u64
+}
+
+// 16-byte SIMD scan for the next `\n` (10) in `src[pos..end]`. Returns `end` if absent.
+public machine find_nl_simd(
+    src: @[u8],
+    pos: u64,
+    end: u64
+) -> u64
+    requires pos <= end, end <= src.length
+    ensures result >= pos, result <= end
+{
+    let v_nl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_NL_BYTES);
+    loop_nl(src, pos, end, @v_nl)
+
+    machine loop_nl(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        v_nl: @|simd|::Lanes<u8, 16>
+    ) -> u64
+        requires i <= end, end <= src.length
+        ensures result >= i, result <= end
+        terminates by end - i
+    {
+        match end >= 16u64 && i <= end - 16u64 {
+            true -> {
+                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
+                let eq: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
+                let bits: u64 = |mask|::to_bitmask_u8x16(@eq) & 65535u64;
+                transition bits != 0u64 {
+                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
+                    _ -> loop_nl(src, i + 16u64, end, v_nl)
+                }
+            },
+            _ -> tail_nl(src, i, end)
+        }
+    }
+
+    machine tail_nl(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        ensures result >= i, result <= end
+        terminates by end - i
+    {
+        match i < end {
+            true ->
+                match src[i] == 10u8 {
+                    true -> i,
+                    _ -> tail_nl(src, i + 1u64, end)
+                },
+            _ -> end
+        }
+    }
+}
+
+// 16-byte SIMD scan for `"`, `\`, or `\n` inside a string literal.
+public machine find_str_stop_simd(
+    src: @[u8],
+    pos: u64,
+    end: u64
+) -> u64
+    requires pos <= end, end <= src.length
+    ensures result >= pos, result <= end
+{
+    let v_qt: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_QUOTE_BYTES);
+    let v_bs: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_BSLASH_BYTES);
+    let v_nl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_NL_BYTES);
+    loop_str(src, pos, end, @v_qt, @v_bs, @v_nl)
+
+    machine loop_str(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        v_qt: @|simd|::Lanes<u8, 16>,
+        v_bs: @|simd|::Lanes<u8, 16>,
+        v_nl: @|simd|::Lanes<u8, 16>
+    ) -> u64
+        requires i <= end, end <= src.length
+        ensures result >= i, result <= end
+        terminates by end - i
+    {
+        match end >= 16u64 && i <= end - 16u64 {
+            true -> {
+                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
+                let eq_qt: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_qt);
+                let eq_bs: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_bs);
+                let eq_nl: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
+                let m01: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@eq_qt, @eq_bs);
+                let mall: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@m01, @eq_nl);
+                let bits: u64 = |mask|::to_bitmask_u8x16(@mall) & 65535u64;
+                transition bits != 0u64 {
+                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
+                    _ -> loop_str(src, i + 16u64, end, v_qt, v_bs, v_nl)
+                }
+            },
+            _ -> tail_str(src, i, end)
+        }
+    }
+
+    machine tail_str(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        ensures result >= i, result <= end
+        terminates by end - i
+    {
+        match i < end {
+            true -> {
+                let b: u8 = src[i];
+                transition b == 34u8 || b == 92u8 || b == 10u8 {
+                    true -> i,
+                    _ -> tail_str(src, i + 1u64, end)
+                }
+            },
+            _ -> end
+        }
+    }
+}
+
+// 16-byte SIMD scan for `/` or `*` inside a nested block comment.
+public machine find_blk_cmt_stop_simd(
+    src: @[u8],
+    pos: u64,
+    end: u64
+) -> u64
+    requires pos <= end, end <= src.length
+    ensures result >= pos, result <= end
+{
+    let v_sl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_SLASH_BYTES);
+    let v_st: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_STAR_BYTES);
+    loop_bc(src, pos, end, @v_sl, @v_st)
+
+    machine loop_bc(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        v_sl: @|simd|::Lanes<u8, 16>,
+        v_st: @|simd|::Lanes<u8, 16>
+    ) -> u64
+        requires i <= end, end <= src.length
+        ensures result >= i, result <= end
+        terminates by end - i
+    {
+        match end >= 16u64 && i <= end - 16u64 {
+            true -> {
+                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
+                let eq_sl: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_sl);
+                let eq_st: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_st);
+                let both: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@eq_sl, @eq_st);
+                let bits: u64 = |mask|::to_bitmask_u8x16(@both) & 65535u64;
+                transition bits != 0u64 {
+                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
+                    _ -> loop_bc(src, i + 16u64, end, v_sl, v_st)
+                }
+            },
+            _ -> tail_bc(src, i, end)
+        }
+    }
+
+    machine tail_bc(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        ensures result >= i, result <= end
+        terminates by end - i
+    {
+        match i < end {
+            true -> {
+                let b: u8 = src[i];
+                transition b == 47u8 || b == 42u8 {
+                    true -> i,
+                    _ -> tail_bc(src, i + 1u64, end)
+                }
+            },
+            _ -> end
+        }
+    }
+}

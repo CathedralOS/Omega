@@ -7,7 +7,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
-use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_source_to_psi}/pipeline/03_check/07_checked-program-to-psi/psi_opt.omg as popt;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/driver/driver.omg as frontend;

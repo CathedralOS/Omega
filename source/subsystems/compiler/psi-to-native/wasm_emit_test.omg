@@ -15,10 +15,10 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/target_program.omg as tp;
 use driver/driver.omg as drv;
-use pipeline/00_admit/00_published-psi-to-target-program/admit.omg as adm;
-use pipeline/03_emit/05_machine-program-to-verified-image/wasm/cfg_relooper.omg as reloop;
-use pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm_lower;
-use pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
+use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit.omg as adm;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/cfg_relooper.omg as reloop;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/lower_wasm.omg as wasm_lower;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/validate_wasm.omg as wasm_val;
 
 machine reset_clean_ir(
     ir: @mutable |psi|::TerminalMachine,

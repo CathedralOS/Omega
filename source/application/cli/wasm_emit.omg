@@ -13,12 +13,12 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
-use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;
 use {compiler_source_to_psi}/driver/driver.omg;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm_lower;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/wasm/lower_wasm.omg as wasm_lower;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/wasm/validate_wasm.omg as wasm_val;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 
 public machine wasm_finish_and_validate_view_ledger(

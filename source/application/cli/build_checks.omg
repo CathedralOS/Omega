@@ -1,5 +1,5 @@
 use cli/build_imports.omg;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64.omg;
 // Focused build-time and check-time enforcement helpers for the Omega CLI.
 // Keeps `standalone.omg` and `standalone_build.omg` below the 3,000-line ratchet.
 
@@ -9,8 +9,8 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 

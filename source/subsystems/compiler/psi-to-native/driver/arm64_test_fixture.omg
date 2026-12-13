@@ -5,8 +5,8 @@ use driver/driver.omg;
 use representations/target_program.omg as targets;
 use representations/regalloc_plan.omg as allocation;
 use representations/output_buffer.omg as buffers;
-use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as encoder;
-use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as debug;
+use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64.omg as encoder;
+use pipeline/03_emit/04_bound-framed-machine-to-image/unwind_debug.omg as debug;
 
 // The fixtures choose the ABI and whether to finish a single body. The
 // production driver owns admission, selection, allocation and emission.

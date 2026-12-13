@@ -2,17 +2,17 @@
 // 10 positive/negative twin groups. Reusable 80 KiB slab allocated by the test adapter frame.
 
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64_a64;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64_arm64.omg as elf64_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/macho64_common.omg as macho_c;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/macho64_arm64.omg as macho;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/pe64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/pe64_arm64.omg as pe64_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/obj_verify.omg as ov;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use app_test_fixtures.omg as fix;
 

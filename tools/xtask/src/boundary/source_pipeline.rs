@@ -16,26 +16,13 @@ use std::path::Path;
 const SOURCE_TO_PSI_ROOT: &str = "source/subsystems/compiler/source-to-psi";
 const PSI_TO_NATIVE_ROOT: &str = "source/subsystems/compiler/psi-to-native";
 
-const SOURCE_TO_PSI_STAGES: &[(&str, &str)] = &[
-    ("00_ingest", "00_source-bytes-to-token-stream"),
-    ("00_ingest", "01_token-stream-to-parsed-program"),
-    ("00_ingest", "02_parsed-program-to-resolved-program"),
-    ("01_analyze", "03_resolved-program-to-typed-program"),
-    ("01_analyze", "04_typed-program-to-prepared-program"),
-    ("02_lower", "05_prepared-program-to-lowered-psi"),
-    ("03_check", "06_lowered-psi-to-checked-psi"),
-    ("03_check", "07_checked-psi-to-checked-psi"),
-    ("03_check", "08_checked-psi-to-published-psi"),
-];
-
-const PSI_TO_NATIVE_STAGES: &[(&str, &str)] = &[
-    ("00_admit", "00_published-psi-to-target-program"),
-    ("01_select", "01_target-program-to-target-operations"),
-    ("01_select", "02_target-operations-to-target-operations"),
-    ("02_allocate", "03_target-operations-to-machine-program"),
-    ("02_allocate", "04_machine-program-to-machine-program"),
-    ("03_emit", "05_machine-program-to-verified-image"),
-];
+// The port uses the Rust stage directories verbatim, including their ordinal
+// and phase. Keep one source of truth for both boundary checks.
+fn stage_parts(path: &str) -> (&str, &str) {
+    let (parent, stage) = path.rsplit_once('/').expect("stage directory");
+    let (_, phase) = parent.rsplit_once('/').expect("phase directory");
+    (phase, stage)
+}
 
 /// Retired root monolith entry names that pipeline stages and representations
 /// must never import.
@@ -52,7 +39,7 @@ const LEGACY_MONOLITHS: &[&str] = &[
 struct CompilerHalfSpec {
     root: &'static str,
     package_name: &'static str,
-    stages: &'static [(&'static str, &'static str)],
+    stages: &'static [&'static str],
     source_free_phase: Option<&'static str>,
     allowed_subdirs: &'static [&'static str],
 }
@@ -61,7 +48,7 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
     CompilerHalfSpec {
         root: SOURCE_TO_PSI_ROOT,
         package_name: "compiler_source_to_psi",
-        stages: SOURCE_TO_PSI_STAGES,
+        stages: &super::linear_pipeline::PSI_STAGES,
         source_free_phase: Some("03_check"),
         allowed_subdirs: &[
             "compile_time_invocations",
@@ -73,7 +60,7 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
     CompilerHalfSpec {
         root: PSI_TO_NATIVE_ROOT,
         package_name: "compiler_psi_to_native",
-        stages: PSI_TO_NATIVE_STAGES,
+        stages: &super::linear_pipeline::NATIVE_STAGES,
         source_free_phase: None,
         allowed_subdirs: &[
             "driver",
@@ -93,9 +80,7 @@ fn stage_index_of(relative_path: &str, spec: &CompilerHalfSpec) -> Option<usize>
     let stage = path_components.next()?;
     spec.stages
         .iter()
-        .position(|&(expected_phase, expected_stage)| {
-            expected_phase == phase && expected_stage == stage
-        })
+        .position(|path| stage_parts(path) == (phase, stage))
 }
 
 fn parse_use_target(line: &str) -> Option<&str> {
@@ -154,7 +139,8 @@ fn check_half_layout(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<
         return;
     }
     let mut allowed_phases: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for &(phase, stage) in spec.stages {
+    for path in spec.stages {
+        let (phase, stage) = stage_parts(path);
         allowed_phases.entry(phase).or_default().insert(stage);
     }
     let Ok(phase_entries) = std::fs::read_dir(&pipeline_dir) else {
@@ -244,7 +230,7 @@ fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut
         let Some(owner_stage_index) = stage_index_of(&relative_path, spec) else {
             continue;
         };
-        let (owner_phase, owner_stage) = spec.stages[owner_stage_index];
+        let (owner_phase, owner_stage) = stage_parts(spec.stages[owner_stage_index]);
         let Some(text) = read_audited_source(&path, &relative_path, violations) else {
             continue;
         };
@@ -360,7 +346,7 @@ fn check_stage_target(
 ) {
     if let Some(dep_idx) = stage_index_of(resolved, spec) {
         if dep_idx != owner_idx {
-            let (dep_phase, dep_stage) = spec.stages[dep_idx];
+            let (dep_phase, dep_stage) = stage_parts(spec.stages[dep_idx]);
             violations.push(format!(
                 "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on stage `{dep_phase}/{dep_stage}`; exchange data through representations and let driver orchestrate stages"
             ));
@@ -462,13 +448,26 @@ mod tests {
     }
 
     #[test]
+    fn every_rust_stage_has_a_matching_omega_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for half in COMPILER_HALVES {
+            for stage in half.stages {
+                let (phase, name) = stage_parts(stage);
+                let port = root.join(half.root).join("pipeline").join(phase).join(name);
+                assert!(root.join(stage).is_dir(), "missing Rust stage {stage}");
+                assert!(port.is_dir(), "missing Omega stage {}", port.display());
+            }
+        }
+    }
+
+    #[test]
     fn allows_valid_two_level_stage_layout_and_representation_imports() {
         let root = temp_root("valid");
         let ingest = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_token-stream-to-parsed-program",
+            "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
         );
         let check = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-psi-to-checked-psi",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
         );
         fs::create_dir_all(&ingest).unwrap();
         fs::create_dir_all(&check).unwrap();
@@ -592,16 +591,16 @@ mod tests {
     fn rejects_cross_stage_edges_legacy_back_edges_and_source_in_check() {
         let root = temp_root("edges-bad");
         let analyze = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_resolved-program-to-typed-program",
+            "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
         );
         let check = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-psi-to-checked-psi",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
         );
         fs::create_dir_all(&analyze).unwrap();
         fs::create_dir_all(&check).unwrap();
         fs::write(
             analyze.join("typecheck.omg"),
-            "use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as low;\n\
+            "use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower.omg as low;\n\
              use {compiler_source_to_psi}/lower.omg as old_lower;\n",
         )
         .unwrap();
@@ -633,7 +632,7 @@ mod tests {
     fn rejects_unbraced_package_root_relative_cross_stage_legacy_and_driver_edges() {
         let ok_root = temp_root("unbraced-valid");
         let ok_half = ok_root.join("source/subsystems/compiler/psi-to-native");
-        let ok_emit = ok_half.join("pipeline/03_emit/05_machine-program-to-verified-image");
+        let ok_emit = ok_half.join("pipeline/03_emit/04_bound-framed-machine-to-image");
         fs::create_dir_all(ok_half.join("representations")).unwrap();
         fs::create_dir_all(&ok_emit).unwrap();
         fs::write(
@@ -644,7 +643,7 @@ mod tests {
         fs::write(
             ok_emit.join("image_elf64.omg"),
             "use representations/verified_image.omg as vimg;\n\
-             use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;\n",
+             use pipeline/03_emit/04_bound-framed-machine-to-image/unwind_debug.omg as ud;\n",
         )
         .unwrap();
         let ok_errs = violations(&ok_root);
@@ -653,20 +652,20 @@ mod tests {
 
         let bad_root = temp_root("unbraced-bad");
         let bad_half = bad_root.join("source/subsystems/compiler/psi-to-native");
-        let bad_emit = bad_half.join("pipeline/03_emit/05_machine-program-to-verified-image");
+        let bad_emit = bad_half.join("pipeline/03_emit/04_bound-framed-machine-to-image");
         let bad_reps = bad_half.join("representations");
         fs::create_dir_all(&bad_emit).unwrap();
         fs::create_dir_all(&bad_reps).unwrap();
         fs::write(
             bad_emit.join("image_elf64.omg"),
-            "use pipeline/01_select/01_target-program-to-target-operations/select_x64.omg as sel;\n\
+            "use pipeline/01_select/01_abstract-operations-to-selected-instructions/select_x64.omg as sel;\n\
              use emit.omg as old_emit;\n\
              use driver/driver.omg as drv;\n",
         )
         .unwrap();
         fs::write(
             bad_reps.join("machine_program.omg"),
-            "use pipeline/00_admit/00_published-psi-to-target-program/admit_target.omg as admit;\n\
+            "use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_target.omg as admit;\n\
              use driver/driver.omg as drv;\n",
         )
         .unwrap();
@@ -677,7 +676,7 @@ mod tests {
             errs.iter().any(|e| {
                 e.contains("image_elf64.omg:1:")
                     && e.contains(
-                        "must not depend on stage `01_select/01_target-program-to-target-operations`",
+                        "must not depend on stage `01_select/01_abstract-operations-to-selected-instructions`",
                     )
             }),
             "expected unbraced cross-stage rejection: {errs:?}"

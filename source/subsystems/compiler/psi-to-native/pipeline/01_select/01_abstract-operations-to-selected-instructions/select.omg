@@ -1,0 +1,250 @@
+/*
+Stage 01_select/01_abstract-operations-to-selected-instructions:
+Classifies admitted `TerminalMachine` operations for target instruction selection and
+enforces the `TargetOperationCorrespondence` seam (every non-erased instruction
+must carry a valid opcode and admitted target header).
+*/
+
+use {compiler_foundation}/program_ops.omg as programs;
+use {compiler_psi}/psi.omg;
+use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/range_strength_reduce.omg as rsr;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/scoped_ranges.omg as sr;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/auto_vectorize.omg as av;
+
+machine fail_ops(
+    code: u8,
+    hdr: |tp|::TargetProgramHeader
+) -> |tp|::TargetOpSummary {
+    |tp|::TargetOpSummary {
+        ok: false,
+        err_code: code,
+        target_id: hdr.target_id,
+        arch: hdr.arch,
+        decl_id: hdr.decl_id,
+        total_ops: 0,
+        call_ops: 0,
+        branch_ops: 0,
+        simd_ops: 0,
+        erased_ops: 0,
+        corresp_ok: false,
+        opt_applied: false
+    }
+}
+
+// Select count normalization independently of the result policy. The count
+// keeps its own signedness even when the value has a different carrier.
+machine select_shift(
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    instruction: |psi|::Inst,
+    selected: @mutable |tp|::SelectedOperations
+) -> bool {
+    let result: u64 = instruction.dst;
+    let count: u64 = instruction.arg1;
+    let policy: u64 = instruction.imm;
+    let carrier: u16 = |psi|::strip_domains(program, instruction.type_id);
+    let width: u64 = |psi|::int_bit_width(carrier);
+    transition result > 0 && result < 1024 && result <= body.val_count && count > 0 && count < 1024 && count <= body.val_count && width > 0 && width <= 64
+            && policy <= |psi|::ARITH_TRAP {
+        true -> {
+            let count_type: u16 = |psi|::strip_domains(program, body.vals[count].type_id);
+            let count_width: u64 = |psi|::int_bit_width(count_type);
+            let reduction: |tp|::ShiftCount = match {
+                policy == |psi|::ARITH_TRAP -> |tp|::ShiftCount::Check,
+                policy != |psi|::ARITH_WRAP -> |tp|::ShiftCount::Proven,
+                (width & (width - 1)) == 0 -> |tp|::ShiftCount::Mask,
+                |psi|::is_signed_type(count_type) -> |tp|::ShiftCount::FoldSigned,
+                _ -> |tp|::ShiftCount::FoldUnsigned
+            };
+            let operation: |tp|::ShiftOperation = match {
+                instruction.op == |psi|::OP_SHR && |psi|::is_signed_type(carrier) -> |tp|::ShiftOperation::ArithmeticRight,
+                instruction.op == |psi|::OP_SHR -> |tp|::ShiftOperation::LogicalRight,
+                policy == |psi|::ARITH_TRAP -> |tp|::ShiftOperation::CheckedLeft,
+                policy == |psi|::ARITH_SAT -> |tp|::ShiftOperation::SaturatingLeft,
+                _ -> |tp|::ShiftOperation::WrappingLeft
+            };
+            selected.shifts[result] = |tp|::SelectedShift {
+                carrier: carrier,
+                count_type: count_type,
+                width: width as u8,
+                reduction: reduction,
+                operation: operation
+            };
+            count_width > 0 && count_width <= 64
+        },
+        _ -> false
+    }
+}
+
+// Rust's scalar-graph selection distinguishes ReturnUnit after CallUnit
+// from ReturnScalar forwarding a particular call result. Discarding a
+// result needs the caller's return sequence, even in the last statement.
+machine sibling_tail_candidate(
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    call: |psi|::Inst,
+    index: u64
+) -> bool
+    requires index < |psi|::MAX_INSTS
+{
+    let next: u64 = index + 1;
+    transition call.op == |psi|::OP_CALL && call.arg0 > 0 && call.arg0 != body.decl_id && next <= body.inst_count && next < |psi|::MAX_INSTS && body.insts[next].op == |psi|::OP_RETURN
+            && (body.inst_flags[next] & |psi|::INST_ERASED) == 0 {
+        true -> {
+            let returned: u64 = body.insts[next].arg0;
+            let caller: u16 = |psi|::strip_domains(program, body.ret_type);
+            let callee: u16 = |psi|::strip_domains(program, call.type_id);
+            match caller == |psi|::TY_UNIT || caller == |psi|::TY_NONE {
+                true -> returned == 0 && (callee == |psi|::TY_UNIT || callee == |psi|::TY_NONE),
+                _ -> caller == callee && returned != 0 && returned == call.dst
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine select_target_operations(
+    hdr: |tp|::TargetProgramHeader,
+    program: @|programs|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    selected: @mutable |tp|::SelectedOperations
+) -> |tp|::TargetOpSummary {
+    transition !hdr.ok || !ir.ok {
+        true -> fail_ops(|tp|::NATIVE_ERR_UNCHECKED, hdr),
+        _ -> walk(hdr, program, ir, selected, 1, 0, 0, 0, 0, 0)
+    }
+
+    machine walk(
+        hdr: |tp|::TargetProgramHeader,
+        program: @|programs|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        selected: @mutable |tp|::SelectedOperations,
+        i: u64,
+        total: u32,
+        calls: u32,
+        branches: u32,
+        simds: u32,
+        erased: u32
+    ) -> |tp|::TargetOpSummary
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                let is_erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                selected.sibling_tail[i] = !is_erased && sibling_tail_candidate(program, ir, ins, i);
+                let op_ok: bool = match {
+                    is_erased -> true,
+                    ins.op == |psi|::OP_JUMP -> ins.arg0 > 0 && ins.arg0 <= ir.block_count,
+                    ins.op == |psi|::OP_BRANCH -> ins.arg1 > 0 && ins.arg1 <= ir.block_count && ins.imm > 0 && ins.imm <= ir.block_count,
+                    hdr.arch == |tp|::ARCH_X86_64 && (ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && ins.imm != |psi|::ARITH_EXACT ->
+                        select_shift(program, ir, ins, selected),
+                    _ -> |intr|::op_is_known(ins.op)
+                };
+                let is_call: bool = ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT;
+                let is_br: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP;
+                let is_simd: bool = ins.type_id >= |psi|::TY_SIMD_BASE && ins.type_id < |psi|::TY_CALLABLE_BASE;
+                let n_tot: u32 = match total < 4294967295u32 {
+                    true -> total + 1,
+                    _ -> total
+                };
+                let n_call: u32 = match is_call && calls < 4294967295u32 {
+                    true -> calls + 1,
+                    _ -> calls
+                };
+                let n_br: u32 = match is_br && branches < 4294967295u32 {
+                    true -> branches + 1,
+                    _ -> branches
+                };
+                let n_simd: u32 = match is_simd && simds < 4294967295u32 {
+                    true -> simds + 1,
+                    _ -> simds
+                };
+                let n_er: u32 = match is_erased && erased < 4294967295u32 {
+                    true -> erased + 1,
+                    _ -> erased
+                };
+                transition op_ok {
+                    true -> walk(hdr, program, ir, selected, i + 1, n_tot, n_call, n_br, n_simd, n_er),
+                    _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
+                }
+            },
+            _ ->
+                |tp|::TargetOpSummary {
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    target_id: hdr.target_id,
+                    arch: hdr.arch,
+                    decl_id: hdr.decl_id,
+                    total_ops: total,
+                    call_ops: calls,
+                    branch_ops: branches,
+                    simd_ops: simds,
+                    erased_ops: erased,
+                    corresp_ok: true,
+                    opt_applied: false
+                }
+        }
+    }
+}
+
+// Target ISA capability and register-budget descriptor for `01_select/` passes.
+public machine select_target_caps(
+    hdr: |tp|::TargetProgramHeader
+) -> |tp|::SelectTargetCaps {
+    transition hdr.arch {
+        2 -> |tp|::SelectTargetCaps {
+                arch: |tp|::ARCH_AARCH64,
+                has_madd: true,
+                has_msub: true,
+                has_shifted_add: true,
+                gp_reg_budget: 24u8
+            },
+        1 -> |tp|::SelectTargetCaps {
+                arch: |tp|::ARCH_X86_64,
+                has_madd: false,
+                has_msub: false,
+                has_shifted_add: true,
+                gp_reg_budget: 12u8
+            },
+        _ -> |tp|::SelectTargetCaps {
+                arch: hdr.arch,
+                has_madd: false,
+                has_msub: false,
+                has_shifted_add: false,
+                gp_reg_budget: 8u8
+            }
+    }
+}
+
+// Re-export Wave 3 + v2-B dominance-scoped `ProvedValueRanges` strength reduction & static compare folding.
+public machine strength_reduce_from_proved_ranges(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |psi|::TerminalMachine,
+    ranges: @|vr|::MachineValueRanges,
+    disable_opt: bool
+) -> |rsr|::StrengthReduceCounts {
+    |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, disable_opt)
+}
+
+// Re-export v2-B dominance-scoped `ValueRange` propagation analysis.
+public machine analyze_scoped_ranges(
+    ir: @|psi|::TerminalMachine,
+    ranges: @|vr|::MachineValueRanges,
+    out: @mutable |sr|::ScopedValueRanges
+) {
+    |sr|::analyze_scoped_ranges(ir, ranges, out)
+}
+
+// Re-export proof-driven 16-byte SIMD auto-vectorization v1 (`#11015`).
+public machine auto_vectorize_counted_loops(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |psi|::TerminalMachine,
+    disable_opt: bool
+) -> |av|::AutoVecCounts {
+    |av|::auto_vectorize_counted_loops(hdr, ir, disable_opt)
+}

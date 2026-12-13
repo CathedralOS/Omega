@@ -5,8 +5,8 @@ use {compiler_foundation}/check_state.omg as checked_state;
 use {compiler_psi}/psi.omg;
 use driver/driver.omg as native;
 use representations/output_buffer.omg as buffer;
-use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as words;
-use pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as arm_pe;
+use pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_ldpstp.omg as words;
+use pipeline/03_emit/04_bound-framed-machine-to-image/pe64_arm64.omg as arm_pe;
 
 public trait StreamWriteTests {
     machine run(

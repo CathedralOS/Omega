@@ -786,7 +786,7 @@ public machine is_self_tail_at(
 }
 // --- Main Entry: Build `RegAllocPlan` in O(N) ---
 
-// Canonical aggregate-result sret predicate shared by `02_allocate/03` and `03_emit/05`.
+// Canonical aggregate-result sret predicate shared by `02_allocate/03` and `03_emit/04`.
 public machine plan_needs_sret(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,

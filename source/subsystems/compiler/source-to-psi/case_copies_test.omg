@@ -1,14 +1,14 @@
-use pipeline/03_check/06_lowered-psi-to-checked-psi/private_progress.omg as progress;
-use pipeline/03_check/06_lowered-psi-to-checked-psi/sync_extract.omg;
-use pipeline/03_check/06_lowered-psi-to-checked-psi/sync_model.omg;
+use pipeline/03_check/06_lowered-program-to-checked-program/private_progress.omg as progress;
+use pipeline/03_check/06_lowered-program-to-checked-program/sync_extract.omg;
+use pipeline/03_check/06_lowered-program-to-checked-program/sync_model.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
-use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as checker;
-use pipeline/03_check/06_lowered-psi-to-checked-psi/check_runtime_ops.omg as runtime;
-use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as optimizer;
-use pipeline/03_check/08_checked-psi-to-published-psi/publish.omg as publication;
+use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as checker;
+use pipeline/03_check/06_lowered-program-to-checked-program/check_runtime_ops.omg as runtime;
+use pipeline/03_check/07_checked-program-to-psi/psi_opt.omg as optimizer;
+use pipeline/03_check/07_checked-program-to-psi/publish.omg as publication;
 use {compiler_foundation}/check_state.omg as cst;
 
 const ORIGINAL: u64 = 1;

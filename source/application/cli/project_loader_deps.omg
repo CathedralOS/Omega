@@ -1,5 +1,5 @@
 use cli/build_imports.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg;
 // Project loader dependency discovery and disk loading.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;

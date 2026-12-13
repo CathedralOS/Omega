@@ -74,7 +74,7 @@ The earlier replay solved 337 of 340 keys (99.12%). It reached the minimum on 33
 To repeat on Windows, use the instrumented compiler in a fresh build directory and capture stderr. Use the resulting trace as the sole path in `OMEGA_DAG_TRACES` for the same replay test. Set `OMEGA_DAG_EXPLAIN=1` to include the original instruction kinds for unchanged regions.
 
 ```bash
-timeout 450 target/debug/omega build --compare-tests --group pipeline::00_ingest::00_source-bytes-to-token-stream::SimdLexerTests::run --target windows_x86_64 --build-dir target/lexer-probe source/subsystems/compiler/source-to-psi/build.omg < /dev/null 2>target/lexer.trace
+timeout 450 target/debug/omega build --compare-tests --group pipeline::00_ingest::00_source-files-to-tokens::SimdLexerTests::run --target windows_x86_64 --build-dir target/lexer-probe source/subsystems/compiler/source-to-psi/build.omg < /dev/null 2>target/lexer.trace
 ```
 
 The compiler package now resolves its polynomial proof module from its declaring package. The lexer checks SSSE3 before using the hardware shuffle or alignment operation. Its fallback uses a bounded lookup and two complementary zero-filling shifts. Both Linux targets checked all 212 source files in the package. All seven lexer tests matched between native execution and Psi on Windows. A mixed-input and blank-chunk probe also passed in a separate copy with the fallback forced. Neither that probe nor a successful package check qualifies the full compiler application.

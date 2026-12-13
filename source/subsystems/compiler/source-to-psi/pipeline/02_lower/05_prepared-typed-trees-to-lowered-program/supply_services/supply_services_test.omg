@@ -1,0 +1,490 @@
+// Tests for Stage 05 (`05_prepared-typed-trees-to-lowered-program`) supply_services:
+// KnownAxes/policies, operational ceiling relaxation, fast-path sorted union,
+// flat-CSR Tarjan SCC unranked-cycle reachability, and callback downgrades.
+use envelopes.omg as env;
+use policies.omg as pol;
+
+public data Trap {}
+
+public trait Stage05SupplyServicesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_known_axes_and_operational_ceiling_relaxation()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    let open_reach: |pol|::PolicyAxes = |pol|::PolicyAxes {
+        has_reach: false,
+        has_invokes: true,
+        has_suspends: true,
+        has_blocks: true
+    };
+    let a: |pol|::KnownAxes = |pol|::axes_of_policy(open_reach);
+    expect_true(!|pol|::axes_is_complete(a));
+    let inter: |pol|::KnownAxes = |pol|::axes_intersect(|pol|::axes_all(), a);
+    expect_true(!inter.reach && inter.invokes && inter.suspends && inter.blocks);
+
+    let closed_reach: |pol|::PolicyAxes = |pol|::PolicyAxes {
+        has_reach: true,
+        has_invokes: false,
+        has_suspends: false,
+        has_blocks: false
+    };
+    let completed: |pol|::KnownAxes = |pol|::axes_with_policy(inter, closed_reach);
+    expect_true(|pol|::axes_is_complete(completed));
+
+    // Binder relaxation opens `Some(true)` suspension but keeps `Some(false)` blocking.
+    let relaxed: |pol|::OperationalCeilingOut = |pol|::declared_operational_ceilings(true, true, true, false, true, true);
+    expect_true(!relaxed.has_suspension);
+    expect_true(relaxed.has_blocking);
+    expect_true(!relaxed.blocking);
+}
+
+public machine test_sorted_union_empty_single_and_multi_paths()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    mutable row: [u64; 6] = [2u64, 5u64, 9u64, 0u64, 0u64, 0u64];
+    let existing: [u64; 1] = [5u64];
+    let empty: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 3u64, @existing[..], 0u64);
+    expect_true(!empty.capacity_error && empty.count == 3u64);
+    let duplicate: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], empty.count, @existing[..], 1u64);
+    expect_true(!duplicate.capacity_error && duplicate.count == 3u64);
+    let extra: [u64; 1] = [7u64];
+    let inserted: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], duplicate.count, @extra[..], 1u64);
+    expect_true(!inserted.capacity_error && inserted.count == 4u64);
+    expect_true(row[0] == 2u64 && row[1] == 5u64 && row[2] == 7u64 && row[3] == 9u64);
+
+    let mixed: [u64; 5] = [12u64, 5u64, 1u64, 12u64, 1u64];
+    let merged: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], inserted.count, @mixed[..], 5u64);
+    expect_true(!merged.capacity_error && merged.count == 6u64);
+    expect_true(row[0] == 1u64 && row[1] == 2u64 && row[2] == 5u64 && row[3] == 7u64 && row[4] == 9u64 && row[5] == 12u64);
+    let repeated: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], merged.count, @mixed[..], 5u64);
+    expect_true(!repeated.capacity_error && repeated.count == 6u64);
+    let full: |pol|::UnionResult = |pol|::insert_sorted_u64(@mutable row[..], repeated.count, 3u64);
+    expect_true(full.capacity_error && full.count == 6u64 && row[2] == 5u64);
+}
+
+public machine test_short_policy_row_preserves_prior_services()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    mutable row: [u64; 3] = [2u64, 5u64, 0u64];
+    let incoming: [u64; 3] = [1u64, 2u64, 6u64];
+    let short: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 2u64, @incoming[..], 3u64);
+    expect_true(short.capacity_error && short.count == 2u64);
+    expect_true(row[0] == 2u64 && row[1] == 5u64);
+
+    let overlap: [u64; 3] = [2u64, 4u64, 5u64];
+    let retried: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], short.count, @overlap[..], 3u64);
+    expect_true(!retried.capacity_error && retried.count == 3u64);
+    expect_true(row[0] == 2u64 && row[1] == 4u64 && row[2] == 5u64);
+}
+
+public machine test_policy_union_interleaves_missing_members()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    mutable row: [u64; 7] = [2u64, 4u64, 6u64, 0u64, 0u64, 0u64, 0u64];
+    let source: [u64; 6] = [1u64, 2u64, 3u64, 5u64, 6u64, 7u64];
+    let merged: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 3u64, @source[..], 6u64);
+    expect_true(!merged.capacity_error && merged.count == 7u64);
+    expect_true(row[0] == 1u64 && row[1] == 2u64 && row[2] == 3u64 && row[3] == 4u64);
+    expect_true(row[4] == 5u64 && row[5] == 6u64 && row[6] == 7u64);
+}
+
+public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // Exact 7-node oracle from envelopes.rs::tests:
+    // 0 -> 1 (unranked cycle: 1 <-> 2)
+    // 3 -> 4 (ranked self-loop: 4 -> 4, is_unranked[4] = 0)
+    // 5 -> 6 (acyclic leaf)
+    let is_unranked: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8];
+    let has_self_loop: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8];
+    // CSR edges (self-loops stored in has_self_loop):
+    // 0: [1], 1: [2], 2: [1], 3: [4], 4: [], 5: [6], 6: []
+    let adj_offsets: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 4u64, 5u64, 5u64];
+    let adj_targets: [u64; 5] = [1u64, 2u64, 1u64, 4u64, 6u64];
+
+    mutable discovery: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable lowlink: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable tarjan_stack: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable dfs_node: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable dfs_edge: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_reaches: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+
+    |env|::compute_reaches_unranked_cycle(
+        7u64,
+        @is_unranked[..],
+        @has_self_loop[..],
+        @adj_offsets[..],
+        @adj_targets[..],
+        @mutable discovery[..],
+        @mutable lowlink[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable out_reaches[..]
+    );
+    expect_true(out_reaches[0u64] == 1u8);
+    expect_true(out_reaches[1u64] == 1u8);
+    expect_true(out_reaches[2u64] == 1u8);
+    expect_true(out_reaches[3u64] == 0u8);
+    expect_true(out_reaches[4u64] == 0u8);
+    expect_true(out_reaches[5u64] == 0u8);
+    expect_true(out_reaches[6u64] == 0u8);
+}
+
+public machine test_cycle_reach_reuses_scratch_and_reads_settled_callees()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // A ranked pair reaches an unranked self-loop twice. A second
+    // pair is isolated. The last output slot is outside the graph.
+    let unranked: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
+    let ranked: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let self_loops: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
+    let offsets: [u64; 6] = [0u64, 0u64, 1u64, 4u64, 5u64, 6u64];
+    let targets: [u64; 6] = [2u64, 1u64, 0u64, 0u64, 4u64, 3u64];
+    mutable discovery: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable lowlink: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable stack: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable dfs_node: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable dfs_edge: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable output: [u8; 6] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
+
+    |env|::compute_reaches_unranked_cycle(
+        5u64,
+        @unranked[..],
+        @self_loops[..],
+        @offsets[..],
+        @targets[..],
+        @mutable discovery[..],
+        @mutable lowlink[..],
+        @mutable stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable output[..]
+    );
+    expect_true(output[0] == 1u8 && output[1] == 1u8 && output[2] == 1u8);
+    expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
+
+    |env|::compute_reaches_unranked_cycle(
+        5u64,
+        @ranked[..],
+        @self_loops[..],
+        @offsets[..],
+        @targets[..],
+        @mutable discovery[..],
+        @mutable lowlink[..],
+        @mutable stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable output[..]
+    );
+    expect_true(output[0] == 0u8 && output[1] == 0u8 && output[2] == 0u8);
+    expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
+}
+
+machine static_call(
+    caller: u64,
+    callee: u64
+) -> |env|::CallbackCallEdge {
+    |env|::CallbackCallEdge {
+        caller: caller,
+        callee: callee,
+        is_static_binding: true,
+        has_forwarded_binders: false
+    }
+}
+
+machine forward_binder(
+    caller: u64,
+    callee: u64
+) -> |env|::CallbackCallEdge {
+    |env|::CallbackCallEdge {
+        caller: caller,
+        callee: callee,
+        is_static_binding: false,
+        has_forwarded_binders: true
+    }
+}
+
+public machine test_absent_static_callback_downgrades_its_binder()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    let binders: [u8; 2] = [1u8, 1u8];
+    let authored: [u8; 2] = [1u8, 1u8];
+    let edges: [|env|::CallbackCallEdge; 2] = [forward_binder(0u64, 1u64), static_call(1u64, 2u64)];
+    mutable first_edge: [u64; 2] = [99u64, 99u64];
+    mutable previous: [u64; 2] = [99u64, 99u64];
+    mutable pending: [u64; 2] = [99u64, 99u64];
+    mutable downgraded: [u8; 2] = [0u8, 0u8];
+    |env|::compute_callback_downgrades(
+        2u64,
+        @binders[..],
+        @authored[..],
+        @edges[..],
+        2u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0] == 1u8 && downgraded[1] == 1u8);
+}
+
+public machine test_callback_termination_downgrade_propagation()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // 0 (binder) forwards binder to 1 (binder) which calls static binding 2 (silent).
+    // 3 (binder) calls static binding 4 (terminates).
+    let has_binder: [u8; 5] = [1u8, 1u8, 0u8, 1u8, 0u8];
+    let authored_term: [u8; 5] = [1u8, 1u8, 0u8, 1u8, 1u8];
+    let edges: [|env|::CallbackCallEdge; 3] = [
+        forward_binder(0u64, 1u64),
+        static_call(1u64, 2u64),
+        static_call(3u64, 4u64)
+    ];
+    mutable first_edge: [u64; 5] = [99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable previous: [u64; 3] = [99u64, 99u64, 99u64];
+    mutable pending: [u64; 5] = [99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable downgraded: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    |env|::compute_callback_downgrades(
+        5u64,
+        @has_binder[..],
+        @authored_term[..],
+        @edges[..],
+        3u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0u64] == 1u8);
+    expect_true(downgraded[1u64] == 1u8);
+    expect_true(downgraded[2u64] == 0u8);
+    expect_true(downgraded[3u64] == 0u8);
+    expect_true(downgraded[4u64] == 0u8);
+}
+
+public machine test_callback_downgrades_propagate_only_through_dependent_binders()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // 0 and 1 form a cycle. A missing selection on 2 reaches both of them.
+    // 3 and 4 only forward, 5 has no binder, and 6 makes an ordinary call.
+    let binders: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8];
+    let authored: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8];
+    let edges: [|env|::CallbackCallEdge; 12] = [
+        forward_binder(0u64, 1u64),
+        forward_binder(0u64, 1u64),
+        forward_binder(1u64, 0u64),
+        static_call(1u64, 2u64),
+        static_call(2u64, 7u64),
+        forward_binder(3u64, 7u64),
+        forward_binder(3u64, 4u64),
+        forward_binder(4u64, 3u64),
+        forward_binder(4u64, 6u64),
+        static_call(5u64, 2u64),
+        |env|::CallbackCallEdge {
+            caller: 6u64,
+            callee: 2u64,
+            is_static_binding: false,
+            has_forwarded_binders: false
+        },
+        static_call(3u64, 7u64)
+    ];
+    mutable first_edge: [u64; 7] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable previous: [u64; 11] = [
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64
+    ];
+    mutable pending: [u64; 7] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable downgraded: [u8; 8] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
+
+    // The last edge falls outside the active prefix.
+    |env|::compute_callback_downgrades(
+        7u64,
+        @binders[..],
+        @authored[..],
+        @edges[..],
+        11u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0] == 1u8 && downgraded[1] == 1u8 && downgraded[2] == 1u8);
+    expect_true(downgraded[3] == 0u8 && downgraded[4] == 0u8);
+    expect_true(downgraded[5] == 0u8 && downgraded[6] == 0u8 && downgraded[7] == 7u8);
+
+    // Reuse the scratch without the missing selection.
+    |env|::compute_callback_downgrades(
+        7u64,
+        @binders[..],
+        @authored[..],
+        @edges[..],
+        4u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0] == 0u8 && downgraded[1] == 0u8 && downgraded[2] == 0u8);
+    expect_true(downgraded[3] == 0u8 && downgraded[4] == 0u8);
+    expect_true(downgraded[5] == 0u8 && downgraded[6] == 0u8 && downgraded[7] == 7u8);
+}
+
+public machine test_binder_depends_and_service_envelopes_csr_worklists()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // Binder dependency propagation:
+    //   2 has suspend on binder 0 (mask 1) and trap on binder 0 (mask 1)
+    //   1 forwards its binder 2 -> 2's binder 0 (allowed suspend + trap on binder 2)
+    //   0 forwards its binder 1 -> 1's binder 2 (allowed suspend ONLY on binder 1; trap disallowed!)
+    let b_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let b_edges: [|env|::ForwardedBinderEdge; 2] = [
+        |env|::ForwardedBinderEdge {
+            caller_index: 0u32,
+            callee_binder_pos: 2u8,
+            caller_binder_pos: 1u8
+        },
+        |env|::ForwardedBinderEdge {
+            caller_index: 1u32,
+            callee_binder_pos: 0u8,
+            caller_binder_pos: 2u8
+        }
+    ];
+    let allowed: [|env|::BinderAxisMasks; 3] = [
+        |env|::BinderAxisMasks {
+            suspend_mask: 2u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 4u64,
+            block_mask: 0u64,
+            trap_mask: 4u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 1u64,
+            abort_mask: 0u64
+        }
+    ];
+    mutable depends: [|env|::BinderAxisMasks; 3] = [
+        |env|::BinderAxisMasks {
+            suspend_mask: 0u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 0u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 1u64,
+            abort_mask: 0u64
+        }
+    ];
+    mutable in_wl: [bool; 3] = [false, false, false];
+    mutable wl: [u32; 3] = [0u32, 0u32, 0u32];
+
+    let b_left: u64 = |env|::propagate_binder_depends_worklist(
+        3u64,
+        @b_offsets[..],
+        @b_edges[..],
+        @allowed[..],
+        @mutable depends[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    expect_true(b_left == 0u64);
+    expect_true(depends[1u64].suspend_mask == 4u64 && depends[1u64].trap_mask == 4u64);
+    expect_true(depends[0u64].suspend_mask == 2u64 && depends[0u64].trap_mask == 0u64);
+
+    // Service envelopes + KnownAxes worklist:
+    //   2 (abstract req): suspends unknown (known_mask=2), service_reach=4, ops=2 (blocks)
+    //   1 (open policy): calls 2 -> inherits reach=4, ops=2, known=2
+    //   0 (fixed suspends=false): calls 1 -> inherits reach=4, ops=2, known=3 (suspends fixed by policy!)
+    let rev_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let rev_callers: [u32; 2] = [0u32, 1u32];
+    let policies: [|env|::EnvelopePolicyRow; 3] = [
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: false,
+            reach_ceiling_mask: 0u64,
+            ops_fixed_mask: 1u8,
+            ops_fixed_value_mask: 0u8,
+            is_abstract_requirement: false
+        },
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: false,
+            reach_ceiling_mask: 0u64,
+            ops_fixed_mask: 0u8,
+            ops_fixed_value_mask: 0u8,
+            is_abstract_requirement: false
+        },
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: true,
+            reach_ceiling_mask: 4u64,
+            ops_fixed_mask: 2u8,
+            ops_fixed_value_mask: 2u8,
+            is_abstract_requirement: true
+        }
+    ];
+    mutable env_rows: [|env|::ServiceEnvelopeRow; 3] = [
+        |env|::ServiceEnvelopeRow { service_reach_mask: 0u64, ops_mask: 0u8, known_mask: 3u8 },
+        |env|::ServiceEnvelopeRow { service_reach_mask: 0u64, ops_mask: 0u8, known_mask: 3u8 },
+        |env|::ServiceEnvelopeRow { service_reach_mask: 4u64, ops_mask: 2u8, known_mask: 2u8 }
+    ];
+    let e_left: u64 = |env|::propagate_service_envelopes_worklist(
+        3u64,
+        @rev_offsets[..],
+        @rev_callers[..],
+        @policies[..],
+        @mutable env_rows[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    expect_true(e_left == 0u64);
+    expect_true(env_rows[1u64].service_reach_mask == 4u64 && env_rows[1u64].ops_mask == 2u8 && env_rows[1u64].known_mask == 2u8);
+    expect_true(env_rows[0u64].service_reach_mask == 4u64 && env_rows[0u64].ops_mask == 2u8 && env_rows[0u64].known_mask == 3u8);
+}

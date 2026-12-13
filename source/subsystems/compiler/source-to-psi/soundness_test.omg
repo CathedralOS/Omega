@@ -5,8 +5,8 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
-use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
-use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg;
+use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;
 use driver/driver.omg as drv;
 
 machine bind_checked_prov(
