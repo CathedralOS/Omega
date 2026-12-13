@@ -5224,16 +5224,11 @@ public machine resolve_stream_const_expr(
                 let d: |ptab|::Decl = prog.decls[did];
                 mutable state: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
                 let res: |icor|::ConstTokRes = resume(src, ts, prog, sidx, did - 1, 1, tc + 1, @mutable state, 0, 0);
-                match res.ok {
+                match res.ok && state.exact {
                     true -> {
                         prog.decls[did].const_val = res.val;
-                        match state.exact {
-                            true -> {
-                                prog.decls[did].alias_type_start = 0;
-                                prog.decls[did].alias_type_len = 0;
-                            },
-                            _ -> {}
-                        };
+                        prog.decls[did].alias_type_start = 0;
+                        prog.decls[did].alias_type_len = 0;
                     },
                     _ -> {}
                 };
@@ -5243,6 +5238,36 @@ public machine resolve_stream_const_expr(
                 |lex|::reset_tokens(ts);
             }
         };
+    }
+
+    machine operand_slot(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        qualifier: u64,
+        hash: u64
+    ) -> u64 {
+        let package: u16 = sidx.cur_pkg_id;
+        transition {
+            qualifier == 0 -> |arena|::stream_decl_lookup(sidx, package, sidx.cur_file_hash, hash, |arena|::DECL_CONST, false),
+            qualifier < |lex|::TOK_LAST -> {
+                let file: u64 = prog.file_count;
+                let import_id: u64 = |arena|::find_file_import(src, prog, file, ts.tokens[qualifier].start, ts.tokens[qualifier].len);
+                transition import_id > 0 && import_id < |arena|::MAX_IMPORTS {
+                    true -> {
+                        let target: u16 = |arena|::stream_import_package(src, prog, package, import_id);
+                        let path: u32 = |arena|::stream_import_file_hash(src, prog, file, package, import_id);
+                        transition target != |arena|::PKG_INVALID && path != 0 {
+                            true -> |arena|::stream_decl_lookup(sidx, target, path, hash, |arena|::DECL_CONST, target != package),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
     }
 
     machine resume(
@@ -5268,11 +5293,11 @@ public machine resolve_stream_const_expr(
         transition token >= i && token < end_i && token < |lex|::TOK_LAST && end_i - (token + 1) < end_i - i && values < 32 && operators <= 32 {
             true -> {
                 let hash: u64 = |arena|::fnv1a_span(src, |icor|::tok_start(ts, token), ts.tokens[token].len);
-                let eid: u64 = |arena|::stream_decl_lookup(sidx, sidx.cur_pkg_id, sidx.cur_file_hash, hash, |arena|::DECL_CONST, false);
-                transition eid > 0 && eid < |arena|::MAX_STREAM_DECLS && !(sidx.entries[eid].ret_ty == |psi|::TY_BOOL && sidx.entries[eid].const_val == |ptab|::PENDING_BOOLEAN) {
+                let slot: u64 = operand_slot(src, ts, prog, sidx, state.qualifier, hash);
+                transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && (sidx.entries[slot].flags & (|ptab|::FLAG_CONST_DEFERRED | |ptab|::FLAG_CONST_NEGATIVE)) == 0
+                        && state.limit > 0 && sidx.entries[slot].ret_ty == state.carrier && sidx.entries[slot].const_val <= state.limit {
                     true -> {
-                        let entry: |ptab|::StreamDeclSummary = sidx.entries[eid];
-                        state.exact = state.exact && entry.ret_ty == state.carrier && entry.const_val <= state.limit;
+                        let entry: |ptab|::StreamDeclSummary = sidx.entries[slot];
                         state.values[values] = entry.const_val;
                         resume(src, ts, prog, sidx, prior, token + 1, end_i, state, values + 1, operators)
                     },

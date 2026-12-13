@@ -2148,7 +2148,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> prog.mods.imp_rel_len[i],
                 _ -> prog.imports[i].path_len
             };
-            let imp_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, i);
+            let imp_pkg: u16 = |arena|::stream_import_package(src, prog, cur_pkg, i);
             let imp_fh: u32 = match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
                 true -> |arena|::fnv1a_span32(src, rel_s, rel_l),
                 _ -> 0
@@ -3124,52 +3124,6 @@ public machine materialize_stream_stubs_for_file_ex(
         };
     }
 
-    machine resolve_imp_fhash(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        cur_fid: u64,
-        cur_pkg: u16,
-        i: u64
-    ) -> u32
-        requires i < |arena|::MAX_IMPORTS
-        terminates?
-    {
-        let rl: u64 = prog.mods.imp_root_len[i];
-        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 {
-            true -> prog.mods.imp_rel_start[i],
-            _ -> prog.imports[i].path_start
-        };
-        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 {
-            true -> prog.mods.imp_rel_len[i],
-            _ -> prog.imports[i].path_len
-        };
-        match rl == 0 && cur_pkg == |arena|::PKG_OMEGA {
-            true -> |arena|::omega_rel_fhash32(src, prog, cur_fid, rel_s, rel_l),
-            _ ->
-                match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
-                    true -> |arena|::fnv1a_span32(src, rel_s, rel_l),
-                    _ -> 0
-                }
-        }
-    }
-
-    machine resolve_imp_pkg(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        cur_pkg: u16,
-        i: u64
-    ) -> u16
-        requires i < |arena|::MAX_IMPORTS
-        terminates?
-    {
-        let rs: u64 = prog.mods.imp_root_start[i];
-        let rl: u64 = prog.mods.imp_root_len[i];
-        match rl > 0 {
-            true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl),
-            _ -> cur_pkg
-        }
-    }
-
     machine ensure_qual_stub(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -3215,8 +3169,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> prog.mods.imp_rel_len[i],
                 _ -> prog.imports[i].path_len
             };
-            let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, i);
-            let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, i);
+            let tgt_pkg: u16 = |arena|::stream_import_package(src, prog, cur_pkg, i);
+            let fhash: u32 = |arena|::stream_import_file_hash(src, prog, cur_fid, cur_pkg, i);
             let nh: u64 = |arena|::fnv1a_span(src, ns, nl);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID {
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, 0, tgt_pkg != cur_pkg),
@@ -3285,8 +3239,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> prog.mods.imp_rel_len[i],
                 _ -> prog.imports[i].path_len
             };
-            let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, i);
-            let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, i);
+            let tgt_pkg: u16 = |arena|::stream_import_package(src, prog, cur_pkg, i);
+            let fhash: u32 = |arena|::stream_import_file_hash(src, prog, cur_fid, cur_pkg, i);
             let dom_nh: u64 = |arena|::fnv1a_span(src, dom_s, dom_l);
             let car_nh: u64 = |arena|::fnv1a_span(src, car_s, car_l);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID && dom_nh != 0 {
@@ -3560,8 +3514,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 _ -> {}
             };
-            let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, imp);
-            let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, imp);
+            let tgt_pkg: u16 = |arena|::stream_import_package(src, prog, cur_pkg, imp);
+            let fhash: u32 = |arena|::stream_import_file_hash(src, prog, cur_fid, cur_pkg, imp);
             let bnd_nh: u64 = |arena|::fnv1a_span(src, bnd_s, bnd_l);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID && bnd_nh != 0 {
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, bnd_nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
