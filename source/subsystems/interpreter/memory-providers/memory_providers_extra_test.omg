@@ -1,0 +1,1305 @@
+// Comprehensive 1:1 unit tests for interpreter/memory-providers:
+// lifecycle, entry_supply, profiles, resident_fields, and runs.
+
+use provider_backing.omg as backing;
+use provider_storage.omg as storage;
+use lifecycle.omg as life;
+use entry_supply.omg as supply;
+use profiles.omg as prof;
+use resident_fields.omg as resident;
+use runs.omg as run_ops;
+
+public trait InterpreterMemoryProvidersExtraTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_alloc_table_two(
+    slot_zero: |storage|::AllocationSlotMeta,
+    slot_one: |storage|::AllocationSlotMeta
+) -> [|storage|::AllocationSlotMeta; 8] {
+    let empty_slot: |storage|::AllocationSlotMeta = |storage|::empty_alloc_slot();
+    [
+        slot_zero,
+        slot_one,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ]
+}
+
+machine make_resident_table_one(
+    slot_zero: |storage|::ResidentSlotMeta
+) -> [|storage|::ResidentSlotMeta; 8] {
+    let empty_slot: |storage|::ResidentSlotMeta = |storage|::empty_resident_slot();
+    [
+        slot_zero,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ]
+}
+
+machine test_lifecycle_initialization_and_rejection_claim_transport()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    let empty_domains: |life|::DomainSet = |life|::empty_domain_set();
+    let d1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_domains, 10u64);
+    let d2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(d1.set, 20u64);
+    assert_true(d1.ok && d2.ok);
+
+    let init_bytes: [u8; 16] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let back: |backing|::BackingState = |backing|::new_backing(1u64, 8u64, |backing|::zero_bytes16());
+    let er: |storage|::ResidentSlotMeta = |storage|::empty_resident_slot();
+    let residents: [|storage|::ResidentSlotMeta; 8] = [er, er, er, er, er, er, er, er];
+
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 2u64,
+        length: 4u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let input: |life|::InitializationPlanInput = |life|::InitializationPlanInput {
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 30u64,
+        owner_kind: |life|::OWNER_EXTENT,
+        has_singleton_domain: false,
+        singleton_domain: 0u64,
+        extent_multiplicity: |life|::MULTIPLICITY_AFFINE,
+        value_multiplicity: |life|::MULTIPLICITY_UNRESTRICTED,
+        extent_transfers: true,
+        value_transfers: false,
+        extent_claim_count: 1u64,
+        extent_claim_is_root_only: true,
+        custody_claim_count: 1u64,
+        completion_receipt_count: 2u64,
+        binding: binding,
+        image_length: 4u64,
+        image_bytes: init_bytes
+    };
+    let outcome: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(input, d2.set, back, @residents[..]);
+    assert_true(outcome.status == |life|::LIFECYCLE_OK);
+    assert_true(outcome.updated_binding.has_resident && outcome.assigned_resident_slot == 0u64);
+    assert_true(|life|::domain_set_contains(outcome.updated_extent_domains, 10u64));
+    assert_true(!|life|::domain_set_contains(outcome.updated_extent_domains, 20u64));
+    assert_true(|life|::domain_set_contains(outcome.updated_extent_domains, 30u64));
+
+    let read_back: |backing|::BackingReadResult = |backing|::read_backing_slice(outcome.updated_backing, 2u64, 4u64);
+    assert_true(read_back.ok && read_back.bytes[0u64] == 1u8 && read_back.bytes[3u64] == 4u8);
+
+    // Run owner initialization installs resident domain on run_domains and stages count = 1.
+    let run_input: |life|::InitializationPlanInput = |life|::InitializationPlanInput {
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 30u64,
+        owner_kind: |life|::OWNER_RUN,
+        has_singleton_domain: true,
+        singleton_domain: 40u64,
+        extent_multiplicity: |life|::MULTIPLICITY_LINEAR,
+        value_multiplicity: |life|::MULTIPLICITY_AFFINE,
+        extent_transfers: true,
+        value_transfers: true,
+        extent_claim_count: 1u64,
+        extent_claim_is_root_only: true,
+        custody_claim_count: 0u64,
+        completion_receipt_count: 1u64,
+        binding: binding,
+        image_length: 4u64,
+        image_bytes: init_bytes
+    };
+    let run_out: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(run_input, d2.set, back, @residents[..]);
+    assert_true(run_out.status == |life|::LIFECYCLE_OK && run_out.staged_run_count == 1u64);
+    assert_true(|life|::domain_set_contains(run_out.updated_run_domains, 30u64));
+    assert_true(|life|::domain_set_contains(run_out.updated_run_domains, 40u64));
+    assert_true(!|life|::domain_set_contains(run_out.updated_extent_domains, 20u64));
+
+    // Receipt count mismatch is refused.
+    let bad_receipt_input: |life|::InitializationPlanInput = |life|::InitializationPlanInput {
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 30u64,
+        owner_kind: |life|::OWNER_EXTENT,
+        has_singleton_domain: false,
+        singleton_domain: 0u64,
+        extent_multiplicity: |life|::MULTIPLICITY_AFFINE,
+        value_multiplicity: |life|::MULTIPLICITY_UNRESTRICTED,
+        extent_transfers: true,
+        value_transfers: false,
+        extent_claim_count: 1u64,
+        extent_claim_is_root_only: true,
+        custody_claim_count: 1u64,
+        completion_receipt_count: 1u64,
+        binding: binding,
+        image_length: 4u64,
+        image_bytes: init_bytes
+    };
+    let bad_receipt_out: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(bad_receipt_input, d2.set, back, @residents[..]);
+    assert_true(bad_receipt_out.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+
+    // Rejection transfer plan: sorted claim transport and exact drain.
+    let good_op: |life|::RejectionOperandInput = |life|::RejectionOperandInput {
+        source_access: |life|::ACCESS_OWNED,
+        parameter_access: |life|::ACCESS_OWNED,
+        actual_type_id: 7u64,
+        expected_type_id: 7u64,
+        parameter_multiplicity: |life|::MULTIPLICITY_AFFINE,
+        transfers: true,
+        has_live_loan: false
+    };
+    let transported: [|life|::TransportedClaim; 2] = [
+        |life|::TransportedClaim { path_hash: 200u64, claim_id: 2u64 },
+        |life|::TransportedClaim { path_hash: 100u64, claim_id: 1u64 }
+    ];
+    let result_hashes: [u64; 3] = [100u64, 999u64, 200u64];
+    let result_active: [bool; 3] = [true, false, true];
+
+    let rej_ok: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_INCOMPATIBLE_SUPPLY,
+        good_op,
+        good_op,
+        @transported[..],
+        2u64,
+        @result_hashes[..],
+        @result_active[..],
+        3u64,
+        2u64
+    );
+    assert_true(rej_ok.status == |life|::LIFECYCLE_OK && rej_ok.failure_tag == |life|::REJECTION_INCOMPATIBLE_SUPPLY && rej_ok.received_count == 2u64);
+
+    // Live loan on rejection operand is refused.
+    let loaned_op: |life|::RejectionOperandInput = |life|::RejectionOperandInput {
+        source_access: |life|::ACCESS_OWNED,
+        parameter_access: |life|::ACCESS_OWNED,
+        actual_type_id: 7u64,
+        expected_type_id: 7u64,
+        parameter_multiplicity: |life|::MULTIPLICITY_AFFINE,
+        transfers: true,
+        has_live_loan: true
+    };
+    let rej_loaned: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_INCOMPATIBLE_SUPPLY,
+        loaned_op,
+        good_op,
+        @transported[..],
+        2u64,
+        @result_hashes[..],
+        @result_active[..],
+        3u64,
+        2u64
+    );
+    assert_true(rej_loaned.status == |life|::LIFECYCLE_ERR_CONTENT_MISMATCH);
+
+    // Missing drain (only 1 active result claim for 2 transported claims) is refused.
+    let partial_active: [bool; 3] = [true, false, false];
+    let rej_partial: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_MISALIGNED,
+        good_op,
+        good_op,
+        @transported[..],
+        2u64,
+        @result_hashes[..],
+        @partial_active[..],
+        3u64,
+        2u64
+    );
+    assert_true(rej_partial.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+}
+
+machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    let ea: |supply|::DynamicAllocationRow = |supply|::empty_dynamic_allocation_row();
+    let ed: |supply|::DynamicDescriptorRow = |supply|::empty_dynamic_descriptor_row();
+    mutable allocations: [|supply|::DynamicAllocationRow; 8] = [ea, ea, ea, ea, ea, ea, ea, ea];
+    mutable descriptors: [|supply|::DynamicDescriptorRow; 16] = [ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed];
+
+    let extent_a: |supply|::ProviderExtentMeta = |supply|::ProviderExtentMeta {
+        has_provider_issuance: true,
+        address_space: 1u64,
+        era: 1u64,
+        base: 4096u64,
+        length: 256u64
+    };
+    let admission_a: |supply|::ProviderAdmissionMeta = |supply|::ProviderAdmissionMeta { receipt_id: 77u64, profile_identity: 900u64 };
+    let supply_a: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
+        extent: extent_a,
+        admission: admission_a,
+        backing_allocation_id: 501u64,
+        backing_byte_length: 256u64,
+        loan_restriction_ok: true
+    };
+    let req_first: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4096u64,
+        length: 64u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let bind1: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        100u64,
+        req_first,
+        supply_a,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind1.status == |supply|::SUPPLY_OK && !bind1.reused_allocation);
+    assert_true(bind1.binding.offset == 0u64 && bind1.binding.length == 64u64);
+
+    // Non-overlapping window on the same host backing reuses the allocation slot.
+    let req_second: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4160u64,
+        length: 64u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let bind2: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        101u64,
+        req_second,
+        supply_a,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind2.status == |supply|::SUPPLY_OK && bind2.reused_allocation);
+    assert_true(bind2.allocation_slot == bind1.allocation_slot && bind2.binding.offset == 64u64);
+
+    // Overlapping window on a different live owner within the same allocation is refused.
+    let req_overlap_owner: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4128u64,
+        length: 64u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let bind_owner_overlap: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        102u64,
+        req_overlap_owner,
+        supply_a,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind_owner_overlap.status == |supply|::SUPPLY_ERR_OWNER_OVERLAP);
+
+    // Changing admission profile on an existing host backing is refused.
+    let changed_supply: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
+        extent: extent_a,
+        admission: |supply|::ProviderAdmissionMeta { receipt_id: 77u64, profile_identity: 999u64 },
+        backing_allocation_id: 501u64,
+        backing_byte_length: 256u64,
+        loan_restriction_ok: true
+    };
+    let req_third: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4224u64,
+        length: 32u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let bind_changed: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        103u64,
+        req_third,
+        changed_supply,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind_changed.status == |supply|::SUPPLY_ERR_ADMISSION_CHANGED);
+
+    // Different host backing overlapping the same (address_space, era) range is refused.
+    let overlap_alloc_supply: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
+        extent: |supply|::ProviderExtentMeta {
+            has_provider_issuance: true,
+            address_space: 1u64,
+            era: 1u64,
+            base: 4200u64,
+            length: 128u64
+        },
+        admission: admission_a,
+        backing_allocation_id: 999u64,
+        backing_byte_length: 128u64,
+        loan_restriction_ok: true
+    };
+    let req_other: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4200u64,
+        length: 32u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let bind_alloc_overlap: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        104u64,
+        req_other,
+        overlap_alloc_supply,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind_alloc_overlap.status == |supply|::SUPPLY_ERR_ALLOCATION_OVERLAP);
+
+    // Request overflow is refused.
+    let overflow_req: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: |supply|::U64_MAX_SUPPLY,
+        length: 8u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let bind_overflow: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        105u64,
+        overflow_req,
+        supply_a,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind_overflow.status == |supply|::SUPPLY_ERR_REQUEST_OVERFLOW);
+}
+
+machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    let raw_rule: |prof|::RawTransferInput = |prof|::RawTransferInput {
+        field_count: 2u64,
+        has_erased_field: false,
+        width_bits: 32u64,
+        alignment_bytes: 4u64
+    };
+    let decoded_rule: |prof|::DecodeTransferOutcome = |prof|::decode_transfer_rule(raw_rule);
+    assert_true(decoded_rule.status == |prof|::PROFILE_OK && decoded_rule.rule.width_bits == 32u16 && decoded_rule.rule.alignment_bytes == 4u64);
+
+    // Width exceeding u16 max is refused.
+    let bad_rule: |prof|::RawTransferInput = |prof|::RawTransferInput {
+        field_count: 2u64,
+        has_erased_field: false,
+        width_bits: 70000u64,
+        alignment_bytes: 4u64
+    };
+    let bad_rule_out: |prof|::DecodeTransferOutcome = |prof|::decode_transfer_rule(bad_rule);
+    assert_true(bad_rule_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+
+    // BoundaryReach deduplicates and sorts non-zero service IDs, and rejects zero service IDs.
+    let raw_services: [u64; 32] = [
+        30u64,
+        10u64,
+        30u64,
+        20u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let reach_ok: |prof|::DecodeReachOutcome = |prof|::decode_boundary_reach(|prof|::MAX_REACH_SERVICES, 4u64, @raw_services[..]);
+    assert_true(reach_ok.status == |prof|::PROFILE_OK && reach_ok.reach.service_count == 3u64);
+    assert_true(reach_ok.reach.services[0u64] == 10u64 && reach_ok.reach.services[1u64] == 20u64 && reach_ok.reach.services[2u64] == 30u64);
+
+    let reach_zero: |prof|::DecodeReachOutcome = |prof|::decode_boundary_reach(|prof|::MAX_REACH_SERVICES, 5u64, @raw_services[..]);
+    assert_true(reach_zero.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+
+    // Window validation accepts sorted non-overlapping regions within window and rejects overlap.
+    let reg_a: |prof|::ResourceRegion = |prof|::ResourceRegion {
+        offset: 0u64,
+        length: 8u64,
+        peer: |prof|::PEER_EXCLUSIVE,
+        stable: |prof|::STABLE_READ_WRITE,
+        external: |prof|::empty_external_capability(),
+        atomic: |prof|::empty_atomic_capability(),
+        reach: reach_ok.reach
+    };
+    let reg_b: |prof|::ResourceRegion = |prof|::ResourceRegion {
+        offset: 8u64,
+        length: 8u64,
+        peer: |prof|::PEER_EXCLUSIVE,
+        stable: |prof|::STABLE_READ,
+        external: |prof|::empty_external_capability(),
+        atomic: |prof|::empty_atomic_capability(),
+        reach: reach_ok.reach
+    };
+    let reg_overlap: |prof|::ResourceRegion = |prof|::ResourceRegion {
+        offset: 4u64,
+        length: 8u64,
+        peer: |prof|::PEER_EXCLUSIVE,
+        stable: |prof|::STABLE_READ,
+        external: |prof|::empty_external_capability(),
+        atomic: |prof|::empty_atomic_capability(),
+        reach: reach_ok.reach
+    };
+    let valid_regions: [|prof|::ResourceRegion; 2] = [reg_a, reg_b];
+    let overlapping_regions: [|prof|::ResourceRegion; 2] = [reg_a, reg_overlap];
+    assert_true(|prof|::validate_resource_profile_window(@valid_regions[..], 2u64, 16u64) == |prof|::PROFILE_OK);
+    assert_true(|prof|::validate_resource_profile_window(@overlapping_regions[..], 2u64, 16u64) == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
+    assert_true(|prof|::validate_resource_profile_window(@valid_regions[..], 2u64, 12u64) == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
+
+    // Capture -> Complete -> Lifecycle validation.
+    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
+    let s1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
+    let s2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(s1.set, 20u64);
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 0u64,
+        length: 16u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let captured: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(
+        true,
+        55u64,
+        77u64,
+        99u64,
+        1u64,
+        |life|::ACCESS_SHARED_BORROW,
+        42u64,
+        42u64,
+        s2.set,
+        10u64,
+        true,
+        binding,
+        true,
+        false,
+        binding
+    );
+    assert_true(captured.status == |prof|::PROFILE_OK && captured.matched);
+
+    let ec: |prof|::CompletedResourceProfile = |prof|::empty_completed_profile();
+    mutable completed: [|prof|::CompletedResourceProfile; 16] = [ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec];
+    let comp_ok: u8 = |prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable completed[..]);
+    let comp_dup: u8 = |prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable completed[..]);
+    assert_true(comp_ok == |prof|::PROFILE_OK && comp_dup == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+
+    let lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
+        operation_kind: |prof|::LIFECYCLE_OP_INITIALIZE,
+        owner_kind: |life|::OWNER_EXTENT,
+        operand_occupied: false,
+        expected_profile_type_id: 99u64,
+        actual_profile_type_id: 99u64,
+        required_boundary_id: 55u64,
+        admitted_provider_machine_id: 77u64,
+        has_admitted_provider: true,
+        expected_carrier_type_id: 42u64,
+        actual_carrier_type_id: 42u64,
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 30u64,
+        storage_domains: s2.set,
+        profile_home_place_id: 500u64,
+        has_storage_binding: true,
+        storage_binding: binding,
+        descriptor_is_live: true,
+        geometry_matches: true
+    };
+    let lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(lc_req, @completed[..], @valid_regions[..], 2u64);
+    assert_true(lc_out.status == |prof|::PROFILE_OK && |prof|::bindings_equal(lc_out.binding, binding));
+
+    // Wrong boundary ID is refused.
+    let bad_lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
+        operation_kind: |prof|::LIFECYCLE_OP_INITIALIZE,
+        owner_kind: |life|::OWNER_EXTENT,
+        operand_occupied: false,
+        expected_profile_type_id: 99u64,
+        actual_profile_type_id: 99u64,
+        required_boundary_id: 888u64,
+        admitted_provider_machine_id: 77u64,
+        has_admitted_provider: true,
+        expected_carrier_type_id: 42u64,
+        actual_carrier_type_id: 42u64,
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 30u64,
+        storage_domains: s2.set,
+        profile_home_place_id: 500u64,
+        has_storage_binding: true,
+        storage_binding: binding,
+        descriptor_is_live: true,
+        geometry_matches: true
+    };
+    let bad_lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(bad_lc_req, @completed[..], @valid_regions[..], 2u64);
+    assert_true(bad_lc_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+}
+
+machine test_resident_occupancy_holes_field_access_and_extraction()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    // Port of `runtime_reborrows_only_refill_the_exact_resident_hole`.
+    let path_a: |resident|::StructuralPath = |resident|::push_path_segment(
+        |resident|::empty_structural_path(),
+        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 1u64 }
+    );
+    let path_a_child: |resident|::StructuralPath = |resident|::push_path_segment(
+        path_a,
+        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 10u64 }
+    );
+    let path_b: |resident|::StructuralPath = |resident|::push_path_segment(
+        |resident|::empty_structural_path(),
+        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 2u64 }
+    );
+    assert_true(|resident|::structural_paths_may_overlap(path_a, path_a_child));
+    assert_true(!|resident|::structural_paths_may_overlap(path_a, path_b));
+
+    let empty_vac: |resident|::VacancyList = |resident|::empty_vacancy_list();
+    let prep_take_a: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(empty_vac, path_a, |resident|::ACCESSOR_TAKE);
+    assert_true(prep_take_a.status == |resident|::RESIDENT_OK && prep_take_a.change.kind == |resident|::OCCUPANCY_TAKE);
+    let after_take: |resident|::OccupancyCommitResult = |resident|::commit_occupancy_change(prep_take_a.change, empty_vac, path_a);
+    assert_true(after_take.status == |resident|::RESIDENT_OK && after_take.vacancies.count == 1u64);
+
+    // Cannot read taken field A or write child of A, but CAN read sibling B.
+    let read_taken: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_a, |resident|::ACCESSOR_READ);
+    let write_child: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_a_child, |resident|::ACCESSOR_WRITE);
+    let read_sibling: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_b, |resident|::ACCESSOR_READ);
+    assert_true(read_taken.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
+    assert_true(write_child.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
+    assert_true(read_sibling.status == |resident|::RESIDENT_OK && read_sibling.change.kind == |resident|::OCCUPANCY_PRESERVE);
+
+    // Exact write to path A refills the hole.
+    let prep_refill: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_a, |resident|::ACCESSOR_WRITE);
+    assert_true(prep_refill.status == |resident|::RESIDENT_OK && prep_refill.change.kind == |resident|::OCCUPANCY_REFILL);
+    let after_refill: |resident|::OccupancyCommitResult = |resident|::commit_occupancy_change(prep_refill.change, after_take.vacancies, path_a);
+    assert_true(after_refill.status == |resident|::RESIDENT_OK && after_refill.vacancies.count == 0u64);
+
+    // Rebase field window entries.
+    let ee: |resident|::FieldWindowEntry = |resident|::empty_field_window_entry();
+    let e0: |resident|::FieldWindowEntry = |resident|::FieldWindowEntry {
+        field_id: 5u64,
+        has_member_identity: true,
+        member_identity: 1u64,
+        is_bitfield: false,
+        offset_bytes: 12u64,
+        bit_offset: 0u16,
+        bit_width: 32u16
+    };
+    let e1: |resident|::FieldWindowEntry = |resident|::FieldWindowEntry {
+        field_id: 9u64,
+        has_member_identity: false,
+        member_identity: 0u64,
+        is_bitfield: false,
+        offset_bytes: 20u64,
+        bit_offset: 0u16,
+        bit_width: 32u16
+    };
+    let layout_entries: [|resident|::FieldWindowEntry; 8] = [e0, e1, ee, ee, ee, ee, ee, ee];
+    let rebased: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(layout_entries, 2u64, 5u64, 8u64, 4u64);
+    assert_true(rebased.status == |resident|::RESIDENT_OK && rebased.report.entry_count == 1u64 && rebased.report.entries[0u64].offset_bytes == 4u64);
+    let bad_rebase: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(layout_entries, 2u64, 5u64, 16u64, 4u64);
+    assert_true(bad_rebase.status == |resident|::RESIDENT_ERR_MALFORMED);
+
+    // Provider scalar field read/write/swap and external read-patch-write refusal.
+    let allocs: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(
+        |storage|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 16u64 },
+        |storage|::empty_alloc_slot()
+    );
+    let residents: [|storage|::ResidentSlotMeta; 8] = make_resident_table_one(|storage|::ResidentSlotMeta {
+        live: true,
+        window_alloc_slot: 0u64,
+        window_offset: 0u64,
+        window_length: 8u64,
+        cell_count: 1u64
+    });
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 0u64,
+        length: 8u64,
+        has_resident: true,
+        resident_slot: 0u64
+    };
+    let win_ok: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
+        allocs,
+        residents,
+        empty_vac,
+        |resident|::ResidentFieldWindowRequest {
+            binding: binding,
+            lifecycle_matches: true,
+            schema_matches: true,
+            region_observation: |resident|::OBSERVATION_STABLE,
+            region_supplied: true,
+            image_field_matches: true,
+            region_byte_offset: 0u64,
+            region_byte_length: 8u64,
+            region_transfer_width_bits: 32u16,
+            field_type_byte_length: 8u64,
+            selected_byte_offset: 4u64,
+            selected_byte_length: 4u64,
+            selected_is_scalar: false,
+            value_layout_size: 4u64,
+            supplied_byte_length: 8u64,
+            accessor_kind: |resident|::ACCESSOR_READ,
+            source_access: |life|::ACCESS_SHARED_BORROW,
+            region_projection_authorized: true,
+            stable_supply_authorized: true,
+            path: path_b
+        }
+    );
+    assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
+
+    let win_misaligned: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
+        allocs,
+        residents,
+        empty_vac,
+        |resident|::ResidentFieldWindowRequest {
+            binding: binding,
+            lifecycle_matches: true,
+            schema_matches: true,
+            region_observation: |resident|::OBSERVATION_STABLE,
+            region_supplied: true,
+            image_field_matches: true,
+            region_byte_offset: 0u64,
+            region_byte_length: 8u64,
+            region_transfer_width_bits: 32u16,
+            field_type_byte_length: 8u64,
+            selected_byte_offset: 2u64,
+            selected_byte_length: 4u64,
+            selected_is_scalar: false,
+            value_layout_size: 4u64,
+            supplied_byte_length: 8u64,
+            accessor_kind: |resident|::ACCESSOR_READ,
+            source_access: |life|::ACCESS_SHARED_BORROW,
+            region_projection_authorized: true,
+            stable_supply_authorized: true,
+            path: path_b
+        }
+    );
+    assert_true(win_misaligned.status == |resident|::RESIDENT_ERR_MALFORMED);
+
+    let init_back: |backing|::BackingState = |backing|::new_backing(
+        1u64,
+        16u64,
+        [
+            10u8,
+            0u8,
+            0u8,
+            0u8,
+            20u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    );
+    let swap_req: |resident|::ProviderScalarFieldRequest = |resident|::ProviderScalarFieldRequest {
+        binding: binding,
+        content_kind: |resident|::CONTENT_RESIDENT,
+        accessor_kind: |resident|::ACCESSOR_SWAP,
+        source_access: |life|::ACCESS_MUTABLE_BORROW,
+        observation_model: |resident|::OBSERVATION_STABLE,
+        lifecycle_matches: true,
+        schema_matches: true,
+        image_field_matches: true,
+        has_field_supply: true,
+        supply_kind: |resident|::SUPPLY_KIND_STABLE,
+        supply_offset: 0u64,
+        supply_width_bits: 32u16,
+        region_covers_footprint: false,
+        footprint_byte_offset: 0u64,
+        footprint_length_bytes: 4u64,
+        represented_bits: 32u64,
+        content_bytes: 8u64,
+        scalar_width_bytes: 4u64,
+        little_endian: true,
+        has_write_value: true,
+        write_value_bits: 42u64,
+        write_value_valid: true,
+        stable_supply_authorized: true,
+        has_root_qualifications: false,
+        overlaps_projected_qualification: false,
+        overlaps_resident_binding: false,
+        field_path: path_a
+    };
+    let swap_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(allocs, residents, init_back, empty_vac, swap_req);
+    assert_true(swap_res.status == |resident|::RESIDENT_OK && swap_res.has_scalar_result && swap_res.scalar_bits == 10u64);
+    assert_true(swap_res.backing_state.bytes[0u64] == 42u8);
+
+    // Borrowed Stable Swap is refused (ownership transfer requires live resident).
+    let borrowed_swap: |resident|::ProviderScalarFieldRequest = |resident|::ProviderScalarFieldRequest {
+        binding: binding,
+        content_kind: |resident|::CONTENT_BORROWED,
+        accessor_kind: |resident|::ACCESSOR_SWAP,
+        source_access: |life|::ACCESS_MUTABLE_BORROW,
+        observation_model: |resident|::OBSERVATION_STABLE,
+        lifecycle_matches: true,
+        schema_matches: true,
+        image_field_matches: true,
+        has_field_supply: true,
+        supply_kind: |resident|::SUPPLY_KIND_STABLE,
+        supply_offset: 0u64,
+        supply_width_bits: 32u16,
+        region_covers_footprint: false,
+        footprint_byte_offset: 0u64,
+        footprint_length_bytes: 4u64,
+        represented_bits: 32u64,
+        content_bytes: 8u64,
+        scalar_width_bytes: 4u64,
+        little_endian: true,
+        has_write_value: true,
+        write_value_bits: 99u64,
+        write_value_valid: true,
+        stable_supply_authorized: true,
+        has_root_qualifications: false,
+        overlaps_projected_qualification: false,
+        overlaps_resident_binding: false,
+        field_path: path_a
+    };
+    let borrowed_swap_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        allocs,
+        residents,
+        swap_res.backing_state,
+        empty_vac,
+        borrowed_swap
+    );
+    assert_true(borrowed_swap_res.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
+
+    // External partial-bit write (synthesizing unadmitted read-patch-write) is refused.
+    let ext_rpw: |resident|::ProviderScalarFieldRequest = |resident|::ProviderScalarFieldRequest {
+        binding: binding,
+        content_kind: |resident|::CONTENT_BORROWED,
+        accessor_kind: |resident|::ACCESSOR_WRITE,
+        source_access: |life|::ACCESS_MUTABLE_BORROW,
+        observation_model: |resident|::OBSERVATION_EXTERNAL,
+        lifecycle_matches: true,
+        schema_matches: true,
+        image_field_matches: true,
+        has_field_supply: true,
+        supply_kind: |resident|::SUPPLY_KIND_EXTERNAL,
+        supply_offset: 0u64,
+        supply_width_bits: 32u16,
+        region_covers_footprint: false,
+        footprint_byte_offset: 0u64,
+        footprint_length_bytes: 4u64,
+        represented_bits: 16u64,
+        content_bytes: 8u64,
+        scalar_width_bytes: 4u64,
+        little_endian: true,
+        has_write_value: true,
+        write_value_bits: 1u64,
+        write_value_valid: true,
+        stable_supply_authorized: true,
+        has_root_qualifications: false,
+        overlaps_projected_qualification: false,
+        overlaps_resident_binding: false,
+        field_path: path_a
+    };
+    let ext_rpw_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        allocs,
+        residents,
+        swap_res.backing_state,
+        empty_vac,
+        ext_rpw
+    );
+    assert_true(ext_rpw_res.status == |resident|::RESIDENT_ERR_UNSUPPORTED);
+
+    // Resident extraction: requires complete resident + contiguous Stable read supply.
+    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
+    let owner_d: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 30u64);
+    let ext_d1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
+    let ext_d2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(ext_d1.set, 30u64);
+    let empty_reg: |prof|::ResourceRegion = |prof|::ResourceRegion {
+        offset: 0u64,
+        length: 0u64,
+        peer: |prof|::PEER_EXCLUSIVE,
+        stable: |prof|::STABLE_NONE,
+        external: |prof|::empty_external_capability(),
+        atomic: |prof|::empty_atomic_capability(),
+        reach: |prof|::empty_boundary_reach()
+    };
+    let reg_part1: |prof|::ResourceRegion = |prof|::ResourceRegion {
+        offset: 0u64,
+        length: 4u64,
+        peer: |prof|::PEER_EXCLUSIVE,
+        stable: |prof|::STABLE_READ_WRITE,
+        external: |prof|::empty_external_capability(),
+        atomic: |prof|::empty_atomic_capability(),
+        reach: |prof|::empty_boundary_reach()
+    };
+    let reg_part2: |prof|::ResourceRegion = |prof|::ResourceRegion {
+        offset: 4u64,
+        length: 4u64,
+        peer: |prof|::PEER_EXCLUSIVE,
+        stable: |prof|::STABLE_READ,
+        external: |prof|::empty_external_capability(),
+        atomic: |prof|::empty_atomic_capability(),
+        reach: |prof|::empty_boundary_reach()
+    };
+    let ext_regions: [|prof|::ResourceRegion; 8] = [
+        reg_part1,
+        reg_part2,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg,
+        empty_reg
+    ];
+    let extract_req: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
+        owner_kind: |life|::OWNER_EXTENT,
+        granted_domain: 10u64,
+        vacant_domain: 20u64,
+        resident_domain: 30u64,
+        owner_claim_count: 1u64,
+        owner_claims_match_expected: true,
+        owner_domains: owner_d.set,
+        extent_domains: ext_d2.set,
+        binding: binding,
+        observed_binding: binding,
+        schema_matches: true,
+        plan_matches: true,
+        geometry_matches: true,
+        required_bytes: 8u64,
+        layout_size_matches: true,
+        profile_identity_matches: true,
+        region_count: 2u64,
+        regions: ext_regions,
+        receipt_count: 1u64,
+        expected_receipt_count: 1u64,
+        affine_frontier_matches: true
+    };
+    // Refused if resident still has an unrefilled hole.
+    let extract_hole: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
+        allocs,
+        residents,
+        swap_res.backing_state,
+        after_take.vacancies,
+        extract_req
+    );
+    assert_true(extract_hole.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
+
+    // Succeeds when complete: extracts bytes, swaps resident -> vacant, clears resident slot.
+    let extract_ok: |resident|::ResidentExtractionResult = |resident|::execute_resident_extraction(
+        allocs,
+        residents,
+        swap_res.backing_state,
+        empty_vac,
+        extract_req
+    );
+    assert_true(extract_ok.status == |resident|::RESIDENT_OK && extract_ok.extracted_length == 8u64);
+    assert_true(extract_ok.extracted_bytes[0u64] == 42u8 && extract_ok.extracted_bytes[4u64] == 20u8);
+    assert_true(!extract_ok.updated_binding.has_resident && !extract_ok.residents[0u64].live);
+    assert_true(|life|::domain_set_contains(extract_ok.updated_extent_domains, 20u64));
+    assert_true(!|life|::domain_set_contains(extract_ok.updated_extent_domains, 30u64));
+}
+
+machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
+    let d_granted: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
+    let d_live: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(d_granted.set, 30u64);
+
+    // 1. Empty run release: valid vs non-zero length vs live loan.
+    let empty_desc: |run_ops|::RunDescriptor = |run_ops|::empty_run_descriptor();
+    let rel_ok: u8 = |run_ops|::release_empty_run_plan(|run_ops|::EmptyRunReleaseRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        descriptor: empty_desc,
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64,
+        result_has_single_root_claim: true,
+        backing_domains: d_granted.set,
+        result_domains: d_live.set
+    });
+    assert_true(rel_ok == |run_ops|::RUN_OK);
+
+    let nonzero_desc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4096u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: false,
+        binding: |run_ops|::empty_binding()
+    };
+    let rel_nonzero: u8 = |run_ops|::release_empty_run_plan(|run_ops|::EmptyRunReleaseRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        descriptor: nonzero_desc,
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64,
+        result_has_single_root_claim: true,
+        backing_domains: d_granted.set,
+        result_domains: d_live.set
+    });
+    assert_true(rel_nonzero == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // 2. Split and merge of a live resident run (4 elements x 4 bytes = 16 bytes).
+    let allocs: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(
+        |storage|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 16u64 },
+        |storage|::AllocationSlotMeta { live: true, extent_base: 8192u64, extent_length: 16u64 }
+    );
+    let slot0: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
+        kind: |run_ops|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: 0u64,
+        window_offset: 0u64,
+        window_length: 16u64,
+        element_count: 4u64,
+        has_vacancies: false,
+        has_claims: false,
+        has_affine: false,
+        initialized_by: 77u64,
+        compatibility_tag: 1u64
+    };
+    let er: |run_ops|::ResidentRunSlot = |run_ops|::empty_resident_run_slot();
+    let run_residents: [|run_ops|::ResidentRunSlot; 8] = [slot0, er, er, er, er, er, er, er];
+    let run_desc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4096u64,
+        length: 16u64,
+        count: 4u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 16u64,
+            has_resident: true,
+            resident_slot: 0u64
+        }
+    };
+    let split_res: |run_ops|::SplitRunResult = |run_ops|::split_run_plan(
+        allocs,
+        run_residents,
+        |run_ops|::SplitRunRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            descriptor: run_desc,
+            cut: 1u64,
+            claim_count: 1u64,
+            claims_match_storage_field: true,
+            receipt_count: 1u64
+        }
+    );
+    assert_true(split_res.status == |run_ops|::RUN_OK);
+    assert_true(split_res.left.count == 1u64 && split_res.left.length == 4u64 && split_res.left.base == 4096u64);
+    assert_true(split_res.right.count == 3u64 && split_res.right.length == 12u64 && split_res.right.base == 4100u64);
+    assert_true(split_res.left.binding.has_resident && split_res.right.binding.has_resident);
+
+    let merge_res: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(
+        allocs,
+        split_res.residents,
+        |run_ops|::MergeRunRequest {
+            left_has_live_loan: false,
+            right_has_live_loan: false,
+            requirements_satisfied: true,
+            left: split_res.left,
+            right: split_res.right,
+            left_claim_count: 1u64,
+            left_claims_match_storage_field: true,
+            right_claim_count: 1u64,
+            right_claims_match_storage_field: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(merge_res.status == |run_ops|::RUN_OK);
+    assert_true(merge_res.merged.count == 4u64 && merge_res.merged.length == 16u64 && merge_res.merged.base == 4096u64);
+    assert_true(merge_res.merged.binding.has_resident);
+
+    // Non-adjacent merge (swapping right before left) is refused.
+    let bad_merge: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(
+        allocs,
+        split_res.residents,
+        |run_ops|::MergeRunRequest {
+            left_has_live_loan: false,
+            right_has_live_loan: false,
+            requirements_satisfied: true,
+            left: split_res.right,
+            right: split_res.left,
+            left_claim_count: 1u64,
+            left_claims_match_storage_field: true,
+            right_claim_count: 1u64,
+            right_claims_match_storage_field: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(bad_merge.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // 3. Run slice validation.
+    let slice_ok: |run_ops|::RunSliceResult = |run_ops|::validate_run_slice_plan(
+        allocs,
+        merge_res.residents,
+        |run_ops|::RunSliceRequest {
+            slice_op: |run_ops|::SLICE_OP_SHARED,
+            view_access: |run_ops|::VIEW_ACCESS_SHARED,
+            element_layout_representable: true,
+            element_size: 4u64,
+            descriptor: merge_res.merged,
+            all_regions_stable: true,
+            loan_completion_count: 0u64
+        }
+    );
+    assert_true(slice_ok.status == |run_ops|::RUN_OK && !slice_ok.is_empty_view && slice_ok.byte_length == 16u64);
+
+    let slice_non_stable: |run_ops|::RunSliceResult = |run_ops|::validate_run_slice_plan(
+        allocs,
+        merge_res.residents,
+        |run_ops|::RunSliceRequest {
+            slice_op: |run_ops|::SLICE_OP_MUTABLE,
+            view_access: |run_ops|::VIEW_ACCESS_MUTABLE,
+            element_layout_representable: true,
+            element_size: 4u64,
+            descriptor: merge_res.merged,
+            all_regions_stable: false,
+            loan_completion_count: 0u64
+        }
+    );
+    assert_true(slice_non_stable.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // 4. Zeroed run initialization + retire plain run.
+    let dirty_bytes: [u8; 16] = [
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        5u8,
+        5u8,
+        5u8,
+        5u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let dirty_back: |backing|::BackingState = |backing|::new_backing(1u64, 16u64, dirty_bytes);
+    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 0u64,
+        length: 8u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let zero_init: |run_ops|::ZeroedRunInitResult = |run_ops|::initialize_zeroed_run_plan(
+        allocs,
+        |run_ops|::empty_resident_run_table(),
+        dirty_back,
+        |run_ops|::ZeroedRunInitRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            base: 4096u64,
+            length: 8u64,
+            element_size: 4u64,
+            element_alignment: 4u64,
+            is_u8_element: false,
+            has_binding: true,
+            binding: vacant_binding,
+            claim_count: 1u64,
+            receipt_count: 1u64
+        }
+    );
+    assert_true(zero_init.status == |run_ops|::RUN_OK && zero_init.descriptor.count == 1u64);
+    assert_true(zero_init.descriptor.binding.has_resident && zero_init.backing_state.bytes[0u64] == 0u8 && zero_init.backing_state.bytes[3u64] == 0u8
+        && zero_init.backing_state.bytes[4u64] == 5u8);
+
+    // Byte run initialization fails on dirty backing (bytes 4..8 are 5) and succeeds on zero backing.
+    let byte_dirty: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
+        allocs,
+        |run_ops|::empty_resident_run_table(),
+        zero_init.backing_state,
+        |run_ops|::ByteRunInitRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            base: 4096u64,
+            length: 8u64,
+            has_binding: true,
+            binding: vacant_binding,
+            claim_count: 1u64,
+            receipt_count: 1u64
+        }
+    );
+    assert_true(byte_dirty.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    let clean_back: |backing|::BackingState = |backing|::new_backing(1u64, 16u64, |backing|::zero_bytes16());
+    let byte_ok: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
+        allocs,
+        |run_ops|::empty_resident_run_table(),
+        clean_back,
+        |run_ops|::ByteRunInitRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            base: 4096u64,
+            length: 8u64,
+            has_binding: true,
+            binding: vacant_binding,
+            claim_count: 1u64,
+            receipt_count: 1u64
+        }
+    );
+    assert_true(byte_ok.status == |run_ops|::RUN_OK && byte_ok.descriptor.count == 8u64);
+
+    // Retire plain run clears the plain resident slot.
+    let retire_plain: |run_ops|::RetireByteRunResult = |run_ops|::retire_byte_run_plan(
+        allocs,
+        zero_init.residents,
+        |run_ops|::RetireByteRunRequest {
+            retire_op: |run_ops|::RETIRE_PLAIN_RUN,
+            has_live_loan: false,
+            requirements_satisfied: true,
+            descriptor: zero_init.descriptor,
+            claim_count: 1u64,
+            claims_match_storage_field: true,
+            receipt_count: 1u64,
+            backing_domains: d_granted.set,
+            result_domains: d_live.set
+        }
+    );
+    assert_true(retire_plain.status == |run_ops|::RUN_OK && retire_plain.has_binding && !retire_plain.cleaned_binding.has_resident);
+
+    // 5. Relocation: copies bytes, moves resident handle, vacates source; rejects same-allocation overlap.
+    let src_back: |backing|::BackingState = |backing|::new_backing(
+        1u64,
+        16u64,
+        [
+            11u8,
+            22u8,
+            33u8,
+            44u8,
+            55u8,
+            66u8,
+            77u8,
+            88u8,
+            1u8,
+            2u8,
+            3u8,
+            4u8,
+            5u8,
+            6u8,
+            7u8,
+            8u8
+        ]
+    );
+    let dst_back: |backing|::BackingState = |backing|::new_backing(2u64, 16u64, |backing|::zero_bytes16());
+    let dst_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 1u64,
+        offset: 0u64,
+        length: 16u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let reloc_ok: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
+        allocs,
+        merge_res.residents,
+        src_back,
+        dst_back,
+        |run_ops|::RelocateRunRequest {
+            live_domain: 30u64,
+            owner_domains: d_live.set,
+            count: 4u64,
+            source_binding: merge_res.merged.binding,
+            destination_binding: dst_binding,
+            plan_matches: true,
+            selected_resources_valid: true,
+            admitted_resources_valid: true,
+            new_compatibility_tag: 99u64,
+            source_claim_count: 1u64,
+            source_claims_match_expected: true,
+            destination_claim_count: 1u64,
+            destination_claims_match_expected: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(reloc_ok.status == |run_ops|::RUN_OK);
+    assert_true(!reloc_ok.vacated_source_binding.has_resident);
+    assert_true(reloc_ok.relocated_destination_binding.has_resident);
+    assert_true(reloc_ok.destination_backing.bytes[0u64] == 11u8 && reloc_ok.destination_backing.bytes[15u64] == 8u8);
+
+    // Same-allocation overlapping relocation is rejected with IncompatibleSupply.
+    let overlap_dst: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 0u64,
+        length: 16u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let reloc_overlap: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
+        allocs,
+        merge_res.residents,
+        src_back,
+        src_back,
+        |run_ops|::RelocateRunRequest {
+            live_domain: 30u64,
+            owner_domains: d_live.set,
+            count: 4u64,
+            source_binding: merge_res.merged.binding,
+            destination_binding: overlap_dst,
+            plan_matches: true,
+            selected_resources_valid: true,
+            admitted_resources_valid: true,
+            new_compatibility_tag: 99u64,
+            source_claim_count: 1u64,
+            source_claims_match_expected: true,
+            destination_claim_count: 1u64,
+            destination_claims_match_expected: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(reloc_overlap.status == |run_ops|::RUN_STATUS_REJECTED && reloc_overlap.rejection_kind == |life|::REJECTION_INCOMPATIBLE_SUPPLY);
+}
