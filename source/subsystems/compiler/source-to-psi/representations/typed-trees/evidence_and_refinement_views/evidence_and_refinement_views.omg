@@ -323,3 +323,99 @@ public machine merge_bound_requirement_candidate(
         _ -> state
     }
 }
+
+public data MaskedHandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+    shadow_mask: u64;
+}
+
+public data MaskedInsertResult [copy] {
+    inserted: bool;
+    new_count: u64;
+}
+
+machine masked_handle_equal(
+    left: MaskedHandleKey,
+    right: MaskedHandleKey
+) -> bool
+    reaches none
+{
+    left.arena_index == right.arena_index && left.generation == right.generation && left.shadow_mask == right.shadow_mask
+}
+
+// Mirrors `evidence/proposition.rs::masked_handle_slot_hash`.
+public machine masked_handle_slot_hash(
+    key: MaskedHandleKey
+) -> u64
+    reaches none
+{
+    let low: u64 = key.arena_index as u64;
+    let generation_part: u64 = key.generation as u64;
+    let mixed_a: u64 = key.shadow_mask ^ (low << 17u64) ^ (low >> 7u64) ^ (generation_part << 29u64) ^ (generation_part >> 3u64);
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
+
+machine probe_masked_handle_slot(
+    occupied: @mutable [bool],
+    keys: @mutable [MaskedHandleKey],
+    table_len: u64,
+    slot_index: u64,
+    key: MaskedHandleKey,
+    remaining_probes: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires slot_index < table_len
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match occupied[slot_index] {
+                false -> {
+                    occupied[slot_index] = true;
+                    keys[slot_index] = key;
+                    true
+                },
+                true ->
+                    match masked_handle_equal(keys[slot_index], key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_masked_handle_slot(occupied, keys, table_len, next_slot, key, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `evidence/proposition.rs::SmallVisited::Overflow` open-addressed insertion.
+public machine insert_masked_handle_open(
+    occupied: @mutable [bool],
+    keys: @mutable [MaskedHandleKey],
+    table_len: u64,
+    current_count: u64,
+    key: MaskedHandleKey
+) -> MaskedInsertResult
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires current_count < table_len
+    ensures result.new_count <= current_count + 1u64
+    ensures result.new_count <= table_len
+    reaches none
+{
+    let start_slot: u64 = masked_handle_slot_hash(key) % table_len;
+    let inserted: bool = probe_masked_handle_slot(occupied, keys, table_len, start_slot, key, table_len);
+    match inserted {
+        true -> MaskedInsertResult { inserted: true, new_count: current_count + 1u64 },
+        false -> MaskedInsertResult { inserted: false, new_count: current_count }
+    }
+}

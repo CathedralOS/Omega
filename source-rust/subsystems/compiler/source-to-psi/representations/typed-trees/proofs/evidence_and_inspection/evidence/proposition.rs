@@ -110,6 +110,17 @@ fn type_reference_mentions_any(
 }
 
 const SMALL_VISITED_LIMIT: usize = 16;
+const SMALL_VISITED_OVERFLOW_INITIAL_SLOTS: usize = 64;
+
+#[inline]
+fn masked_handle_slot_hash(arena_index: u32, generation: u32, shadow_mask: u64) -> u64 {
+    let low = arena_index as u64;
+    let generation_part = generation as u64;
+    let mixed_a =
+        shadow_mask ^ (low << 17) ^ (low >> 7) ^ (generation_part << 29) ^ (generation_part >> 3);
+    let mixed_b = mixed_a ^ (mixed_a >> 33);
+    mixed_b ^ (mixed_b >> 16)
+}
 
 trait HandleOrder: Copy + Eq {
     fn order_key(self) -> (u32, u32);
@@ -134,7 +145,10 @@ enum SmallVisited<H: HandleOrder> {
         entries: [(H, u64); SMALL_VISITED_LIMIT],
         len: usize,
     },
-    Overflow(Vec<((u32, u32), u64)>),
+    Overflow {
+        slots: Vec<Option<((u32, u32), u64)>>,
+        count: usize,
+    },
 }
 
 impl<H: HandleOrder> SmallVisited<H> {
@@ -143,6 +157,37 @@ impl<H: HandleOrder> SmallVisited<H> {
             entries: [(empty, 0); SMALL_VISITED_LIMIT],
             len: 0,
         }
+    }
+
+    fn insert_into_slots(slots: &mut [Option<((u32, u32), u64)>], key: ((u32, u32), u64)) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = (masked_handle_slot_hash(key.0.0, key.0.1, key.1) as usize) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(key);
+                    return true;
+                }
+                Some(existing) if existing == key => return false,
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash_slots(slots: &mut Vec<Option<((u32, u32), u64)>>, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry in slots.drain(..).flatten() {
+            let mut slot_index =
+                (masked_handle_slot_hash(entry.0.0, entry.0.1, entry.1) as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry);
+        }
+        *slots = next_slots;
     }
 
     fn insert(&mut self, handle: H, mask: u64) -> bool {
@@ -158,23 +203,34 @@ impl<H: HandleOrder> SmallVisited<H> {
                     *len += 1;
                     return true;
                 }
-                let mut overflow = Vec::with_capacity(*len + 1);
+                let mut slots = vec![None; SMALL_VISITED_OVERFLOW_INITIAL_SLOTS];
+                let mut count = 0usize;
                 for &(existing_handle, existing_mask) in &entries[..*len] {
-                    overflow.push((existing_handle.order_key(), existing_mask));
+                    if Self::insert_into_slots(
+                        &mut slots,
+                        (existing_handle.order_key(), existing_mask),
+                    ) {
+                        count += 1;
+                    }
                 }
-                overflow.push(key);
-                overflow.sort_unstable();
-                overflow.dedup();
-                *self = Self::Overflow(overflow);
-                true
+                let inserted = Self::insert_into_slots(&mut slots, key);
+                if inserted {
+                    count += 1;
+                }
+                *self = Self::Overflow { slots, count };
+                inserted
             }
-            Self::Overflow(overflow) => match overflow.binary_search(&key) {
-                Ok(_) => false,
-                Err(pos) => {
-                    overflow.insert(pos, key);
-                    true
+            Self::Overflow { slots, count } => {
+                if (*count + 1) * 2 > slots.len() {
+                    let next_len = slots.len() * 2;
+                    Self::rehash_slots(slots, next_len);
                 }
-            },
+                let inserted = Self::insert_into_slots(slots, key);
+                if inserted {
+                    *count += 1;
+                }
+                inserted
+            }
         }
     }
 }
@@ -925,3 +981,37 @@ fn render_expression(
 }
 #[cfg(test)]
 mod proof_label_tests;
+
+#[cfg(test)]
+mod small_visited_open_set_tests {
+    use super::{SMALL_VISITED_LIMIT, SmallVisited};
+    use crate::source_state::expression::ExpressionHandle;
+    use arena::Handle;
+
+    #[test]
+    fn small_visited_spills_from_inline_to_open_addressed_table_and_rehashes() {
+        let mut visited = SmallVisited::new(ExpressionHandle::invalid());
+        for i in 1..=(SMALL_VISITED_LIMIT as u32) {
+            let handle: ExpressionHandle = Handle::from_parts(i, 1);
+            assert!(visited.insert(handle, 0b101));
+            assert!(!visited.insert(handle, 0b101));
+        }
+        assert!(matches!(visited, SmallVisited::Inline { .. }));
+        // Spill into open-addressed table and force rehashes beyond 64 slots.
+        for i in 1..=80u32 {
+            let handle: ExpressionHandle = Handle::from_parts(i, 2);
+            assert!(visited.insert(handle, (i as u64) & 0xF));
+            assert!(!visited.insert(handle, (i as u64) & 0xF));
+        }
+        assert!(matches!(
+            visited,
+            SmallVisited::Overflow { count, ref slots } if count == SMALL_VISITED_LIMIT + 80 && slots.len() >= 256
+        ));
+        // Previously inserted inline entries remain deduplicated after spill and rehash.
+        for i in 1..=(SMALL_VISITED_LIMIT as u32) {
+            let handle: ExpressionHandle = Handle::from_parts(i, 1);
+            assert!(!visited.insert(handle, 0b101));
+            assert!(visited.insert(handle, 0b111));
+        }
+    }
+}
