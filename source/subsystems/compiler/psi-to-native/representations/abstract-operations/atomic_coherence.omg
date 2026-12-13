@@ -563,30 +563,54 @@ public machine compute_reaching_writes(
 // Residency edge verification (`residency_edge_violation`)
 // =========================================================================
 
-data EventLookup [copy] {
-    count: u64;
-    found_idx: u64;
+// A one-based handle names the unique writer. Zero means absent or ambiguous.
+// Only the first lookup needs to establish order for an increasing run of claims.
+data EventCursor [copy] {
+    handle: u64;
+    ordered: bool;
 }
 
-machine find_event_by_op(
+machine find_unique_event(
     events: @[AtomicEventInfo],
     claimed: u32,
-    idx: u64,
-    count: u64,
-    found_idx: u64
-) -> EventLookup
-    requires idx <= events.length && count <= idx && found_idx <= events.length
-    ensures result.found_idx <= events.length
-    terminates by events.length - idx
-{
-    transition idx < events.length {
-        true -> {
-            match events[idx].psi_operation == claimed {
-                true -> find_event_by_op(events, claimed, idx + 1u64, count + 1u64, idx),
-                _ -> find_event_by_op(events, claimed, idx + 1u64, count, found_idx)
-            }
-        },
-        _ -> EventLookup { count: count, found_idx: found_idx }
+    previous: EventCursor,
+    more_writes: bool
+) -> EventCursor {
+    transition {
+        claimed == 0u32 -> EventCursor { .. },
+        previous.ordered && previous.handle <= events.length -> scan(events, claimed, previous.handle, true, 0u64, true),
+        _ -> scan(events, claimed, 0u64, false, 0u64, more_writes && previous.handle == 0u64)
+    }
+
+    machine scan(
+        events: @[AtomicEventInfo],
+        claimed: u32,
+        index: u64,
+        resume: bool,
+        handle: u64,
+        ordered: bool
+    ) -> EventCursor
+        requires index <= events.length
+        terminates by events.length - index
+    {
+        transition index < events.length {
+            true -> {
+                let operation: u32 = events[index].psi_operation;
+                transition {
+                    resume && operation > claimed -> EventCursor { handle: handle, ordered: true },
+                    operation == claimed && handle != 0u64 -> EventCursor { .. },
+                    _ -> {
+                        let found: u64 = match operation == claimed {
+                            true -> index + 1u64,
+                            _ -> handle
+                        };
+                        let in_order: bool = ordered && (resume || index == 0u64 || events[index - 1u64].psi_operation <= operation);
+                        scan(events, claimed, index + 1u64, resume, found, in_order)
+                    }
+                }
+            },
+            _ -> EventCursor { handle: handle, ordered: ordered }
+        }
     }
 }
 
@@ -599,17 +623,16 @@ data ClaimedWriteResult [copy] {
 
 machine resolve_claimed_write(
     events: @[AtomicEventInfo],
-    claimed: u32,
+    handle: u64,
     reader_location: u32,
     reached: @[ReachingWrite; 32],
     reached_count: u64
 ) -> ClaimedWriteResult
     requires reached_count <= MAX_REACHED
 {
-    let lookup: EventLookup = find_event_by_op(events, claimed, 0u64, 0u64, 0u64);
-    match claimed != 0u32 && lookup.count == 1u64 && lookup.found_idx < events.length {
+    match handle != 0u64 && handle <= events.length {
         true -> {
-            let event: AtomicEventInfo = events[lookup.found_idx];
+            let event: AtomicEventInfo = events[handle - 1u64];
             let target: ReachingWrite = ReachingWrite {
                 kind: WRITE_ATOMIC,
                 block_or_op: event.block_idx,
@@ -663,7 +686,7 @@ machine check_path_alternatives(
     requires reached_count <= MAX_REACHED
 {
     transition sources.length >= 2u64 && sources_strictly_sorted(sources, 0u64) {
-        true -> check_coverage(sources, 0u64, events, reader_location, reached, reached_count, 0u64, false),
+        true -> check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, 0u64, false),
         _ -> VIOL_INVALID_PATH_ALTERNATIVES
     }
 
@@ -671,6 +694,7 @@ machine check_path_alternatives(
         sources: @[AtomicResidencySource],
         index: u64,
         events: @[AtomicEventInfo],
+        cursor: EventCursor,
         reader_location: u32,
         reached: @[ReachingWrite; 32],
         reached_count: u64,
@@ -683,8 +707,15 @@ machine check_path_alternatives(
         transition index < sources.length {
             true -> {
                 let source: AtomicResidencySource = sources[index];
+                let writer: EventCursor = match source.kind == SOURCE_WRITE {
+                    true -> {
+                        let more_writes: bool = index + 1u64 < sources.length && sources[index + 1u64].kind == SOURCE_WRITE;
+                        find_unique_event(events, source.operation, cursor, more_writes)
+                    },
+                    _ -> cursor
+                };
                 let claim: ClaimedWriteResult = match source.kind == SOURCE_WRITE {
-                    true -> resolve_claimed_write(events, source.operation, reader_location, reached, reached_count),
+                    true -> resolve_claimed_write(events, writer.handle, reader_location, reached, reached_count),
                     _ -> {
                         let kind: u8 = match source.kind == SOURCE_INITIAL {
                             true -> WRITE_INITIAL,
@@ -703,6 +734,7 @@ machine check_path_alternatives(
                             sources,
                             index + 1u64,
                             events,
+                            writer,
                             reader_location,
                             reached,
                             reached_count,
@@ -771,7 +803,8 @@ public machine residency_edge_violation(
             }
         },
         edge.kind == EDGE_WRITE -> {
-            let claim: ClaimedWriteResult = resolve_claimed_write(events, edge.operation, reader_location, @workspace.reached, reached_count);
+            let writer: EventCursor = find_unique_event(events, edge.operation, EventCursor { .. }, false);
+            let claim: ClaimedWriteResult = resolve_claimed_write(events, writer.handle, reader_location, @workspace.reached, reached_count);
             transition {
                 claim.violation != VIOL_NONE -> claim.violation,
                 !writer_precedes_reader(claim, reader_block, reader_position, dominance, block_count) -> VIOL_NOT_HAPPENS_BEFORE,

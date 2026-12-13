@@ -115,6 +115,9 @@ public machine test_linear_write_read_and_overwritten_refusal(
         alt_count: 0u64
     };
     require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_ok, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    let missing_id: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_WRITE, .. };
+    let invalid: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { position: 1u32, location_id: 1u32, joins_modification_order: true,.. }];
+    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, missing_id, @invalid[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_UNRESOLVED);
 
     // Claiming overwritten write op=10 fails with VIOL_OVERWRITTEN.
     let edge_stale: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
@@ -279,6 +282,41 @@ public machine test_residency_claim_order_and_exact_coverage(
         |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 99u32 }
     ];
     require_ok(check(@buffers.ws, 2u64, @events[..], @unresolved[..]) == |ac|::VIOL_UNRESOLVED);
+
+    // Claims increase by operation ID even when writer positions run backwards.
+    buffers.ws.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 1u32 };
+    let first: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo {
+        psi_operation: 2u32,
+        position: 1u32,
+        location_id: 1u32,
+        joins_modification_order: true,
+        ..
+    };
+    let middle: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo { psi_operation: 3u32, .. };
+    let last: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo {
+        psi_operation: 4u32,
+        location_id: 1u32,
+        joins_modification_order: true,
+        ..
+    };
+    let claims: [|ac|::AtomicResidencySource; 2] = [
+        writer,
+        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 4u32 }
+    ];
+    let ordered: [|ac|::AtomicEventInfo; 6] = [first, first, middle, middle, last, last];
+    require_ok(check(@buffers.ws, 2u64, @ordered[1..5], @claims[..]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.ws, 2u64, @ordered[0..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.ws, 2u64, @ordered[1..6], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.ws, 2u64, @ordered[2..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.ws, 2u64, @ordered[1..4], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    let beyond: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo { psi_operation: 5u32, .. };
+    let gap: [|ac|::AtomicEventInfo; 2] = [first, beyond];
+    require_ok(check(@buffers.ws, 2u64, @gap[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    let interior: [|ac|::AtomicEventInfo; 3] = [first, last, beyond];
+    require_ok(check(@buffers.ws, 2u64, @interior[..], @claims[..]) == |ac|::VIOL_NONE);
+    let unordered: [|ac|::AtomicEventInfo; 4] = [last, middle, first, last];
+    require_ok(check(@buffers.ws, 2u64, @unordered[0..3], @claims[..]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.ws, 2u64, @unordered[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
 
     // A 33rd distinct claim must remain visible even when all 32 slots match.
     mutable effects: [|ac|::AtomicResidencySource; 33];

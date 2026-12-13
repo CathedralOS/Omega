@@ -752,6 +752,14 @@ fn is_strictly_ascending<T: Ord>(values: &[T]) -> bool {
     values.windows(2).all(|pair| pair[0] < pair[1])
 }
 
+#[derive(Clone, Copy)]
+struct AtomicEventInfo<'a> {
+    psi_operation: OperationId,
+    block: BlockId,
+    position: usize,
+    event: &'a AbstractAtomicEvent,
+}
+
 pub fn happens_before_atomic_coherence_violation(
     blocks: &[(BlockId, Vec<&AbstractOperation>)],
     predecessors: &[(BlockId, Vec<BlockId>)],
@@ -794,7 +802,7 @@ pub fn happens_before_atomic_coherence_violation(
         predecessor_index.sort_unstable_by_key(|(block, _)| *block);
     }
 
-    let mut events: Vec<(OperationId, (BlockId, usize, &AbstractAtomicEvent))> = Vec::new();
+    let mut events = Vec::new();
     for &(block, operations) in &block_index {
         for (operation_index, operation) in operations.iter().enumerate() {
             if let AbstractOperation::AtomicEvent {
@@ -803,12 +811,17 @@ pub fn happens_before_atomic_coherence_violation(
                 ..
             } = *operation
             {
-                events.push((*psi_operation, (block, operation_index, event)));
+                events.push(AtomicEventInfo {
+                    psi_operation: *psi_operation,
+                    block,
+                    position: operation_index,
+                    event,
+                });
             }
         }
     }
-    if events.len() > 1 && !events.is_sorted_by_key(|(operation, _)| *operation) {
-        events.sort_unstable_by_key(|(operation, _)| *operation);
+    if !events.is_sorted_by_key(|row| row.psi_operation) {
+        events.sort_unstable_by_key(|row| row.psi_operation);
     }
 
     let mut scratch = ReachingWritesScratch::default();
@@ -1071,7 +1084,7 @@ fn residency_edge_violation(
     edge: &AtomicResidencyEdge,
     block: BlockId,
     index: usize,
-    events: &[(OperationId, (BlockId, usize, &AbstractAtomicEvent))],
+    events: &[AtomicEventInfo<'_>],
     scratch: &mut ReachingWritesScratch,
     block_dominates: &impl Fn(BlockId, BlockId) -> bool,
 ) -> Option<AtomicEdgeViolation> {
@@ -1082,20 +1095,25 @@ fn residency_edge_violation(
     // A claimed write must name one atomic write in this location's
     // modification order that reaches the edge.
     let claimed_write = |claimed: OperationId| {
-        let start = events.partition_point(|(operation, _)| *operation < claimed);
-        let end = start + events[start..].partition_point(|(operation, _)| *operation <= claimed);
-        let [(_, (writer, position, resolved))] = &events[start..end] else {
+        // At the lower bound only the next row can make a match ambiguous.
+        let start = events.partition_point(|row| row.psi_operation < claimed);
+        let Some((writer, rest)) = events[start..].split_first() else {
             return Err(AtomicEdgeViolation::Unresolved { claimed });
         };
-        if !resolved.joins_modification_order()
-            || (resolved.location() != Some(location)
+        if writer.psi_operation != claimed
+            || rest.first().is_some_and(|row| row.psi_operation == claimed)
+        {
+            return Err(AtomicEdgeViolation::Unresolved { claimed });
+        }
+        if !writer.event.joins_modification_order()
+            || (writer.event.location() != Some(location)
                 && reached
-                    .binary_search(&ReachingWrite::Atomic(*writer, *position))
+                    .binary_search(&ReachingWrite::Atomic(writer.block, writer.position))
                     .is_err())
         {
             return Err(AtomicEdgeViolation::OutsideModificationOrder { claimed });
         }
-        Ok((*writer, *position))
+        Ok((writer.block, writer.position))
     };
     match edge {
         AtomicResidencyEdge::PathAlternatives { sources } => {
