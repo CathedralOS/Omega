@@ -44,7 +44,7 @@ fn order(proposition: &Proposition, format: IeeeFloatFormat) -> Option<Order<'_>
 
 /// Directed order edges supplied by one IEEE comparison premise.
 /// `a == b` implies both `a <= b` and `b <= a` for every IEEE value (false for NaN).
-fn order_edges(proposition: &Proposition, format: IeeeFloatFormat) -> Vec<Order<'_>> {
+fn order_edges(proposition: &Proposition, format: IeeeFloatFormat) -> [Option<Order<'_>>; 2] {
     let Proposition::ScalarIeeeFloatComparison {
         kind,
         format: actual,
@@ -52,35 +52,41 @@ fn order_edges(proposition: &Proposition, format: IeeeFloatFormat) -> Vec<Order<
         right,
     } = proposition
     else {
-        return Vec::new();
+        return [None, None];
     };
     if *actual != format {
-        return Vec::new();
+        return [None, None];
     }
     match kind {
-        IeeeFloatComparisonKind::LessThan => vec![Order {
-            left,
-            right,
-            strict: true,
-        }],
-        IeeeFloatComparisonKind::LessOrEqual => vec![Order {
-            left,
-            right,
-            strict: false,
-        }],
-        IeeeFloatComparisonKind::Equal => vec![
-            Order {
+        IeeeFloatComparisonKind::LessThan => [
+            Some(Order {
+                left,
+                right,
+                strict: true,
+            }),
+            None,
+        ],
+        IeeeFloatComparisonKind::LessOrEqual => [
+            Some(Order {
                 left,
                 right,
                 strict: false,
-            },
-            Order {
+            }),
+            None,
+        ],
+        IeeeFloatComparisonKind::Equal => [
+            Some(Order {
+                left,
+                right,
+                strict: false,
+            }),
+            Some(Order {
                 left: right,
                 right: left,
                 strict: false,
-            },
+            }),
         ],
-        _ => Vec::new(),
+        _ => [None, None],
     }
 }
 
@@ -107,43 +113,95 @@ enum Step {
     Closed(Proposition),
 }
 
-struct Edge {
-    endpoint: ScalarTerm,
+struct DenseOrderEdge {
+    target_node: usize,
     strict: bool,
     step: Step,
 }
 
-struct OrderGraph {
-    entries: Vec<(ScalarTerm, Vec<Edge>)>,
+/// Flat dense-node CSR adjacency graph for positive IEEE order search.
+/// Mirrors `proofs/floats/ieee_float_order.omg` so graph construction avoids
+/// O(V^2) `Vec::insert` shifts and per-node heap vectors, and BFS tracks
+/// `(node, strict)` reachability in a flat `2 * node_count` bool table with
+/// zero term clones or binary searches inside the traversal loop.
+struct OrderGraph<'a> {
+    nodes: Vec<&'a ScalarTerm>,
+    edge_offsets: Vec<usize>,
+    edges: Vec<DenseOrderEdge>,
 }
 
-impl OrderGraph {
-    fn new() -> Self {
+impl<'a> OrderGraph<'a> {
+    fn from_raw_edges(raw_edges: Vec<(&'a ScalarTerm, &'a ScalarTerm, bool, Step)>) -> Self {
+        if raw_edges.is_empty() {
+            return Self {
+                nodes: Vec::new(),
+                edge_offsets: Vec::new(),
+                edges: Vec::new(),
+            };
+        }
+        let mut nodes = Vec::with_capacity(raw_edges.len() * 2);
+        for &(from, to, _, _) in &raw_edges {
+            nodes.push(from);
+            nodes.push(to);
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+
+        let node_count = nodes.len();
+        let mut indexed_edges = Vec::with_capacity(raw_edges.len());
+        let mut out_degrees = vec![0usize; node_count];
+        for (from, to, strict, step) in raw_edges {
+            let from_node = nodes
+                .binary_search(&from)
+                .expect("edge source endpoint interned");
+            let target_node = nodes
+                .binary_search(&to)
+                .expect("edge target endpoint interned");
+            out_degrees[from_node] += 1;
+            indexed_edges.push((from_node, target_node, strict, step));
+        }
+
+        let mut edge_offsets = Vec::with_capacity(node_count + 1);
+        let mut running_offset = 0usize;
+        for &degree in &out_degrees {
+            edge_offsets.push(running_offset);
+            running_offset += degree;
+        }
+        edge_offsets.push(running_offset);
+
+        let mut edges: Vec<Option<DenseOrderEdge>> = (0..running_offset).map(|_| None).collect();
+        let mut write_cursors = edge_offsets[..node_count].to_vec();
+        for (from_node, target_node, strict, step) in indexed_edges {
+            let write_pos = write_cursors[from_node];
+            edges[write_pos] = Some(DenseOrderEdge {
+                target_node,
+                strict,
+                step,
+            });
+            write_cursors[from_node] = write_pos + 1;
+        }
+        let edges = edges
+            .into_iter()
+            .map(|slot| slot.expect("CSR slot filled"))
+            .collect();
+
         Self {
-            entries: Vec::new(),
+            nodes,
+            edge_offsets,
+            edges,
         }
     }
 
-    fn push_edge(&mut self, left: ScalarTerm, edge: Edge) {
-        match self.entries.binary_search_by(|(key, _)| key.cmp(&left)) {
-            Ok(pos) => self.entries[pos].1.push(edge),
-            Err(pos) => self.entries.insert(pos, (left, vec![edge])),
-        }
-    }
-
-    fn get(&self, left: &ScalarTerm) -> Option<&[Edge]> {
-        self.entries
-            .binary_search_by(|(key, _)| key.cmp(left))
-            .ok()
-            .map(|pos| self.entries[pos].1.as_slice())
+    fn node_index(&self, term: &ScalarTerm) -> Option<usize> {
+        self.nodes.binary_search(&term).ok()
     }
 }
 
-struct Reached {
-    endpoint: ScalarTerm,
+struct DenseReached {
+    node: usize,
     strict: bool,
     previous: Option<usize>,
-    steps: Vec<Step>,
+    edge_index: usize,
 }
 
 impl Prover<'_> {
@@ -182,20 +240,20 @@ impl Prover<'_> {
     fn ieee_chain_proof(
         &self,
         goal: &Proposition,
-        reached: &[Reached],
+        graph: &OrderGraph<'_>,
+        reached: &[DenseReached],
         mut parent: usize,
-        tail: &[Step],
+        final_edge_index: usize,
     ) -> ProofNode {
-        let mut groups = vec![tail];
+        let mut edge_indices = vec![final_edge_index];
         while let Some(previous) = reached[parent].previous {
-            groups.push(reached[parent].steps.as_slice());
+            edge_indices.push(reached[parent].edge_index);
             parent = previous;
         }
-        let premises = groups
+        let premises = edge_indices
             .into_iter()
             .rev()
-            .flat_map(|steps| steps.iter())
-            .map(|step| match step {
+            .map(|edge_index| match &graph.edges[edge_index].step {
                 Step::Fact(index) => self.facts[*index].proof_arc(&self.facts),
                 Step::Closed(proposition) => Arc::new(primitive(
                     proposition.clone(),
@@ -251,7 +309,7 @@ impl Prover<'_> {
             exact.sort_unstable_by(|left, right| left.0.cmp(right.0).then(right.1.cmp(&left.1)));
             exact.dedup_by(|left, right| left.0 == right.0);
         }
-        let graphs: Vec<(IeeeFloatFormat, OrderGraph)> = formats
+        let graphs: Vec<(IeeeFloatFormat, OrderGraph<'_>)> = formats
             .into_iter()
             .filter_map(|format| {
                 self.ieee_order_graph(format, &[])
@@ -338,7 +396,7 @@ impl Prover<'_> {
                     return Some(ex_falso(absurd, goal));
                 }
             }
-            for edge in order_edges(fact, *format) {
+            for edge in order_edges(fact, *format).into_iter().flatten() {
                 let endpoint = if matches!(edge.left, ScalarTerm::IeeeFloatLiteral(_)) {
                     edge.left
                 } else if matches!(edge.right, ScalarTerm::IeeeFloatLiteral(_)) {
@@ -386,44 +444,40 @@ impl Prover<'_> {
         None
     }
 
-    fn ieee_order_graph(
-        &self,
+    fn ieee_order_graph<'g>(
+        &'g self,
         format: IeeeFloatFormat,
-        extra_literals: &[&ScalarTerm],
-    ) -> Option<OrderGraph> {
-        let mut edges = OrderGraph::new();
-        let mut literals = Vec::new();
-        let mut record_literal = |term: &ScalarTerm| {
+        extra_literals: &[&'g ScalarTerm],
+    ) -> Option<OrderGraph<'g>> {
+        let mut raw_edges: Vec<(&'g ScalarTerm, &'g ScalarTerm, bool, Step)> = Vec::new();
+        let mut literals: Vec<&'g ScalarTerm> = Vec::new();
+        let mut record_literal = |term: &'g ScalarTerm| {
             if matches!(term, ScalarTerm::IeeeFloatLiteral(_)) {
-                literals.push(term.clone());
+                literals.push(term);
             }
         };
-        for term in extra_literals {
+        for &term in extra_literals {
             record_literal(term);
         }
         for (index, fact) in self.facts.iter().enumerate() {
-            for edge in order_edges(fact.proposition(), format) {
+            for edge in order_edges(fact.proposition(), format)
+                .into_iter()
+                .flatten()
+            {
                 record_literal(edge.left);
                 record_literal(edge.right);
-                edges.push_edge(
-                    edge.left.clone(),
-                    Edge {
-                        endpoint: edge.right.clone(),
-                        strict: edge.strict,
-                        step: Step::Fact(index),
-                    },
-                );
+                raw_edges.push((edge.left, edge.right, edge.strict, Step::Fact(index)));
             }
         }
         if literals.len() > 1 {
             if !literals.is_sorted() {
-                literals.sort();
+                literals.sort_unstable();
             }
             literals.dedup();
             // Sort only literals whose self-order the kernel decides. This excludes
             // NaNs without inventing a total IEEE order. Adjacent bridges suffice
             // for all literal bounds, avoiding a quadratic comparison table.
-            let mut literals: Vec<_> = literals
+            let mut literals: Vec<&'g ScalarTerm> = literals
                 .into_iter()
                 .filter(|term| self.ieee_literal_bridge(format, term, term).is_some())
                 .collect();
@@ -444,32 +498,18 @@ impl Prover<'_> {
                 });
                 for pair in literals.windows(2) {
                     let (proposition, strict) =
-                        self.ieee_literal_bridge(format, &pair[0], &pair[1])?;
-                    edges.push_edge(
-                        pair[0].clone(),
-                        Edge {
-                            endpoint: pair[1].clone(),
-                            strict,
-                            step: Step::Closed(proposition),
-                        },
-                    );
+                        self.ieee_literal_bridge(format, pair[0], pair[1])?;
+                    raw_edges.push((pair[0], pair[1], strict, Step::Closed(proposition)));
                     // Distinct presented zeros compare equal in either direction.
                     if !strict {
                         let (proposition, strict) =
-                            self.ieee_literal_bridge(format, &pair[1], &pair[0])?;
-                        edges.push_edge(
-                            pair[1].clone(),
-                            Edge {
-                                endpoint: pair[0].clone(),
-                                strict,
-                                step: Step::Closed(proposition),
-                            },
-                        );
+                            self.ieee_literal_bridge(format, pair[1], pair[0])?;
+                        raw_edges.push((pair[1], pair[0], strict, Step::Closed(proposition)));
                     }
                 }
             }
         }
-        Some(edges)
+        Some(OrderGraph::from_raw_edges(raw_edges))
     }
 
     pub(in crate::proofs::prove) fn ieee_float_order(
@@ -515,18 +555,7 @@ impl Prover<'_> {
                 right: right.clone(),
             }
         };
-        let mut graph: Vec<(&ScalarTerm, Vec<(&ScalarTerm, Step)>)> = Vec::new();
-        fn push_edge<'t>(
-            graph: &mut Vec<(&'t ScalarTerm, Vec<(&'t ScalarTerm, Step)>)>,
-            from: &'t ScalarTerm,
-            to: &'t ScalarTerm,
-            step: Step,
-        ) {
-            match graph.binary_search_by(|(key, _)| (*key).cmp(from)) {
-                Ok(pos) => graph[pos].1.push((to, step)),
-                Err(pos) => graph.insert(pos, (from, vec![(to, step)])),
-            }
-        }
+        let mut raw_edges: Vec<(&ScalarTerm, &ScalarTerm, bool, Step)> = Vec::new();
         let mut literals: Vec<&ScalarTerm> = [left, right]
             .into_iter()
             .filter(|term| matches!(term, ScalarTerm::IeeeFloatLiteral(_)))
@@ -540,8 +569,8 @@ impl Prover<'_> {
             } = fact.proposition()
                 && actual == format
             {
-                push_edge(&mut graph, left, right, Step::Fact(index));
-                push_edge(&mut graph, right, left, Step::Fact(index));
+                raw_edges.push((left, right, false, Step::Fact(index)));
+                raw_edges.push((right, left, false, Step::Fact(index)));
                 for term in [left, right] {
                     if matches!(term, ScalarTerm::IeeeFloatLiteral(_)) {
                         literals.push(term);
@@ -551,7 +580,7 @@ impl Prover<'_> {
         }
         if literals.len() > 1 {
             if !literals.is_sorted() {
-                literals.sort();
+                literals.sort_unstable();
             }
             literals.dedup();
             for (position, &first) in literals.iter().enumerate() {
@@ -564,51 +593,56 @@ impl Prover<'_> {
                     )
                     .is_ok()
                     {
-                        push_edge(&mut graph, first, second, Step::Closed(bridge.clone()));
-                        push_edge(&mut graph, second, first, Step::Closed(bridge));
+                        raw_edges.push((first, second, false, Step::Closed(bridge.clone())));
+                        raw_edges.push((second, first, false, Step::Closed(bridge)));
                     }
                 }
             }
         }
-        if graph.is_empty() {
+        if raw_edges.is_empty() {
             return None;
         }
-        // Breadth-first from `left`; each reached term keeps the step that
-        // reached it, so the chain reads from `left` to `right`.
-        let mut reached: Vec<(&ScalarTerm, Option<(&ScalarTerm, &Step)>)> = vec![(left, None)];
-        let mut pending = VecDeque::from([left]);
-        while let Some(current) = pending.pop_front() {
-            if current == right && current != left {
+        let graph = OrderGraph::from_raw_edges(raw_edges);
+        let left_node = graph.node_index(left)?;
+        let right_node = graph.node_index(right)?;
+
+        // Breadth-first from `left_node` over dense node indices; `parent[node]`
+        // records `(previous_node, edge_index)` so the chain reconstructs in O(path_len).
+        let mut visited = vec![false; graph.nodes.len()];
+        let mut parent: Vec<Option<(usize, usize)>> = vec![None; graph.nodes.len()];
+        visited[left_node] = true;
+        let mut pending = VecDeque::from([left_node]);
+        while let Some(current_node) = pending.pop_front() {
+            if current_node == right_node && current_node != left_node {
                 break;
             }
-            if let Ok(pos) = graph.binary_search_by(|(key, _)| (*key).cmp(current)) {
-                for (next, step) in &graph[pos].1 {
-                    if let Err(insert_at) = reached.binary_search_by(|(key, _)| (*key).cmp(next)) {
-                        reached.insert(insert_at, (*next, Some((current, step))));
-                        pending.push_back(*next);
-                    }
+            let edge_start = graph.edge_offsets[current_node];
+            let edge_end = graph.edge_offsets[current_node + 1];
+            for (offset, edge) in graph.edges[edge_start..edge_end].iter().enumerate() {
+                let next_node = edge.target_node;
+                if !visited[next_node] {
+                    visited[next_node] = true;
+                    parent[next_node] = Some((current_node, edge_start + offset));
+                    pending.push_back(next_node);
                 }
             }
         }
-        let mut steps = Vec::new();
-        let mut current = right;
-        while let Ok(pos) = reached.binary_search_by(|(key, _)| (*key).cmp(current)) {
-            let Some((previous, step)) = reached[pos].1 else {
-                break;
-            };
-            steps.push(step);
-            current = previous;
-            if current == left {
+        let mut edge_indices = Vec::new();
+        let mut current_node = right_node;
+        while let Some((previous_node, edge_index)) = parent[current_node] {
+            edge_indices.push(edge_index);
+            current_node = previous_node;
+            if current_node == left_node {
                 break;
             }
         }
-        if steps.is_empty() || current != left {
+        if edge_indices.is_empty() || current_node != left_node {
             return None;
         }
-        let premises = steps
+        let premises = edge_indices
             .into_iter()
             .rev()
-            .map(|step| match step {
+            .map(|edge_index| match &graph.edges[edge_index].step {
                 Step::Fact(index) => self.facts[*index].proof_arc(&self.facts),
                 Step::Closed(proposition) => Arc::new(primitive(
                     proposition.clone(),
@@ -619,50 +653,100 @@ impl Prover<'_> {
         Some(node(goal.clone(), ProofRule::IeeeFloatOrderChain(premises)))
     }
 
-    fn ieee_order_from_graph(&self, goal: &Proposition, edges: &OrderGraph) -> Option<ProofNode> {
+    fn ieee_order_from_graph(
+        &self,
+        goal: &Proposition,
+        graph: &OrderGraph<'_>,
+    ) -> Option<ProofNode> {
         let Proposition::ScalarIeeeFloatComparison { format, .. } = goal else {
             return None;
         };
         let desired = order(goal, *format)?;
-        let mut reached = vec![Reached {
-            endpoint: desired.left.clone(),
+        let start_node = graph.node_index(desired.left)?;
+        let target_node = graph.node_index(desired.right)?;
+        let mut reached = vec![DenseReached {
+            node: start_node,
             strict: false,
             previous: None,
-            steps: Vec::new(),
+            edge_index: 0,
         }];
-        let mut pending = VecDeque::from([0]);
-        let mut seen = vec![(desired.left.clone(), false)];
-        let clone_step = |step: &Step| match step {
-            Step::Fact(index) => Step::Fact(*index),
-            Step::Closed(proposition) => Step::Closed(proposition.clone()),
-        };
+        let mut pending = VecDeque::from([0usize]);
+        let mut seen = vec![false; graph.nodes.len() * 2];
+        seen[start_node * 2] = true;
         while let Some(position) = pending.pop_front() {
-            let Some(outgoing) = edges.get(&reached[position].endpoint) else {
-                continue;
-            };
-            for edge in outgoing {
-                let strict = reached[position].strict || edge.strict;
-                if edge.endpoint == *desired.right && (!desired.strict || strict) {
-                    let step = [clone_step(&edge.step)];
-                    return Some(self.ieee_chain_proof(goal, &reached, position, &step));
+            let current_node = reached[position].node;
+            let current_strict = reached[position].strict;
+            let edge_start = graph.edge_offsets[current_node];
+            let edge_end = graph.edge_offsets[current_node + 1];
+            for (offset, edge) in graph.edges[edge_start..edge_end].iter().enumerate() {
+                let edge_index = edge_start + offset;
+                let next_strict = current_strict || edge.strict;
+                if edge.target_node == target_node && (!desired.strict || next_strict) {
+                    return Some(
+                        self.ieee_chain_proof(goal, graph, &reached, position, edge_index),
+                    );
                 }
-                if let Err(pos) = seen.binary_search_by(|(endpoint, seen_strict)| {
-                    endpoint
-                        .cmp(&edge.endpoint)
-                        .then_with(|| seen_strict.cmp(&strict))
-                }) {
-                    seen.insert(pos, (edge.endpoint.clone(), strict));
-                    let next = reached.len();
-                    reached.push(Reached {
-                        endpoint: edge.endpoint.clone(),
-                        strict,
+                let seen_slot = edge.target_node * 2 + usize::from(next_strict);
+                if !seen[seen_slot] {
+                    seen[seen_slot] = true;
+                    let next_pos = reached.len();
+                    reached.push(DenseReached {
+                        node: edge.target_node,
+                        strict: next_strict,
                         previous: Some(position),
-                        steps: vec![clone_step(&edge.step)],
+                        edge_index,
                     });
-                    pending.push_back(next);
+                    pending.push_back(next_pos);
                 }
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarTerm, ScalarType, ValueId};
+
+    use super::{OrderGraph, Step};
+
+    fn float_var(raw: u64) -> ScalarTerm {
+        ScalarTerm::value(
+            ValueId::new(raw).expect("non-zero value id"),
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        )
+    }
+
+    #[test]
+    fn order_graph_csr_interns_sorted_nodes_and_preserves_outgoing_order() {
+        let a = float_var(3);
+        let b = float_var(1);
+        let c = float_var(2);
+
+        let graph = OrderGraph::from_raw_edges(vec![
+            (&a, &b, false, Step::Fact(10)),
+            (&b, &c, true, Step::Fact(20)),
+            (&a, &c, true, Step::Fact(30)),
+        ]);
+
+        assert_eq!(graph.nodes.len(), 3);
+        let a_id = graph.node_index(&a).expect("a interned");
+        let b_id = graph.node_index(&b).expect("b interned");
+        let c_id = graph.node_index(&c).expect("c interned");
+
+        let a_edges = &graph.edges[graph.edge_offsets[a_id]..graph.edge_offsets[a_id + 1]];
+        assert_eq!(a_edges.len(), 2);
+        assert_eq!(a_edges[0].target_node, b_id);
+        assert!(!a_edges[0].strict);
+        assert_eq!(a_edges[1].target_node, c_id);
+        assert!(a_edges[1].strict);
+
+        let b_edges = &graph.edges[graph.edge_offsets[b_id]..graph.edge_offsets[b_id + 1]];
+        assert_eq!(b_edges.len(), 1);
+        assert_eq!(b_edges[0].target_node, c_id);
+        assert!(b_edges[0].strict);
+
+        let c_edges = &graph.edges[graph.edge_offsets[c_id]..graph.edge_offsets[c_id + 1]];
+        assert!(c_edges.is_empty());
     }
 }
