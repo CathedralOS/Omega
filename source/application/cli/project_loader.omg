@@ -2612,7 +2612,7 @@ public machine load_project_from_disk(
         terminates?
     {
         // Retain the chosen name before Product files reuse the Build buffer.
-        match chain_depth == 0 && info.is_application && !info.has_interp_entry && info.app_name_l > 0 {
+        match chain_depth == 0 && (info.is_application || info.is_package) && !info.has_interp_entry && info.app_name_l > 0 {
             true -> {
                 let start: u64 = |pl_stm|::pool_copy_span_to_meta(pool, info.app_name_s, info.app_name_l);
                 pool.pkg_name_start[0] = start;

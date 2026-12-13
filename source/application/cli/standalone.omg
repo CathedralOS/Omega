@@ -2833,13 +2833,24 @@ public data PsiDestination [copy] {
     case Execution;
     case ExecutionWithLayouts;
     case Artifact;
+    case PackageArtifact;
 }
 
 public data PsiPublication {
-    artifact_requested: bool;
+    destination: PsiDestination;
     bytes: |pw_cod|::PsiBuffer;
     canonical: |pub_canon|::CanonicalStage03Module;
     layouts: NativeLayoutRetention;
+}
+
+machine requests_artifact(
+    destination: PsiDestination
+) -> bool {
+    match destination {
+        PsiDestination::Artifact -> true,
+        PsiDestination::PackageArtifact -> true,
+        _ -> false
+    }
 }
 
 public data NativeLayoutRetention {
@@ -2928,14 +2939,13 @@ public machine cli_publish_loaded_psi_scoped(
         PsiDestination::ExecutionWithLayouts -> true,
         _ -> false
     };
-    publication.artifact_requested = match destination {
-        PsiDestination::Artifact -> {
+    publication.destination = destination;
+    match requests_artifact(destination) {
+        true -> {
             |pub_canon|::canonical_stage03_init(@mutable publication.canonical);
-            true
         },
         _ -> {
             publication.canonical.ok = false;
-            false
         }
     };
     match publication.layouts.enabled {
@@ -3249,7 +3259,7 @@ public machine cli_publish_loaded_psi_scoped(
         let ok: bool = match {
             !do_emit -> true,
             !optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) -> false,
-            !publication.artifact_requested -> |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
+            !requests_artifact(publication.destination) -> |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
             _ -> {
                 // Stage 03 seals the body against the exact checker providers.
                 // Its failure is sticky. Finish checking the remaining source
@@ -3467,9 +3477,17 @@ public machine cli_publish_loaded_psi_scoped(
     ) -> bool
         terminates?
     {
+        // A package can declare a machine named main without selecting it.
+        // Only an explicit machine inspection gives a package an entry.
+        let package_only: bool = match publication.destination {
+            PsiDestination::PackageArtifact -> true,
+            _ -> false
+        };
         transition {
-            entry == 0 || !program.ok -> false,
-            publication.artifact_requested -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
+            !program.ok -> false,
+            package_only -> encode_artifact(@mutable publication.canonical, 0, @mutable publication.bytes),
+            entry == 0 -> false,
+            requests_artifact(publication.destination) -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
             _ -> {
                 module.entry_machine_id = entry;
                 |psi_wire|::prepare_execution(program, module)
