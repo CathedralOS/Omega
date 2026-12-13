@@ -4316,6 +4316,29 @@ machine check_unsigned_distance_endpoints(
     require_true(!compile_and_check_mono(growing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_difference_endpoints(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let slice_add: @[u8] = "machine receive(n:@[u8],s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,s + d <= n.length {} machine send(n:@[u8],s:u64,e:u64) requires s < e, e <= n.length { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(compile_and_check_mono(slice_add, ts, prog, mono, ir, cs));
+    let scalar_reversed: @[u8] = "machine receive(n:u64,s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,d + s <= n {} machine send(n:u64,s:u64,e:u64) requires s < e, e <= n { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(compile_and_check_mono(scalar_reversed, ts, prog, mono, ir, cs));
+    let slice_strict: @[u8] = "machine receive(n:@[u8],s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,s + d < n.length {} machine send(n:@[u8],s:u64,e:u64) requires s < e, e <= n.length { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(!compile_and_check_mono(slice_strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let scalar_unsafe: @[u8] = "machine receive(n:u64,s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,s + d <= n {} machine send(n:u64,s:u64,e:u64) requires s < e { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(!compile_and_check_mono(scalar_unsafe, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let mismatch: @[u8] = "machine receive(n:u64,s:u64,e:u64,d:u64) requires d >= 2,d <= 10,s < 1000000000,s + d <= n {} machine send(n:u64,s:u64,e:u64) requires s < e, e <= n { let d:u64=e-s; match d>=3 && d<=10 && s<999999999 { true -> { receive(n,s+1,e,d); }, _ -> {} } }";
+    require_true(!compile_and_check_mono(mismatch, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_exact_unsigned_order(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

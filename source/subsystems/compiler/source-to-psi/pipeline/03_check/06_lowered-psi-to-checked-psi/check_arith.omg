@@ -68,6 +68,43 @@ machine slice_len_hi_if_sl(
     }
 }
 
+// For d = end - start, either endpoint identifies the other. Follow
+// copies of d through the existing SSA aliases, never through a new
+// read of the place that happened to contain it.
+machine difference_endpoint(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    difference: u64,
+    known: u64,
+    known_is_end: bool
+) -> u64 {
+    let origin: u64 = |crel|::value_alias_origin(cs, difference);
+    let def: u64 = match origin > 0 && origin < |psi|::MAX_VALS {
+        true -> ir.vals[origin].def_inst,
+        _ -> 0
+    };
+    transition def > 0 && def < |psi|::MAX_INSTS {
+        true -> {
+            let sub: |psi|::Inst = ir.insts[def];
+            let endpoint: u64 = match known_is_end {
+                true -> sub.arg0,
+                _ -> sub.arg1
+            };
+            transition sub.dst == origin && sub.op == |psi|::OP_SUB_TRAP && (sub.imm == |psi|::ARITH_EXACT || sub.imm == |psi|::ARITH_TRAP) && sub.arg0 > 0
+                    && sub.arg0 < |psi|::MAX_VALS && sub.arg1 > 0 && sub.arg1 < |psi|::MAX_VALS && (same_integer_value(ir, cs, known, endpoint)
+                    || (known_is_end && |crel|::same_val_source(ir, cs, known, endpoint))) {
+                true ->
+                    match known_is_end {
+                        true -> sub.arg1,
+                        _ -> sub.arg0
+                    },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine check_add_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -545,6 +582,12 @@ public machine check_add_inst(
         requires dst < |psi|::MAX_VALS
     {
         _ = |cint|::set_val_bounds(dst, rlo, rhi, cs);
+        let end: u64 = difference_endpoint(ir, cs, a1, a0, false);
+        let original: u64 = match end == 0 {
+            true -> difference_endpoint(ir, cs, a0, a1, false),
+            _ -> end
+        };
+        |crel|::record_val_alias(dst, original, cs);
         // A dominating bound on a larger constant offset already proves this edge.
         // Retaining the weaker edge can evict the bound needed by later operations.
         match lim_v > 0 && !|crel|::has_rel_le_direct(ir, cs, dst, lim_v) {
@@ -819,42 +862,11 @@ public machine check_sub_inst(
         requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
         _ = |cint|::set_val_bounds(dst, rlo, rhi, cs);
-        rec_inv_sub(ir, dst, a0, a1, cs);
+        let start: u64 = difference_endpoint(ir, cs, a1, a0, true);
+        |crel|::record_val_alias(dst, start, cs);
         transition lo1.neg == 0 {
             true -> rec_sub(dst, a0, lo1.mag >= 1, cs),
             _ -> true
-        }
-    }
-    machine rec_inv_sub(
-        ir: @|psi|::TerminalMachine,
-        dst: u64,
-        a0: u64,
-        a1: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
-    {
-        // Exact `a0 - (a0 - c) == c` (e.g. `s.length - (s.length - suf.length) == suf.length`).
-        let d1: u64 = ir.vals[a1].def_inst;
-        transition d1 > 0 && d1 < 1024 {
-            true -> chk_d1(ir, dst, a0, d1, cs),
-            _ -> {}
-        }
-        machine chk_d1(
-            ir: @|psi|::TerminalMachine,
-            dst: u64,
-            a0: u64,
-            d1: u64,
-            cs: @mutable |cst|::CheckState
-        )
-            requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, d1 < 1024
-        {
-            let i1: |psi|::Inst = ir.insts[d1];
-            let is_exact_sub: bool = i1.op == |psi|::OP_SUB_TRAP && i1.imm != |psi|::ARITH_WRAP && i1.imm != |psi|::ARITH_SAT;
-            match is_exact_sub && i1.arg0 > 0 && i1.arg0 < 1024 && i1.arg1 > 0 && i1.arg1 < 1024 && |crel|::same_val_source(ir, cs, a0, i1.arg0) {
-                true -> |crel|::record_val_alias(dst, i1.arg1, cs),
-                _ -> {}
-            };
         }
     }
     machine rec_sub(
