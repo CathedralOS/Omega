@@ -17,8 +17,7 @@ machine require_true(
     crashes? Trap
 {
     match value {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -161,6 +160,26 @@ public machine test_scalar_operand_types()
     require_true(!|body|::valid_leaf(@op, word, word));
 }
 
+// Rust export of tick with an explicit terminates? clause, SHA-256
+// 51d919a71057f8d1684193910eb431c8d63d0c076fb6884d194bb86977fd6655.
+// The same two slices differ only in the promise and both commitment copies.
+public machine test_rust_termination_opt_out()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable encoded: [u8; 466];
+    tick_bytes(@mutable encoded);
+    let commitment: [u8; 32] = "\xce\xae\x38\x5e\x80\x4a\xec\x24\xd1\x59\x10\x1f\x23\x54\x42\x56\x22\x14\xd8\xb7\xb9\x56\x70\xc2\x91\xb2\xf1\x40\x90\x63\xc1\xbf";
+    encoded[421] = 0;
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 28, @commitment[..]).ok);
+    // The embedded declaration must agree even when termination is optional.
+    require_true(!decode(@encoded[..]).ok);
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 296, @commitment[..]).ok);
+    let row: |body|::ScalarBodyResult = decode(@encoded[..]);
+    require_true(row.ok && row.next_offset == encoded.length && row.parameter_count == 1 && row.operation_count == 2);
+    require_true(row.result.id == 2 && row.result.scalar_type.width == 32);
+}
+
 public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -223,8 +242,8 @@ public machine test_checked_rust_machine()
     encoded[402] = 1;
     require_true(!decode(@encoded[..]).ok);
     encoded[402] = 0;
-    // Missing termination guarantee.
-    encoded[421] = 0;
+    // Only NoGuarantee (0) and Terminates (1) are assigned.
+    encoded[421] = 2;
     require_true(!decode(@encoded[..]).ok);
     encoded[421] = 1;
     // Nonempty postcondition list.
