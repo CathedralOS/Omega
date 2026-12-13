@@ -1015,7 +1015,11 @@ machine has_x64_word(
     terminates by 65536u64 - offset
 {
     transition offset <= 65532 && offset + 4 <= out.len {
-        true -> (|lp|::read_u32_le(@out.bytes[..], offset) & mask) == expected || has_x64_word(out, offset + 1, mask, expected),
+        true ->
+            match (|lp|::read_u32_le(@out.bytes[..], offset) & mask) == expected {
+                true -> true,
+                _ -> has_x64_word(out, offset + 1, mask, expected)
+            },
         _ -> false
     }
 }
