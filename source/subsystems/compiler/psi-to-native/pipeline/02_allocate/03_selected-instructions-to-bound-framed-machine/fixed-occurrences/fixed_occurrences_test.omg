@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -84,6 +83,78 @@ public machine test_fixed_component_tie_closure_and_dangling_tie()
     let bad_ops: [|fo|::OperandSpec; 1] = [|fo|::OperandSpec { operand_slot: 0u64, vreg: 10u64, access: |fo|::ACCESS_DEF, class_id: 0u64, has_fixed_view: false, fixed_view_id: 0u64, has_tied_to: true, tied_to_slot: 99u64, early_clobber: false }];
     let bad_st: u8 = |fo|::compute_fixed_component(@bad_ops[..], 0u64, 1u64, @mutable selected[..]);
     assert_true(bad_st == |fo|::ERR_CONSTRAINT_MISMATCH);
+
+    // Non-identity operand slot IDs with two separate tied components (one fixed, one unfixed).
+    let non_id_ops: [|fo|::OperandSpec; 5] = [
+        |fo|::OperandSpec {
+            operand_slot: 100u64,
+            vreg: 20u64,
+            access: |fo|::ACCESS_DEF,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: true,
+            tied_to_slot: 200u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 200u64,
+            vreg: 21u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: true,
+            tied_to_slot: 300u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 300u64,
+            vreg: 22u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view_id: 7u64,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 400u64,
+            vreg: 23u64,
+            access: |fo|::ACCESS_DEF,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: true,
+            tied_to_slot: 500u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 500u64,
+            vreg: 24u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false
+        }
+    ];
+    mutable non_id_selected: [bool; 5];
+    mutable parent_scratch: [u64; 5];
+    mutable fixed_scratch: [bool; 5];
+    let uf_st: u8 = |fo|::compute_fixed_component_union_find(
+        @non_id_ops[..],
+        0u64,
+        5u64,
+        @mutable non_id_selected[..],
+        @mutable parent_scratch[..],
+        @mutable fixed_scratch[..]
+    );
+    assert_true(uf_st == |fo|::OK);
+    assert_true(non_id_selected[0u64] && non_id_selected[1u64] && non_id_selected[2u64] && !non_id_selected[3u64] && !non_id_selected[4u64]);
 }
 
 public machine test_instruction_local_classification_rules()
@@ -155,7 +226,9 @@ public machine test_copy_carrier_selection_and_activation_owner()
         has_packed128: true,
         packed128_class: 1u64,
         has_packed256: true,
-        packed256_class: 2u64
+        packed256_class: 2u64,
+        has_packed512: true,
+        packed512_class: 3u64
     };
     let s64: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 0u64, |fo|::SCALAR_INT, true, 64u64);
     assert_true(s64.status == |fo|::OK && s64.copy_kind == |fo|::COPY_I64);
@@ -170,6 +243,8 @@ public machine test_copy_carrier_selection_and_activation_owner()
     assert_true(s_u128.status == |fo|::OK && s_u128.copy_kind == |fo|::COPY_PACKED128);
     let s_u256: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 2u64, |fo|::SCALAR_INT, true, 256u64);
     assert_true(s_u256.status == |fo|::OK && s_u256.copy_kind == |fo|::COPY_PACKED256);
+    let s_u512: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 3u64, |fo|::SCALAR_INT, true, 512u64);
+    assert_true(s_u512.status == |fo|::OK && s_u512.copy_kind == |fo|::COPY_PACKED512);
 
     // ActivationOwner preservation check.
     let owner_ok_op: |fo|::OperandSpec = |fo|::OperandSpec {

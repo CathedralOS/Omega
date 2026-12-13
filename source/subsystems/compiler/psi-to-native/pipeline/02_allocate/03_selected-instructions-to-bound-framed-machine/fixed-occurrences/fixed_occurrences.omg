@@ -20,6 +20,7 @@ public const COPY_I64: u8 = 1u8;
 public const COPY_FLOAT64: u8 = 2u8;
 public const COPY_PACKED128: u8 = 3u8;
 public const COPY_PACKED256: u8 = 4u8;
+public const COPY_PACKED512: u8 = 5u8;
 
 public const OK: u8 = 0u8;
 public const ERR_SOURCE_MISMATCH: u8 = 1u8;
@@ -60,6 +61,8 @@ public data CopyClassConfig [copy] {
     packed128_class: u64;
     has_packed256: bool;
     packed256_class: u64;
+    has_packed512: bool;
+    packed512_class: u64;
 }
 
 public data CopySelection [copy] {
@@ -108,6 +111,28 @@ machine find_operand_slot_step(
 data ComponentInitFlags [copy] {
     has_fixed: bool;
     has_tied: bool;
+    slots_are_identity: bool;
+}
+
+machine resolve_tied_slot(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    slots_are_identity: bool,
+    target_slot: u64
+) -> u64
+    requires start <= end
+    requires end <= operands.length
+    ensures result == NO_INDEX || (result >= start && result < end)
+{
+    match slots_are_identity {
+        true ->
+            match target_slot < end - start {
+                true -> start + target_slot,
+                false -> NO_INDEX
+            },
+        false -> find_operand_slot_step(operands, start, end, start, target_slot)
+    }
 }
 
 machine init_fixed_component_step(
@@ -117,7 +142,8 @@ machine init_fixed_component_step(
     operand_pos: u64,
     selected_out: @mutable [bool],
     has_fixed: bool,
-    has_tied: bool
+    has_tied: bool,
+    slots_are_identity: bool
 ) -> ComponentInitFlags
     requires start <= end
     requires end <= operands.length
@@ -126,11 +152,25 @@ machine init_fixed_component_step(
     terminates by end - operand_pos
 {
     match operand_pos < end {
-        false -> ComponentInitFlags { has_fixed: has_fixed, has_tied: has_tied },
+        false -> ComponentInitFlags {
+                has_fixed: has_fixed,
+                has_tied: has_tied,
+                slots_are_identity: slots_are_identity
+            },
         true -> {
             let op: OperandSpec = operands[operand_pos];
             selected_out[operand_pos] = op.has_fixed_view;
-            init_fixed_component_step(operands, start, end, operand_pos + 1u64, selected_out, has_fixed || op.has_fixed_view, has_tied || op.has_tied_to)
+            let slot_is_identity: bool = op.operand_slot == operand_pos - start;
+            init_fixed_component_step(
+                operands,
+                start,
+                end,
+                operand_pos + 1u64,
+                selected_out,
+                has_fixed || op.has_fixed_view,
+                has_tied || op.has_tied_to,
+                slots_are_identity && slot_is_identity
+            )
         }
     }
 }
@@ -139,6 +179,7 @@ machine validate_ties_only_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
+    slots_are_identity: bool,
     operand_pos: u64
 ) -> u8
     requires start <= end
@@ -151,13 +192,173 @@ machine validate_ties_only_step(
         true -> {
             let op: OperandSpec = operands[operand_pos];
             match op.has_tied_to {
-                false -> validate_ties_only_step(operands, start, end, operand_pos + 1u64),
+                false -> validate_ties_only_step(operands, start, end, slots_are_identity, operand_pos + 1u64),
                 true ->
-                    match find_operand_slot_step(operands, start, end, start, op.tied_to_slot) == NO_INDEX {
+                    match resolve_tied_slot(operands, start, end, slots_are_identity, op.tied_to_slot) == NO_INDEX {
                         true -> ERR_CONSTRAINT_MISMATCH,
-                        false -> validate_ties_only_step(operands, start, end, operand_pos + 1u64)
+                        false -> validate_ties_only_step(operands, start, end, slots_are_identity, operand_pos + 1u64)
                     }
             }
+        }
+    }
+}
+
+machine init_union_find_step(
+    selected: @[bool],
+    end: u64,
+    count: u64,
+    operand_pos: u64,
+    local_index: u64,
+    parent_links: @mutable [u64],
+    component_fixed: @mutable [bool]
+) -> u64
+    requires end <= selected.length
+    requires count <= parent_links.length
+    requires count <= component_fixed.length
+    requires operand_pos <= end
+    requires local_index <= count
+    terminates by end - operand_pos
+{
+    match operand_pos < end && local_index < count {
+        false -> local_index,
+        true -> {
+            parent_links[local_index] = local_index;
+            component_fixed[local_index] = selected[operand_pos];
+            init_union_find_step(selected, end, count, operand_pos + 1u64, local_index + 1u64, parent_links, component_fixed)
+        }
+    }
+}
+
+machine find_component_root_step(
+    parent_links: @mutable [u64],
+    count: u64,
+    node_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires count <= parent_links.length
+    requires node_index < count
+    ensures result < count
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> node_index,
+        false -> {
+            let parent_index: u64 = parent_links[node_index];
+            match parent_index == node_index || parent_index >= count {
+                true -> node_index,
+                false -> {
+                    let grandparent_index: u64 = parent_links[parent_index];
+                    let next_index: u64 = match grandparent_index < count {
+                        true -> {
+                            parent_links[node_index] = grandparent_index;
+                            grandparent_index
+                        },
+                        false -> parent_index
+                    };
+                    find_component_root_step(parent_links, count, next_index, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine union_tied_edges_step(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    count: u64,
+    slots_are_identity: bool,
+    operand_pos: u64,
+    local_index: u64,
+    parent_links: @mutable [u64],
+    component_fixed: @mutable [bool]
+) -> u8
+    requires start <= end
+    requires end <= operands.length
+    requires count <= parent_links.length
+    requires count <= component_fixed.length
+    requires operand_pos >= start && operand_pos <= end
+    requires local_index <= count
+    terminates by end - operand_pos
+{
+    match operand_pos < end && local_index < count {
+        false -> OK,
+        true -> {
+            let op: OperandSpec = operands[operand_pos];
+            match op.has_tied_to {
+                false ->
+                    union_tied_edges_step(
+                        operands,
+                        start,
+                        end,
+                        count,
+                        slots_are_identity,
+                        operand_pos + 1u64,
+                        local_index + 1u64,
+                        parent_links,
+                        component_fixed
+                    ),
+                true -> {
+                    let other_abs: u64 = resolve_tied_slot(operands, start, end, slots_are_identity, op.tied_to_slot);
+                    match other_abs == NO_INDEX {
+                        true -> ERR_CONSTRAINT_MISMATCH,
+                        false -> {
+                            let other_local: u64 = other_abs - start;
+                            match other_local < count {
+                                false -> ERR_CONSTRAINT_MISMATCH,
+                                true -> {
+                                    let root_left: u64 = find_component_root_step(parent_links, count, local_index, count);
+                                    let root_right: u64 = find_component_root_step(parent_links, count, other_local, count);
+                                    match root_left != root_right && root_left < component_fixed.length && root_right < parent_links.length && root_right < component_fixed.length {
+                                        true -> {
+                                            parent_links[root_right] = root_left;
+                                            component_fixed[root_left] = component_fixed[root_left] || component_fixed[root_right];
+                                        },
+                                        false -> {}
+                                    };
+                                    union_tied_edges_step(
+                                        operands,
+                                        start,
+                                        end,
+                                        count,
+                                        slots_are_identity,
+                                        operand_pos + 1u64,
+                                        local_index + 1u64,
+                                        parent_links,
+                                        component_fixed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_component_fixed_step(
+    end: u64,
+    count: u64,
+    operand_pos: u64,
+    local_index: u64,
+    parent_links: @mutable [u64],
+    component_fixed: @[bool],
+    selected_out: @mutable [bool]
+) -> u64
+    requires end <= selected_out.length
+    requires count <= parent_links.length
+    requires count <= component_fixed.length
+    requires operand_pos <= end
+    requires local_index <= count
+    terminates by end - operand_pos
+{
+    match operand_pos < end && local_index < count {
+        false -> local_index,
+        true -> {
+            let root: u64 = find_component_root_step(parent_links, count, local_index, count);
+            selected_out[operand_pos] = component_fixed[root];
+            apply_component_fixed_step(end, count, operand_pos + 1u64, local_index + 1u64, parent_links, component_fixed, selected_out)
         }
     }
 }
@@ -171,6 +372,7 @@ machine tie_closure_pass_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
+    slots_are_identity: bool,
     operand_pos: u64,
     selected: @mutable [bool],
     changed: bool
@@ -186,9 +388,9 @@ machine tie_closure_pass_step(
         true -> {
             let op: OperandSpec = operands[operand_pos];
             match op.has_tied_to {
-                false -> tie_closure_pass_step(operands, start, end, operand_pos + 1u64, selected, changed),
+                false -> tie_closure_pass_step(operands, start, end, slots_are_identity, operand_pos + 1u64, selected, changed),
                 true -> {
-                    let other: u64 = find_operand_slot_step(operands, start, end, start, op.tied_to_slot);
+                    let other: u64 = resolve_tied_slot(operands, start, end, slots_are_identity, op.tied_to_slot);
                     match other == NO_INDEX {
                         true -> ClosurePassResult { status: ERR_CONSTRAINT_MISMATCH, changed: false },
                         false ->
@@ -196,9 +398,9 @@ machine tie_closure_pass_step(
                                 true -> {
                                     selected[operand_pos] = true;
                                     selected[other] = true;
-                                    tie_closure_pass_step(operands, start, end, operand_pos + 1u64, selected, true)
+                                    tie_closure_pass_step(operands, start, end, slots_are_identity, operand_pos + 1u64, selected, true)
                                 },
-                                false -> tie_closure_pass_step(operands, start, end, operand_pos + 1u64, selected, changed)
+                                false -> tie_closure_pass_step(operands, start, end, slots_are_identity, operand_pos + 1u64, selected, changed)
                             }
                     }
                 }
@@ -211,6 +413,7 @@ machine tie_closure_loop_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
+    slots_are_identity: bool,
     selected: @mutable [bool],
     remaining_passes: u64
 ) -> u8
@@ -222,12 +425,12 @@ machine tie_closure_loop_step(
     match remaining_passes == 0u64 {
         true -> OK,
         false -> {
-            let pass: ClosurePassResult = tie_closure_pass_step(operands, start, end, start, selected, false);
+            let pass: ClosurePassResult = tie_closure_pass_step(operands, start, end, slots_are_identity, start, selected, false);
             match pass.status != OK {
                 true -> pass.status,
                 false ->
                     match pass.changed {
-                        true -> tie_closure_loop_step(operands, start, end, selected, remaining_passes - 1u64),
+                        true -> tie_closure_loop_step(operands, start, end, slots_are_identity, selected, remaining_passes - 1u64),
                         false -> OK
                     }
             }
@@ -235,7 +438,46 @@ machine tie_closure_loop_step(
     }
 }
 
-// 1:1 port of `fixed_occurrences.rs::append_fixed_component`.
+// O(K) union-find tied-operand fixed-component closure with caller-supplied scratch.
+// Mirrors `fixed_occurrences.rs::close_tied_fixed_components`.
+public machine compute_fixed_component_union_find(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    selected_out: @mutable [bool],
+    parent_scratch: @mutable [u64],
+    fixed_scratch: @mutable [bool]
+) -> u8
+    requires start <= end
+    requires end <= operands.length
+    requires end <= selected_out.length
+    requires end - start <= parent_scratch.length
+    requires end - start <= fixed_scratch.length
+{
+    let flags: ComponentInitFlags = init_fixed_component_step(operands, start, end, start, selected_out, false, false, true);
+    match !flags.has_tied {
+        true -> OK,
+        false ->
+            match !flags.has_fixed {
+                true -> validate_ties_only_step(operands, start, end, flags.slots_are_identity, start),
+                false -> {
+                    let count: u64 = end - start;
+                    let _i: u64 = init_union_find_step(@selected_out[..], end, count, start, 0u64, parent_scratch, fixed_scratch);
+                    let status: u8 = union_tied_edges_step(operands, start, end, count, flags.slots_are_identity, start, 0u64, parent_scratch, fixed_scratch);
+                    match status != OK {
+                        true -> status,
+                        false -> {
+                            let _a: u64 = apply_component_fixed_step(end, count, start, 0u64, parent_scratch, @fixed_scratch[..], selected_out);
+                            OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `fixed_occurrences.rs::append_fixed_component`:
+// uses stack union-find for up to 64 operands, falling back only above 64.
 public machine compute_fixed_component(
     operands: @[OperandSpec],
     start: u64,
@@ -246,14 +488,23 @@ public machine compute_fixed_component(
     requires end <= operands.length
     requires end <= selected_out.length
 {
-    let flags: ComponentInitFlags = init_fixed_component_step(operands, start, end, start, selected_out, false, false);
-    match !flags.has_tied {
-        true -> OK,
-        false ->
-            match !flags.has_fixed {
-                true -> validate_ties_only_step(operands, start, end, start),
-                false -> tie_closure_loop_step(operands, start, end, selected_out, end - start)
+    match end - start <= 64u64 {
+        true -> {
+            mutable parent_links: [u64; 64];
+            mutable component_fixed: [bool; 64];
+            compute_fixed_component_union_find(operands, start, end, selected_out, @mutable parent_links[..], @mutable component_fixed[..])
+        },
+        false -> {
+            let flags: ComponentInitFlags = init_fixed_component_step(operands, start, end, start, selected_out, false, false, true);
+            match !flags.has_tied {
+                true -> OK,
+                false ->
+                    match !flags.has_fixed {
+                        true -> validate_ties_only_step(operands, start, end, flags.slots_are_identity, start),
+                        false -> tie_closure_loop_step(operands, start, end, flags.slots_are_identity, selected_out, end - start)
+                    }
             }
+        }
     }
 }
 
@@ -409,7 +660,11 @@ public machine select_and_admit_copy(
                         false ->
                             match scalar_kind == SCALAR_INT && has_known_bits && bits == 256u64 && cfg.has_packed256 && reg_class == cfg.packed256_class {
                                 true -> COPY_PACKED256,
-                                false -> COPY_NONE
+                                false ->
+                                    match scalar_kind == SCALAR_INT && has_known_bits && bits == 512u64 && cfg.has_packed512 && reg_class == cfg.packed512_class {
+                                        true -> COPY_PACKED512,
+                                        false -> COPY_NONE
+                                    }
                             }
                     }
             }
@@ -426,7 +681,11 @@ public machine select_and_admit_copy(
                 false ->
                     match chosen == COPY_PACKED128 {
                         true -> scalar_kind == SCALAR_INT && has_known_bits && bits == 128u64,
-                        false -> scalar_kind == SCALAR_INT && has_known_bits && bits == 256u64
+                        false ->
+                            match chosen == COPY_PACKED256 {
+                                true -> scalar_kind == SCALAR_INT && has_known_bits && bits == 256u64,
+                                false -> scalar_kind == SCALAR_INT && has_known_bits && bits == 512u64
+                            }
                     }
             };
             match payload_ok {

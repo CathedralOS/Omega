@@ -303,16 +303,7 @@ fn rewrite_function(
                 .iter()
                 .map(|block| selected_instructions::terminator_instruction(&block.terminator)),
         ) {
-            for operand in &instruction.operands {
-                if let Some(tied) = operand.tied_to
-                    && !instruction
-                        .operands
-                        .iter()
-                        .any(|candidate| candidate.operand == tied)
-                {
-                    return Err(FixedOccurrencesError::ConstraintMismatch);
-                }
-            }
+            validate_tied_operands(instruction)?;
         }
         bounded_settlements(function)?;
         return Ok(None);
@@ -577,55 +568,192 @@ fn materialize(
     Ok((before, after))
 }
 
+enum OperandSlotLookup {
+    Dense(Vec<u32>),
+    Sorted(Vec<(u16, usize)>),
+}
+
+impl OperandSlotLookup {
+    fn build(operands: &[selected_instructions::SelectedOperand]) -> Self {
+        let max_slot = operands
+            .iter()
+            .map(|operand| operand.operand as usize)
+            .max()
+            .unwrap_or(0);
+        if max_slot <= 4096 && max_slot <= operands.len().saturating_mul(4).saturating_add(32) {
+            let mut slot_positions = vec![u32::MAX; max_slot + 1];
+            for (operand_index, operand) in operands.iter().enumerate() {
+                let slot = operand.operand as usize;
+                if slot_positions[slot] == u32::MAX {
+                    slot_positions[slot] = operand_index as u32;
+                }
+            }
+            Self::Dense(slot_positions)
+        } else {
+            let mut entries: Vec<(u16, usize)> = operands
+                .iter()
+                .enumerate()
+                .map(|(operand_index, operand)| (operand.operand, operand_index))
+                .collect();
+            entries.sort_unstable();
+            Self::Sorted(entries)
+        }
+    }
+
+    fn find(&self, target_slot: u16) -> Option<usize> {
+        match self {
+            Self::Dense(slot_positions) => slot_positions
+                .get(target_slot as usize)
+                .copied()
+                .filter(|&position| position != u32::MAX)
+                .map(|position| position as usize),
+            Self::Sorted(entries) => {
+                let position = entries.partition_point(|&(slot, _)| slot < target_slot);
+                entries
+                    .get(position)
+                    .filter(|&&(slot, _)| slot == target_slot)
+                    .map(|&(_, operand_index)| operand_index)
+            }
+        }
+    }
+}
+
+fn resolve_tied_operand_index(
+    operands: &[selected_instructions::SelectedOperand],
+    slots_are_identity: bool,
+    slot_lookup: &mut Option<OperandSlotLookup>,
+    target_slot: u16,
+) -> Result<usize, FixedOccurrencesError> {
+    if slots_are_identity {
+        let direct_index = target_slot as usize;
+        if direct_index < operands.len() {
+            return Ok(direct_index);
+        }
+        return Err(FixedOccurrencesError::ConstraintMismatch);
+    }
+    let lookup = slot_lookup.get_or_insert_with(|| OperandSlotLookup::build(operands));
+    lookup
+        .find(target_slot)
+        .ok_or(FixedOccurrencesError::ConstraintMismatch)
+}
+
+fn validate_tied_operands(instruction: &SelectedInstruction) -> Result<(), FixedOccurrencesError> {
+    let operands = &instruction.operands;
+    let mut has_tied = false;
+    let mut slots_are_identity = true;
+    for (operand_index, operand) in operands.iter().enumerate() {
+        has_tied |= operand.tied_to.is_some();
+        slots_are_identity &= operand.operand as usize == operand_index;
+    }
+    if !has_tied {
+        return Ok(());
+    }
+    let mut slot_lookup: Option<OperandSlotLookup> = None;
+    for operand in operands {
+        if let Some(tied_slot) = operand.tied_to {
+            resolve_tied_operand_index(operands, slots_are_identity, &mut slot_lookup, tied_slot)?;
+        }
+    }
+    Ok(())
+}
+
+fn find_component_root(parent_links: &mut [usize], mut operand_index: usize) -> usize {
+    while parent_links[operand_index] != operand_index {
+        let grandparent = parent_links[parent_links[operand_index]];
+        parent_links[operand_index] = grandparent;
+        operand_index = grandparent;
+    }
+    operand_index
+}
+
+fn close_tied_fixed_components(
+    operands: &[selected_instructions::SelectedOperand],
+    local_selected: &mut [bool],
+    slots_are_identity: bool,
+    parent_links: &mut [usize],
+    component_fixed: &mut [bool],
+) -> Result<(), FixedOccurrencesError> {
+    let operand_count = operands.len();
+    for operand_index in 0..operand_count {
+        parent_links[operand_index] = operand_index;
+        component_fixed[operand_index] = local_selected[operand_index];
+    }
+    let mut slot_lookup: Option<OperandSlotLookup> = None;
+    for (operand_index, operand) in operands.iter().enumerate() {
+        let Some(tied_slot) = operand.tied_to else {
+            continue;
+        };
+        let other_index =
+            resolve_tied_operand_index(operands, slots_are_identity, &mut slot_lookup, tied_slot)?;
+        let root_left = find_component_root(parent_links, operand_index);
+        let root_right = find_component_root(parent_links, other_index);
+        if root_left != root_right {
+            parent_links[root_right] = root_left;
+            component_fixed[root_left] |= component_fixed[root_right];
+        }
+    }
+    for (operand_index, selected_slot) in local_selected.iter_mut().enumerate() {
+        let root = find_component_root(parent_links, operand_index);
+        *selected_slot = component_fixed[root];
+    }
+    Ok(())
+}
+
 fn append_fixed_component(
     instruction: &SelectedInstruction,
     operand_selected: &mut Vec<bool>,
 ) -> Result<usize, FixedOccurrencesError> {
+    let operands = &instruction.operands;
     let start = operand_selected.len();
     let mut has_fixed = false;
     let mut has_tied = false;
-    for operand in &instruction.operands {
+    let mut slots_are_identity = true;
+    for (operand_index, operand) in operands.iter().enumerate() {
         let fixed = operand.fixed_view.is_some();
         has_fixed |= fixed;
         has_tied |= operand.tied_to.is_some();
+        slots_are_identity &= operand.operand as usize == operand_index;
         operand_selected.push(fixed);
     }
     if !has_tied {
         return Ok(start);
     }
-    let local = &mut operand_selected[start..];
     if !has_fixed {
-        for operand in &instruction.operands {
-            if let Some(tied) = operand.tied_to
-                && !instruction
-                    .operands
-                    .iter()
-                    .any(|candidate| candidate.operand == tied)
-            {
-                return Err(FixedOccurrencesError::ConstraintMismatch);
+        let mut slot_lookup: Option<OperandSlotLookup> = None;
+        for operand in operands {
+            if let Some(tied_slot) = operand.tied_to {
+                resolve_tied_operand_index(
+                    operands,
+                    slots_are_identity,
+                    &mut slot_lookup,
+                    tied_slot,
+                )?;
             }
         }
         return Ok(start);
     }
-    loop {
-        let mut changed = false;
-        for (index, operand) in instruction.operands.iter().enumerate() {
-            if let Some(tied) = operand.tied_to {
-                let other = instruction
-                    .operands
-                    .iter()
-                    .position(|candidate| candidate.operand == tied)
-                    .ok_or(FixedOccurrencesError::ConstraintMismatch)?;
-                if local[index] != local[other] {
-                    local[index] = true;
-                    local[other] = true;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
+    let local_selected = &mut operand_selected[start..];
+    let operand_count = operands.len();
+    if operand_count <= 32 {
+        let mut parent_links = [0usize; 32];
+        let mut component_fixed = [false; 32];
+        close_tied_fixed_components(
+            operands,
+            local_selected,
+            slots_are_identity,
+            &mut parent_links[..operand_count],
+            &mut component_fixed[..operand_count],
+        )?;
+    } else {
+        let mut parent_links = vec![0usize; operand_count];
+        let mut component_fixed = vec![false; operand_count];
+        close_tied_fixed_components(
+            operands,
+            local_selected,
+            slots_are_identity,
+            &mut parent_links,
+            &mut component_fixed,
+        )?;
     }
     Ok(start)
 }
@@ -1124,5 +1252,97 @@ fn copy(
     }
     instruction
 }
+#[cfg(test)]
+mod component_tests {
+    use super::*;
+    use register_model::{RegisterConstraintKey, RegisterViewId};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedOperand};
+
+    fn make_operand(
+        operand: u16,
+        fixed_view: Option<u16>,
+        tied_to: Option<u16>,
+    ) -> SelectedOperand {
+        SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(operand as u32),
+            access: RegisterOperandAccess::Use,
+            class: RegisterClassId(0),
+            fixed_view: fixed_view.map(RegisterViewId),
+            tied_to,
+            early_clobber: false,
+        }
+    }
+
+    fn make_instruction(operands: Vec<SelectedOperand>) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn append_fixed_component_closes_chained_and_non_identity_ties() {
+        // Non-identity operand slot ids: 100 -> 200 -> 300 (fixed), while 400 -> 500 stays unfixed.
+        let instruction = make_instruction(vec![
+            make_operand(100, None, Some(200)),
+            make_operand(200, None, Some(300)),
+            make_operand(300, Some(7), None),
+            make_operand(400, None, Some(500)),
+            make_operand(500, None, None),
+        ]);
+        let mut selected = Vec::new();
+        let start = append_fixed_component(&instruction, &mut selected).expect("valid ties");
+        assert_eq!(start, 0);
+        assert_eq!(selected, vec![true, true, true, false, false]);
+    }
+
+    #[test]
+    fn append_fixed_component_handles_heap_path_over_32_operands() {
+        let mut operands = Vec::new();
+        for slot in 0u16..40u16 {
+            let tied_to = if slot < 38 { Some(slot + 1) } else { None };
+            let fixed = (slot == 38).then_some(3);
+            operands.push(make_operand(slot, fixed, tied_to));
+        }
+        let instruction = make_instruction(operands);
+        let mut selected = Vec::new();
+        append_fixed_component(&instruction, &mut selected).expect("valid long chain");
+        assert_eq!(selected.len(), 40);
+        assert!(selected[..39].iter().all(|&flag| flag));
+        assert!(!selected[39]);
+    }
+
+    #[test]
+    fn append_fixed_component_rejects_dangling_tie_with_or_without_fixed() {
+        let unfixed = make_instruction(vec![make_operand(0, None, Some(99))]);
+        let mut selected = Vec::new();
+        assert_eq!(
+            append_fixed_component(&unfixed, &mut selected),
+            Err(FixedOccurrencesError::ConstraintMismatch)
+        );
+        assert_eq!(
+            validate_tied_operands(&unfixed),
+            Err(FixedOccurrencesError::ConstraintMismatch)
+        );
+
+        let fixed = make_instruction(vec![
+            make_operand(0, Some(1), None),
+            make_operand(1, None, Some(77)),
+        ]);
+        selected.clear();
+        assert_eq!(
+            append_fixed_component(&fixed, &mut selected),
+            Err(FixedOccurrencesError::ConstraintMismatch)
+        );
+    }
+}
+
 #[cfg(test)]
 mod width_tests;
