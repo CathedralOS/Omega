@@ -354,33 +354,29 @@ machine arg_starts_with_dash(
     }
 }
 
-machine parse_u64_span(
+machine parse_u64(
     buf: @[u8],
-    s: u64,
-    l: u64,
     out_val: @mutable u64
 ) -> bool {
     $out_val = 0;
-    transition l > 0 && l <= 20 && buf.length <= 4096 && s <= buf.length && l <= buf.length - s {
-        true -> walk(buf, s, l, 0, 0, out_val),
+    transition buf.length > 0 && buf.length <= 20 {
+        true -> walk(buf, 0, 0, out_val),
         _ -> false
     }
     machine walk(
         buf: @[u8],
-        s: u64,
-        l: u64,
         i: u64,
         acc: u64,
         out_val: @mutable u64
     ) -> bool
-        requires buf.length <= 4096, s <= buf.length, l <= buf.length - s, i <= l
-        terminates by l - i
+        requires i <= buf.length
+        terminates by buf.length - i
     {
-        transition i < l {
+        transition i < buf.length {
             true -> {
-                let c: u8 = buf[s + i];
+                let c: u8 = buf[i];
                 transition c >= 48 && c <= 57 && acc <= 1000000000000000000u64 {
-                    true -> walk(buf, s, l, i + 1, acc * 10 + ((c - 48) as u64), out_val),
+                    true -> walk(buf, i + 1, acc * 10 + ((c - 48) as u64), out_val),
                     _ -> false
                 }
             },
@@ -403,39 +399,20 @@ machine hex_nibble(
     }
 }
 
-machine is_hex64_span(
-    buf: @[u8],
-    s: u64,
-    l: u64
+machine is_hex64(
+    buf: @[u8]
 ) -> bool {
-    transition l == 64 && buf.length <= 4096 && s <= buf.length && 64 <= buf.length - s {
-        true -> walk(buf, s, 0),
-        _ -> false
-    }
+    buf.length == 64 && walk(buf, 0)
     machine walk(
         buf: @[u8],
-        s: u64,
         i: u64
     ) -> bool
-        requires buf.length <= 4096, s <= buf.length, 64 <= buf.length - s, i <= 64
-        terminates by ((64u64 - i) * 2u64 + 1u64)
+        requires buf.length == 64, i <= 64
+        terminates by 64 - i
     {
-        transition i < 64 {
-            true -> step(buf, s, i),
-            _ -> true
-        }
-    }
-    machine step(
-        buf: @[u8],
-        s: u64,
-        i: u64
-    ) -> bool
-        requires buf.length <= 4096, s <= buf.length, 64 <= buf.length - s, i < 64
-        terminates by ((64u64 - i) * 2u64)
-    {
-        transition hex_nibble(buf[s + i]) < 16 {
-            true -> walk(buf, s, i + 1),
-            _ -> false
+        transition i < 64 && hex_nibble(buf[i]) < 16 {
+            true -> walk(buf, i + 1),
+            _ -> i == 64
         }
     }
 }
@@ -493,7 +470,7 @@ machine arg_span_is_psi(
         av: @CliArgv,
         e: u64
     ) -> bool
-        requires e <= 2044
+        requires e <= ARG_BYTES - 4
     {
         let b0: u8 = av.buf[e];
         let b1: u8 = av.buf[e + 1] | 32;
@@ -775,7 +752,7 @@ machine try_compile_flag(
         requires ni < ARG_CAP
     {
         mutable v: u64 = 0;
-        let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
+        let ok: bool = parse_u64(argv_slice(av, ni), @mutable v);
         transition ok && v > 0 {
             true -> {
                 p.has_psi_work_budget = true;
@@ -984,9 +961,7 @@ machine try_psi_trust_flag(
     ) -> u8
         requires ni < ARG_CAP
     {
-        let s: u64 = av.arg_start[ni] as u64;
-        let l: u64 = av.arg_len[ni] as u64;
-        transition is_hex64_span(@av.buf[..], s, l) {
+        transition is_hex64(argv_slice(av, ni)) {
             true -> {
                 p.has_trusted_artifact = true;
                 p.trusted_start = av.arg_start[ni];
@@ -1014,7 +989,7 @@ machine try_psi_trust_flag(
         requires ni < ARG_CAP
     {
         mutable v: u64 = 0;
-        let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
+        let ok: bool = parse_u64(argv_slice(av, ni), @mutable v);
         transition ok {
             true -> {
                 p.has_max_psi_in = true;
@@ -1042,7 +1017,7 @@ machine try_psi_trust_flag(
         requires ni < ARG_CAP
     {
         mutable v: u64 = 0;
-        let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
+        let ok: bool = parse_u64(argv_slice(av, ni), @mutable v);
         transition ok {
             true -> {
                 p.has_max_psi_out = true;
@@ -1326,7 +1301,7 @@ machine try_batch_and_grant_flag(
         requires ni < ARG_CAP
     {
         mutable v: u64 = 0;
-        let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
+        let ok: bool = parse_u64(argv_slice(av, ni), @mutable v);
         transition ok && v > 0 {
             true -> {
                 p.network_max_datagram = v;
@@ -1340,7 +1315,7 @@ machine try_batch_and_grant_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        transition ni < 31 && ni + 1 < av.argc {
+        transition ni < ARG_CAP - 1 && ni + 1 < av.argc {
             true -> {
                 p.has_program_binding = true;
                 3
@@ -1398,7 +1373,7 @@ machine try_batch_and_grant_flag(
         requires ni < ARG_CAP
     {
         mutable v: u64 = 0;
-        let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
+        let ok: bool = parse_u64(argv_slice(av, ni), @mutable v);
         transition ok && v > 0 {
             true -> {
                 p.program_timeout_ms = v;
@@ -2098,60 +2073,13 @@ public machine cli_verify_saved_psi(
         s: u64,
         l: u64
     ) -> u8 {
-        transition l == 64 && s <= 1984 {
-            true -> cmp_hex(dig, av, s),
+        transition l == 64 && s <= ARG_BYTES - 64 {
+            true ->
+                match |pkey|::digest_matches_hex(dig, @av.buf[s..s + 64]) {
+                    true -> EXIT_COMPLETE,
+                    _ -> EXIT_REJECT
+                },
             _ -> EXIT_USAGE_ERROR
-        }
-    }
-    machine cmp_hex(
-        dig: |pkey|::Digest32,
-        av: @CliArgv,
-        s: u64
-    ) -> u8
-        requires s <= 1984
-    {
-        let mut_hex: [u8; 64] = copy_hex64(av, s);
-        transition |pkey|::digest_matches_hex(dig, @mut_hex[..]) {
-            true -> EXIT_COMPLETE,
-            _ -> EXIT_REJECT
-        }
-    }
-    machine copy_hex64(
-        av: @CliArgv,
-        s: u64
-    ) -> [u8; 64]
-        requires s <= 1984
-    {
-        mutable out: [u8; 64];
-        walk(av, s, @mutable out, 0);
-        out
-        machine walk(
-            av: @CliArgv,
-            s: u64,
-            out: @mutable [u8; 64],
-            i: u64
-        )
-            requires s <= 1984, i <= 64
-            terminates by ((64u64 - i) * 2u64 + 1u64)
-        {
-            transition i < 64 {
-                true -> step(av, s, out, i),
-                _ -> {}
-            }
-        }
-        machine step(
-            av: @CliArgv,
-            s: u64,
-            out: @mutable [u8; 64],
-            i: u64
-        )
-            requires s <= 1984, i < 64
-            terminates by ((64u64 - i) * 2u64)
-        {
-            out[i] = av.buf[s + i];
-            transition {
-                _ -> walk(av, s, out, i + 1)
-            }
         }
     }
 }

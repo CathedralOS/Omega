@@ -125,6 +125,11 @@ machine inventory_before_test_selection()
         @mutable plan
     ) == |command|::EXIT_COMPLETE && plan.build_inputs.count == 0 && !|command|::has_test_selectors(@plan));
 
+    // A saved artifact still rejects Build inputs beyond the old byte limit.
+    |command|::argv_reset(@mutable args);
+    |fix|::require_true(|command|::argv_push(@mutable args, "--check") && add_inputs(@mutable args, 0) && |command|::argv_push(@mutable args, "saved.psi")
+        && |command|::parse_spec_cli(@args, @mutable plan) == |command|::EXIT_USAGE_ERROR);
+
     machine add_inputs(
         args: @mutable |command|::CliArgv,
         i: u64
