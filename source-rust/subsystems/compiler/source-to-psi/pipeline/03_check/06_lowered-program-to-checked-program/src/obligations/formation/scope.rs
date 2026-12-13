@@ -54,32 +54,140 @@ pub(super) struct Value {
     pub(super) ty: ScalarType,
 }
 
+const PROVED_GOALS_INLINE_THRESHOLD: usize = 16;
+
+fn proved_goal_hash(goal: &Proposition) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(goal)
+}
+
+fn place_proved_goal_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = (hash as usize) & mask;
+    loop {
+        if slots[slot_position].is_none() {
+            slots[slot_position] = Some(entry_index);
+            return;
+        }
+        slot_position = (slot_position + 1) & mask;
+    }
+}
+
 #[derive(Clone, Default)]
-pub(super) struct ProvedGoals(Vec<Proposition>);
+pub(super) struct ProvedGoals {
+    entries: Vec<(u64, Proposition)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
 
 impl ProvedGoals {
+    fn find_entry_and_slot(&self, goal: &Proposition, hash: u64) -> Option<(usize, usize)> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(entry_hash, entry)| *entry_hash == hash && entry == goal)
+                .map(|entry_index| (entry_index, 0));
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, entry) = &self.entries[entry_index];
+            if *entry_hash == hash && entry == goal {
+                return Some((entry_index, slot_position));
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            place_proved_goal_slot(&mut slots, entry_hash, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
     pub(super) fn contains(&self, goal: &Proposition) -> bool {
-        self.0.binary_search(goal).is_ok()
+        if self.entries.is_empty() {
+            return false;
+        }
+        let hash = proved_goal_hash(goal);
+        self.find_entry_and_slot(goal, hash).is_some()
     }
 
     pub(super) fn insert(&mut self, goal: Proposition) -> bool {
-        match self.0.binary_search(&goal) {
-            Ok(_) => false,
-            Err(index) => {
-                self.0.insert(index, goal);
-                true
+        let hash = proved_goal_hash(&goal);
+        if self.find_entry_and_slot(&goal, hash).is_some() {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((hash, goal));
+        let entry_count = self.entries.len();
+        if entry_count > PROVED_GOALS_INLINE_THRESHOLD {
+            match self.slots.as_deref_mut() {
+                None => {
+                    let capacity = entry_count
+                        .saturating_mul(2)
+                        .max(PROVED_GOALS_INLINE_THRESHOLD * 2)
+                        .next_power_of_two();
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
+                    let capacity = slots.len().saturating_mul(2);
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) => {
+                    place_proved_goal_slot(slots, hash, entry_index);
+                }
             }
         }
+        true
     }
 
     pub(super) fn remove(&mut self, goal: &Proposition) -> bool {
-        match self.0.binary_search(goal) {
-            Ok(index) => {
-                self.0.remove(index);
-                true
-            }
-            Err(_) => false,
+        if self.entries.is_empty() {
+            return false;
         }
+        let hash = proved_goal_hash(goal);
+        let Some((entry_index, slot_position)) = self.find_entry_and_slot(goal, hash) else {
+            return false;
+        };
+        if let Some(slots) = self.slots.as_deref_mut() {
+            let mask = slots.len() - 1;
+            let mut empty_slot = slot_position;
+            let mut scan_slot = (empty_slot + 1) & mask;
+            while let Some(candidate_index) = slots[scan_slot] {
+                let natural_slot = (self.entries[candidate_index].0 as usize) & mask;
+                let distance_to_empty = empty_slot.wrapping_sub(natural_slot) & mask;
+                let distance_to_scan = scan_slot.wrapping_sub(natural_slot) & mask;
+                if distance_to_empty < distance_to_scan {
+                    slots[empty_slot] = Some(candidate_index);
+                    empty_slot = scan_slot;
+                }
+                scan_slot = (scan_slot + 1) & mask;
+            }
+            slots[empty_slot] = None;
+        }
+        self.entries.swap_remove(entry_index);
+        let moved_from = self.entries.len();
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if moved_from == 0 {
+                self.slots = None;
+            } else if entry_index < moved_from {
+                let moved_hash = self.entries[entry_index].0;
+                let mask = slots.len() - 1;
+                let mut probe_slot = (moved_hash as usize) & mask;
+                while let Some(stored_index) = slots[probe_slot] {
+                    if stored_index == moved_from {
+                        slots[probe_slot] = Some(entry_index);
+                        break;
+                    }
+                    probe_slot = (probe_slot + 1) & mask;
+                }
+            }
+        }
+        true
     }
 }
 
@@ -536,6 +644,54 @@ pub(super) fn conjuncts<'a>(clause: &'a Proposition, out: &mut Vec<&'a Propositi
             pending.extend(parts.iter().rev());
         } else {
             out.push(clause);
+        }
+    }
+}
+
+#[cfg(test)]
+mod proved_goals_tests {
+    use super::*;
+
+    fn goal(raw: u64) -> Proposition {
+        Proposition::Equal(
+            ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        )
+    }
+
+    #[test]
+    fn proved_goals_handles_inline_spill_remove_and_reinsert() {
+        let mut goals = ProvedGoals::default();
+        for raw in 1u64..=16u64 {
+            assert!(goals.insert(goal(raw)));
+            assert!(!goals.insert(goal(raw)));
+        }
+        assert!(goals.slots.is_none());
+        assert!(goals.remove(&goal(8)));
+        assert!(!goals.contains(&goal(8)));
+        assert!(goals.insert(goal(8)));
+
+        // Spill past 16 into open-addressed slots.
+        for raw in 17u64..=40u64 {
+            assert!(goals.insert(goal(raw)));
+        }
+        assert!(goals.slots.is_some());
+
+        // Remove arbitrary middle entries and a LIFO suffix to exercise
+        // backward-shift deletion and swap_remove slot relocation.
+        for raw in [1u64, 5, 16, 20, 39, 40] {
+            assert!(goals.remove(&goal(raw)));
+            assert!(!goals.contains(&goal(raw)));
+            assert!(!goals.remove(&goal(raw)));
+        }
+        for raw in 1u64..=40u64 {
+            let removed = matches!(raw, 1 | 5 | 16 | 20 | 39 | 40);
+            assert_eq!(goals.contains(&goal(raw)), !removed);
+        }
+        // Re-inserting removed goals succeeds and preserves all remaining entries.
+        for raw in [1u64, 16, 40] {
+            assert!(goals.insert(goal(raw)));
+            assert!(goals.contains(&goal(raw)));
         }
     }
 }

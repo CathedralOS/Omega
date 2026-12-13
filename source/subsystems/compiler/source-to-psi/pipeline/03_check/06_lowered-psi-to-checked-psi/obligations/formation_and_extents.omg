@@ -364,8 +364,7 @@ machine classify_dfs_step(
                                         true -> {
                                             visited_stamp[cur_id - 1u64] = stamp;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let n_idx: u64 = match cur_id > 0u64 && cur_id - 1u64 < nodes.length && nodes[cur_id - 1u64].type_id == cur_id {
                                         true -> cur_id - 1u64,
@@ -466,8 +465,7 @@ public machine classify_parameter_extent(
                         false -> EXTENT_CLEAN
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             ExtentClassifyResult {
                 has_parameter_extent: found,
@@ -476,4 +474,459 @@ public machine classify_parameter_extent(
             }
         }
     }
+}
+
+// 1:1 mirror of Stage 06 `obligations/formation/scope.rs::ProvedGoals` and
+// `obligations/minted.rs::OverflowVisitedIds`: inline-16-to-open-addressed
+// sets with hash-prefiltered comparisons and Knuth backward-shift deletion
+// paired with `swap_remove` slot relocation (zero tombstones, zero O(N^2) shifts).
+
+public const OBLIG_SET_INLINE_LIMIT: u64 = 16u64;
+public const OBLIG_SET_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data ProvedGoalEntry [copy] {
+    goal_hash: u64;
+    goal_id: u64;
+}
+
+public data ProvedGoalsState [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public data ProvedGoalMatch [copy] {
+    found: bool;
+    entry_index: u64;
+    slot_position: u64;
+}
+
+public machine new_proved_goals_state(
+) -> ProvedGoalsState {
+    ProvedGoalsState { entry_count: 0u64, using_open_slots: false }
+}
+
+machine hash_goal_id(
+    goal_id: u64
+) -> u64 {
+    let step_one: u64 = goal_id ^ (goal_id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine clear_oblig_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = OBLIG_SET_EMPTY_SLOT;
+            clear_oblig_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_oblig_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == OBLIG_SET_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_oblig_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_proved_goal_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[ProvedGoalEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = entries[entry_index].goal_hash % slot_count;
+            _ = place_oblig_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_proved_goal_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine find_proved_goal_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[ProvedGoalEntry],
+    goal_hash: u64,
+    goal_id: u64
+) -> ProvedGoalMatch
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
+        false -> {
+            let entry: ProvedGoalEntry = entries[entry_index];
+            match entry.goal_hash == goal_hash && entry.goal_id == goal_id {
+                true -> ProvedGoalMatch { found: true, entry_index: entry_index, slot_position: 0u64 },
+                false -> find_proved_goal_inline_step(entry_index + 1u64, entry_limit, entries, goal_hash, goal_id)
+            }
+        }
+    }
+}
+
+machine find_proved_goal_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[ProvedGoalEntry],
+    slots: @[u64],
+    goal_hash: u64,
+    goal_id: u64
+) -> ProvedGoalMatch
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == OBLIG_SET_EMPTY_SLOT {
+                true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        false -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
+                        true -> {
+                            let entry: ProvedGoalEntry = entries[stored_entry_index];
+                            match entry.goal_hash == goal_hash && entry.goal_id == goal_id {
+                                true -> ProvedGoalMatch {
+                                        found: true,
+                                        entry_index: stored_entry_index,
+                                        slot_position: slot_index
+                                    },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_proved_goal_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, goal_hash, goal_id)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_proved_goal(
+    state: ProvedGoalsState,
+    entries: @[ProvedGoalEntry],
+    slots: @[u64],
+    goal_hash: u64,
+    goal_id: u64
+) -> ProvedGoalMatch {
+    let entry_limit: u64 = match
+    state.entry_count <= entries.length {
+        true -> state.entry_count, false -> entries.length
+    }
+    ;
+    match state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = goal_hash % slots.length;
+            find_proved_goal_open_step(0u64, start_slot, slots.length, entry_limit, entries, slots, goal_hash, goal_id)
+        },
+        false -> find_proved_goal_inline_step(0u64, entry_limit, entries, goal_hash, goal_id)
+    }
+}
+
+public machine proved_goals_contains(
+    state: ProvedGoalsState,
+    entries: @[ProvedGoalEntry],
+    slots: @[u64],
+    goal_id: u64
+) -> bool {
+    match state.entry_count == 0u64 {
+        true -> false,
+        false -> {
+            let goal_hash: u64 = hash_goal_id(goal_id);
+            find_proved_goal(state, entries, slots, goal_hash, goal_id).found
+        }
+    }
+}
+
+public machine proved_goals_insert(
+    state: @mutable ProvedGoalsState,
+    entries: @mutable [ProvedGoalEntry],
+    slots: @mutable [u64],
+    goal_id: u64
+) -> bool {
+    let goal_hash: u64 = hash_goal_id(goal_id);
+    let snap: ProvedGoalsState = ProvedGoalsState {
+        entry_count: state.entry_count,
+        using_open_slots: state.using_open_slots
+    };
+    match find_proved_goal(snap, @entries[..], @slots[..], goal_hash, goal_id).found {
+        true -> false,
+        false -> {
+            let entry_index: u64 = state.entry_count;
+            match entry_index < entries.length {
+                false -> false,
+                true -> {
+                    entries[entry_index] = ProvedGoalEntry { goal_hash: goal_hash, goal_id: goal_id };
+                    let next_count: u64 = entry_index + 1u64;
+                    state.entry_count = next_count;
+                    match next_count > OBLIG_SET_INLINE_LIMIT && slots.length > 0u64 {
+                        false ->
+                            match state.using_open_slots && slots.length > 0u64 {
+                                true -> {
+                                    let start_slot: u64 = goal_hash % slots.length;
+                                    place_oblig_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                                },
+                                false -> true
+                            },
+                        true ->
+                            match state.using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = goal_hash % slots.length;
+                                    place_oblig_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                                },
+                                false -> {
+                                    _ = clear_oblig_slots_step(0u64, slots.length, slots);
+                                    _ = rebuild_proved_goal_slots_step(0u64, next_count, slots.length, @entries[..], slots);
+                                    state.using_open_slots = true;
+                                    true
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cyclic_distance_mod(
+    target_slot: u64,
+    origin_slot: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64
+    requires target_slot < slot_count
+    requires origin_slot < slot_count
+{
+    match target_slot >= origin_slot {
+        true -> target_slot - origin_slot,
+        false -> slot_count - (origin_slot - target_slot)
+    }
+}
+
+machine backward_shift_delete_step(
+    probe_step: u64,
+    empty_slot: u64,
+    scan_slot: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[ProvedGoalEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires empty_slot < slot_count
+    requires scan_slot < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> {
+            slots[empty_slot] = OBLIG_SET_EMPTY_SLOT;
+            empty_slot
+        },
+        false -> {
+            let candidate_index: u64 = slots[scan_slot];
+            match candidate_index == OBLIG_SET_EMPTY_SLOT {
+                true -> {
+                    slots[empty_slot] = OBLIG_SET_EMPTY_SLOT;
+                    empty_slot
+                },
+                false ->
+                    match candidate_index < entry_limit && candidate_index < entries.length {
+                        false -> {
+                            slots[empty_slot] = OBLIG_SET_EMPTY_SLOT;
+                            empty_slot
+                        },
+                        true -> {
+                            let natural_slot: u64 = entries[candidate_index].goal_hash % slot_count;
+                            let dist_empty: u64 = cyclic_distance_mod(empty_slot, natural_slot, slot_count);
+                            let dist_scan: u64 = cyclic_distance_mod(scan_slot, natural_slot, slot_count);
+                            let next_scan: u64 = match scan_slot + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> scan_slot + 1u64
+                            };
+                            match dist_empty < dist_scan {
+                                true -> {
+                                    slots[empty_slot] = candidate_index;
+                                    backward_shift_delete_step(probe_step + 1u64, scan_slot, next_scan, slot_count, entry_limit, entries, slots)
+                                },
+                                false -> backward_shift_delete_step(probe_step + 1u64, empty_slot, next_scan, slot_count, entry_limit, entries, slots)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine relocate_slot_entry_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    old_entry_index: u64,
+    new_entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false -> {
+            let stored: u64 = slots[slot_index];
+            match stored == OBLIG_SET_EMPTY_SLOT {
+                true -> false,
+                false ->
+                    match stored == old_entry_index {
+                        true -> {
+                            slots[slot_index] = new_entry_index;
+                            true
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            relocate_slot_entry_step(probe_step + 1u64, next_slot, slot_count, old_entry_index, new_entry_index, slots)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine proved_goals_remove(
+    state: @mutable ProvedGoalsState,
+    entries: @mutable [ProvedGoalEntry],
+    slots: @mutable [u64],
+    goal_id: u64
+) -> bool {
+    match state.entry_count == 0u64 {
+        true -> false,
+        false -> {
+            let goal_hash: u64 = hash_goal_id(goal_id);
+            let snap: ProvedGoalsState = ProvedGoalsState {
+                entry_count: state.entry_count,
+                using_open_slots: state.using_open_slots
+            };
+            let found: ProvedGoalMatch = find_proved_goal(snap, @entries[..], @slots[..], goal_hash, goal_id);
+            match found.found {
+                false -> false,
+                true -> {
+                    let old_count: u64 = state.entry_count;
+                    match old_count <= entries.length && found.entry_index < old_count {
+                        false -> false,
+                        true -> {
+                            match state.using_open_slots && slots.length > 0u64 && found.slot_position < slots.length {
+                                true -> {
+                                    let scan_start: u64 = match found.slot_position + 1u64 == slots.length {
+                                        true -> 0u64,
+                                        false -> found.slot_position + 1u64
+                                    };
+                                    _ = backward_shift_delete_step(0u64, found.slot_position, scan_start, slots.length, old_count, @entries[..], slots);
+                                },
+                                false -> {}
+                            };
+                            let moved_from: u64 = old_count - 1u64;
+                            state.entry_count = moved_from;
+                            match found.entry_index < moved_from {
+                                true -> {
+                                    let moved_entry: ProvedGoalEntry = entries[moved_from];
+                                    entries[found.entry_index] = moved_entry;
+                                    match state.using_open_slots && slots.length > 0u64 {
+                                        true -> {
+                                            let start_slot: u64 = moved_entry.goal_hash % slots.length;
+                                            _ = relocate_slot_entry_step(0u64, start_slot, slots.length, moved_from, found.entry_index, slots);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match moved_from == 0u64 {
+                                true -> {
+                                    state.using_open_slots = false;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proved_goals_clear(
+    state: @mutable ProvedGoalsState,
+    slots: @mutable [u64]
+) {
+    state.entry_count = 0u64;
+    match state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            _ = clear_oblig_slots_step(0u64, slots.length, slots);
+        },
+        false -> {}
+    };
 }

@@ -515,7 +515,7 @@ where
     'types: 'clauses,
 {
     let types = &scope.module.types.structural_types;
-    let mut visited: Vec<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>> = Vec::new();
+    let mut visited = VisitedCarrierPrefixes::default();
     let mut defaults = Vec::new();
     while let Some(subject) = pending.pop() {
         // A finite inline value has no type repeated on one storage path.
@@ -538,8 +538,7 @@ where
                         return;
                     }
                     let prefix = [subject.prefix.as_slice(), &path[..depth]].concat();
-                    if let Err(index) = visited.binary_search(&prefix) {
-                        visited.insert(index, prefix.clone());
+                    if visited.insert(prefix.clone()) {
                         pending.push(DataSubject {
                             carrier,
                             subject: default_subject,
@@ -661,4 +660,95 @@ fn data_domains<'a>(
         return Err(carrier_error("record domain has no declared carrier"));
     }
     Ok(())
+}
+
+const VISITED_PREFIX_INLINE_THRESHOLD: usize = 16;
+
+#[derive(Default)]
+struct VisitedCarrierPrefixes {
+    entries: Vec<(
+        u64,
+        Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
+    )>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedCarrierPrefixes {
+    fn prefix_hash(prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment]) -> u64 {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(prefix)
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn contains(
+        &self,
+        prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+        hash: u64,
+    ) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().any(|(entry_hash, existing)| {
+                *entry_hash == hash && existing.as_slice() == prefix
+            });
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let Some(entry_index) = slots[slot_position] else {
+                return false;
+            };
+            let (entry_hash, existing) = &self.entries[entry_index];
+            if *entry_hash == hash && existing.as_slice() == prefix {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            Self::place_slot(&mut slots, entry_hash, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, prefix: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>) -> bool {
+        let hash = Self::prefix_hash(&prefix);
+        if self.contains(&prefix, hash) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((hash, prefix));
+        let entry_count = self.entries.len();
+        if entry_count > VISITED_PREFIX_INLINE_THRESHOLD {
+            match self.slots.as_deref_mut() {
+                None => {
+                    let capacity = entry_count
+                        .saturating_mul(2)
+                        .max(VISITED_PREFIX_INLINE_THRESHOLD * 2)
+                        .next_power_of_two();
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
+                    let capacity = slots.len().saturating_mul(2);
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) => {
+                    Self::place_slot(slots, hash, entry_index);
+                }
+            }
+        }
+        true
+    }
 }

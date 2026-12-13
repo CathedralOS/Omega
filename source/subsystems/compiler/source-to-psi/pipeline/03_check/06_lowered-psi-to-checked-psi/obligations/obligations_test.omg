@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -335,4 +334,204 @@ public machine test_parameter_extent_classifier_and_static_suffix()
         7u64
     );
     assert_true(r7.has_parameter_extent);
+}
+
+machine insert_proved_goals_range_step(
+    cursor: u64,
+    limit: u64,
+    state: @mutable |fe|::ProvedGoalsState,
+    entries: @mutable [|fe|::ProvedGoalEntry],
+    slots: @mutable [u64]
+) -> bool
+    requires cursor <= limit
+    requires limit <= 100u64
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> true,
+        false -> {
+            let goal_id: u64 = cursor + 1u64;
+            let inserted: bool = |fe|::proved_goals_insert(state, entries, slots, goal_id);
+            let dup: bool = |fe|::proved_goals_insert(state, entries, slots, goal_id);
+            match inserted && !dup {
+                false -> false,
+                true -> insert_proved_goals_range_step(goal_id, limit, state, entries, slots)
+            }
+        }
+    }
+}
+
+machine verify_proved_goals_after_remove_step(
+    cursor: u64,
+    limit: u64,
+    state: |fe|::ProvedGoalsState,
+    entries: @[|fe|::ProvedGoalEntry],
+    slots: @[u64]
+) -> bool
+    requires cursor <= limit
+    requires limit <= 100u64
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> true,
+        false -> {
+            let goal_id: u64 = cursor + 1u64;
+            let was_removed: bool = goal_id == 1u64 || goal_id == 5u64 || goal_id == 16u64 || goal_id == 20u64 || goal_id == 23u64 || goal_id == 24u64;
+            let present: bool = |fe|::proved_goals_contains(state, entries, slots, goal_id);
+            match present == !was_removed {
+                false -> false,
+                true -> verify_proved_goals_after_remove_step(goal_id, limit, state, entries, slots)
+            }
+        }
+    }
+}
+
+public machine test_proved_goals_open_set_spill_remove_reinsert_and_clear()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    let zero_goal: |fe|::ProvedGoalEntry = |fe|::ProvedGoalEntry { goal_hash: 0u64, goal_id: 0u64 };
+    mutable entries: [|fe|::ProvedGoalEntry; 24] = [
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal,
+        zero_goal
+    ];
+    let e: u64 = |fe|::OBLIG_SET_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable state: |fe|::ProvedGoalsState = |fe|::new_proved_goals_state();
+
+    // First 16 goals stay inline.
+    assert_true(insert_proved_goals_range_step(0u64, 16u64, @mutable state, @mutable entries[..], @mutable slots[..]));
+    assert_true(!state.using_open_slots && state.entry_count == 16u64);
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 8u64));
+    assert_true(state.entry_count == 15u64);
+    assert_true(|fe|::proved_goals_insert(@mutable state, @mutable entries[..], @mutable slots[..], 8u64));
+    assert_true(state.entry_count == 16u64);
+
+    // Spill past 16 into open-addressed slots.
+    assert_true(insert_proved_goals_range_step(16u64, 24u64, @mutable state, @mutable entries[..], @mutable slots[..]));
+    assert_true(state.using_open_slots && state.entry_count == 24u64);
+
+    // Remove arbitrary middle and tail goals (backward-shift delete + swap_remove slot relocation).
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 1u64));
+    assert_true(!|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 1u64));
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 5u64));
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 16u64));
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 20u64));
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 23u64));
+    assert_true(|fe|::proved_goals_remove(@mutable state, @mutable entries[..], @mutable slots[..], 24u64));
+    assert_true(state.entry_count == 18u64);
+
+    let snap_removed: |fe|::ProvedGoalsState = |fe|::ProvedGoalsState {
+        entry_count: state.entry_count,
+        using_open_slots: state.using_open_slots
+    };
+    assert_true(verify_proved_goals_after_remove_step(0u64, 24u64, snap_removed, @entries[..], @slots[..]));
+
+    // Re-insert removed goals and verify clear/reuse.
+    assert_true(|fe|::proved_goals_insert(@mutable state, @mutable entries[..], @mutable slots[..], 1u64));
+    assert_true(|fe|::proved_goals_insert(@mutable state, @mutable entries[..], @mutable slots[..], 16u64));
+    assert_true(|fe|::proved_goals_insert(@mutable state, @mutable entries[..], @mutable slots[..], 24u64));
+    let snap_reinserted: |fe|::ProvedGoalsState = |fe|::ProvedGoalsState {
+        entry_count: state.entry_count,
+        using_open_slots: state.using_open_slots
+    };
+    assert_true(|fe|::proved_goals_contains(snap_reinserted, @entries[..], @slots[..], 1u64));
+    assert_true(|fe|::proved_goals_contains(snap_reinserted, @entries[..], @slots[..], 16u64));
+    assert_true(|fe|::proved_goals_contains(snap_reinserted, @entries[..], @slots[..], 24u64));
+
+    |fe|::proved_goals_clear(@mutable state, @mutable slots[..]);
+    assert_true(state.entry_count == 0u64);
+    let snap_cleared: |fe|::ProvedGoalsState = |fe|::ProvedGoalsState {
+        entry_count: state.entry_count,
+        using_open_slots: state.using_open_slots
+    };
+    assert_true(!|fe|::proved_goals_contains(snap_cleared, @entries[..], @slots[..], 1u64));
+    assert_true(|fe|::proved_goals_insert(@mutable state, @mutable entries[..], @mutable slots[..], 1u64));
 }

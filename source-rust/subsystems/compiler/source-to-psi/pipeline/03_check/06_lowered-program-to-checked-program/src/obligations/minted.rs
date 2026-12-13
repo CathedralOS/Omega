@@ -79,6 +79,95 @@ fn first_static_scalar(machine: &TerminalMachine, value_binders: usize) -> Optio
     machine.parameters.len().checked_sub(static_scalars)
 }
 
+const OVERFLOW_VISITED_INLINE_THRESHOLD: usize = 16;
+
+#[derive(Default)]
+struct OverflowVisitedIds {
+    entries: Vec<StructuralTypeId>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl OverflowVisitedIds {
+    fn id_hash(id: StructuralTypeId) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(id) as usize
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], id: StructuralTypeId, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = Self::id_hash(id) & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        if let Some(slots) = self.slots.as_deref_mut() {
+            slots.fill(None);
+        }
+    }
+
+    fn contains(&self, id: StructuralTypeId) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.contains(&id);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = Self::id_hash(id) & mask;
+        loop {
+            let Some(entry_index) = slots[slot_position] else {
+                return false;
+            };
+            if self.entries[entry_index] == id {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, &existing) in self.entries.iter().enumerate() {
+            Self::place_slot(&mut slots, existing, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, id: StructuralTypeId) -> bool {
+        if self.contains(id) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(id);
+        let entry_count = self.entries.len();
+        if entry_count > OVERFLOW_VISITED_INLINE_THRESHOLD {
+            match self.slots.as_deref_mut() {
+                None => {
+                    let capacity = entry_count
+                        .saturating_mul(2)
+                        .max(OVERFLOW_VISITED_INLINE_THRESHOLD * 2)
+                        .next_power_of_two();
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
+                    let capacity = slots.len().saturating_mul(2);
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) => {
+                    Self::place_slot(slots, id, entry_index);
+                }
+            }
+        } else if let Some(slots) = self.slots.as_deref_mut() {
+            Self::place_slot(slots, id, entry_index);
+        }
+        true
+    }
+}
+
 /// Reused graph traversal state for deciding whether structural types contain
 /// a parameter array extent (or an unknown non-opaque referent) across a module.
 struct ParameterExtentClassifier<'a> {
@@ -88,7 +177,7 @@ struct ParameterExtentClassifier<'a> {
     visited_stamp: Vec<u32>,
     stamp: u32,
     pending: Vec<StructuralTypeId>,
-    overflow_visited: Vec<StructuralTypeId>,
+    overflow_visited: OverflowVisitedIds,
 }
 
 impl<'a> ParameterExtentClassifier<'a> {
@@ -113,7 +202,7 @@ impl<'a> ParameterExtentClassifier<'a> {
             visited_stamp: vec![0; dense_len],
             stamp: 0,
             pending: Vec::new(),
-            overflow_visited: Vec::new(),
+            overflow_visited: OverflowVisitedIds::default(),
         }
     }
 
@@ -153,11 +242,8 @@ impl<'a> ParameterExtentClassifier<'a> {
                     continue;
                 }
                 *cell = stamp;
-            } else {
-                match self.overflow_visited.binary_search(&id) {
-                    Ok(_) => continue,
-                    Err(position) => self.overflow_visited.insert(position, id),
-                }
+            } else if !self.overflow_visited.insert(id) {
+                continue;
             }
             let Some(declaration) = self.module.structural_type(id) else {
                 // An explicit abstract opaque referent has no storage shape or
@@ -2079,5 +2165,31 @@ mod opaque_extent_tests {
             assert!(classifier.contains(t5));
             assert!(!classifier.contains(opaque));
         }
+    }
+
+    #[test]
+    fn overflow_visited_ids_handles_inline_spill_and_clear_reuse() {
+        let mut visited = OverflowVisitedIds::default();
+        for raw in (1000u64..1016u64).rev() {
+            let id = StructuralTypeId::new(raw).unwrap();
+            assert!(visited.insert(id));
+            assert!(!visited.insert(id));
+        }
+        assert!(visited.slots.is_none());
+
+        for raw in (2000u64..2024u64).rev() {
+            let id = StructuralTypeId::new(raw).unwrap();
+            assert!(visited.insert(id));
+            assert!(!visited.insert(id));
+        }
+        assert!(visited.slots.is_some());
+        assert!(!visited.insert(StructuralTypeId::new(1005).unwrap()));
+        assert!(!visited.insert(StructuralTypeId::new(2010).unwrap()));
+
+        // Clearing keeps the allocated slot buffer and resets membership cleanly.
+        visited.clear();
+        assert!(visited.insert(StructuralTypeId::new(1005).unwrap()));
+        assert!(!visited.insert(StructuralTypeId::new(1005).unwrap()));
+        assert!(visited.insert(StructuralTypeId::new(2010).unwrap()));
     }
 }
