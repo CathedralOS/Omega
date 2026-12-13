@@ -2930,35 +2930,41 @@ machine test_check_evidence_binder_parity(
 ) -> bool
     terminates?
 {
-    // Positive 1: positional evidence binder in mixed trait telescope (`Carrier<Mark, Reader satisfies Reading, Tag>`) + default `Reading::floor::<Reader>()` dispatch + exact subtraction `v - 7`.
-    let pos_carrier: [u8; 374] = "trait Reading { machine floor() -> u64 ensures result >= 7; } Seven satisfies Reading { machine floor() -> u64 ensures result >= 7 { 7 } } trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Seven, i32> {} machine main() -> u64 { let v: u64 = Chosen::floor(); v - 7 }";
+    // The default implementation dispatches through the middle binder and establishes the subtraction bound.
+    let pos_carrier: [u8; 402] = "trait Reading { machine floor() -> u64 ensures result >= 7; } Seven satisfies Reading { machine floor() -> u64 ensures result >= 7 { 7 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Seven, i32> {} machine calc() -> u64 { let v: u64 = Chosen::floor(); v - 7 } machine main() { _ = calc(); }";
     let ok_p1: bool = compile_and_check_mono(@pos_carrier[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    // Positive 2: `O satisfies Op<T>` forwarded to `const O: Op<T>` helper with precondition propagation.
-    let pos_fwd: [u8; 342] = "trait Op<T> { machine f(x: T) -> T requires x <= 100; } Inc satisfies Op<u64> { machine f(x: u64) -> u64 requires x <= 100 { x + 1 } } machine inner<T, const O: Op<T>>(x: T) -> T requires x <= 100 { O::f(x) } machine outer<T, O satisfies Op<T>>(x: T) -> T requires x <= 100 { inner::<T, O>(x) } machine main() -> u64 { outer::<u64, Inc>(41) }";
+    // Forward the operation and its precondition. Only the integer argument has an ordering.
+    let pos_fwd: [u8; 453] = "trait Op<T> { machine f(x: u64, item: T) -> u64 requires x <= 100u64; } Inc satisfies Op<u64> { machine f(x: u64, item: u64) -> u64 requires x <= 100u64 { x + 1 } } machine inner<T, const O: Op<T>>(x: u64, item: T) -> u64 requires x <= 100u64 { O::f(x, item) } machine outer<T, const O: Op<T>>(x: u64, item: T) -> u64 requires x <= 100u64 { inner::<T, O>(x, item) } machine calc() -> u64 { outer::<u64, Inc>(41u64, 0u64) } machine main() { _ = calc(); }";
     let ok_p2: bool = compile_and_check_mono(@pos_fwd[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    // Positive 3: generic trait requirement with evidence binder implemented using renamed binders and called via `MySort::run::<u64, Inc>(41)`.
-    let pos_gen_req: [u8; 369] = "trait Op<T> { machine f(x: T) -> T requires x <= 100; } Inc satisfies Op<u64> { machine f(x: u64) -> u64 requires x <= 100 { x + 1 } } trait Sorter { machine run<T, const O: Op<T>>(x: T) -> T requires x <= 100; } MySort satisfies Sorter { machine run<U, F satisfies Op<U>>(x: U) -> U requires x <= 100 { F::f(x) } } machine main() -> u64 { MySort::run::<u64, Inc>(41) }";
+    // A renamed implementation parameter retains the required operation and precondition.
+    let pos_gen_req: [u8; 500] = "trait Op<T> { machine f(x: u64, item: T) -> u64 reaches none requires x <= 100u64; } Inc satisfies Op<u64> { machine f(x: u64, item: u64) -> u64 requires x <= 100u64 { x + 1 } } trait Sorter { machine run<T, const O: Op<T>>(x: u64, item: T) -> u64 reaches none requires x <= 100u64; } MySort satisfies Sorter { machine run<U, const F: Op<U>>(x: u64, item: U) -> u64 requires x <= 100u64 { F::f(x, item) } } machine calc() -> u64 { MySort::run::<u64, Inc>(41u64, 0u64) } machine main() { _ = calc(); }";
     let ok_p3: bool = compile_and_check_mono(@pos_gen_req[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Negative 1: positional implementation binder twin (`Other` satisfies `Loose`, not `Reading`) rejected at `Other`.
-    let neg_carrier: [u8; 412] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Loose { machine floor() -> u64 ensures result >= 6; } Other satisfies Loose { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Other, i32> {} machine main() -> u64 { Chosen::floor() }";
-    let ok_n1: bool = !compile_and_check_mono(@neg_carrier[..], ts, prog, mono, ir, cs) && prog.err_kind == |cst|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 356;
+    let neg_carrier: [u8; 440] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Loose { machine floor() -> u64 ensures result >= 6; } Other satisfies Loose { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Other, i32> {} machine calc() -> u64 { Chosen::floor() } machine main() { _ = calc(); }";
+    let ok_n1: bool = !compile_and_check_mono(@neg_carrier[..], ts, prog, mono, ir, cs) && prog.err_kind == |cst|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 353;
 
     // Negative 2: direct `Reading::floor::<Other>()` with non-conforming `Other` rejected at `Other`.
-    let neg_direct_tr: [u8; 188] = "machine main() -> u64 { Reading::floor::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } }";
+    let neg_direct_tr: [u8; 219] = "machine calc() -> u64 { Reading::floor::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } } machine main() { _ = calc(); }";
     let ok_n2: bool = !compile_and_check_mono(@neg_direct_tr[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TRAIT_IMPL_MISMATCH && mono.err_pos == 41;
 
     // Negative 3: forwarding a `Loose` evidence binder to `inner` requiring `Reading` rejected at `O`.
-    let neg_fwd: [u8; 294] = "machine main() -> u64 { outer::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } } machine inner<const R: Reading>() -> u64 { R::floor() } machine outer<O satisfies Loose>() -> u64 { inner::<O>() }";
-    let ok_n3: bool = !compile_and_check_mono(@neg_fwd[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TRAIT_IMPL_MISMATCH && mono.err_pos == 288;
+    let neg_fwd: [u8; 322] = "machine calc() -> u64 { outer::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } } machine inner<const R: Reading>() -> u64 { R::floor() } machine outer<const O: Loose>() -> u64 { inner::<O>() } machine main() { _ = calc(); }";
+    let ok_n3: bool = !compile_and_check_mono(@neg_fwd[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TRAIT_IMPL_MISMATCH && mono.err_pos == 285;
 
-    // Negative 4: missing evidence argument at call site rejected with `CHK_GENERIC_ARITY`.
-    let neg_arity: [u8; 138] = "machine main() -> u64 { outer::<u64>(5) } trait Op<T> { machine f(x: T) -> T; } machine outer<T, O satisfies Op<T>>(x: T) -> T { O::f(x) }";
-    let ok_n4: bool = !compile_and_check_mono(@neg_arity[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_GENERIC_ARITY;
+    // A partial call fixes T, but the argument and result cannot determine O.
+    let partial_call: [u8; 169] = "machine calc() -> u64 { outer::<u64>(5u64) } trait Op<T> { machine f(x: T) -> T; } machine outer<T, const O: Op<T>>(x: T) -> T { O::f(x) } machine main() { _ = calc(); }";
+    let ok_n4: bool = !compile_and_check_mono(@partial_call[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_GENERIC_INFER_FAIL && mono.err_pos == 24;
 
-    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+    // A data type requires the full argument list even when no field carries the operation.
+    let full_type: @[u8] = "trait Op<T> { machine f(x: T) -> T; } Id satisfies Op<u64> { machine f(x: u64) -> u64 { x } } data Holder<T, const O: Op<T>> { value: T; } machine calc() -> u64 { size_of::<Holder<u64, Id>>() } machine main() { _ = calc(); }";
+    let ok_type: bool = compile_and_check_mono(full_type, ts, prog, mono, ir, cs);
+    let missing_type: @[u8] = "trait Op<T> { machine f(x: T) -> T; } data Holder<T, const O: Op<T>> { value: T; } machine calc() -> u64 { size_of::<Holder<u64>>() } machine main() { _ = calc(); }";
+    let ok_arity: bool = !compile_and_check_mono(missing_type, ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_GENERIC_ARITY;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && ok_type && ok_arity
 }
 
 machine test_check_nested_machine_unification(
