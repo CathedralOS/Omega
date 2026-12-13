@@ -697,3 +697,132 @@ fn base_reuse_survives_root_package_identity_change() {
         "Tier-2 base reuse must skip writing redundant Tier-1 core entries"
     );
 }
+
+#[test]
+fn declaration_entry_files_reuses_finalized_core_entry_and_distinguishes_entry_files() {
+    use crate::source_state::machine::MachineBodyStatus;
+    use source_provenance::DependencyScope;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let build_id = sources
+        .add_checked_instance(
+            "decl_handoff_cache/build.omg".into(),
+            "machine entry_build() -> u64 { 1 }\n",
+            "decl_handoff_cache".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([55; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Build,
+        )
+        .source_id;
+    let product_id = sources
+        .add_checked_instance(
+            "decl_handoff_cache/lib.omg".into(),
+            "machine product_helper(x: u64) -> u64 { x + 1 }\n",
+            "decl_handoff_cache".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([55; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let _core_id = sources
+        .add_checked_instance(
+            "toolchain/core/decl_handoff_helper.omg".into(),
+            "machine core_decl_helper(x: u64) -> u64 { x }\n",
+            "toolchain".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let sources = Arc::new(sources);
+    let make_req = |entry_files: Vec<source_text::SourceId>| {
+        let mut req = crate::ParsedStageSources::parse(
+            Arc::clone(&sources),
+            vec![build_id, product_id],
+            Vec::new(),
+        )
+        .unwrap()
+        .into_request("", DependencyScope::Product, product_id)
+        .unwrap();
+        req.core_scope = PrecheckedCoreScope {
+            optimizations: Default::default(),
+            target_profiles: vec!["linux_x86_64".to_owned()],
+        };
+        req.body_demand = BodyDemandRequest::DeclarationEntryFiles(entry_files);
+        req
+    };
+
+    let mut cold_timings = crate::CompileTimings::enabled();
+    let cold = make_req(vec![build_id])
+        .prepare_declarations(&mut cold_timings)
+        .unwrap();
+    assert!(cold.is_finalized());
+    assert!(
+        cold_timings
+            .phases()
+            .iter()
+            .any(|entry| entry.phase == stages::RESOLVE.label()),
+        "cold declaration handoff must resolve"
+    );
+    let status_of = |checkpoint: &SourceTypingCheckpoint, name: &str| {
+        checkpoint
+            .typed()
+            .machines()
+            .iter()
+            .find(|machine| checkpoint.typed().symbols.name(machine.symbol) == name)
+            .map(|machine| machine.body_status)
+    };
+    assert_eq!(
+        status_of(&cold, "entry_build"),
+        Some(MachineBodyStatus::Complete)
+    );
+    assert_eq!(
+        status_of(&cold, "product_helper"),
+        Some(MachineBodyStatus::Deferred)
+    );
+
+    // Positive twin: identical DeclarationEntryFiles request reuses the stored finalized entry.
+    let mut warm_timings = crate::CompileTimings::enabled();
+    let warm = make_req(vec![build_id])
+        .prepare_declarations(&mut warm_timings)
+        .unwrap();
+    assert!(warm.is_finalized());
+    assert!(
+        warm_timings.phases().is_empty(),
+        "warm declaration handoff should reuse the stored finalized entry without Psi 02/03: {:?}",
+        warm_timings.phases()
+    );
+    assert_eq!(
+        status_of(&warm, "entry_build"),
+        Some(MachineBodyStatus::Complete)
+    );
+    assert_eq!(
+        status_of(&warm, "product_helper"),
+        Some(MachineBodyStatus::Deferred)
+    );
+
+    // Negative twin: different entry_files list must miss the cached entry and complete the new entry file.
+    let mut other_timings = crate::CompileTimings::enabled();
+    let other = make_req(vec![product_id])
+        .prepare_declarations(&mut other_timings)
+        .unwrap();
+    assert!(other.is_finalized());
+    assert!(
+        other_timings
+            .phases()
+            .iter()
+            .any(|entry| entry.phase == stages::RESOLVE.label()),
+        "different DeclarationEntryFiles list must miss and re-resolve"
+    );
+    assert_eq!(
+        status_of(&other, "entry_build"),
+        Some(MachineBodyStatus::Deferred)
+    );
+    assert_eq!(
+        status_of(&other, "product_helper"),
+        Some(MachineBodyStatus::Complete)
+    );
+}
