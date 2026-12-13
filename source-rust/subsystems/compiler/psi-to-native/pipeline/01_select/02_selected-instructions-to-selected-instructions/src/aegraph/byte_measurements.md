@@ -228,8 +228,23 @@ declarations, and ordered operation, value and obligation references. The
 terminators determine block groups. The pass does not carry numeric selected
 block IDs or terminator source IDs. A bypass contributes to separate counts
 and checks the site and operation roster without claiming operand evidence.
-These checks do not verify ABI assignments, effects, argument bounds or the
-proofs named by the references. They never change the correspondence count.
+
+On full ARM64 visits the reader also compares each direct call's scalar
+placements and structural destinations to its ordered placement list.
+Each explicit register argument, including an indirect pointer passed in a
+register, must use the recorded lane in a matching fixed view. The reader
+compares arguments in declaration order and inputs in register order,
+with the integer bank first. Each bank requires distinct, untied inputs
+without early clobbers.
+Direct-only plans can use X9 through X15. The reader reports integer
+views, vector lanes and private X8 or X19 inputs separately.
+
+This checks consistency within the capture. It does not derive the ABI
+plan, validate stack contents, establish vector width or prove the role
+of a private input. Indirect calls, x86-64 and bypasses get no credit
+for this comparison. Effects, argument bounds and proofs named by the
+references need separate evidence. These counts never change the
+correspondence verdict.
 
 ### Replay execution summaries
 

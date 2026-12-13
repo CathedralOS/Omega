@@ -9,13 +9,14 @@ pub(super) struct Visits {
     bound: usize,
     bypassed: usize,
     bypassed_calls: usize,
+    arm_inputs: ArmInputs,
 }
 
 struct Visit {
     serial: usize,
     machine: u64,
     calls: Vec<Call>,
-    contracts: Vec<(u32, String)>,
+    contracts: Vec<Contract>,
     sealed: bool,
 }
 
@@ -30,6 +31,153 @@ struct Call {
     operands: Vec<(usize, u32)>,
     declarations: String,
     references: String,
+    input_views: Vec<Option<(u32, u32)>>,
+}
+
+struct Contract {
+    instruction: u32,
+    target: String,
+    arguments: String,
+    placements: String,
+}
+
+#[derive(Default)]
+struct ArmInputs {
+    calls: usize,
+    checked: usize,
+    vectors: usize,
+    private: usize,
+}
+
+// Diagnostic records use Debug lists of nested records.
+// Split at top-level commas only. In particular a stacked indirect pointer
+// contains its own fields before the enclosing argument location ends.
+fn elements(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut depth = 0usize;
+        for (offset, byte) in text.bytes().enumerate() {
+            match byte {
+                b'{' | b'[' | b'(' => depth += 1,
+                b'}' | b']' | b')' => depth = depth.checked_sub(1).unwrap(),
+                b',' if depth == 0 => {
+                    let (value, rest) = text.split_at(offset);
+                    text = rest.strip_prefix(", ").unwrap();
+                    assert!(!text.is_empty());
+                    return Some(value);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0);
+        Some(std::mem::take(&mut text))
+    })
+}
+
+fn list(text: &str) -> impl Iterator<Item = &str> {
+    elements(text.strip_prefix('[').unwrap().strip_suffix(']').unwrap())
+}
+
+fn field<'a>(record: &'a str, name: &str) -> &'a str {
+    let (_, fields) = record.split_once(" { ").unwrap();
+    let mut values =
+        elements(fields.strip_suffix(" }").unwrap()).filter_map(|item| item.strip_prefix(name));
+    let value = values.next().expect("missing argument field");
+    assert!(values.next().is_none(), "duplicate argument field");
+    value
+}
+
+impl ArmInputs {
+    fn check(&mut self, call: &Call, contract: &Contract) {
+        let mut arguments = list(&contract.arguments);
+        let mut inputs = call.input_views.iter();
+        let mut integers = Vec::new();
+        let mut vectors = Vec::new();
+        self.calls += 1;
+        for placement in list(&contract.placements) {
+            let argument = arguments.next().expect("missing call argument");
+            // A structural source may itself refer to a different placement.
+            let destination = if argument.starts_with("Structural { ") {
+                field(field(argument, "target: "), "destination: ")
+            } else {
+                assert!(argument.starts_with("Scalar { "));
+                field(argument, "placement: ")
+            };
+            assert_eq!(placement, destination, "wrong argument placement");
+            assert!(placement.starts_with("ValuePlacement { "));
+            for location in list(field(placement, "locations: ")) {
+                let register = if location.starts_with("Register { ") {
+                    field(location, "register: ")
+                } else if location.starts_with("Indirect { ") {
+                    let pointer = field(location, "pointer: ");
+                    if pointer.starts_with("Stack { ") {
+                        continue;
+                    }
+                    pointer
+                        .strip_prefix("Register(")
+                        .unwrap()
+                        .strip_suffix(')')
+                        .unwrap()
+                } else {
+                    assert!(
+                        location.starts_with("Stack { "),
+                        "unknown argument location"
+                    );
+                    continue;
+                };
+                let (bank, number) = register.strip_suffix(')').unwrap().split_once('(').unwrap();
+                let number = number.parse::<u32>().unwrap();
+                match bank {
+                    // Direct-only calls can extend X0..X7 to X9..X15.
+                    "Aarch64X" if matches!(number, 0..=7 | 9..=15) => integers.push(number),
+                    "Aarch64V" if number <= 7 => vectors.push(number),
+                    _ => panic!("unknown ARM64 argument register"),
+                }
+            }
+        }
+        assert!(arguments.next().is_none(), "missing contract placement");
+        // The plan is in parameter order, while call reads are in register
+        // order. Require increasing slots within each bank before comparing.
+        assert!(
+            integers.windows(2).all(|pair| pair[0] < pair[1]),
+            "duplicate or reversed integer input"
+        );
+        assert!(
+            vectors.windows(2).all(|pair| pair[0] < pair[1]),
+            "duplicate or reversed vector input"
+        );
+        // X and W alternate. An indirect result pointer in X8 is private.
+        for number in integers {
+            assert_eq!(
+                inputs.next(),
+                Some(&Some((0, 2 * number))),
+                "wrong ARM64 argument view"
+            );
+            self.checked += 1;
+        }
+        if inputs.as_slice().first() == Some(&Some((0, 16))) {
+            inputs.next();
+            self.private += 1;
+        }
+        // Each vector lane has Q, D and S views. Check the lane and class
+        // without assuming the argument's floating-point precision.
+        for number in vectors {
+            let first = 66 + 3 * number;
+            assert!(
+                matches!(inputs.next(), Some(Some((class, view))) if (2..=4).contains(class) && *view == first + *class - 2),
+                "wrong ARM64 vector lane"
+            );
+            self.vectors += 1;
+        }
+        // The optional suspension owner is appended after ordinary inputs.
+        match inputs.as_slice() {
+            [] => {}
+            [Some((0, 38))] => self.private += 1,
+            _ => panic!("unexpected ARM64 input"),
+        }
+    }
 }
 
 fn target(opcode: &str) -> Option<&str> {
@@ -127,6 +275,7 @@ impl Call {
         let mut reads = String::new();
         let mut writes = String::new();
         let mut operands = Vec::new();
+        let mut input_views = Vec::new();
         let body = raw.strip_prefix('[').unwrap().strip_suffix(']').unwrap();
         if !body.is_empty() {
             for operand in body
@@ -148,10 +297,22 @@ impl Call {
                 let register = number.parse::<usize>().unwrap();
                 let (access, rest) = details.split_once(", class: RegisterClassId(").unwrap();
                 let (class, constraints) = rest.split_once("), fixed_view: ").unwrap();
-                let (_, flags) = constraints.split_once(", tied_to: ").unwrap();
-                let (_, early) = flags.split_once(", early_clobber: ").unwrap();
+                let (fixed, flags) = constraints.split_once(", tied_to: ").unwrap();
+                let (tie, early) = flags.split_once(", early_clobber: ").unwrap();
                 assert!(matches!(early, "true }" | "false }"));
-                operands.push((register, class.parse().unwrap()));
+                let class = class.parse().unwrap();
+                operands.push((register, class));
+                if matches!(access, "Use" | "UseDef") {
+                    let fixed = fixed
+                        .strip_prefix("Some(RegisterViewId(")
+                        .and_then(|value| value.strip_suffix("))"))
+                        .and_then(|value| value.parse().ok());
+                    input_views.push(
+                        fixed
+                            .filter(|_| access == "Use" && tie == "None" && early == "false }")
+                            .map(|view| (class, view)),
+                    );
+                }
                 match access {
                     "Use" => write!(reads, "{register},").unwrap(),
                     "Def" => write!(writes, "{register},").unwrap(),
@@ -173,6 +334,7 @@ impl Call {
             reads,
             writes,
             operands,
+            input_views,
             references,
             declarations: declarations.replace(' ', ""),
         }
@@ -242,7 +404,12 @@ impl Visits {
                 assert_eq!(first, visit.contracts.len(), "wrong contract index");
                 let parts = fields.collect::<Vec<_>>();
                 assert_eq!(parts.len(), 8);
-                visit.contracts.push((second, selected_target(parts[3])));
+                visit.contracts.push(Contract {
+                    instruction: second,
+                    target: selected_target(parts[3]),
+                    arguments: parts[4].to_owned(),
+                    placements: parts[5].to_owned(),
+                });
             }
             "DAGVISIT1" => {
                 assert!(fields.next().is_none());
@@ -253,20 +420,20 @@ impl Visits {
                     "wrong contract count"
                 );
                 assert_eq!(first, second as usize, "unpaired call");
-                visit.contracts.sort_unstable_by_key(|row| row.0);
+                visit.contracts.sort_unstable_by_key(|row| row.instruction);
                 assert!(
                     visit
                         .contracts
                         .windows(2)
-                        .all(|pair| pair[0].0 != pair[1].0),
+                        .all(|pair| pair[0].instruction != pair[1].instruction),
                     "duplicate contract"
                 );
                 for call in &visit.calls {
                     let contract = visit
                         .contracts
-                        .binary_search_by_key(&call.instruction, |row| row.0)
+                        .binary_search_by_key(&call.instruction, |row| row.instruction)
                         .expect("wrong contract instruction");
-                    let callee = &visit.contracts[contract].1;
+                    let callee = &visit.contracts[contract].target;
                     assert_eq!(
                         target(&call.opcode),
                         Some(callee.as_str()),
@@ -280,7 +447,14 @@ impl Visits {
         assert!(header.next().is_none());
     }
 
-    pub(super) fn bind(&mut self, serial: usize, machine: u64, sites: &str, bindings: &str) {
+    pub(super) fn bind(
+        &mut self,
+        serial: usize,
+        machine: u64,
+        architecture: &str,
+        sites: &str,
+        bindings: &str,
+    ) {
         let index = self
             .pending
             .iter()
@@ -381,6 +555,18 @@ impl Visits {
             self.bypassed += 1;
             self.bypassed_calls += visit.calls.len();
         } else {
+            if architecture == "Aarch64" {
+                for call in &visit.calls {
+                    let index = visit
+                        .contracts
+                        .binary_search_by_key(&call.instruction, |row| row.instruction)
+                        .unwrap();
+                    let contract = &visit.contracts[index];
+                    if contract.target.starts_with("Machine(") {
+                        self.arm_inputs.check(call, contract);
+                    }
+                }
+            }
             self.bound += visit.calls.len();
         }
     }
@@ -388,6 +574,17 @@ impl Visits {
     pub(super) fn finish(self) {
         assert!(self.complete != 0, "missing visit inventory");
         assert!(self.pending.is_empty(), "orphan visit evidence");
+        if self.arm_inputs.calls != 0 {
+            let ArmInputs {
+                calls,
+                checked,
+                vectors,
+                private,
+            } = self.arm_inputs;
+            eprintln!(
+                "DAG ARM64 direct inputs calls={calls} integer_views={checked} vector_lanes={vectors} private_views={private}"
+            );
+        }
         eprintln!(
             "DAG call bindings visits={} bound={} bypassed_visits={} bypassed_calls={}",
             self.complete, self.bound, self.bypassed, self.bypassed_calls
@@ -405,15 +602,102 @@ mod tests {
     const INPUT: &str = "0~0~u32~ActivationOwner~None~None~;1~0~u32~ActivationOwner~None~None~;!CallUnit{target:Machine(MachineId(2))}~0,~~v8,o3,;~~~;!";
 
     #[test]
+    fn direct_arguments_use_the_recorded_arm64_destinations() {
+        let placement = "ValuePlacement { shape: ValueShape { class: Integer, byte_size: 4, alignment: 4 }, locations: [Register { register: Aarch64X(0), value_byte_offset: 0, byte_size: 4 }] }";
+        let contract = CONTRACT.replace(
+            "\t[]\t[]\t[]\tNone",
+            &format!("\t[Scalar {{ placement: {placement} }}]\t[{placement}]\t[]\tNone"),
+        );
+        let read = |call: &str, contract: &str| {
+            let mut visits = Visits::default();
+            visits.record(call);
+            visits.record(contract);
+            visits.record(SUMMARY);
+            visits.bind(7, 5, "Aarch64", "b88.7,t92,", INPUT);
+            visits.arm_inputs.checked
+        };
+        assert_eq!(read(CALL, &contract), 1);
+        let stack = "ValuePlacement { shape: ValueShape { class: BorrowedReference, byte_size: 24, alignment: 8 }, locations: [Indirect { pointer: Stack { stack_byte_offset: 0, alignment: 8 }, copy_stack_byte_offset: Some(8), byte_size: 24, alignment: 8 }] }";
+        let nested = contract.replace(
+            &format!("}}]\t[{placement}]"),
+            &format!("}}, Structural {{ target: TargetStructuralArgument {{ source: Placement({placement}), destination: {stack} }} }}]\t[{placement}, {stack}]"),
+        );
+        assert_ne!(contract, nested);
+        assert_eq!(read(CALL, &nested), 1);
+        let extended = contract.replace("Aarch64X(0)", "Aarch64X(15)");
+        assert_eq!(read(&CALL.replace("ViewId(0)", "ViewId(30)"), &extended), 1);
+        for number in [8, 19] {
+            let private = contract.replace("Aarch64X(0)", &format!("Aarch64X({number})"));
+            let renamed = CALL.replace("ViewId(0)", &format!("ViewId({})", 2 * number));
+            assert!(std::panic::catch_unwind(|| read(&renamed, &private)).is_err());
+        }
+        for changed in [
+            CALL.replace("ViewId(0)", "ViewId(2)"),
+            CALL.replace("Some(RegisterViewId(0))", "None"),
+            CALL.replace("tied_to: None", "tied_to: Some(0)"),
+            CALL.replace("early_clobber: false", "early_clobber: true"),
+        ] {
+            assert!(std::panic::catch_unwind(|| read(&changed, &contract)).is_err());
+        }
+        for changed in [
+            contract.replace("placement: ", "bogus: "),
+            contract.replacen("Aarch64X(0)", "Aarch64X(1)", 1),
+            contract.replace("Aarch64X(0)", "Aarch64X(1)"),
+            contract.replace(&format!("[{placement}]"), "[]"),
+        ] {
+            assert!(std::panic::catch_unwind(|| read(CALL, &changed)).is_err());
+        }
+    }
+
+    #[test]
+    fn mixed_arguments_use_distinct_lanes_in_register_order() {
+        let check = |locations: &str, inputs: &[(u32, u32)]| {
+            let placement = format!("ValuePlacement {{ locations: [{locations}] }}");
+            let mut visits = Visits::default();
+            visits.record(CALL);
+            let visit = &mut visits.pending[0];
+            let call = &mut visit.calls[0];
+            call.input_views = inputs.iter().copied().map(Some).collect();
+            let mut counts = super::ArmInputs::default();
+            counts.check(
+                call,
+                &super::Contract {
+                    instruction: call.instruction,
+                    target: "Machine(MachineId(2))".to_owned(),
+                    arguments: format!("[Scalar {{ placement: {placement} }}]"),
+                    placements: format!("[{placement}]"),
+                },
+            );
+            (counts.checked, counts.vectors, counts.private)
+        };
+        let integer = "Register { register: Aarch64X(1) }";
+        let vector = "Register { register: Aarch64V(1) }";
+        let pair = format!("{vector}, {integer}");
+        assert_eq!(
+            check(&pair, &[(0, 2), (0, 16), (3, 70), (0, 38)]),
+            (1, 1, 2)
+        );
+        for (locations, inputs) in [
+            (pair.clone(), [(0, 2), (3, 67)]),
+            (pair, [(3, 70), (0, 2)]),
+            (format!("{integer}, {integer}"), [(0, 2), (0, 2)]),
+            (format!("{vector}, {vector}"), [(2, 69), (3, 70)]),
+            (integer.to_owned(), [(0, 2), (0, 4)]),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&locations, &inputs)).is_err());
+        }
+    }
+
+    #[test]
     fn verify_visit_occurrence_before_binding_arguments() {
         let read = |call: &str, contract: &str, input: &str| {
             let mut visits = Visits::default();
             visits.record(call);
             visits.record("DAGVISIT1 4 5 0 0");
             visits.record(contract);
-            visits.bind(4, 5, "t2,", "!!");
+            visits.bind(4, 5, "X86_64", "t2,", "!!");
             visits.record(SUMMARY);
-            visits.bind(7, 5, "b88.7,t92,", input);
+            visits.bind(7, 5, "X86_64", "b88.7,t92,", input);
             assert_eq!(visits.bound, 1);
             assert_eq!(visits.bypassed, 1);
             visits.finish();
@@ -479,6 +763,7 @@ mod tests {
             visits.bind(
                 7,
                 5,
+                "X86_64",
                 "b88.7,t92,",
                 &INPUT.replace(direct, &selected.replace(' ', "")),
             );
@@ -501,7 +786,7 @@ mod tests {
             visits.record(CALL);
             visits.record(CONTRACT);
             visits.record(SUMMARY);
-            visits.bind(7, 5, sites, input);
+            visits.bind(7, 5, "X86_64", sites, input);
             visits
         };
         let bypass = read("u88.7,t92,", "!!");
@@ -526,6 +811,6 @@ mod tests {
         let mut visits = Visits::default();
         visits.record(CALL);
         visits.record(CONTRACT);
-        visits.bind(7, 5, "b88.7,t92,", INPUT);
+        visits.bind(7, 5, "X86_64", "b88.7,t92,", INPUT);
     }
 }
