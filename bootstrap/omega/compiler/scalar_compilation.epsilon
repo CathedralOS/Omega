@@ -2814,6 +2814,8 @@ machine OmegaScalarCompiler::check_value(
     machine relational_ceiling(row: OmegaBinaryExpressionSyntax, width: i32) {
         transition (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
             self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) == 1) ||
+            (self.variable_sum_upper_slot(source, state_index, before, row.left, row.right,
+                self.value_guard.condition, self.value_guard.truth, 0, width) >= 0) ||
             (self.field_variable_sum_fits(state_index, before, row.left, row.right, width) == 1) ||
             (self.slice_sum_order(source, state_index, before, -1,
             self.sum_order_slot(state_index, row.left), self.sum_order_offset(state_index, row.left),

@@ -98,7 +98,9 @@ machine OmegaScalarCompiler::derived_below_max(
         }
     }
     machine midpoint_here(origin: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
-        transition hi >= 0 {
+        transition (hi >= 0) ||
+            (self.variable_sum_upper_slot(source, state_index, before, row.left, row.right,
+                self.value_guard.condition, self.value_guard.truth, 1, 64) >= 0) {
             true -> return 1
             _ -> midpoint_local(origin, row)
         }
@@ -123,8 +125,10 @@ machine OmegaScalarCompiler::derived_below_max(
         }
     }
     machine midpoint_local_eval(row: OmegaBinaryExpressionSyntax, lslot: i32) {
-        return self.midpoint_upper_operand(source, state_index, self.local_befores[lslot],
-            row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 1) >= 0;
+        return (self.midpoint_upper_operand(source, state_index, self.local_befores[lslot],
+            row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 1) >= 0) ||
+            (self.variable_sum_upper_slot(source, state_index, self.local_befores[lslot], row.left, row.right,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 64) >= 0);
     }
 }
 

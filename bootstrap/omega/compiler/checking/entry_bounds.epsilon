@@ -207,6 +207,23 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine widened_index(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_cell(source, state_index, 0, row.right) >= 0 {
             true -> widened_operand(row, self.parser.cast_expressions[self.parser.expressions[row.left].payload0])
+            _ -> widened_scalar(row, self.u64_index_parameter(source, state_index, 0, row.left),
+                self.u64_index_parameter(source, state_index, 0, row.right))
+        }
+    }
+    machine widened_scalar(row: OmegaBinaryExpressionSyntax, left_slot: i32, right_slot: i32) {
+        transition (left_slot >= 0) && (right_slot >= 0) && (self.bound_total < 16384) {
+            true -> widened_scalar_op(row.operator, left_slot, right_slot)
+            _ -> unsupported()
+        }
+    }
+    machine widened_scalar_op(op: OmegaBinaryOperatorKind, left_slot: i32, right_slot: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::Less -> retain_order(left_slot, 0, right_slot, 0, -1, OmegaEntryBoundKind::StrictOrder)
+            OmegaBinaryOperatorKind::LessEqual -> retain_order(left_slot, 0, right_slot, 0, -1, OmegaEntryBoundKind::InclusiveOrder)
+            OmegaBinaryOperatorKind::Greater -> retain_order(right_slot, 0, left_slot, 0, -1, OmegaEntryBoundKind::StrictOrder)
+            OmegaBinaryOperatorKind::GreaterEqual -> retain_order(right_slot, 0, left_slot, 0, -1, OmegaEntryBoundKind::InclusiveOrder)
+            OmegaBinaryOperatorKind::Equal -> retain_order(left_slot, 0, right_slot, 0, -1, OmegaEntryBoundKind::EqualOrder)
             _ -> unsupported()
         }
     }

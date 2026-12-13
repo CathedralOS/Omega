@@ -143,8 +143,36 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
             OmegaBinaryOperatorKind::Less -> record_field_rhs(field, field_kind, row.right, 1)
             OmegaBinaryOperatorKind::GreaterEqual -> record_field_lower(field, field_kind, row.right, 0)
             OmegaBinaryOperatorKind::Greater -> record_field_lower(field, field_kind, row.right, 1)
-            OmegaBinaryOperatorKind::Equal -> record_field_const(field, field_kind, row.right, 0)
+            OmegaBinaryOperatorKind::Equal -> record_field_equal(field, field_kind, row.right)
             _ -> return
+        }
+    }
+    machine record_field_equal(field: i32, field_kind: i32, right_expr: i32) {
+        let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, field_kind);
+        let first: i32 = self.state_first_parameter(state_index);
+        transition slot >= first {
+            true -> record_field_equal_param(field, slot - first)
+            _ -> record_field_equal_slice(field, field_kind, right_expr)
+        }
+    }
+    machine record_field_equal_param(field: i32, param_offset: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = -1;
+        self.result_field_bounds[self.result_field_bound_total].field = field;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = param_offset;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 0;
+        self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
+        transition self.result_field_bound_total < 4096 {
+            true -> push_field_bound(field, param_offset, 3, 0)
+            _ -> return
+        }
+    }
+    machine record_field_equal_slice(field: i32, field_kind: i32, right_expr: i32) {
+        let slot: i32 = self.resolve_exit_upper_slice(source, state_index, right_expr);
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (field_kind == 64) && (slot >= first) {
+            true -> push_field_bound(field, slot - first, 1, 0)
+            _ -> record_field_const(field, field_kind, right_expr, 0)
         }
     }
     machine record_field_lower(field: i32, field_kind: i32, right_expr: i32, strict: i32) {
@@ -1262,6 +1290,22 @@ machine OmegaScalarCompiler::prove_result_predicate(
         transition (omega_unsigned_width(field_kind) > 0) &&
             (self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1) {
             true -> field_result_exact_prove(field, self.literal_value, self.literal_high)
+            _ -> field_result_equal_param(right_expr, field, field_kind)
+        }
+    }
+    machine field_result_equal_param(right_expr: i32, field: i32, field_kind: i32) {
+        let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, field_kind);
+        transition (omega_unsigned_width(field_kind) > 0) && (slot >= 0) {
+            true -> field_result_equal_param_prove(field, slot)
+            _ -> unsupported()
+        }
+    }
+    machine field_result_equal_param_prove(field: i32, slot: i32) {
+        transition (self.prove_result_field_param_upper(source, state_index, before, result_expression,
+                field, slot, 0, 0, self.value_guard.condition, self.value_guard.truth, 8) == 1) &&
+            (self.prove_result_field_param_lower(source, state_index, before, result_expression,
+                field, slot, 0, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+            true -> return 1
             _ -> unsupported()
         }
     }
@@ -1786,10 +1830,24 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         }
     }
     machine lit(v: i32) {
-        return (is_slice_len == 0) &&
-            (((v == 0) && (strict == 0)) ||
-            ((v >= 0) && (v <= 2147483647 - strict) &&
-                (self.entry_place_floor(state_index, before, param, 0, -1, v + strict) == 1)));
+        transition (v == 0) && (strict == 0) {
+            true -> return 1
+            _ -> lit_positive(v)
+        }
+    }
+    machine lit_positive(v: i32) {
+        transition (v >= 0) && (v <= 2147483647 - strict) {
+            true -> lit_kind(v)
+            _ -> return 0
+        }
+    }
+    machine lit_kind(v: i32) {
+        transition is_slice_len {
+            1 -> return (self.entry_place_floor(state_index, before, param, 8, -1, v + strict) == 1) ||
+                (self.prove_place_bound(source, state_index, before, param, 8, -1, 64, v + strict, -1, guard, truth) == 1)
+            _ -> return (self.entry_place_floor(state_index, before, param, 0, -1, v + strict) == 1) ||
+                (self.prove_place_bound(source, state_index, before, param, 0, -1, self.parameter_types[param], v + strict, -1, guard, truth) == 1)
+        }
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < 16384) {
@@ -1989,6 +2047,7 @@ machine OmegaScalarCompiler::prove_result_param_lower(
     machine kind() {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::Literal -> lit(self.value_payloads[value])
             OmegaCheckedValueKind::Call -> call(self.value_payloads[value],
                 self.parser.call_expressions[self.parser.expressions[value].payload0])
             OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[value]])
@@ -1998,6 +2057,11 @@ machine OmegaScalarCompiler::prove_result_param_lower(
             OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
             _ -> return 0
         }
+    }
+    machine lit(v: i32) {
+        return (v >= strict) &&
+            (self.prove_place_bound(source, state_index, before, param, 0, -1,
+                self.parameter_types[param], 0, v - strict, guard, truth) == 1);
     }
     machine place() {
         let slice_slot: i32 = self.checked_slice_length_slot(value);
@@ -2030,6 +2094,22 @@ machine OmegaScalarCompiler::prove_result_param_lower(
         let origin: i32 = self.immutable_value_source(value);
         transition (origin >= 0) && (origin != value) {
             true -> origin_site(origin)
+            _ -> place_local_field(self.place_roots[value], self.place_fields[value])
+        }
+    }
+    machine place_local_field(root: i32, fld: i32) {
+        transition (root >= 16384) && (root < 32768) && (fld >= 0) &&
+            (self.place_indirect[value] == 0) &&
+            (self.place_offsets[value] == self.field_offsets[fld]) {
+            true -> place_local_field_init(root - 16384, fld, self.parser.local_data_statements[root - 16384])
+            _ -> return 0
+        }
+    }
+    machine place_local_field_init(slot: i32, fld: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) && (row.initial_value >= 0) {
+            true -> return self.prove_result_field_param_lower(source, state_index, self.local_befores[slot],
+                row.initial_value, fld, param, strict,
+                self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
             _ -> return 0
         }
     }
