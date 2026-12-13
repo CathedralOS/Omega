@@ -394,7 +394,7 @@ public machine os_handle_run_loaded(
             },
             _ -> {}
         };
-        let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable publication.bytes, |psi_wire|::PSI_MAX_BYTES, pm);
+        let ok: bool = ok0 && excl_rc == 0;
         match ok && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
             true -> install_live_code_layouts(@mutable publication.layouts.output, pm),
             _ -> {}
@@ -405,10 +405,6 @@ public machine os_handle_run_loaded(
         };
         transition {
             ok -> true,
-            ok0 && excl_rc == 0 -> {
-                |lr_hlp|::report_err_simple("run", path, "cannot decode the published Psi module");
-                false
-            },
             _ -> {
                 |lr_hlp|::report_project_failure("run", path, "psi", pool, ts, prog, @ir, @cs);
                 false
@@ -796,7 +792,7 @@ public machine os_handle_build_compare_tests(
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
         };
-        ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable publication.bytes, |psi_wire|::PSI_MAX_BYTES, pm)
+        ok0 && excl_rc == 0
     }
 
     machine exec_host_psi_leaf(

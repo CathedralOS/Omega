@@ -1,0 +1,334 @@
+// Resolve the live module's remaining source layout references while the
+// program is available. The saved-module writer uses the same projections.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use psi_wire_codec.omg as pw_cod;
+
+public machine execution_type(
+    program: @|pops|::ProgramArena,
+    raw_type: u16
+) -> u16 {
+    transition raw_type > |psi|::TY_QUAL_BASE || raw_type == |psi|::TY_U32_WRAP || raw_type == |psi|::TY_U64_WRAP {
+        true -> |psi|::strip_domains(program, raw_type),
+        _ -> raw_type
+    }
+}
+
+public machine execution_immediate(
+    program: @|pops|::ProgramArena,
+    tag: u8,
+    immediate: u64
+) -> u64 {
+    let field: bool = tag == |pw_cod|::P_OP_FIELD_READ || tag == |pw_cod|::P_OP_FIELD_WRITE || tag == |pw_cod|::P_OP_DEREF_FIELD_READ || tag == |pw_cod|::P_OP_DEREF_FIELD_WRITE;
+    // Bits 63..62 = 01 mean the upper word names the owning declaration.
+    transition field && (immediate >> 62) == 1 {
+        true -> {
+            let owner: u64 = (immediate >> 32) & 4095;
+            let offset: u64 = immediate & 4294967295u64;
+            let size: u64 = |pw_cod|::resolve_field_size_at(program, owner, offset);
+            ((size & 1073741823) << 32) | offset
+        },
+        _ -> immediate
+    }
+}
+
+public machine declaration_sizes(
+    program: @|pops|::ProgramArena,
+    module: @|pw_cod|::PsiModule,
+    sizes: @mutable [u32; 4096]
+) {
+    initialize(module, sizes, 0);
+    mark_machines(program, module, sizes, 1);
+    mark_operations(program, module, sizes, 1);
+    mark_places(program, module, sizes, 0)
+
+    machine initialize(
+        module: @|pw_cod|::PsiModule,
+        sizes: @mutable [u32; 4096],
+        index: u64
+    )
+        requires index <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - index
+    {
+        transition index < |arena|::MAX_DECLS {
+            true -> {
+                let size: u32 = match module.has_decl_sizes {
+                    true -> module.decl_byte_sizes[index],
+                    _ -> 0
+                };
+                sizes[index] = size;
+                initialize(module, sizes, index + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine record_type(
+        program: @|pops|::ProgramArena,
+        sizes: @mutable [u32; 4096],
+        raw_type: u16
+    ) {
+        let scalar: u16 = execution_type(program, raw_type);
+        transition |psi|::is_data_type(scalar) {
+            true -> record_declaration(program, sizes, |psi|::data_decl_id(scalar)),
+            _ -> {
+            }
+        }
+    }
+    machine record_declaration(
+        program: @|pops|::ProgramArena,
+        sizes: @mutable [u32; 4096],
+        declaration: u64
+    ) {
+        transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let declared: u64 = program.decls[declaration].byte_size;
+                let current: u64 = sizes[declaration] as u64;
+                let size: u32 = match declared > current && declared <= 4294967295u64 {
+                    true -> declared as u32,
+                    _ -> sizes[declaration]
+                };
+                sizes[declaration] = size;
+            },
+            _ -> {
+            }
+        }
+    }
+    machine mark_machines(
+        program: @|pops|::ProgramArena,
+        module: @|pw_cod|::PsiModule,
+        sizes: @mutable [u32; 4096],
+        slot: u64
+    )
+        requires slot <= |pw_cod|::PSI_MAX_MACHINES
+        terminates by |pw_cod|::PSI_MAX_MACHINES - slot
+    {
+        transition slot <= module.machine_count && slot < |pw_cod|::PSI_MAX_MACHINES {
+            true -> {
+                record_type(program, sizes, module.machine_ret_ty[slot]);
+                mark_machines(program, module, sizes, slot + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine mark_operations(
+        program: @|pops|::ProgramArena,
+        module: @|pw_cod|::PsiModule,
+        sizes: @mutable [u32; 4096],
+        slot: u64
+    )
+        requires slot <= |pw_cod|::PSI_MAX_OPS
+        terminates by 2 * (|pw_cod|::PSI_MAX_OPS - slot) + 1
+    {
+        transition slot <= module.op_count && slot < |pw_cod|::PSI_MAX_OPS {
+            true -> mark_operation(program, module, sizes, slot),
+            _ -> {
+            }
+        }
+    }
+    machine record_if(
+        program: @|pops|::ProgramArena,
+        sizes: @mutable [u32; 4096],
+        include: bool,
+        declaration: u64
+    ) {
+        transition include {
+            true -> record_declaration(program, sizes, declaration),
+            _ -> {
+            }
+        }
+    }
+    machine mark_operation(
+        program: @|pops|::ProgramArena,
+        module: @|pw_cod|::PsiModule,
+        sizes: @mutable [u32; 4096],
+        slot: u64
+    )
+        requires slot < |pw_cod|::PSI_MAX_OPS
+        terminates by 2 * (|pw_cod|::PSI_MAX_OPS - slot)
+    {
+        record_type(program, sizes, module.op_res_ty[slot]);
+        let tag: u8 = module.op_tag[slot];
+        let immediate: u64 = module.op_imm[slot];
+        record_if(program, sizes, tag == |pw_cod|::P_OP_BYTE_VIEW_EST && (immediate & 4611686018427387904u64) != 0, (immediate >> 50) & 4095u64);
+        record_if(program, sizes, tag == |pw_cod|::P_OP_BYTE_VIEW_EST && (immediate & 9223372036854775808u64) != 0, (immediate >> 38) & 4095u64);
+        record_if(program, sizes, tag == |pw_cod|::P_OP_MAKE_SUBSLICE && (immediate & 9223372036854775808u64) != 0, (immediate >> 32) & 4095u64);
+        mark_operations(program, module, sizes, slot + 1)
+    }
+    machine mark_places(
+        program: @|pops|::ProgramArena,
+        module: @|pw_cod|::PsiModule,
+        sizes: @mutable [u32; 4096],
+        index: u64
+    )
+        requires index <= |pw_cod|::PSI_MAX_BIG_PLACES
+        terminates by |pw_cod|::PSI_MAX_BIG_PLACES - index
+    {
+        transition index < module.big_place_count && index < |pw_cod|::PSI_MAX_BIG_PLACES {
+            true -> {
+                let place_type: u16 = module.big_place_ty[index];
+                record_if(program, sizes, |psi|::is_data_type(place_type), |psi|::data_decl_id(place_type));
+                mark_places(program, module, sizes, index + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine boundary_stub(
+    program: @|pops|::ProgramArena,
+    module: @|pw_cod|::PsiModule,
+    index: u64
+) -> bool
+    requires index < |arena|::MAX_DECLS
+{
+    let declaration: |ptab|::Decl = program.decls[index];
+    (module.has_decl_sizes && module.decl_is_boundary_stub[index]) || (declaration.kind == |arena|::DECL_DATA && (declaration.flags & |arena|::FLAG_BOUNDARY_OP) != 0
+        && declaration.member_count == 0)
+}
+
+public machine place_size(
+    program: @|pops|::ProgramArena,
+    module: @|pw_cod|::PsiModule,
+    index: u64
+) -> u32
+    requires index < |pw_cod|::PSI_MAX_BIG_PLACES
+{
+    let place_type: u16 = module.big_place_ty[index];
+    let fallback: u32 = module.big_place_size[index];
+    let size: u64 = match {
+        |psi|::is_data_type(place_type) -> {
+            let declaration: u64 = |psi|::data_decl_id(place_type);
+            let count: u64 = match module.big_place_fc[index] > 0 {
+                true -> module.big_place_fc[index] as u64,
+                _ -> 1
+            };
+            match declaration > 0 && declaration < |arena|::MAX_DECLS && count <= 65536 {
+                true -> {
+                    let width: u64 = program.decls[declaration].byte_size;
+                    match width <= 65536 {
+                        true -> width * count,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        |psi|::is_layout_storage_type(place_type) -> {
+            let layout: u64 = |psi|::layout_storage_tid(place_type);
+            match layout > 0 && layout < |arena|::MAX_TYPES {
+                true -> program.types[layout].byte_size,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    };
+    transition size > 0 && size <= 65536 {
+        true -> size as u32,
+        _ -> fallback
+    }
+}
+
+public machine resolve(
+    program: @|pops|::ProgramArena,
+    module: @mutable |pw_cod|::PsiModule
+) -> bool {
+    transition module.big_place_count <= |pw_cod|::PSI_MAX_BIG_PLACES && module.machine_count < |pw_cod|::PSI_MAX_MACHINES && module.op_count < |pw_cod|::PSI_MAX_OPS {
+        true -> {
+            let places: u64 = module.big_place_count;
+            let machines: u64 = module.machine_count;
+            let operations: u64 = module.op_count;
+            mutable sizes: [u32; 4096];
+            declaration_sizes(program, module, @mutable sizes);
+            let retained: bool = declarations(program, module, @sizes, 0, false);
+            module.has_decl_sizes = retained;
+            resolve_places(program, module, places);
+            resolve_machines(program, module, machines);
+            resolve_operations(program, module, operations);
+            true
+        },
+        _ -> false
+    }
+
+    machine declarations(
+        program: @|pops|::ProgramArena,
+        module: @mutable |pw_cod|::PsiModule,
+        sizes: @[u32; 4096],
+        index: u64,
+        retained: bool
+    ) -> bool
+        requires index <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - index
+    {
+        transition index < |arena|::MAX_DECLS {
+            true -> {
+                let present: bool = index > 0 && sizes[index] > 0;
+                let stub: bool = present && boundary_stub(program, module, index);
+                module.decl_byte_sizes[index] = sizes[index];
+                module.decl_is_boundary_stub[index] = stub;
+                declarations(program, module, sizes, index + 1, retained || present)
+            },
+            _ -> retained
+        }
+    }
+
+    machine resolve_places(
+        program: @|pops|::ProgramArena,
+        module: @mutable |pw_cod|::PsiModule,
+        count: u64
+    )
+        requires count <= |pw_cod|::PSI_MAX_BIG_PLACES
+        terminates by count
+    {
+        transition count > 0 {
+            true -> {
+                let size: u32 = place_size(program, module, count - 1);
+                module.big_place_size[count - 1] = size;
+                resolve_places(program, module, count - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine resolve_machines(
+        program: @|pops|::ProgramArena,
+        module: @mutable |pw_cod|::PsiModule,
+        slot: u64
+    )
+        requires slot < |pw_cod|::PSI_MAX_MACHINES
+        terminates by slot
+    {
+        transition slot > 0 {
+            true -> {
+                module.machine_ret_ty[slot] = execution_type(program, module.machine_ret_ty[slot]);
+                resolve_machines(program, module, slot - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine resolve_operations(
+        program: @|pops|::ProgramArena,
+        module: @mutable |pw_cod|::PsiModule,
+        slot: u64
+    )
+        requires slot < |pw_cod|::PSI_MAX_OPS
+        terminates by slot
+    {
+        transition slot > 0 {
+            true -> {
+                module.op_res_ty[slot] = execution_type(program, module.op_res_ty[slot]);
+                module.op_imm[slot] = execution_immediate(program, module.op_tag[slot], module.op_imm[slot]);
+                resolve_operations(program, module, slot - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}

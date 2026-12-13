@@ -3262,7 +3262,7 @@ public machine cli_publish_loaded_psi(
             _ -> {}
         };
         transition term_ok && unb_rc == 0 {
-            true -> finish_encode(prog, main_id, psi_mod, publication),
+            true -> finish_publication(prog, main_id, psi_mod, publication),
             _ -> false
         }
     }
@@ -3367,7 +3367,7 @@ public machine cli_publish_loaded_psi(
         };
         ok
     }
-    machine finish_encode(
+    machine finish_publication(
         program: @|pops|::ProgramArena,
         entry: u64,
         module: @mutable |pw_cod|::PsiModule,
@@ -3380,7 +3380,7 @@ public machine cli_publish_loaded_psi(
             publication.artifact_requested -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
             _ -> {
                 module.entry_machine_id = entry;
-                |psi_wire|::encode_psi_module(program, module, @mutable publication.bytes)
+                |psi_wire|::prepare_execution(program, module)
             }
         }
     }
