@@ -8029,7 +8029,7 @@ machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> 
 
 // Each case starts at byte eight, following the tag. The sum occupies the
 // maximum case extent, so independent value copies retain their active payload.
-machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], case_slot: i32) -> i32 {
+machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], owner: i32, case_slot: i32) -> i32 {
     let row: OmegaDataCaseSyntax = self.parser.data_cases[case_slot];
     transition true { true -> field(row.first_payload_field, row.first_payload_field + row.payload_field_count, 8) }
     machine field(slot: i32, limit: i32, size: i32) {
@@ -8057,7 +8057,27 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], c
         }
     }
     machine extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
-        transition (extent > 0) && (extent <= omega_storage_capacity() - size) && (self.type_copy(source, kind) == 1) {
+        transition (extent > 0) && (extent <= omega_storage_capacity() - size) {
+            true -> multiplicity(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    // As in a record, a copyable container must have copyable fields.
+    // An affine sum may own a completed record or sum in its active case.
+    machine multiplicity(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.type_copy(source, kind) {
+            1 -> retain(slot, limit, size, kind, extent)
+            _ -> owned(slot, limit, size, kind, extent)
+        }
+    }
+    machine owned(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> nominal(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    machine nominal(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (self.affine_record(kind) == 1) || (self.inhabited_sum(kind) == 1) {
             true -> retain(slot, limit, size, kind, extent)
             _ -> unsupported(slot)
         }
@@ -8207,7 +8227,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine sum_payload(offset: i32, slot: i32) {
-        let size: i32 = self.layout_case_payload(source, slot);
+        let size: i32 = self.layout_case_payload(source, index, slot);
         transition size > 0 {
             true -> sum_size(offset, slot, size)
             _ -> return 0

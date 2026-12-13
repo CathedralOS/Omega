@@ -1,0 +1,16 @@
+data Item { value: u8; }
+
+data Box { case Wrap(source: Item); case End; }
+
+data Choice {
+    case Empty;
+    case Stored(item: Box, code: u8);
+}
+
+machine main() -> u8 {
+    let choice: Choice = Choice::Stored { item: Box::Wrap { source: Item { value: 3 } }, code: 42 };
+    transition choice {
+        Choice::Stored { item as _, code } -> code,
+        _ -> 0
+    }
+}

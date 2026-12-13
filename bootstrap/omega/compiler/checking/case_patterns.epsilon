@@ -74,8 +74,16 @@ machine OmegaScalarCompiler::check_case_fields(
     }
     machine action(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32) {
         transition item.kind {
-            OmegaTransitionPatternFieldKind::Bind -> available(offset, item, slot)
+            OmegaTransitionPatternFieldKind::Bind -> capture(offset, item, slot)
             OmegaTransitionPatternFieldKind::Waive -> unique(offset, item, slot, 0)
+            _ -> unsupported(item.start)
+        }
+    }
+    // Capturing an arm binding reads the subject. Moving an affine field
+    // out requires separate ownership tracking for that path.
+    machine capture(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32) {
+        transition self.type_copy(source, self.field_types[slot]) {
+            1 -> available(offset, item, slot)
             _ -> unsupported(item.start)
         }
     }

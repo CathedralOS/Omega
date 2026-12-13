@@ -1,0 +1,14 @@
+data Item { value: u8; }
+
+data Choice [copy] {
+    case Empty;
+    case Stored(item: Item, code: u8);
+}
+
+machine main() -> u8 {
+    let choice: Choice = Choice::Stored { item: Item { value: 3 }, code: 42 };
+    transition choice {
+        Choice::Stored { item as _, code } -> code,
+        _ -> 0
+    }
+}
