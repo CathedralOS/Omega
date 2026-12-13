@@ -605,6 +605,19 @@ public machine test_packed_candidate_spans_and_capacity()
     );
     assert_true(grown.applied && entries[1].candidate_end == 8u64 && entries[3].candidate_end == 24u64);
     assert_true(releases[7] == 7u64 && releases[8] == 8u64 && releases[10] == 6u64 && releases[23] == 0u64);
+    // The middle group can be overwritten even with both buffers full.
+    let overwritten: |re|::TableInsertResult = |re|::candidates_upsert_position(
+        @mutable entries[..],
+        4u64,
+        @mutable releases[..],
+        first_block_late,
+        @slots[3..6],
+        false
+    );
+    assert_true(overwritten.applied && overwritten.replaced && overwritten.entry_count == 4u64 && overwritten.entry_index == 1u64);
+    assert_true(entries[1].candidate_end == 8u64 && entries[3].candidate_end == 24u64);
+    assert_true(releases[5] == 5u64 && releases[6] == 4u64 && releases[7] == 3u64);
+    assert_true(releases[4] == 4u64 && releases[8] == 8u64 && releases[10] == 6u64 && releases[23] == 0u64);
     let cleared: |re|::TableInsertResult = |re|::candidates_upsert_position(
         @mutable entries[..],
         4u64,
@@ -615,6 +628,16 @@ public machine test_packed_candidate_spans_and_capacity()
     );
     assert_true(cleared.applied && cleared.replaced && entries[1].candidate_end == 5u64 && entries[3].candidate_end == 21u64);
     assert_true(releases[5] == 8u64 && releases[7] == 6u64 && releases[20] == 0u64);
+    let repeated: |re|::TableInsertResult = |re|::candidates_upsert_position(
+        @mutable entries[..],
+        cleared.entry_count,
+        @mutable releases[..],
+        first_block_late,
+        @slots[..0],
+        false
+    );
+    assert_true(repeated.applied && repeated.replaced && repeated.entry_count == 4u64 && repeated.entry_index == 1u64);
+    assert_true(entries[1].candidate_end == 5u64 && entries[3].candidate_end == 21u64 && releases[5] == 8u64);
     let skipped: |re|::TableInsertResult = |re|::candidates_upsert_position(
         @mutable entries[..],
         0u64,

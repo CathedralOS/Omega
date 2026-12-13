@@ -115,45 +115,66 @@ impl Candidates {
         self.iter().map(|(_, group)| group)
     }
 
+    // New positions start with an empty span. Emitters usually write in order.
+    fn group_for_write(&mut self, position: DescriptorPosition) -> (usize, bool) {
+        let lookup = match self.entries.last() {
+            Some(&(last, _)) if position > last => Err(self.entries.len()),
+            Some(&(last, _)) if position == last => Ok(self.entries.len() - 1),
+            _ => self.find_position(position),
+        };
+        match lookup {
+            Ok(index) => (index, true),
+            Err(index) => {
+                self.entries.insert(index, (position, self.start(index)));
+                (index, false)
+            }
+        }
+    }
+
     pub fn insert(
         &mut self,
         position: DescriptorPosition,
-        candidates: Vec<Candidate>,
+        mut candidates: Vec<Candidate>,
     ) -> Option<Vec<Candidate>> {
-        self.releases.extend(candidates);
-        self.finish_group(position, false)
-    }
-
-    /// Publish the releases just written to the tail. The compiler emits
-    /// positions in order, so only out-of-order edits move later groups.
-    fn finish_group(
-        &mut self,
-        position: DescriptorPosition,
-        append: bool,
-    ) -> Option<Vec<Candidate>> {
-        let previous_len = self.start(self.len());
-        let added = self.releases.len() - previous_len;
-        if append && added == 0 {
-            return None;
-        }
-        let (index, replaced) = match self.find_position(position) {
-            Ok(index) => (index, !append),
-            Err(index) => {
-                let start = self.start(index);
-                self.entries.insert(index, (position, start));
-                (index, false)
-            }
-        };
+        let (index, replaced) = self.group_for_write(position);
+        let start = self.start(index);
         let end = self.entries[index].1;
-        let offset = if replaced { self.start(index) } else { end };
-        let removed = replaced.then(|| self.releases.drain(offset..end).collect());
-        if end < previous_len && added > 0 {
-            self.releases[offset..].rotate_right(added);
+        let old_len = end - start;
+        let new_len = candidates.len();
+
+        // Return the old group in the incoming buffer. Only the difference in
+        // lengths needs to cross the boundary with the following group.
+        let common = old_len.min(new_len);
+        self.releases[start..start + common].swap_with_slice(&mut candidates[..common]);
+        match new_len.cmp(&old_len) {
+            std::cmp::Ordering::Equal => return replaced.then_some(candidates),
+            std::cmp::Ordering::Less => candidates.extend(self.releases.drain(start + common..end)),
+            std::cmp::Ordering::Greater => {
+                self.releases.splice(end..end, candidates.drain(common..));
+            }
         }
         for (_, boundary) in &mut self.entries[index..] {
-            *boundary = *boundary - (end - offset) + added;
+            *boundary = *boundary - old_len + new_len;
         }
-        removed
+        replaced.then_some(candidates)
+    }
+
+    /// Publish the releases just written to the tail. Only out-of-order
+    /// appends move later groups. An empty append never creates a position.
+    fn finish_append(&mut self, position: DescriptorPosition) {
+        let previous_len = self.start(self.len());
+        let added = self.releases.len() - previous_len;
+        if added == 0 {
+            return;
+        }
+        let (index, _) = self.group_for_write(position);
+        let end = self.entries[index].1;
+        if end < previous_len {
+            self.releases[end..].rotate_right(added);
+        }
+        for (_, boundary) in &mut self.entries[index..] {
+            *boundary += added;
+        }
     }
 }
 
@@ -2695,7 +2716,7 @@ fn machine_candidates(
                 "reference disposition has cyclic descriptor-storage ancestry",
             ));
         }
-        candidates.finish_group(at, true);
+        candidates.finish_append(at);
     }
     Ok(candidates)
 }
@@ -4040,9 +4061,9 @@ mod tests {
             PlaceId::new(3).unwrap()
         );
         table.releases.push(make(4));
-        table.finish_group((second_block, 1), true);
+        table.finish_append((second_block, 1));
         table.releases.push(make(5));
-        table.finish_group((first_block, 0), true);
+        table.finish_append((first_block, 0));
         assert_eq!(
             table.keys().copied().collect::<Vec<_>>(),
             vec![(first_block, 0), (first_block, 3), (second_block, 1)]
@@ -4055,14 +4076,27 @@ mod tests {
         // Appending in the middle moves subsequent groups intact. Replacing
         // with an empty group keeps the key, while an empty append is a no-op.
         table.releases.extend([make(6), make(7)]);
-        table.finish_group((first_block, 3), true);
+        table.finish_append((first_block, 3));
         assert_eq!(
             table.get(&(first_block, 3)).unwrap(),
             [make(1), make(6), make(7)]
         );
-        let old = table.insert((first_block, 3), Vec::new());
+        // Same-sized, shrinking and growing replacements must return the
+        // original order and leave the following group's releases untouched.
+        let middle = (first_block, 3);
+        let old = table.insert(middle, vec![make(8), make(9), make(10)]);
         assert_eq!(old.unwrap(), [make(1), make(6), make(7)]);
-        table.finish_group((second_block, 2), true);
+        assert_eq!(table.get(&middle).unwrap(), [make(8), make(9), make(10)]);
+        assert_eq!(table.get(&(second_block, 1)).unwrap(), [make(3), make(4)]);
+        let old = table.insert(middle, vec![make(11)]);
+        assert_eq!(old.unwrap(), [make(8), make(9), make(10)]);
+        let old = table.insert(middle, vec![make(1), make(6), make(7)]);
+        assert_eq!(old.unwrap(), [make(11)]);
+        assert_eq!(table.iter().next_back().unwrap().1, [make(3), make(4)]);
+        let old = table.insert(middle, Vec::new());
+        assert_eq!(old.unwrap(), [make(1), make(6), make(7)]);
+        assert_eq!(table.insert(middle, Vec::new()), Some(Vec::new()));
+        table.finish_append((second_block, 2));
         assert_eq!(table.len(), 3);
         assert_eq!(table.get(&(first_block, 3)).unwrap(), []);
         assert_eq!(table.get(&(second_block, 1)).unwrap(), [make(3), make(4)]);

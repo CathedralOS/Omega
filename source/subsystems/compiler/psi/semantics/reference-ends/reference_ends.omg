@@ -1389,7 +1389,7 @@ machine move_candidate_tail(
     requires cursor <= count
     terminates by count - cursor
 {
-    transition cursor < count && source != destination {
+    transition cursor < count {
         true -> {
             let offset: u64 = match destination < source {
                 true -> cursor,
@@ -1397,15 +1397,7 @@ machine move_candidate_tail(
             };
             transition source < releases.length && destination < releases.length && offset < releases.length - source && offset < releases.length - destination {
                 true -> {
-                    let read_index: u64 = source + offset;
-                    let write_index: u64 = destination + offset;
-                    match read_index < releases.length && write_index < releases.length {
-                        true -> {
-                            releases[write_index] = releases[read_index];
-                        },
-                        false -> {
-                        }
-                    };
+                    releases[destination + offset] = releases[source + offset];
                     move_candidate_tail(releases, source, destination, count, cursor + 1u64)
                 },
                 _ -> {
@@ -1418,18 +1410,17 @@ machine move_candidate_tail(
 }
 
 machine write_candidates(
-    releases: @mutable [u64],
+    destination: @mutable [u64],
     group: @[u64],
-    destination: u64,
     index: u64
 )
-    requires index <= group.length
+    requires index <= group.length && group.length == destination.length
     terminates by group.length - index
 {
-    transition index < group.length && destination < releases.length {
+    transition index < group.length {
         true -> {
-            releases[destination] = group[index];
-            write_candidates(releases, group, destination + 1u64, index + 1u64)
+            destination[index] = group[index];
+            write_candidates(destination, group, index + 1u64)
         },
         _ -> {
         }
@@ -1517,41 +1508,53 @@ public machine candidates_upsert_position(
         false -> start
     };
     let used: u64 = candidate_start(@entries[..], entry_count);
-    transition (append && group.length == 0u64) || (!found && entry_count == entries.length) {
-        true -> refused,
+    match {
+        append && group.length == 0u64 -> refused,
+        !found && entry_count == entries.length -> refused,
+        index >= entries.length || offset > end || end > used || used > releases.length -> refused,
+        group.length > releases.length - offset -> refused,
         _ -> {
-            transition offset <= end && end <= used && used <= releases.length && offset <= releases.length && group.length <= releases.length - offset {
-                true -> {
-                    let tail: u64 = used - end;
-                    let new_end: u64 = offset + group.length;
-                    transition new_end <= releases.length && tail <= releases.length - new_end && index <= entry_count && index < entries.length {
-                        true -> {
-                            move_candidate_tail(releases, end, new_end, tail, 0u64);
-                            write_candidates(releases, group, offset, 0u64);
-                            let next_count: u64 = match !found && entry_count < entries.length {
-                                true -> {
-                                    shift_candidate_entries_right(entries, index, entry_count);
-                                    entry_count + 1u64
-                                },
-                                false -> entry_count
-                            };
-                            entries[index] = CandidateEntry { position: target, candidate_end: new_end };
-                            match index + 1u64 < next_count && next_count <= entries.length {
-                                true -> rebase_candidate_ends(entries, next_count, index + 1u64, end - offset, group.length),
-                                false -> {
-                                }
-                            };
-                            TableInsertResult {
-                                entry_count: next_count,
-                                entry_index: index,
-                                replaced: found,
-                                applied: true
-                            }
-                        },
-                        _ -> refused
+            let tail: u64 = used - end;
+            let new_end: u64 = offset + group.length;
+            match {
+                tail > releases.length - new_end -> refused,
+                found && new_end == end -> {
+                    // The group fits its current span. No later boundary changes.
+                    write_candidates(@mutable releases[offset..new_end], group, 0u64);
+                    TableInsertResult {
+                        entry_count: entry_count,
+                        entry_index: index,
+                        replaced: true,
+                        applied: true
                     }
                 },
-                _ -> refused
+                _ -> {
+                    match new_end != end {
+                        true -> move_candidate_tail(releases, end, new_end, tail, 0u64),
+                        false -> {
+                        }
+                    };
+                    write_candidates(@mutable releases[offset..new_end], group, 0u64);
+                    let next_count: u64 = match !found && entry_count < entries.length {
+                        true -> {
+                            shift_candidate_entries_right(entries, index, entry_count);
+                            entry_count + 1u64
+                        },
+                        false -> entry_count
+                    };
+                    entries[index] = CandidateEntry { position: target, candidate_end: new_end };
+                    match new_end != end && index + 1u64 < next_count && next_count <= entries.length {
+                        true -> rebase_candidate_ends(entries, next_count, index + 1u64, end - offset, group.length),
+                        false -> {
+                        }
+                    };
+                    TableInsertResult {
+                        entry_count: next_count,
+                        entry_index: index,
+                        replaced: found,
+                        applied: true
+                    }
+                }
             }
         }
     }
