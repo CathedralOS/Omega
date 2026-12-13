@@ -1,5 +1,6 @@
 //! Fixed-point callable value solver and public resolution entrypoints.
 
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use super::*;
@@ -118,6 +119,8 @@ struct CallableQueryState {
     query: CallableValueQuery,
     value: CallableValuePossibilities,
     sources: Option<std::rc::Rc<[Source]>>,
+    dependents: Vec<usize>,
+    in_worklist: bool,
 }
 
 struct Solver<'a, 'program> {
@@ -127,6 +130,7 @@ struct Solver<'a, 'program> {
     // shifting a sorted roster.
     queries: Vec<CallableQueryState>,
     query_ordinals: QueryOrdinalIndex,
+    worklist: VecDeque<usize>,
     reached_inputs: Option<&'a [(CallableFormalInput, CallableValuePossibilities)]>,
     requested_inputs: Vec<CallableFormalInput>,
 }
@@ -139,8 +143,37 @@ pub(super) fn input_position(
 }
 
 impl Solver<'_, '_> {
+    fn record_dependent(&mut self, target_index: usize, caller_index: Option<usize>) {
+        if let Some(caller_index) = caller_index {
+            insert_ordered(&mut self.queries[target_index].dependents, caller_index);
+        }
+    }
+
+    fn enqueue_dependents(&mut self, target_index: usize) {
+        let dep_count = self.queries[target_index].dependents.len();
+        for dep_pos in 0..dep_count {
+            let dependent_index = self.queries[target_index].dependents[dep_pos];
+            if !self.queries[dependent_index].in_worklist {
+                self.queries[dependent_index].in_worklist = true;
+                self.worklist.push_back(dependent_index);
+            }
+        }
+    }
+
+    fn drain_worklist(&mut self) -> CallableValueResult<()> {
+        while let Some(query_index) = self.worklist.pop_front() {
+            self.queries[query_index].in_worklist = false;
+            let result = self.evaluate(query_index)?;
+            if self.queries[query_index].value.join(result) {
+                self.enqueue_dependents(query_index);
+            }
+        }
+        Ok(())
+    }
+
     fn read_ref(
         &mut self,
+        caller_index: Option<usize>,
         query: &CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
         let hash = hash_query(query);
@@ -148,13 +181,15 @@ impl Solver<'_, '_> {
             .query_ordinals
             .get_with_hash(&self.queries, query, hash)
         {
+            self.record_dependent(query_index, caller_index);
             return Ok(self.queries[query_index].value.clone());
         }
-        self.insert_missing(query.clone(), hash)
+        self.insert_missing(caller_index, query.clone(), hash)
     }
 
     fn read(
         &mut self,
+        caller_index: Option<usize>,
         query: CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
         let hash = hash_query(&query);
@@ -162,13 +197,15 @@ impl Solver<'_, '_> {
             .query_ordinals
             .get_with_hash(&self.queries, &query, hash)
         {
+            self.record_dependent(query_index, caller_index);
             return Ok(self.queries[query_index].value.clone());
         }
-        self.insert_missing(query, hash)
+        self.insert_missing(caller_index, query, hash)
     }
 
     fn insert_missing(
         &mut self,
+        caller_index: Option<usize>,
         query: CallableValueQuery,
         hash: u64,
     ) -> CallableValueResult<CallableValuePossibilities> {
@@ -189,18 +226,26 @@ impl Solver<'_, '_> {
             return Ok(CallableValuePossibilities::ceiling(*contract));
         }
         let query_index = self.queries.len();
+        let mut dependents = Vec::new();
+        if let Some(caller_index) = caller_index {
+            dependents.push(caller_index);
+        }
         self.queries.push(CallableQueryState {
             hash,
             query,
             value: CallableValuePossibilities::default(),
             sources: None,
+            dependents,
+            in_worklist: true,
         });
         self.query_ordinals.insert(&self.queries, query_index, hash);
+        self.worklist.push_back(query_index);
         Ok(CallableValuePossibilities::default())
     }
 
     fn invocation(
         &mut self,
+        caller_index: usize,
         caller: MachineId,
         invocation: &CallableInvocation,
         output: &CallOutput,
@@ -215,7 +260,7 @@ impl Solver<'_, '_> {
             }
             CallableInvocationTarget::Value(value, contract) => {
                 let query = self.program.scalar_query(caller, value, contract)?;
-                let selected = self.read(query)?;
+                let selected = self.read(Some(caller_index), query)?;
                 if !selected.inputs.is_empty() || !selected.unresolved_ceilings.is_empty() {
                     result.join(CallableValuePossibilities::ceiling(result_contract));
                 }
@@ -266,7 +311,7 @@ impl Solver<'_, '_> {
                     .collect(),
             };
             for returned in outputs {
-                let values = self.read(returned)?;
+                let values = self.read(Some(caller_index), returned)?;
                 if self.reached_inputs.is_some() {
                     result.join(values);
                     continue;
@@ -282,7 +327,9 @@ impl Solver<'_, '_> {
                     }
                     let actual = self.program.input_actual(&input, caller, invocation)?;
                     result.join(match actual {
-                        CallableActualValue::Value(query) => self.read(query)?,
+                        CallableActualValue::Value(query) => {
+                            self.read(Some(caller_index), query)?
+                        }
                         CallableActualValue::Ceiling(contract) => {
                             CallableValuePossibilities::ceiling(contract)
                         }
@@ -309,7 +356,7 @@ impl Solver<'_, '_> {
         for source in sources.iter() {
             match source {
                 Source::Value(target) => {
-                    result.join(self.read_ref(target)?);
+                    result.join(self.read_ref(Some(index), target)?);
                 }
                 Source::Constructed(id) => {
                     let descriptor = self
@@ -336,6 +383,7 @@ impl Solver<'_, '_> {
                 },
                 Source::Invocation(invocation, projection) => {
                     result.join(self.invocation(
+                        index,
                         query_machine,
                         invocation,
                         projection,
@@ -359,25 +407,21 @@ pub fn resolve_callable_value<'p>(
         program: program.into(),
         queries: Vec::new(),
         query_ordinals: QueryOrdinalIndex::default(),
+        worklist: VecDeque::new(),
         reached_inputs: None,
         requested_inputs: Vec::new(),
     };
-    solver.read(query)?;
+    solver.read(None, query)?;
     loop {
-        let count = solver.queries.len();
-        let mut changed = false;
-        for index in 0..count {
-            let result = solver.evaluate(index)?;
-            changed |= solver.queries[index].value.join(result);
-        }
-        if changed || solver.queries.len() != count {
-            continue;
-        }
+        solver.drain_worklist()?;
         let mut bottoms = false;
-        for row in &mut solver.queries {
-            if row.value.is_bottom() {
-                row.value
-                    .join(CallableValuePossibilities::ceiling(row.query.contract()));
+        for index in 0..solver.queries.len() {
+            if solver.queries[index].value.is_bottom() {
+                let contract = solver.queries[index].query.contract();
+                solver.queries[index]
+                    .value
+                    .join(CallableValuePossibilities::ceiling(contract));
+                solver.enqueue_dependents(index);
                 bottoms = true;
             }
         }
@@ -398,21 +442,12 @@ pub(super) fn resolve_reached_value(
         program,
         queries: Vec::new(),
         query_ordinals: QueryOrdinalIndex::default(),
+        worklist: VecDeque::new(),
         reached_inputs: Some(inputs),
         requested_inputs: Vec::new(),
     };
-    solver.read(query)?;
-    loop {
-        let count = solver.queries.len();
-        let mut changed = false;
-        for index in 0..count {
-            let result = solver.evaluate(index)?;
-            changed |= solver.queries[index].value.join(result);
-        }
-        if !changed && count == solver.queries.len() {
-            break;
-        }
-    }
+    solver.read(None, query)?;
+    solver.drain_worklist()?;
     Ok((
         std::mem::take(&mut solver.queries[0].value),
         solver.requested_inputs,
@@ -456,6 +491,8 @@ mod ordinal_index_tests {
                 query,
                 value: CallableValuePossibilities::default(),
                 sources: None,
+                dependents: Vec::new(),
+                in_worklist: false,
             });
             index.insert(&queries, slot, synthetic_hash);
         }
