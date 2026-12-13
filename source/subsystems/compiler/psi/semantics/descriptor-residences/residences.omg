@@ -780,8 +780,7 @@ machine zero_u64_slice_loop(
     terminates by count - write_cursor
 {
     match write_cursor < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             buffer[write_cursor] = 0u64;
             zero_u64_slice_loop(buffer, count, write_cursor + 1u64)
@@ -803,8 +802,7 @@ machine count_predecessor_degrees_loop(
     terminates by edge_count - edge_cursor
 {
     match edge_cursor < edge_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let target_node: u64 = edge_targets[edge_cursor];
             match target_node < node_count {
@@ -842,8 +840,7 @@ machine prefix_sum_offsets_loop(
     terminates by node_count - node_cursor
 {
     match node_cursor < node_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev_total: u64 = offsets[node_cursor];
             let degree: u64 = offsets[node_cursor + 1u64];
@@ -873,8 +870,7 @@ machine scatter_node_predecessors_loop(
     terminates by edge_end - edge_cursor
 {
     match edge_cursor < edge_end {
-        false -> {
-        },
+        false -> {},
         true -> {
             let target_node: u64 = edge_targets[edge_cursor];
             match target_node < node_count && target_node < write_cursors.length {
@@ -910,8 +906,7 @@ machine scatter_all_predecessors_loop(
     terminates by node_count - source_node
 {
     match source_node < node_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let edge_start: u64 = edge_target_offsets[source_node];
             let edge_end: u64 = edge_target_offsets[source_node + 1u64];
@@ -951,6 +946,432 @@ public machine build_flow_predecessors_csr(
             prefix_sum_offsets_loop(pred_offsets, write_cursors, node_count, 0u64);
             scatter_all_predecessors_loop(edge_target_offsets, edge_targets, node_count, 0u64, write_cursors, pred_sources);
             pred_offsets[node_count]
+        }
+    }
+}
+
+// 1:1 mirror of `descriptor_lifetimes/lifetimes.rs::build_unindexed_reachable_predecessors`:
+// DFS reachability from `birth_node` via a dense `seen` bitmap, single ascending sort of
+// reachable global node indices, dense `remap`, and O(1) compacted local CSR emission.
+machine init_bool_slice_false(
+    flags: @mutable [bool],
+    limit: u64,
+    item_index: u64
+)
+    requires limit <= flags.length
+    requires item_index <= limit
+    terminates by limit - item_index
+{
+    transition item_index == limit {
+        true -> {},
+        false -> {
+            flags[item_index] = false;
+            init_bool_slice_false(flags, limit, item_index + 1u64)
+        }
+    }
+}
+
+machine init_u64_slice_value(
+    values: @mutable [u64],
+    limit: u64,
+    item_index: u64,
+    fill_value: u64
+)
+    requires limit <= values.length
+    requires item_index <= limit
+    terminates by limit - item_index
+{
+    transition item_index == limit {
+        true -> {},
+        false -> {
+            values[item_index] = fill_value;
+            init_u64_slice_value(values, limit, item_index + 1u64, fill_value)
+        }
+    }
+}
+
+data ReachableDfsState [copy] {
+    stack_length: u64;
+    reachable_count: u64;
+    failed: bool;
+}
+
+machine push_reachable_edges_step(
+    edge_index: u64,
+    edge_end: u64,
+    node_count: u64,
+    global_targets: @[u64],
+    seen: @[bool],
+    stack: @mutable [u64],
+    state: ReachableDfsState
+) -> ReachableDfsState
+    requires edge_end <= global_targets.length
+    requires edge_index <= edge_end
+    requires node_count <= seen.length
+    requires state.stack_length <= stack.length
+    ensures result.stack_length <= stack.length
+    terminates by edge_end - edge_index
+{
+    transition edge_index == edge_end {
+        true -> state,
+        false -> {
+            let target_global: u64 = global_targets[edge_index];
+            match target_global < node_count && target_global < seen.length {
+                false -> ReachableDfsState {
+                        stack_length: state.stack_length,
+                        reachable_count: state.reachable_count,
+                        failed: true
+                    },
+                true -> {
+                    let next_stack_length: u64 = match !seen[target_global] &&
+                    state.stack_length < stack.length {
+                        true -> {
+                            stack[state.stack_length] = target_global;
+                            state.stack_length + 1u64
+                        }, false -> state.stack_length
+                    }
+                    ;
+                    push_reachable_edges_step(
+                        edge_index + 1u64,
+                        edge_end,
+                        node_count,
+                        global_targets,
+                        seen,
+                        stack,
+                        ReachableDfsState {
+                            stack_length: next_stack_length,
+                            reachable_count: state.reachable_count,
+                            failed: state.failed
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine reachable_dfs_loop(
+    budget: u64,
+    node_count: u64,
+    global_offsets: @[u64],
+    global_targets: @[u64],
+    seen: @mutable [bool],
+    stack: @mutable [u64],
+    reachable_nodes: @mutable [u64],
+    state: ReachableDfsState
+) -> ReachableDfsState
+    requires node_count < global_offsets.length
+    requires node_count <= seen.length
+    requires node_count <= reachable_nodes.length
+    requires state.stack_length <= stack.length
+    requires state.reachable_count <= node_count
+    ensures result.reachable_count <= node_count
+    terminates by budget
+{
+    transition budget == 0u64 || state.stack_length == 0u64 || state.failed {
+        true -> state,
+        false -> {
+            let next_stack_len: u64 = state.stack_length - 1u64;
+            let global_node: u64 = stack[next_stack_len];
+            match global_node < node_count {
+                false -> ReachableDfsState {
+                        stack_length: next_stack_len,
+                        reachable_count: state.reachable_count,
+                        failed: true
+                    },
+                true ->
+                    match seen[global_node] {
+                        true ->
+                            reachable_dfs_loop(
+                                budget - 1u64,
+                                node_count,
+                                global_offsets,
+                                global_targets,
+                                seen,
+                                stack,
+                                reachable_nodes,
+                                ReachableDfsState {
+                                    stack_length: next_stack_len,
+                                    reachable_count: state.reachable_count,
+                                    failed: state.failed
+                                }
+                            ),
+                        false -> {
+                            seen[global_node] = true;
+                            let next_reachable: u64 = match
+                            state.reachable_count < node_count {
+                                true -> {
+                                    reachable_nodes[state.reachable_count] = global_node;
+                                    state.reachable_count + 1u64
+                                }, false -> state.reachable_count
+                            }
+                            ;
+                            let edge_start: u64 = global_offsets[global_node];
+                            let edge_end: u64 = global_offsets[global_node + 1u64];
+                            match edge_start <= edge_end && edge_end <= global_targets.length {
+                                false -> ReachableDfsState {
+                                        stack_length: next_stack_len,
+                                        reachable_count: next_reachable,
+                                        failed: true
+                                    },
+                                true -> {
+                                    let pushed: ReachableDfsState = push_reachable_edges_step(
+                                        edge_start,
+                                        edge_end,
+                                        node_count,
+                                        global_targets,
+                                        seen,
+                                        stack,
+                                        ReachableDfsState {
+                                            stack_length: next_stack_len,
+                                            reachable_count: next_reachable,
+                                            failed: false
+                                        }
+                                    );
+                                    match pushed.reachable_count <= node_count {
+                                        true ->
+                                            reachable_dfs_loop(budget - 1u64, node_count, global_offsets, global_targets, seen, stack, reachable_nodes, pushed),
+                                        false -> ReachableDfsState {
+                                                stack_length: next_stack_len,
+                                                reachable_count: state.reachable_count,
+                                                failed: true
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_sorted_u64_one(
+    items: @mutable [u64],
+    position: u64,
+    value: u64
+)
+    requires position < items.length
+    terminates by position
+{
+    transition position == 0u64 {
+        true -> {
+            items[0u64] = value;
+        },
+        false -> {
+            let prev_value: u64 = items[position - 1u64];
+            match prev_value <= value {
+                true -> {
+                    items[position] = value;
+                },
+                false -> {
+                    items[position] = prev_value;
+                    insert_sorted_u64_one(items, position - 1u64, value)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_prefix(
+    items: @mutable [u64],
+    item_index: u64,
+    item_count: u64
+)
+    requires item_count <= items.length
+    requires item_index <= item_count
+    terminates by item_count - item_index
+{
+    transition item_index == item_count {
+        true -> {},
+        false -> {
+            let current_value: u64 = items[item_index];
+            insert_sorted_u64_one(items, item_index, current_value);
+            sort_u64_prefix(items, item_index + 1u64, item_count)
+        }
+    }
+}
+
+machine populate_remap_step(
+    reachable_nodes: @[u64],
+    local_index: u64,
+    reachable_count: u64,
+    node_count: u64,
+    remap: @mutable [u64]
+)
+    requires reachable_count <= reachable_nodes.length
+    requires local_index <= reachable_count
+    requires node_count <= remap.length
+    terminates by reachable_count - local_index
+{
+    transition local_index == reachable_count {
+        true -> {},
+        false -> {
+            let global_node: u64 = reachable_nodes[local_index];
+            match global_node < node_count && global_node < remap.length {
+                true -> {
+                    remap[global_node] = local_index;
+                },
+                false -> {}
+            };
+            populate_remap_step(reachable_nodes, local_index + 1u64, reachable_count, node_count, remap)
+        }
+    }
+}
+
+machine emit_remapped_edges_for_node(
+    edge_index: u64,
+    edge_end: u64,
+    node_count: u64,
+    global_targets: @[u64],
+    remap: @[u64],
+    local_targets: @mutable [u64],
+    written_edges: u64
+) -> u64
+    requires edge_end <= global_targets.length
+    requires edge_index <= edge_end
+    requires node_count <= remap.length
+    requires written_edges <= local_targets.length
+    ensures result <= local_targets.length
+    terminates by edge_end - edge_index
+{
+    transition edge_index == edge_end {
+        true -> written_edges,
+        false -> {
+            let target_global: u64 = global_targets[edge_index];
+            let next_written: u64 = match target_global < node_count && target_global < remap.length && written_edges < local_targets.length {
+                true -> {
+                    local_targets[written_edges] = remap[target_global];
+                    written_edges + 1u64
+                },
+                false -> written_edges
+            };
+            emit_remapped_edges_for_node(edge_index + 1u64, edge_end, node_count, global_targets, remap, local_targets, next_written)
+        }
+    }
+}
+
+machine emit_remapped_subgraph_step(
+    local_index: u64,
+    reachable_count: u64,
+    node_count: u64,
+    reachable_nodes: @[u64],
+    global_offsets: @[u64],
+    global_targets: @[u64],
+    remap: @[u64],
+    local_offsets: @mutable [u64],
+    local_targets: @mutable [u64],
+    written_edges: u64
+) -> u64
+    requires reachable_count <= reachable_nodes.length
+    requires reachable_count < local_offsets.length
+    requires local_index <= reachable_count
+    requires node_count <= 256u64
+    requires node_count < global_offsets.length
+    requires node_count <= remap.length
+    requires written_edges <= local_targets.length
+    ensures result <= local_targets.length
+    terminates by reachable_count - local_index
+{
+    transition local_index == reachable_count {
+        true -> written_edges,
+        false -> {
+            let global_node: u64 = reachable_nodes[local_index];
+            let next_written: u64 = match global_node < node_count && global_node < global_offsets.length && global_node + 1u64 < global_offsets.length {
+                false -> written_edges,
+                true -> {
+                    let edge_start: u64 = global_offsets[global_node];
+                    let edge_end: u64 = global_offsets[global_node + 1u64];
+                    match edge_start <= edge_end && edge_end <= global_targets.length {
+                        true -> emit_remapped_edges_for_node(edge_start, edge_end, node_count, global_targets, remap, local_targets, written_edges),
+                        false -> written_edges
+                    }
+                }
+            };
+            local_offsets[local_index + 1u64] = next_written;
+            emit_remapped_subgraph_step(
+                local_index + 1u64,
+                reachable_count,
+                node_count,
+                reachable_nodes,
+                global_offsets,
+                global_targets,
+                remap,
+                local_offsets,
+                local_targets,
+                next_written
+            )
+        }
+    }
+}
+
+public data CompactSubgraphResult [copy] {
+    ok: bool;
+    reachable_count: u64;
+    edge_count: u64;
+}
+
+public machine compact_reachable_flow_subgraph(
+    node_count: u64,
+    birth_node: u64,
+    global_offsets: @[u64],
+    global_targets: @[u64],
+    seen: @mutable [bool],
+    stack: @mutable [u64],
+    reachable_nodes: @mutable [u64],
+    remap: @mutable [u64],
+    local_offsets: @mutable [u64],
+    local_targets: @mutable [u64]
+) -> CompactSubgraphResult
+    requires node_count <= 256u64
+    requires node_count < global_offsets.length
+    requires node_count <= seen.length
+    requires node_count <= reachable_nodes.length
+    requires node_count <= remap.length
+    requires node_count < local_offsets.length
+    requires 1u64 <= stack.length
+{
+    match birth_node < node_count {
+        false -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
+        true -> {
+            init_bool_slice_false(seen, node_count, 0u64);
+            stack[0u64] = birth_node;
+            let dfs_done: ReachableDfsState = reachable_dfs_loop(
+                (node_count * 4u64) + 1u64,
+                node_count,
+                global_offsets,
+                global_targets,
+                seen,
+                stack,
+                reachable_nodes,
+                ReachableDfsState { stack_length: 1u64, reachable_count: 0u64, failed: false }
+            );
+            match dfs_done.failed {
+                true -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
+                false -> {
+                    sort_u64_prefix(reachable_nodes, 0u64, dfs_done.reachable_count);
+                    init_u64_slice_value(remap, node_count, 0u64, FLOW_TARGET_ABSENT);
+                    populate_remap_step(reachable_nodes, 0u64, dfs_done.reachable_count, node_count, remap);
+                    local_offsets[0u64] = 0u64;
+                    let total_edges: u64 = emit_remapped_subgraph_step(
+                        0u64,
+                        dfs_done.reachable_count,
+                        node_count,
+                        reachable_nodes,
+                        global_offsets,
+                        global_targets,
+                        remap,
+                        local_offsets,
+                        local_targets,
+                        0u64
+                    );
+                    CompactSubgraphResult {
+                        ok: true,
+                        reachable_count: dfs_done.reachable_count,
+                        edge_count: total_edges
+                    }
+                }
+            }
         }
     }
 }
