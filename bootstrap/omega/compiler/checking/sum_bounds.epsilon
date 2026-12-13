@@ -152,18 +152,52 @@ machine OmegaScalarCompiler::extent_name(@mutable self, expression: i32) -> i32 
     }
 }
 
+// Resolve both the root and the complete projection while the declaring
+// file is loaded. Only immutable parameters and shared loans can retain
+// an entry fact through later calls.
 machine OmegaScalarCompiler::extent_formal(@mutable self, source: @[u8], state: i32, expression: i32, kind: i32) -> i32 {
-    let member: i32 = self.extent_name(expression);
-    transition member >= 0 {
-        true -> parameter(self.slice_formal(source, state, 0, self.parser.members[member]))
-        _ -> return -1
+    transition expression >= 0 { true -> syntax(self.parser.expressions[expression]) _ -> return 0 }
+    machine syntax(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
     }
-    machine parameter(slot: i32) {
-        transition (slot >= 0) && (self.parameter_types[slot] == kind) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
-            true -> return slot
-            _ -> return -1
+    machine path(row: OmegaExpressionSyntax) {
+        transition (row.payload1 > 0) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> parameter(self.slice_formal(source, state, 0, self.parser.members[row.payload0]), row.payload1)
+            _ -> return 0
         }
+    }
+    machine parameter(slot: i32, count: i32) {
+        transition (slot >= 0) && (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+            (((count == 1) && (self.parameter_types[slot] == kind)) ||
+             ((count > 1) && (self.immutable_aggregate_parameter(slot) == 1))) {
+            true -> checked(slot, count)
+            _ -> return 0
+        }
+    }
+    machine checked(slot: i32, count: i32) {
+        return (self.check_place(source, state, 0, expression, 0) == 1) &&
+            (self.place_roots[expression] == slot) && (self.place_types[expression] == kind) &&
+            ((count == 1) || (self.place_fields[expression] >= 0));
+    }
+}
+
+machine OmegaScalarCompiler::retain_address_extent(@mutable self, source: @[u8], state: i32, base: i32, length: i32) -> i32 {
+    transition (self.bound_total < 16384) &&
+        (self.extent_formal(source, state, base, omega_address_carrier()) == 1) &&
+        (self.extent_formal(source, state, length, 64) == 1) {
+        true -> save()
+        _ -> return 0
+    }
+    machine save() {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::AddressExtent;
+        self.entry_bounds[self.bound_total].root = self.place_roots[base];
+        self.entry_bounds[self.bound_total].offset = self.place_offsets[base];
+        self.entry_bounds[self.bound_total].field = self.place_fields[base];
+        self.entry_bounds[self.bound_total].right = self.place_roots[length];
+        self.entry_bounds[self.bound_total].right_offset = self.place_offsets[length];
+        self.entry_bounds[self.bound_total].right_field = self.place_fields[length];
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
 }
 
@@ -214,15 +248,99 @@ machine OmegaScalarCompiler::embedding_argument(@mutable self, source: @[u8], st
     }
 }
 
+data OmegaExtentOperand {
+    case Absent;
+    case Scalar(value: i32);
+    case Place(root: i32, offset: i32, field: i32);
+}
+
+// Substitute a direct scalar, an explicit record initializer, or an
+// existing projection. A missing initializer contributes no evidence.
+machine OmegaScalarCompiler::extent_operand(@mutable self, expression: i32, offset: i32, field: i32) -> OmegaExtentOperand {
+    let value: i32 = self.immutable_value_source(expression);
+    transition field < 0 { true -> scalar(value) _ -> projection(value) }
+    machine scalar(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> return OmegaExtentOperand::Place(self.place_roots[value], self.place_offsets[value], self.place_fields[value])
+            _ -> return OmegaExtentOperand::Scalar(value)
+        }
+    }
+    machine projection(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> place(value)
+            OmegaCheckedValueKind::Borrow -> place(self.value_payloads[value])
+            OmegaCheckedValueKind::ForwardedReference -> return OmegaExtentOperand::Place(self.value_payloads[value], offset, field)
+            OmegaCheckedValueKind::RecordLiteral -> literal(self.parser.struct_literals[self.parser.expressions[value].payload0], 0)
+            _ -> return OmegaExtentOperand::Absent
+        }
+    }
+    machine place(value: i32) {
+        transition self.place_offsets[value] >= 0 {
+            true -> return OmegaExtentOperand::Place(self.place_roots[value], self.place_offsets[value] + offset, field)
+            _ -> return OmegaExtentOperand::Absent
+        }
+    }
+    machine literal(row: OmegaStructLiteralSyntax, index: i32) {
+        transition (index < row.field_count) && (self.field_offsets[field] == offset) {
+            true -> member(row, index, row.first_field + index)
+            _ -> return OmegaExtentOperand::Absent
+        }
+    }
+    machine member(row: OmegaStructLiteralSyntax, index: i32, slot: i32) {
+        transition self.struct_field_slots[slot] == field {
+            true -> scalar(self.immutable_value_source(self.parser.struct_literal_fields[slot].value))
+            _ -> literal(row, index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_address_extent(@mutable self, state: i32, base: OmegaExtentOperand, length: OmegaExtentOperand) -> i32 {
+    transition base {
+        OmegaExtentOperand::Scalar{value} -> count(value)
+        OmegaExtentOperand::Place{root, offset, field} -> pair(root, offset, field)
+        _ -> return 0
+    }
+    machine count(base_expr: i32) {
+        transition length {
+            OmegaExtentOperand::Scalar{value} -> return self.literal_extent(base_expr, value)
+            _ -> return 0
+        }
+    }
+    machine pair(left: i32, lo: i32, lf: i32) {
+        transition length {
+            OmegaExtentOperand::Place{root, offset, field} -> scan(left, lo, lf, root, offset, field, 0)
+            _ -> return 0
+        }
+    }
+    machine scan(a: i32, ao: i32, af: i32, b: i32, bo: i32, bf: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> bound(a, ao, af, b, bo, bf, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine bound(a: i32, ao: i32, af: i32, b: i32, bo: i32, bf: i32, index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::AddressExtent -> same(a, ao, af, b, bo, bf, index, row)
+            _ -> scan(a, ao, af, b, bo, bf, index + 1)
+        }
+    }
+    machine same(a: i32, ao: i32, af: i32, b: i32, bo: i32, bf: i32, index: i32, row: OmegaEntryBound) {
+        transition (a == row.root) && (ao == row.offset) && (af == row.field) &&
+            (b == row.right) && (bo == row.right_offset) && (bf == row.right_field) {
+            true -> return 1
+            _ -> scan(a, ao, af, b, bo, bf, index + 1)
+        }
+    }
+}
+
 // address::Bound is one beyond the last Alpha address. For a nonzero
 // length compare the base with (~length + 1) in two unsigned limbs.
 // This admits an endpoint of 2^64 without ever materializing it in u64.
-machine OmegaScalarCompiler::prove_address_extent(@mutable self, state: i32, base: i32, length: i32) -> i32 {
+machine OmegaScalarCompiler::literal_extent(@mutable self, base: i32, length: i32) -> i32 {
     transition self.value_kinds[base] {
         OmegaCheckedValueKind::Literal -> literal(base)
         OmegaCheckedValueKind::WideLiteral -> literal(base)
         OmegaCheckedValueKind::RepresentationCast -> literal(self.immutable_value_source(self.value_payloads[base]))
-        OmegaCheckedValueKind::Place -> count_place()
         _ -> return 0
     }
     machine literal(value: i32) {
@@ -236,37 +354,6 @@ machine OmegaScalarCompiler::prove_address_extent(@mutable self, state: i32, bas
         transition (low == 0) && (high == 0) {
             true -> return 1
             _ -> return self.literal_below_ceiling(value, omega_next_limb(low ^ -1), omega_next_high(low ^ -1, high ^ -1), 0)
-        }
-    }
-    machine count_place() {
-        transition self.value_kinds[length] {
-            OmegaCheckedValueKind::Place -> pair()
-            _ -> return 0
-        }
-    }
-    machine pair() {
-        transition (self.place_fields[base] < 0) && (self.place_offsets[base] == 0) && (self.place_indirect[base] == 0) &&
-            (self.place_fields[length] < 0) && (self.place_offsets[length] == 0) && (self.place_indirect[length] == 0) {
-            true -> entry(0)
-            _ -> return 0
-        }
-    }
-    machine entry(index: i32) {
-        transition index < self.bound_count[state] {
-            true -> bound(index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return 0
-        }
-    }
-    machine bound(index: i32, row: OmegaEntryBound) {
-        transition row.kind {
-            OmegaEntryBoundKind::AddressExtent -> same(index, row)
-            _ -> entry(index + 1)
-        }
-    }
-    machine same(index: i32, row: OmegaEntryBound) {
-        transition (self.place_roots[base] == row.root) && (self.place_roots[length] == row.right) {
-            true -> return 1
-            _ -> entry(index + 1)
         }
     }
 }
@@ -308,14 +395,13 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine address_limit(high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
         transition (strict == 0) && (self.bound_total < 16384) && (self.address_limit_path(source, limit) == 1) {
-            true -> extent(self.extent_formal(source, state, self.embedding_argument(source, state, operation.left), omega_address_carrier()),
-                self.extent_formal(source, state, self.embedding_argument(source, state, operation.right), 64))
+            true -> extent(self.embedding_argument(source, state, operation.left), self.embedding_argument(source, state, operation.right))
             _ -> unsupported()
         }
     }
     machine extent(base: i32, length: i32) {
-        transition (base >= 0) && (length >= 0) {
-            true -> save(base, 0, -1, length, 0, -1, 0, 0, OmegaEntryBoundKind::AddressExtent)
+        transition self.retain_address_extent(source, state, base, length) {
+            1 -> return 1
             _ -> unsupported()
         }
     }

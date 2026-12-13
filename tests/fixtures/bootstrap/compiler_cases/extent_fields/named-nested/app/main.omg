@@ -1,0 +1,23 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let fits(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
+
+data Region [copy] { base: address; length: u64; spare: u64; }
+
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{
+    42
+}
+
+machine check(r: @Region) -> u8
+requires fits(r.base, r.length)
+{ use_range(r.base, r.length) }
+
+data Double [copy] { first: Region; second: Region; }
+
+machine relay(s: @Double) -> u8
+requires embed(s.first.base) + embed(s.first.length) <= address::Bound
+{ check(@s.first) }
+
+machine main() -> u8 { 42 }
