@@ -12298,10 +12298,21 @@ machine OmegaScalarCompiler::eval_const_decl(
         return 0;
     }
     machine load(prev_unit: i32) {
-        transition self.construction.active {
-            1 -> select_unit(prev_unit)
-            _ -> start(prev_unit)
-        }
+        // A dependency may change both the active file and the fallback site.
+        // Restore the caller's site even when the dependency records a refusal.
+        let previous: i32 = self.diagnostic_offset;
+        let result: i32 = self.eval_const_definition(source, index, prev_unit);
+        self.diagnostic_offset = previous;
+        return result;
+    }
+}
+
+machine OmegaScalarCompiler::eval_const_definition(
+    @mutable self, source: @[u8], index: i32, resume_unit: i32
+) -> i32 {
+    transition self.construction.active {
+        1 -> select_unit(resume_unit)
+        _ -> start(resume_unit)
     }
     machine select_unit(prev_unit: i32) {
         transition self.select_construction_unit(source, self.construction.consts[index].unit) {
@@ -12312,6 +12323,7 @@ machine OmegaScalarCompiler::eval_const_decl(
     machine start(prev_unit: i32) {
         self.const_states[index] = 1;
         let row: OmegaConstSyntax = self.parser.consts[index];
+        self.diagnostic_offset = row.start;
         transition self.const_carriers[index] >= 0 {
             true -> member(prev_unit, row, self.parser.data_items[self.const_carriers[index]])
             _ -> typed(prev_unit, row)
@@ -12434,6 +12446,9 @@ machine OmegaScalarCompiler::eval_const_input(
             OmegaExpressionKind::Boolean -> boolean_lit(row)
             OmegaExpressionKind::Integer -> integer_lit(row)
             OmegaExpressionKind::Float -> unsupported(row.payload0)
+            OmegaExpressionKind::String -> unsupported(row.payload0)
+            OmegaExpressionKind::ArrayLiteral -> unsupported(row.payload2)
+            OmegaExpressionKind::Call -> unsupported(self.parser.call_expressions[row.payload0].start)
             OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
             OmegaExpressionKind::Path -> path_ref(row, -1)
             OmegaExpressionKind::Cast -> conversion(self.parser.cast_expressions[row.payload0])
@@ -12711,6 +12726,12 @@ machine OmegaScalarCompiler::eval_const_input(
     machine path_ref(row: OmegaExpressionSyntax, at: i32) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> path_single(row, at)
+            _ -> path_site(row)
+        }
+    }
+    machine path_site(row: OmegaExpressionSyntax) {
+        transition row.payload1 > 0 {
+            true -> unsupported(self.parser.members[row.payload0].start)
             _ -> unsupported(self.diagnostic_offset)
         }
     }
@@ -12721,7 +12742,7 @@ machine OmegaScalarCompiler::eval_const_input(
         }
     }
     machine attached_path(row: OmegaExpressionSyntax, target: i32, at: i32) {
-        transition target >= 0 { true -> path_eval(self.parser.members[row.payload0 + 1], target, at) _ -> unsupported(self.diagnostic_offset) }
+        transition target >= 0 { true -> path_eval(self.parser.members[row.payload0 + 1], target, at) _ -> path_site(row) }
     }
     machine path_lookup(name: OmegaRelativeSpan, at: i32) {
         let target: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const);

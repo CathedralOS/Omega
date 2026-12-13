@@ -1,0 +1,3 @@
+use limits.omg;
+const A: u8 = |limits|::NUMBER + later(1);
+machine main() -> u8 { A }

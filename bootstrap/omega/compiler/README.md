@@ -2424,6 +2424,14 @@ and the constant. A sum case and a constant cannot share a member name on
 the same carrier. Aggregate-valued initializers still report `Incomplete`.
 [Scoped constant coverage](../../../tests/fixtures/bootstrap/compiler_cases/attached_constants)
 
+When constant evaluation reaches an unsupported call, string, array literal
+or named path in a scalar initializer, it reports the original expression
+in the declaring file. A form without a more precise site uses the current
+constant declaration. Evaluating an imported dependency temporarily changes
+that fallback. Returning restores the caller's site and preserves any failure
+already recorded by the dependency.
+[Constant diagnostics](../../../tests/fixtures/bootstrap/compiler_cases/constant_diagnostics)
+
 [Unsigned constant division](../../../tests/fixtures/bootstrap/compiler_cases/unsigned_constant_division/cases.tsv)
 checks both operands at the declared width and rejects a zero divisor.
 The quotient and remainder use both 32-bit halves through all 64 steps,
