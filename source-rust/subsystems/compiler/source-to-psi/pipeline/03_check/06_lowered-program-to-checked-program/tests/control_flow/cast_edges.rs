@@ -386,14 +386,9 @@ fn named_domain_cast_carrier_and_retired_targets() {
 
     // Retired whole-type targets `as T in D` (parse) and `as T::D` (typing) diagnose
     // their named-delta replacements.
-    let mut loaded = source_admission::LoadedSource {
-        source: std::sync::Arc::from(
-            "domain i32::Km;\nmachine run() -> i32 in Km { 5 as i32 in Km }",
-        ),
-        ..Default::default()
-    };
-    let lexed = source_compiler::test_support::lexing::lex_file(
-        &mut loaded,
+    let source = "domain i32::Km;\nmachine run() -> i32 in Km { 5 as i32 in Km }";
+    let tokens = source_compiler::test_support::lexing::lex_unit_reusing(
+        source,
         &mut tokens::TokenScratch::default(),
     )
     .unwrap();
@@ -401,7 +396,7 @@ fn named_domain_cast_carrier_and_retired_targets() {
     let parse_err = source_compiler::test_support::parsing::parse_into(
         &mut syntax,
         source_text::SourceId::default(),
-        &lexed.tokens,
+        &tokens,
     )
     .expect_err("as i32 in Km must fail to parse");
     assert!(
@@ -806,12 +801,8 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
             "parenthesize",
         ),
     ] {
-        let mut loaded = source_admission::LoadedSource {
-            source: std::sync::Arc::from(source),
-            ..Default::default()
-        };
-        let lexed = source_compiler::test_support::lexing::lex_file(
-            &mut loaded,
+        let tokens = source_compiler::test_support::lexing::lex_unit_reusing(
+            source,
             &mut tokens::TokenScratch::default(),
         )
         .unwrap();
@@ -819,7 +810,7 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
         let err = source_compiler::test_support::parsing::parse_into(
             &mut syntax,
             source_text::SourceId::default(),
-            &lexed.tokens,
+            &tokens,
         )
         .expect_err(&format!("{name} must fail to parse"));
         assert!(

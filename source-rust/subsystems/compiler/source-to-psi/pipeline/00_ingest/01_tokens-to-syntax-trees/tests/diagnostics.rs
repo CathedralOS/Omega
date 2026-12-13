@@ -103,7 +103,6 @@ fn a_trait_requirement_carries_its_token_on_the_ordinary_machine_head() {
     );
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 use source_parser as parsing;
 
@@ -181,16 +180,14 @@ fn structured_parse_refusal_kinds_distinguish_grammar_families() {
 /// The diagnostic the compiler returns for a file that does not parse, with the
 /// `path:line:column:` position and structured refusal kind it reports.
 fn parse_file_diagnostic(source: &str) -> diagnostics::Diagnostic {
-    let mut loaded = LoadedSource {
-        path: "case.omg".into(),
-        source: std::sync::Arc::from(source),
-        ..Default::default()
-    };
-    let mut lexed = lexing::lex_file(&mut loaded, &mut tokens::TokenScratch::default())
+    let tokens = lexing::lex_unit_reusing(source, &mut tokens::TokenScratch::default())
         .expect("tokenization should succeed for diagnostics test");
     let mut syntax = syntax_trees::SyntaxTrees::default();
-    parsing::parse_file(&mut syntax, &mut lexed)
-        .expect_err("parse should fail for diagnostics test")
+    let error = parsing::parse_into(&mut syntax, source_text::SourceId::default(), &tokens)
+        .expect_err("parse should fail for diagnostics test");
+    let position = source_text::SourcePosition::of(source, error.source_span.span.start);
+    error
+        .with_location(std::path::PathBuf::from("case.omg"), position)
         .into_diagnostic()
 }
 

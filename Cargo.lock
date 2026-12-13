@@ -2668,7 +2668,6 @@ version = "0.1.0"
 dependencies = [
  "diagnostics",
  "rayon-core",
- "source-files",
  "source-text",
  "tokens",
 ]
@@ -2682,7 +2681,6 @@ dependencies = [
  "language-core",
  "numeric-literals",
  "numerics",
- "source-files",
  "source-lexer",
  "source-text",
  "syntax-trees",
@@ -3286,8 +3284,6 @@ dependencies = [
 name = "tokens"
 version = "0.1.0"
 dependencies = [
- "arena",
- "source-files",
  "source-text",
 ]
 

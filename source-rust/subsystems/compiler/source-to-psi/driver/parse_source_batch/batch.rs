@@ -278,15 +278,14 @@ fn parse_page(
         sources: Vec::with_capacity(sources.len()),
         ..Default::default()
     };
-    // Keep this frontier streamed: lex directly into 5-byte/token SoA
-    // `CompactTokenStream`, parse without materializing `Vec<Token>`, and
-    // recycle the compact buffers for the next unit. After a parse error
-    // we still scan later units to preserve lexical-error precedence.
-    let mut scratch = source_lexer::CompactTokenScratch::default();
+    // Keep this frontier streamed: lex directly into the 5-byte/token SoA
+    // `tokens::TokenStream`, parse directly without a wrapper, and recycle the
+    // buffers for the next unit. After a parse error we still scan later units
+    // to preserve lexical-error precedence.
+    let mut scratch = tokens::TokenScratch::default();
     if !timings_enabled {
         for source in sources {
-            let tokens = match source_lexer::lex_unit_compact_reusing(&source.source, &mut scratch)
-            {
+            let tokens = match source_lexer::lex_unit_reusing(&source.source, &mut scratch) {
                 Ok(tokens) => tokens,
                 Err(error) => {
                     page.lexical_error = Some(lex_error_diagnostic(source, error));
@@ -296,19 +295,12 @@ fn parse_page(
             if page.parse_error.is_none() {
                 let path = std::mem::take(&mut source.path);
                 let toolchain = source.origin.map(|origin| origin != Default::default());
-                let literal_lookup = |index: usize| tokens.literal_bytes(index);
-                let compact = source_parser::CompactTokenInput::new(
-                    tokens.source_text(),
-                    tokens.kinds_raw(),
-                    tokens.starts(),
-                    &literal_lookup,
-                );
-                match source_parser::parse_compact_with_origin(
+                match source_parser::parse_with_origin(
                     syntax,
                     source.source_id,
                     source.source.clone(),
                     toolchain,
-                    &compact,
+                    &tokens,
                 ) {
                     Ok(root_items) => page.sources.push(ParsedSource {
                         source_id: source.source_id,
@@ -335,7 +327,7 @@ fn parse_page(
     for source in sources {
         let bytes = source.source.len() as u64;
         let lex_start = Instant::now();
-        let lexed = source_lexer::lex_unit_compact_reusing(&source.source, &mut scratch);
+        let lexed = source_lexer::lex_unit_reusing(&source.source, &mut scratch);
         page.timings.lex_us = page
             .timings
             .lex_us
@@ -356,19 +348,12 @@ fn parse_page(
             let parse_start = Instant::now();
             let path = std::mem::take(&mut source.path);
             let toolchain = source.origin.map(|origin| origin != Default::default());
-            let literal_lookup = |index: usize| tokens.literal_bytes(index);
-            let compact = source_parser::CompactTokenInput::new(
-                tokens.source_text(),
-                tokens.kinds_raw(),
-                tokens.starts(),
-                &literal_lookup,
-            );
-            let parsed = source_parser::parse_compact_with_origin(
+            let parsed = source_parser::parse_with_origin(
                 syntax,
                 source.source_id,
                 source.source.clone(),
                 toolchain,
-                &compact,
+                &tokens,
             );
             page.timings.parse_us = page
                 .timings

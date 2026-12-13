@@ -81,22 +81,21 @@ pub(super) fn discover_build_layout(
     })?;
     let semantic = semantic_indices(tokens);
     let name_span = build.name.source_span().span;
-    let Some(name_position) = semantic.iter().position(|index| {
-        let token = &tokens[*index];
-        token.span == name_span && tokens.spelling(token) == BUILD_MACHINE_NAME
+    let Some(name_position) = semantic.iter().position(|&index| {
+        tokens.span(index) == name_span && tokens.spelling(index) == BUILD_MACHINE_NAME
     }) else {
         return Some(None);
     };
     let expected_before = name_position
         .checked_sub(1)
         .and_then(|position| semantic.get(position))
-        .is_some_and(|index| tokens.spelling(&tokens[*index]) == "machine");
+        .is_some_and(|&index| tokens.spelling(index) == "machine");
     let expected_after = ["(", receiver, ":", "@", "mutable", "BuildPlan", ")", "{"];
     if !expected_before
         || expected_after.iter().enumerate().any(|(offset, expected)| {
             semantic
                 .get(name_position + 1 + offset)
-                .is_none_or(|index| tokens.spelling(&tokens[*index]) != *expected)
+                .is_none_or(|&index| tokens.spelling(index) != *expected)
         })
     {
         return Some(None);
@@ -106,7 +105,7 @@ pub(super) fn discover_build_layout(
     let Some(body_close) = matching_brace(tokens, body_open) else {
         return Some(None);
     };
-    let machine_indent = line_indent(source, tokens[machine_token].span.start)
+    let machine_indent = line_indent(source, tokens.span(machine_token).start)
         .unwrap_or_default()
         .to_owned();
     let states = syntax.items.state_handles(build.states);
@@ -136,12 +135,12 @@ pub(super) fn discover_build_layout(
         };
         start
     } else {
-        tokens[body_close].span.start
+        tokens.span(body_close).start
     };
     Some(Some(BuildLayout {
         machine_indent,
-        body_open_end: tokens[body_open].span.end,
-        body_close_start: tokens[body_close].span.start,
+        body_open_end: tokens.span(body_open).end,
+        body_close_start: tokens.span(body_close).start,
         entry_end_start,
     }))
 }
@@ -154,8 +153,8 @@ fn entry_insertion_start(
 ) -> Option<usize> {
     let mut depth = 0usize;
     let mut start = None;
-    for token in tokens[body_open + 1..body_close]
-        .iter()
+    for token in tokens
+        .iter_range(body_open + 1..body_close)
         .filter(|token| !token.is_trivia())
     {
         start.get_or_insert(token.span.start);
@@ -183,10 +182,8 @@ fn entry_insertion_start(
 }
 
 fn semantic_indices(tokens: &TokenStream<'_>) -> Vec<usize> {
-    tokens
-        .iter()
-        .enumerate()
-        .filter_map(|(index, token)| (!token.is_trivia()).then_some(index))
+    (0..tokens.len())
+        .filter(|&index| !tokens.is_trivia(index))
         .collect()
 }
 

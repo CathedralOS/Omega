@@ -1,6 +1,6 @@
 //! Fixture construction through the public lexical and parsing operations.
 #![allow(dead_code)]
-use super::{LoadedSource, lexing, parsing};
+use super::{lexing, parsing};
 use source_text::SourceId;
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
 

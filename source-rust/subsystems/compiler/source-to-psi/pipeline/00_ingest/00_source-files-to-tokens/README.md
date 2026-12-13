@@ -1,15 +1,15 @@
 # Lexical scanning
 
-Start at [src/lexer.rs](src/lexer.rs). It turns loaded UTF-8 source into ordered token
-streams. The [streaming parser](../../driver/parse_source_batch/parse_source_batch.rs) calls
-`lex_file` for each file and recycles token buffers between files.
-`lex_unit_reusing` scans one borrowed text slice for source-editing callers.
-The [source-files representation](../../representations/source-files/source_files.rs) carries the captured text, origin and scope.
+Start at [src/lexer.rs](src/lexer.rs). It turns admitted UTF-8 source into ordered
+5-byte/token SoA [`tokens::TokenStream`](../../representations/tokens/token_stream.rs)
+values. Both the [streaming parser](../../driver/parse_source_batch/parse_source_batch.rs)
+and source-editing callers call `lex_unit_reusing` and recycle `tokens::TokenScratch`
+buffers between files.
 
 Run the scanner and batch tests with `mbx test --locked -p source-lexer`.
-Inside `src/lexer.rs`, `ByteScanner::scan_token` dispatches on the first byte.
-The scanner writes each token directly into the parser’s reusable stream. Its
-offsets refer to the original UTF-8 file.
+Inside `src/lexer.rs`, the SIMD two-stage scanner and scalar tail write compact token
+kinds and start offsets directly into the reusable stream. Its offsets refer to the
+original UTF-8 file.
 
 Follow the two substantial spelling domains under `literals/`:
 

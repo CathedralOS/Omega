@@ -8,8 +8,8 @@ fn identifiers_stop_at_each_byte_in_a_block_and_at_eof() {
         for tail in ["", ")", ")another_identifier_after_the_delimiter"] {
             let source = format!("{name}{tail}");
             let tokens = Lexer::new(&source).tokenize().unwrap();
-            assert_eq!(tokens[0].kind, TokenKind::Identifier);
-            assert_eq!(tokens.spelling(&tokens[0]), name);
+            assert_eq!(tokens.kind(0), TokenKind::Identifier);
+            assert_eq!(tokens.spelling(0), name);
         }
 
         let source = format!("{name}é_another_identifier");
@@ -24,10 +24,11 @@ fn punctuation_keeps_longest_matches_and_adjacent_tokens_separate() {
     let tokens = Lexer::new(source).tokenize().unwrap();
     let spellings: Vec<_> = tokens
         .iter()
-        .filter(|token| !token.is_trivia())
-        .map(|token| {
+        .enumerate()
+        .filter(|(_, token)| !token.is_trivia())
+        .map(|(token_index, token)| {
             assert!(matches!(token.kind, TokenKind::Punctuation(_)));
-            tokens.spelling(token)
+            tokens.spelling(token_index)
         })
         .collect();
     assert_eq!(
@@ -47,19 +48,22 @@ fn a_right_shift_is_two_greater_tokens_whose_spans_touch() {
         let tokens = Lexer::new(source).tokenize().unwrap();
         let greaters: Vec<_> = tokens
             .iter()
-            .filter(|token| !token.is_trivia() && tokens.spelling(token) != "a")
+            .enumerate()
+            .filter(|&(token_index, token)| {
+                !token.is_trivia() && tokens.spelling(token_index) != "a"
+            })
             .take(2)
             .collect();
-        let [first, second] = greaters[..] else {
+        let [(first_index, first), (second_index, second)] = greaters[..] else {
             panic!("{source}: two tokens after `a`");
         };
-        for token in [first, second] {
+        for (token_index, token) in [(first_index, first), (second_index, second)] {
             assert_eq!(
                 token.kind,
                 TokenKind::Punctuation(tokens::PunctuationKind::Greater),
                 "{source}"
             );
-            assert_eq!(tokens.spelling(token), ">", "{source}");
+            assert_eq!(tokens.spelling(token_index), ">", "{source}");
         }
         assert_eq!(first.span.end == second.span.start, touching, "{source}");
     }
@@ -89,7 +93,7 @@ fn comment_scans_preserve_absolute_utf8_spans_and_nested_delimiters() {
         end = token.span.end;
     }
     assert_eq!(end, source.len());
-    let name = tokens.last().unwrap();
+    let name = tokens.token(tokens.len() - 1);
     assert_eq!(&source[name.span.start..name.span.end], "name");
 
     let invalid = "\"é\" /* 😀 /* inner */";
@@ -104,7 +108,6 @@ fn comment_scans_preserve_absolute_utf8_spans_and_nested_delimiters() {
     );
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 
 #[path = "../../../../../../../../tests/support/lexing.rs"]

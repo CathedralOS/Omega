@@ -10,7 +10,7 @@
 //!    - redundant default `as <stem>` import aliases removed from
 //!      `use .../<stem>.omg as <stem>;` (or `use <stem>.omg as <stem>;`).
 
-use source_syntax::tokens::{KeywordKind, PunctuationKind, Token, TokenKind};
+use source_syntax::tokens::{KeywordKind, PunctuationKind, TokenKind};
 
 use super::stream::{CodeToken, FormatterTokenStream};
 
@@ -27,7 +27,7 @@ pub(crate) fn verify_tokens_and_comments_preserved(
     // the original raw token stream and zero intermediate Vecs).
     let original_comments = &original.comments;
     let original_code = &original.code_tokens;
-    let formatted_stream: &[Token] = &reparsed_source.tokens;
+    let formatted_stream = &reparsed_source.tokens;
 
     let mut comment_index = 0usize;
     let mut code_index = 0usize;
@@ -45,8 +45,8 @@ pub(crate) fn verify_tokens_and_comments_preserved(
                 if !matches_original {
                     let formatted_comment_total = comment_index
                         + 1
-                        + formatted_stream[formatted_idx + 1..]
-                            .iter()
+                        + formatted_stream
+                            .iter_range(formatted_idx + 1..formatted_stream.len())
                             .filter(|token| matches!(token.kind, TokenKind::Comment(_)))
                             .count();
                     return Err(format!(
@@ -63,8 +63,8 @@ pub(crate) fn verify_tokens_and_comments_preserved(
                     let Some(original_token) = original_code.get(code_index) else {
                         let formatted_code_total = formatted_code_ordinal
                             + 1
-                            + formatted_stream[formatted_idx + 1..]
-                                .iter()
+                            + formatted_stream
+                                .iter_range(formatted_idx + 1..formatted_stream.len())
                                 .filter(|token| is_code_token_kind(token.kind))
                                 .count();
                         return Err(format!(

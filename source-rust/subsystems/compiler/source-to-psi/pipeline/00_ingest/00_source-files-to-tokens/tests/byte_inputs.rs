@@ -216,8 +216,8 @@ fn random_texts_are_covered_exactly_or_refused_at_whole_characters() {
                 if let Some(problem) = tiling_problem(&source, &tokens) {
                     panic!("{source:?} was accepted but {problem}");
                 }
-                for token in tokens.iter() {
-                    let spelling = tokens.spelling(token);
+                for (token_index, token) in tokens.iter().enumerate() {
+                    let spelling = tokens.spelling(token_index);
                     let alone = lexing::lex_unit_reusing(spelling, &mut alone_scratch)
                         .unwrap_or_else(|error| {
                             panic!("{spelling:?} from {source:?}: {}", error.message)
@@ -256,7 +256,6 @@ fn random_texts_are_covered_exactly_or_refused_at_whole_characters() {
     assert!(refused > INPUT_COUNT / 20, "only {refused} refused");
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 
 #[path = "../../../../../../../../tests/support/lexing.rs"]
