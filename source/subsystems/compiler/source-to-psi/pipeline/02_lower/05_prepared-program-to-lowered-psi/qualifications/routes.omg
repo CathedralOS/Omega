@@ -68,50 +68,101 @@ public machine route_eq(
     left.kind == right.kind && left.declaration_id == right.declaration_id && left.callable_identity_id == right.callable_identity_id
 }
 
-machine insert_route_shift_loop(
+machine sift_down_routes(
     routes: @mutable [EstablishmentRouteRow],
-    key: EstablishmentRouteRow,
-    pos: u64
-) -> u64
-    requires pos < routes.length
-    terminates by pos
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= routes.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            routes[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: EstablishmentRouteRow = routes[pos - 1u64];
-            match route_lt(key, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < routes.length {
+                false -> {},
                 true -> {
-                    routes[pos] = prev;
-                    insert_route_shift_loop(routes, key, pos - 1u64)
-                },
-                false -> {
-                    routes[pos] = key;
-                    pos
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match route_lt(routes[root_index], routes[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < routes.length {
+                        true ->
+                            match route_lt(routes[largest_with_left], routes[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: EstablishmentRouteRow = routes[root_index];
+                            routes[root_index] = routes[largest_index];
+                            routes[largest_index] = saved_root;
+                            sift_down_routes(routes, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_routes_loop(
+machine build_routes_heap(
     routes: @mutable [EstablishmentRouteRow],
-    count: u64,
-    pos: u64
-) -> u64
-    requires count <= routes.length
-    requires pos <= count
-    terminates by count - pos
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= routes.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match pos == count {
-        true -> count,
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-            let key: EstablishmentRouteRow = routes[pos];
-            let _placed: u64 = insert_route_shift_loop(routes, key, pos);
-            sort_routes_loop(routes, count, pos + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_routes(routes, heap_length, root_index, 64u64);
+            build_routes_heap(routes, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_routes_heap(
+    routes: @mutable [EstablishmentRouteRow],
+    heap_length: u64
+)
+    requires heap_length <= routes.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_route: EstablishmentRouteRow = routes[0u64];
+            routes[0u64] = routes[last_index];
+            routes[last_index] = top_route;
+            sift_down_routes(routes, last_index, 0u64, 64u64);
+            extract_routes_heap(routes, last_index)
+        }
+    }
+}
+
+machine sort_routes_heapsort(
+    routes: @mutable [EstablishmentRouteRow],
+    route_count: u64
+)
+    requires route_count <= routes.length
+{
+    match route_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_routes_heap(routes, route_count, route_count / 2u64);
+            extract_routes_heap(routes, route_count);
         }
     }
 }
@@ -264,7 +315,7 @@ public machine finalize_establishment_routes(
                                         issuer_count: 0u64
                                     },
                                 true -> {
-                                    let _sorted: u64 = sort_routes_loop(routes, route_count, 1u64);
+                                    sort_routes_heapsort(routes, route_count);
                                     match has_duplicate_route_loop(routes, route_count, 0u64) {
                                         true ->
                                             EstablishmentRoutesOutcome {
