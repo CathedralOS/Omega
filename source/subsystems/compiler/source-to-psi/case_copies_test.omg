@@ -1505,3 +1505,236 @@ machine check_late_wait(
     };
     require_true(!|publication|::publish_checked_body(prog, ir, cs).ok);
 }
+
+// Verify centralized operand rewriting (OP_FFMA, OP_SELECT, OP_RANK_CAPTURE,
+// ProofArena, old_snap_val, contract formation clauses) and DCE OP_CAST arg1 handling.
+machine opt_gvn_dce_all_operands_and_proofs(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable stats: |optimizer|::PsiOptStats;
+    mutable buf: [u16; 1024];
+
+    // Part 1: GVN rewrites OP_FFMA, OP_SELECT, OP_RANK_CAPTURE, ProofArena, old_snap_val, and formation clause.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p0: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let pv: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p0, 0, 0); // 1
+    let sum1: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0); // 2
+    let sum2: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0); // 3 (GVN -> sum1)
+    let ffma: u64 = value(ir, |psi|::OP_FFMA, |psi|::TY_U64, sum2, sum2, sum2); // 4
+    let sel: u64 = value(ir, |psi|::OP_SELECT, |psi|::TY_U64, sum2, ffma, sum2); // 5
+    instruction(ir, |psi|::OP_RANK_CAPTURE, |psi|::TY_UNIT, 0, sum2, 0, (sum2 << 16) | sum2, 0); // 6
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, sel, 0, 0, 0); // 7
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+    ir.proof.prop_count = 2u16;
+    ir.proof.prop_kind[1] = |psi|::PROP_CMP;
+    ir.proof.prop_aux[1] = |psi|::CMP_EQ;
+    ir.proof.prop_a[1] = sum2 as u32;
+    ir.proof.prop_b[1] = sum2 as u32;
+    ir.proof.prop_kind[2] = |psi|::PROP_EXISTS;
+    ir.proof.prop_a[2] = sum2 as u32;
+    ir.proof.prop_b[2] = 1u32;
+    ir.old_snap_count = 1u8;
+    ir.old_snap_val[0] = sum2;
+    let res_val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64,.. }, 0);
+    let saved_ic: u64 = ir.inst_count;
+    // Formation clause sits at ir.inst_count + 1 (`8`).
+    ir.insts[8] = |psi|::Inst {
+        op: |psi|::OP_CMP_EQ,
+        type_id: |psi|::TY_BOOL,
+        dst: 0,
+        arg0: sum2,
+        arg1: res_val,
+        imm: 0,
+        src_tok: 0
+    };
+    ir.formation = |psi|::ContractFormation {
+        result_value: res_val as u16,
+        entry_end: 2u16,
+        first_clause: (saved_ic + 1) as u16,
+        clause_end: (saved_ic + 2) as u16,
+        ..
+    };
+
+    |optimizer|::opt_pass_gvn_buf(ir, @mutable stats, @mutable buf[..]);
+    require_true(stats.gvn_eliminated >= 1u32 && ir.insts[3].op == |psi|::OP_NOP);
+    require_true(ir.insts[4].arg0 == sum1 && ir.insts[4].arg1 == sum1 && ir.insts[4].imm == sum1);
+    require_true(ir.insts[5].arg0 == sum1 && ir.insts[5].arg1 == ffma && ir.insts[5].imm == sum1);
+    require_true(ir.insts[6].arg0 == sum1 && (ir.insts[6].imm & 65535) == sum1 && ((ir.insts[6].imm >> 16) & 65535) == sum1);
+    require_true(ir.proof.prop_a[1] == (sum1 as u32) && ir.proof.prop_b[1] == (sum1 as u32) && ir.proof.prop_a[2] == (sum1 as u32));
+    require_true(ir.old_snap_val[0] == sum1 && ir.insts[8].arg0 == sum1);
+
+    // Part 2: DCE eliminates dead OP_CAST without decrementing uses[arg1], and retains values used in ProofArena.
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p1: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let r1: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p1, 0, 0); // 1
+    let live_add: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, r1, r1, 0); // 2
+    let proof_add: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, r1, r1, 0); // 3 (only used in proof)
+    let _dead_cast: u64 = value(ir, |psi|::OP_CAST, |psi|::TY_U64, r1, live_add, 0); // 4 (arg1 matches live_add)
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, live_add, 0, 0, 0); // 5
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+    ir.proof.prop_count = 1u16;
+    ir.proof.prop_kind[1] = |psi|::PROP_CMP;
+    ir.proof.prop_a[1] = proof_add as u32;
+    ir.proof.prop_b[1] = live_add as u32;
+
+    |optimizer|::opt_pass_dead_pure_buf(ir, @mutable stats, @mutable buf[..]);
+    require_true(ir.insts[4].op == |psi|::OP_NOP);
+    require_true(ir.insts[2].op == |psi|::OP_ADD_WRAP && ir.insts[3].op == |psi|::OP_ADD_WRAP);
+}
+
+// Verify LICM field_borrows[] + restored_at + formation.entry_end sync,
+// pred > max_tail side-entry rejection, and trapping-op hoisting refusal.
+machine opt_licm_field_borrows_tail_pred_and_guard(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable stats: |optimizer|::PsiOptStats;
+    mutable inv: [u8; 1024];
+
+    // Case A: shift field_borrows[], remap restored_at (slot 4 -> 5, slot 6 stays or remaps), update entry_end.
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p0: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let pc: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_BOOL, check_slot: 2, field_count: 1,.. }, 0);
+    let pv: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p0, 0, 0); // 1
+    let cv: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_BOOL, pc, 0, 0); // 2
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0); // 3
+    let _bv: u64 = value(ir, |psi|::OP_BORROW, |psi|::TY_U64, p0, 0, 0); // 4
+    let hv: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0); // 5 -> hoisted to 3
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_BOOL, 0, cv, 2, 3, 0); // 6
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, hv, 0, 0, 0); // 7
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 3, term_inst: 6 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+    ir.field_borrows[4] = |psi|::FieldBorrow {
+        carrier: |psi|::TY_U64,
+        view_place: 1u16,
+        domains: 7u64,
+        restored_at: 4u16
+    };
+    ir.formation = |psi|::ContractFormation {
+        result_value: hv as u16,
+        entry_end: 3u16,
+        first_clause: 8u16,
+        clause_end: 9u16,
+        ..
+    };
+
+    |optimizer|::opt_pass_licm_buf(ir, @mutable stats, @mutable inv[..]);
+    require_true(stats.licm_hoisted >= 1u32);
+    require_true(ir.insts[5].op == |psi|::OP_BORROW && ir.field_borrows[5].domains == 7u64 && ir.field_borrows[4].domains == 0u64);
+    require_true(ir.field_borrows[5].restored_at == 5u16);
+    require_true(ir.formation.entry_end == 4u16);
+
+    // Case B: side-entry from pred > max_tail (`block 4` targeting `block 3`) must block LICM!
+    |psi|::reset_terminal_machine(ir);
+    stats = |optimizer|::empty_opt_stats();
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let px: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let vx: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, px, 0, 0); // 1
+    let c0: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 1); // 2
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0); // 3
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_BOOL, 0, c0, 3, 4, 0); // 4 (block 2 header)
+    let inv_sum: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, vx, vx, 0); // 5 (block 3 body)
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0); // 6 (backedge -> max_tail = 3)
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 3, 0, 0, 0); // 7 (block 4: pred > max_tail jumps into block 3!)
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, inv_sum, 0, 0, 0); // 8 (block 5)
+    ir.block_count = 5;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 1, term_inst: 4 };
+    ir.blocks[3] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    ir.blocks[4] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+    ir.blocks[5] = |psi|::Block { first_inst: 8, inst_count: 1, term_inst: 8 };
+
+    |optimizer|::opt_pass_licm_buf(ir, @mutable stats, @mutable inv[..]);
+    require_true(stats.licm_hoisted == 0u32 && ir.insts[5].op == |psi|::OP_ADD_WRAP);
+}
+
+// Verify CFG cleanup and GVN support ir.block_count >= 256 (S-16 readiness) and atomic capacity refusal.
+machine opt_cfg_gvn_256_plus_and_capacity_guard(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p0: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let pv: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p0, 0, 0); // 1
+    let sum1: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0); // 2
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0); // 3
+    block(ir, 1, 3);
+    chain_empty_blocks(ir, 2, 259);
+    // Block 260 (dominated by Block 1): duplicate OP_ADD_WRAP and return.
+    let dup_sum: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0);
+    let ret_idx: u64 = ir.inst_count + 1;
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, dup_sum, 0, 0, 0);
+    block(ir, ret_idx - 1, ret_idx);
+    require_true(ir.block_count == 260);
+
+    mutable stats: |optimizer|::PsiOptStats;
+    mutable reached: [u8; 512];
+    mutable fold: [u8; 512];
+    |optimizer|::opt_pass_cfg_cleanup_buf(ir, @mutable stats, @fold[..], @mutable reached[..]);
+    require_true(stats.cfg_cleaned >= 1u32 && ir.insts[3].arg0 == 260);
+
+    mutable alias_map: [u16; 1024];
+    |optimizer|::opt_pass_gvn_buf(ir, @mutable stats, @mutable alias_map[..]);
+    require_true(stats.gvn_eliminated >= 1u32 && ir.insts[ret_idx].arg0 == sum1);
+
+    // Atomic capacity guard: ir.block_count >= MAX_BLOCKS must refuse cleanly with zero mutations.
+    ir.block_count = |psi|::MAX_BLOCKS;
+    let op_before: u8 = ir.insts[2].op;
+    let res: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_ALL_CORE, 0);
+    require_true(!res.ok && res.err_code == |cst|::CHK_OPT_DEFECT && ir.insts[2].op == op_before);
+
+    machine chain_empty_blocks(
+        ir: @mutable |psi|::TerminalMachine,
+        b: u64,
+        last_empty: u64
+    )
+        requires b <= last_empty + 1, last_empty < 260
+        terminates by last_empty + 1 - b
+    {
+        transition b <= last_empty {
+            true -> {
+                let idx: u64 = ir.inst_count + 1;
+                match idx < |psi|::MAX_INSTS {
+                    true -> {
+                        instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, b + 1, 0, 0, 0);
+                        block(ir, idx, idx);
+                    },
+                    _ -> {}
+                };
+                chain_empty_blocks(ir, b + 1, last_empty)
+            },
+            _ -> {}
+        }
+    }
+}

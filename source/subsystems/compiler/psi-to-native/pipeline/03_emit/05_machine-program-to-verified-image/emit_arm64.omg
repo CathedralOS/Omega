@@ -5354,11 +5354,23 @@ public machine emit_arm64_with_ready_plan(
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
+    emit_arm64_with_ready_plan_opt(prog, ir, cs, abi, plan, false, out)
+}
+
+public machine emit_arm64_with_ready_plan_opt(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    plan: @|ra|::RegAllocPlan,
+    disable_opt: bool,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
     transition ir.ok && |evidence|::target_publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root) && (abi == ABI_AAPCS64
             || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) && |evidence|::extend_assembly(prog, ir, cs, !out.progress_bound, @mutable out.progress) {
         true -> {
             |obuf|::bind_progress_root(out, cs.replay_root);
-            begin_fn(prog, ir, abi, plan, out)
+            begin_fn(prog, ir, abi, plan, disable_opt, out)
         },
         _ -> fail_e(out)
     }
@@ -5367,12 +5379,13 @@ public machine emit_arm64_with_ready_plan(
         ir: @|psi|::TerminalMachine,
         abi: u8,
         plan: @|ra|::RegAllocPlan,
+        disable_opt: bool,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
         let vr: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, plan);
         transition vr.ok && ir.place_count < 128 && ir.val_count < 1024 && ir.frame_bytes <= 24320 && plan.plan_ready != 0 && plan.arch == |ra|::ARCH_A64
                 && plan.plan_sret == 0 {
-            true -> do_begin(prog, ir, abi, plan, out),
+            true -> do_begin(prog, ir, abi, plan, disable_opt, out),
             _ -> fail_e(out)
         }
     }
@@ -5381,6 +5394,7 @@ public machine emit_arm64_with_ready_plan(
         ir: @|psi|::TerminalMachine,
         abi: u8,
         plan: @|ra|::RegAllocPlan,
+        disable_opt: bool,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
         requires ir.place_count < 128, ir.val_count < 1024, ir.frame_bytes <= 24320
@@ -5413,7 +5427,7 @@ public machine emit_arm64_with_ready_plan(
             _ -> frame_bytes
         };
         transition ok_pro && setup_params(ir, plan, out) {
-            true -> walk_blocks(prog, ir, plan, cs_base, abi, 1, out),
+            true -> walk_blocks(prog, ir, plan, cs_base, abi, disable_opt, 1, out),
             _ -> fail_e(out)
         }
     }
@@ -5592,6 +5606,7 @@ public machine emit_arm64_with_ready_plan(
         plan: @|ra|::RegAllocPlan,
         cs_base: u64,
         abi: u8,
+        disable_opt: bool,
         bi: u64,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
@@ -5599,7 +5614,7 @@ public machine emit_arm64_with_ready_plan(
         terminates by ((|psi|::MAX_BLOCKS - bi) * 2u64 + 1u64)
     {
         transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
-            true -> step_blk(prog, ir, plan, cs_base, abi, bi, out),
+            true -> step_blk(prog, ir, plan, cs_base, abi, disable_opt, bi, out),
             _ -> finish_fn(out)
         }
     }
@@ -5609,6 +5624,7 @@ public machine emit_arm64_with_ready_plan(
         plan: @|ra|::RegAllocPlan,
         cs_base: u64,
         abi: u8,
+        disable_opt: bool,
         bi: u64,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
@@ -5633,8 +5649,13 @@ public machine emit_arm64_with_ready_plan(
         };
         transition walk_insts(prog, ir, plan, cs_base, abi, bi, fi, end_i, out) {
             true -> {
-                _ = |pas|::optimize_a64_block_in_buffer(out, blk_start, fix_start);
-                walk_blocks(prog, ir, plan, cs_base, abi, bi + 1, out)
+                match !disable_opt {
+                    true -> {
+                        _ = |pas|::optimize_a64_block_in_buffer(out, blk_start, fix_start);
+                    },
+                    _ -> {}
+                };
+                walk_blocks(prog, ir, plan, cs_base, abi, disable_opt, bi + 1, out)
             },
             _ -> fail_e(out)
         }

@@ -1,8 +1,0 @@
-use access_ram_test.omg as artest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "psi_semantics_access_ram" };
-    _ = builder.tests.group::<|artest|::PsiSemanticsAccessRamTests::run>();
-}

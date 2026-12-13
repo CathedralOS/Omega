@@ -1,8 +1,0 @@
-use borrowed_result_leaves_test.omg as test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "borrowed_result_leaves" };
-    _ = builder.tests.group::<|test|::BorrowedResultLeavesTests::run>();
-}

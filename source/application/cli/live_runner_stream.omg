@@ -14,6 +14,7 @@ use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli/standalone.omg as cli;
+use cli/target_names.omg as tn;
 use cli/standalone_core.omg as sa_cor;
 use cli/executable_output.omg;
 use cli/stream_code.omg;
@@ -32,7 +33,9 @@ use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/linux_provider_path.omg as provider_path;
 use cli/live_runner_policy.omg as lr_pol;
+use cli/saved_psi_run.omg as saved_run;
 use cli/stream_project.omg;
+use {system}/virtual_memory.omg as vm;
 
 machine read_and_exec(
     cmd: u8,
@@ -230,7 +233,7 @@ public machine process_line(
             |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 ->
                 blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, @mutable project.tables.program, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> {
-                let _ok: bool = blocks? batch_check_one_project(@line[s1..e1], ts, project, ir, cs);
+                let _ok: bool = blocks? batch_check_one_project(@line[s1..e1], false, ts, project, ir, cs);
             },
             _ -> bad_usage()
         }
@@ -406,6 +409,10 @@ public machine os_handle_run_loaded_deferred(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
+        cs.floor_only_mode = match pol.floor_only {
+            true -> 1u8,
+            _ -> 0u8
+        };
         let destination: |cli|::PsiDestination = match retain_layouts {
             true -> |cli|::PsiDestination::ExecutionWithLayouts,
             _ -> |cli|::PsiDestination::Execution
@@ -583,7 +590,7 @@ public machine os_handle_build_multi_target(
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition tgt >= 1 && tgt <= 6 {
+        transition tgt >= 1 && tgt <= 12 && (|tn|::target_is_hosted(tgt) || |tn|::target_is_wasm(tgt) || |tn|::target_is_uefi(tgt)) {
             true -> blocks? step_target(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
             _ -> 0
         }
@@ -603,12 +610,12 @@ public machine os_handle_build_multi_target(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 12
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
+        let want: bool = (plan.target_mask & (|tn|::target_bit16(tgt) as u64)) != 0;
         transition want {
             true -> blocks? emit_one(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
             _ -> blocks? walk_targets(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog)
@@ -629,14 +636,19 @@ public machine os_handle_build_multi_target(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 12
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
+        let is_uefi: bool = |tn|::target_is_uefi(tgt);
         let unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, tgt);
-        transition unbound {
-            true -> {
+        transition {
+            is_uefi -> {
+                |lr_hlp|::report_err_simple("build", path, "unsupported target");
+                1
+            },
+            unbound -> {
                 |lr_hlp|::report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
                 1
             },
@@ -658,22 +670,22 @@ public machine os_handle_build_multi_target(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+        requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 12
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         let fname: @[u8] = |lr_hlp|::target_default_filename(tgt);
-        let has_te: bool = |loader|::project_pool_has_target_entry(pool, tgt);
-        let t_fid: u64 = match has_te {
+        let has_te: bool = tgt <= 6 && |loader|::project_pool_has_target_entry(pool, tgt);
+        let t_fid: u64 = match has_te && tgt <= 6 {
             true -> pool.target_entry_fid[tgt as u64],
             _ -> entry_fid
         };
-        let t_ns: u64 = match has_te {
+        let t_ns: u64 = match has_te && tgt <= 6 {
             true -> pool.target_entry_name_start[tgt as u64],
             _ -> entry_name_s
         };
-        let t_nl: u64 = match has_te {
+        let t_nl: u64 = match has_te && tgt <= 6 {
             true -> pool.target_entry_name_len[tgt as u64],
             _ -> entry_name_l
         };
@@ -769,93 +781,29 @@ public machine os_handle_run_psi_file(
     budget: u64
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
-    mutable psi_buf: |pw_cod|::PsiBuffer;
-    mutable pm: |pw_cod|::PsiModule;
-    transition |bytes|::no_nul(path) {
-        true -> blocks? read_psi(path, av, plan, budget, @mutable psi_buf, @mutable pm),
+    let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("run", path, plan);
+    transition flag_rc != 0 {
+        true -> flag_rc,
         _ -> {
-            |lr_hlp|::report_err_simple("run", path, "path contains NUL");
-            1
-        }
-    }
-    machine read_psi(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        requires |bytes|::no_nul(path)
-        blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
-        terminates?
-    {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi_wire|::PSI_MAX_BYTES);
-        transition io_res {
-            |fs|::IoResult::Ok { count } -> blocks? verify_and_run(path, av, plan, budget, count, psi_buf, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, "cannot read .psi artifact");
-                1
-            }
-        }
-    }
-    machine verify_and_run(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
-        terminates?
-    {
-        transition count <= |psi_wire|::PSI_MAX_BYTES {
-            true -> blocks? check_trust(path, av, plan, budget, count, psi_buf, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds buffer capacity");
-                1
-            }
-        }
-    }
-    machine check_trust(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        requires count <= |psi_wire|::PSI_MAX_BYTES
-        blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
-        terminates?
-    {
-        mutable dig: |pkey|::Digest32;
-        let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
-        psi_buf.len = count;
-        psi_buf.pos = 0;
-        psi_buf.ok = true;
-        let max_in: u64 = match plan.has_max_psi_in {
-            true -> plan.max_psi_input_bytes,
-            _ -> |psi_wire|::PSI_MAX_BYTES
-        };
-        transition {
-            v_rc != |cli_spec|::EXIT_COMPLETE -> {
-                |lr_hlp|::report_err_simple("run", path, "saved .psi failed trust or size verification");
-                v_rc as i32
-            },
-            |psi_wire|::decode_psi_module(psi_buf, max_in, pm) -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, "invalid .psi artifact wire format");
-                1
+            mutable psi_buf: |pw_cod|::PsiBuffer;
+            mutable pm: |pw_cod|::PsiModule;
+            transition |bytes|::no_nul(path) {
+                true -> {
+                    let prep_rc: i32 = blocks? |saved_run|::load_and_prepare_saved_psi(path, av, plan, @mutable psi_buf, @mutable pm);
+                    transition prep_rc == 0 {
+                        true -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm),
+                        _ -> prep_rc
+                    }
+                },
+                _ -> {
+                    |lr_hlp|::report_err_simple("run", path, "path contains NUL");
+                    1
+                }
             }
         }
     }
@@ -997,31 +945,116 @@ machine begin_build(
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    mutable image: |executable_output|::StagedImage;
-    mutable scratch: |executable_output|::StagedImage;
-    transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable image) {
+    let bad_stream_validator: bool = plan.validator_mask != 0 && (plan.validator_mask & ~|image_verify|::VAL_PUBLISHED_OBJECT) != 0;
+    transition bad_stream_validator {
         true -> {
-            let opened: bool = blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable scratch);
-            let rc: i32 = match opened {
-                true -> blocks? link_build(plan, eff_target, path, pool, sidx, pol, ts, prog, scratch.file, image.file),
-                _ -> 1
-            };
-            let cleaned: bool = opened && blocks? |executable_output|::discard(@scratch);
-            let published: bool = blocks? |executable_output|::finish(@image, out_path as + |fshost|::Path, rc == 0 && cleaned);
-            match published {
-                true -> 0,
-                _ -> {
-                    match !opened || !cleaned || rc == 0 {
-                        true -> |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output"),
-                        _ -> {}
+            |lr_hlp|::report_err_simple("build", path, "streaming build: requested backend validator is not supported in streaming mode");
+            1
+        },
+        _ -> {
+            mutable image: |executable_output|::StagedImage;
+            mutable scratch: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable image) {
+                true -> {
+                    let opened: bool = blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable scratch);
+                    let rc: i32 = match opened {
+                        true -> blocks? link_build(plan, eff_target, path, pool, sidx, pol, ts, prog, scratch.file, image.file),
+                        _ -> 1
                     };
+                    let cleaned: bool = opened && blocks? |executable_output|::discard(@scratch);
+                    let val_ok: bool = rc == 0 && cleaned && (plan.validator_mask == 0 || blocks? validate_staged_image(
+                        eff_target,
+                        plan.validator_mask,
+                        out_path,
+                        @image
+                    ));
+                    let published: bool = blocks? |executable_output|::finish(@image, out_path as + |fshost|::Path, val_ok);
+                    match published {
+                        true -> 0,
+                        _ -> {
+                            match !opened || !cleaned || (rc == 0 && val_ok) {
+                                true -> |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output"),
+                                _ -> {}
+                            };
+                            1
+                        }
+                    }
+                },
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "cannot create output file");
                     1
                 }
             }
-        },
-        _ -> {
-            |lr_hlp|::report_err_simple("build", path, "cannot create output file");
-            1
+        }
+    }
+
+    machine validate_staged_image(
+        eff_target: u8,
+        validator_mask: u64,
+        out_path: @[u8],
+        image: @|executable_output|::StagedImage
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let _sync: |fs|::UnitResult = blocks? |fs|::Filesystem::sync(image.file);
+        transition image.len > 0 && image.len <= 2080 {
+            true -> blocks? check_path_and_verify(eff_target, validator_mask, out_path, @image.name[0..image.len]),
+            _ -> blocks? check_path_and_verify(eff_target, validator_mask, out_path, out_path)
+        }
+        machine check_path_and_verify(
+            eff_target: u8,
+            validator_mask: u64,
+            out_path: @[u8],
+            read_path: @[u8]
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            transition |bytes|::no_nul(read_path) {
+                true -> blocks? read_and_verify(eff_target, validator_mask, out_path, read_path),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", out_path, "streaming validator path contains NUL");
+                    false
+                }
+            }
+        }
+        machine read_and_verify(
+            eff_target: u8,
+            validator_mask: u64,
+            out_path: @[u8],
+            read_path: @[u8]
+        ) -> bool
+            requires |bytes|::no_nul(read_path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable vbuf: [u8; 131072];
+            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(read_path as + |fshost|::Path, @mutable vbuf[..], 131072);
+            transition io_res {
+                |fs|::IoResult::Ok { count } ->
+                    match count > 0 && count <= 131072 {
+                        true ->
+                            match |image_verify|::run_backend_validators(eff_target, @vbuf[0..count], validator_mask) == 0 {
+                                true -> true,
+                                _ -> {
+                                    |lr_hlp|::report_err_simple("build", out_path, "streaming backend validator failed");
+                                    false
+                                }
+                            },
+                        _ -> {
+                            |lr_hlp|::report_err_simple("build", out_path, "streaming output exceeds 128 KiB validator limit");
+                            false
+                        }
+                    },
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", out_path, "cannot read staged image for streaming backend validator");
+                    false
+                }
+            }
         }
     }
 }
@@ -1188,17 +1221,23 @@ public machine os_handle_stream_cmd(
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("stream", path, plan);
     let is_scan: bool = plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN;
     let is_build: bool = plan.cmd == |cli_spec|::SCMD_BUILD;
     let eff_target: u8 = match plan.target == |cli|::TGT_NONE {
-        true -> |cli|::TGT_WINDOWS_X86_64,
+        true -> blocks? |lr_pol|::detect_host_default_target(),
         _ -> plan.target
     };
     let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
     transition {
+        flag_rc != 0 -> flag_rc,
         is_build && !is_scan && multi_tgt -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, 1),
-        is_build && !is_scan && eff_target >= 1 && eff_target <= 6 ->
+        is_build && !is_scan && |tn|::target_is_hosted(eff_target) && eff_target >= 1 && eff_target <= 6 ->
             blocks? os_handle_stream_build_target(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog),
+        is_build && !is_scan -> {
+            |lr_hlp|::report_err_simple("build", path, "unsupported streaming target");
+            1
+        },
         _ -> blocks? os_handle_stream_nonbuild(plan, path, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog)
     }
 
@@ -1258,7 +1297,7 @@ public machine os_handle_stream_cmd(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition tgt >= 1 && tgt <= 6 {
+        transition tgt >= 1 && tgt <= 12 && (|tn|::target_is_hosted(tgt) || |tn|::target_is_wasm(tgt) || |tn|::target_is_uefi(tgt)) {
             true -> blocks? step_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
             _ -> 0
         }
@@ -1273,14 +1312,18 @@ public machine os_handle_stream_cmd(
             prog: @mutable |pops|::ProgramArena,
             tgt: u8
         ) -> i32
-            requires tgt >= 1, tgt <= 6
+            requires tgt >= 1, tgt <= 12
             blocks?
             reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
-            transition want {
-                true -> blocks? emit_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
+            let want: bool = (plan.target_mask & (|tn|::target_bit16(tgt) as u64)) != 0;
+            transition {
+                want && !(|tn|::target_is_hosted(tgt) && tgt >= 1 && tgt <= 6) -> {
+                    |lr_hlp|::report_err_simple("build", path, "unsupported streaming target");
+                    1
+                },
+                want && tgt >= 1 && tgt <= 6 -> blocks? emit_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
                 _ -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, tgt + 1)
             }
         }
@@ -1348,6 +1391,7 @@ public machine os_handle_stream_cmd(
 
 machine batch_check_one_project(
     path: @[u8],
+    floor_only: bool,
     ts: @mutable |lex|::TokenStream,
     project: @mutable ProjectWorkspace,
     ir: @mutable |psi|::TerminalMachine,
@@ -1375,6 +1419,7 @@ machine batch_check_one_project(
         true ->
             blocks? batch_check_with_policies(
                 path,
+                floor_only,
                 @mutable project.pool,
                 plen,
                 @mutable project.tables.declarations,
@@ -1396,6 +1441,7 @@ machine batch_check_one_project(
 
     machine batch_check_with_policies(
         path: @[u8],
+        floor_only: bool,
         pool: @mutable |pl_pool|::ProjectPool,
         plen: u64,
         sidx: @mutable |pops|::StreamDeclIndex,
@@ -1418,7 +1464,7 @@ machine batch_check_one_project(
         pol.loaded_sys_dep = |lr_pol|::root_uses_system_import(pool, @pool.buf[0..plen], prog, ts);
         pol.allow_program_launch = false;
         pol.is_build_entry = pool.is_build;
-        pol.floor_only = false;
+        pol.floor_only = floor_only;
         pol.requested_disabled = 0;
         pol.dump_psi = false;
         let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
@@ -1647,10 +1693,23 @@ public machine os_handle_batch_check_manifest(
         mutable chunk: [u8; 4096];
         mutable line: [u8; 512];
         mutable line_len: u64 = 0;
+        mutable line_overflow: bool = false;
         mutable total: u64 = 0;
         mutable ok_cnt: u64 = 0;
         mutable fail_cnt: u64 = 0;
-        blocks? read_loop(file, @mutable chunk, @mutable line, @mutable line_len, @mutable total, @mutable ok_cnt, @mutable fail_cnt, @mutable ts, project);
+        blocks? read_loop(
+            file,
+            plan.floor_only,
+            @mutable chunk,
+            @mutable line,
+            @mutable line_len,
+            @mutable line_overflow,
+            @mutable total,
+            @mutable ok_cnt,
+            @mutable fail_cnt,
+            @mutable ts,
+            project
+        );
         let _closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
         |stderr_svc|::ErrorConsole::write("batch-check: total=");
@@ -1678,6 +1737,7 @@ public machine os_handle_batch_check_manifest(
     machine flush_line(
         line: @[u8; 512],
         raw_len: u64,
+        floor_only: bool,
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
@@ -1701,13 +1761,14 @@ public machine os_handle_batch_check_manifest(
             _ -> e
         };
         transition s < e {
-            true -> blocks? check_non_comment(sl, s, e, total, ok_cnt, fail_cnt, ts, project),
+            true -> blocks? check_non_comment(sl, s, e, floor_only, total, ok_cnt, fail_cnt, ts, project),
             _ -> {}
         }
         machine check_non_comment(
             sl: @[u8],
             s: u64,
             e: u64,
+            floor_only: bool,
             total: @mutable u64,
             ok_cnt: @mutable u64,
             fail_cnt: @mutable u64,
@@ -1724,7 +1785,7 @@ public machine os_handle_batch_check_manifest(
                 _ -> {
                     mutable ir: |psi|::TerminalMachine;
                     mutable cs: |cst|::CheckState;
-                    let ok: bool = blocks? batch_check_one_project(@sl[s..e], ts, project, @mutable ir, @mutable cs);
+                    let ok: bool = blocks? batch_check_one_project(@sl[s..e], floor_only, ts, project, @mutable ir, @mutable cs);
                     $total = match $total < 1000000000 {
                         true -> $total + 1,
                         _ -> $total
@@ -1748,11 +1809,31 @@ public machine os_handle_batch_check_manifest(
         }
     }
 
+    machine fail_overflow_line(
+        total: @mutable u64,
+        fail_cnt: @mutable u64
+    )
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
+        |console|::Console::write_line("FAIL batch-check manifest line exceeds 512 bytes");
+        $total = match $total < 1000000000 {
+            true -> $total + 1,
+            _ -> $total
+        };
+        $fail_cnt = match $fail_cnt < 1000000000 {
+            true -> $fail_cnt + 1,
+            _ -> $fail_cnt
+        };
+    }
+
     machine read_loop(
         file: |fs|::File,
+        floor_only: bool,
         chunk: @mutable [u8; 4096],
         line: @mutable [u8; 512],
         line_len: @mutable u64,
+        line_overflow: @mutable bool,
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
@@ -1765,14 +1846,17 @@ public machine os_handle_batch_check_manifest(
     {
         let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable chunk[..], 4096);
         transition rr {
-            |fs|::IoResult::Ok { count } -> blocks? handle_chunk(file, chunk, count, line, line_len, total, ok_cnt, fail_cnt, ts, project),
-            _ -> blocks? handle_eof(line, line_len, total, ok_cnt, fail_cnt, ts, project)
+            |fs|::IoResult::Ok { count } ->
+                blocks? handle_chunk(file, floor_only, chunk, count, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project),
+            _ -> blocks? handle_eof(floor_only, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project)
         }
     }
 
     machine handle_eof(
+        floor_only: bool,
         line: @[u8; 512],
         line_len: @mutable u64,
+        line_overflow: @mutable bool,
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
@@ -1784,9 +1868,14 @@ public machine os_handle_batch_check_manifest(
         terminates?
     {
         let l: u64 = $line_len;
-        transition l > 0 && l <= 512 {
-            true -> {
-                blocks? flush_line(line, l, total, ok_cnt, fail_cnt, ts, project);
+        transition {
+            $line_overflow -> {
+                fail_overflow_line(total, fail_cnt);
+                $line_len = 0;
+                $line_overflow = false;
+            },
+            l > 0 && l <= 512 -> {
+                blocks? flush_line(line, l, floor_only, total, ok_cnt, fail_cnt, ts, project);
                 $line_len = 0;
             },
             _ -> {}
@@ -1795,10 +1884,12 @@ public machine os_handle_batch_check_manifest(
 
     machine handle_chunk(
         file: |fs|::File,
+        floor_only: bool,
         chunk: @mutable [u8; 4096],
         count: u64,
         line: @mutable [u8; 512],
         line_len: @mutable u64,
+        line_overflow: @mutable bool,
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
@@ -1811,10 +1902,10 @@ public machine os_handle_batch_check_manifest(
     {
         transition count > 0 && count <= 4096 {
             true -> {
-                blocks? consume_bytes(chunk, count, 0, line, line_len, total, ok_cnt, fail_cnt, ts, project);
-                blocks? read_loop(file, chunk, line, line_len, total, ok_cnt, fail_cnt, ts, project)
+                blocks? consume_bytes(chunk, count, 0, floor_only, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project);
+                blocks? read_loop(file, floor_only, chunk, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project)
             },
-            _ -> blocks? handle_eof(line, line_len, total, ok_cnt, fail_cnt, ts, project)
+            _ -> blocks? handle_eof(floor_only, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project)
         }
     }
 
@@ -1822,8 +1913,10 @@ public machine os_handle_batch_check_manifest(
         chunk: @[u8; 4096],
         count: u64,
         i: u64,
+        floor_only: bool,
         line: @mutable [u8; 512],
         line_len: @mutable u64,
+        line_overflow: @mutable bool,
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
@@ -1836,7 +1929,7 @@ public machine os_handle_batch_check_manifest(
         terminates?
     {
         transition i < count {
-            true -> blocks? step_byte(chunk, count, i, line, line_len, total, ok_cnt, fail_cnt, ts, project),
+            true -> blocks? step_byte(chunk, count, i, floor_only, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project),
             _ -> {}
         }
     }
@@ -1845,8 +1938,10 @@ public machine os_handle_batch_check_manifest(
         chunk: @[u8; 4096],
         count: u64,
         i: u64,
+        floor_only: bool,
         line: @mutable [u8; 512],
         line_len: @mutable u64,
+        line_overflow: @mutable bool,
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
@@ -1862,23 +1957,27 @@ public machine os_handle_batch_check_manifest(
         transition b == 10 {
             true -> {
                 let l: u64 = $line_len;
-                match l > 0 && l <= 512 {
-                    true -> blocks? flush_line(line, l, total, ok_cnt, fail_cnt, ts, project),
+                match {
+                    $line_overflow -> fail_overflow_line(total, fail_cnt),
+                    l > 0 && l <= 512 -> blocks? flush_line(line, l, floor_only, total, ok_cnt, fail_cnt, ts, project),
                     _ -> {}
                 };
                 $line_len = 0;
-                blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, ts, project)
+                $line_overflow = false;
+                blocks? consume_bytes(chunk, count, i + 1, floor_only, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project)
             },
             _ -> {
                 let l: u64 = $line_len;
-                match l < 512 {
+                match l < 512 && !$line_overflow {
                     true -> {
                         line[l] = b;
                         $line_len = l + 1;
                     },
-                    _ -> {}
+                    _ -> {
+                        $line_overflow = true;
+                    }
                 };
-                blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, ts, project)
+                blocks? consume_bytes(chunk, count, i + 1, floor_only, line, line_len, line_overflow, total, ok_cnt, fail_cnt, ts, project)
             }
         }
     }

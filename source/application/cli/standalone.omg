@@ -28,6 +28,7 @@ use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 use cli/build_checks.omg as bchk;
 use cli/diagnostics.omg as diag;
+use cli/target_names.omg as tn;
 use cli/wasm_emit.omg as we;
 
 machine pol_count_sat_matches(
@@ -3260,7 +3261,14 @@ public machine cli_publish_loaded_psi_scoped(
         };
         match ok && do_emit && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
             true -> {
-                let emitted_body: bool = |native|::emit_body(|sa_cor|::TGT_LINUX_X86_64, prog, ir, cs, @mutable publication.layouts.output);
+                let emitted_body: bool = |native|::emit_body_opt(
+                    |sa_cor|::TGT_LINUX_X86_64,
+                    prog,
+                    ir,
+                    cs,
+                    disable_opt_mask != 0,
+                    @mutable publication.layouts.output
+                );
                 publication.layouts.incomplete = !emitted_body;
             },
             _ -> {}
@@ -3583,6 +3591,11 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         false -> {}
     };
     let result: u64 = match {
+        |tn|::target_is_uefi(target) -> {
+            cs.ok = false;
+            cs.err_kind = |arena|::CHK_UEFI_IMAGE_INVALID;
+            0
+        },
         |sa_cor|::target_is_wasm(target) && ok_pp && prov.ok ->
             cli_build_loaded_wasm_outbuf(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, @mutable mt, ir, cs, out),
         target >= 1 && target <= 6 && ok_pp && prov.ok ->
@@ -3900,7 +3913,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                     _ -> {}
                 }
         };
-        ok && (unb || |native|::emit_body(target, prog, ir, cs, out))
+        ok && (unb || |native|::emit_body_opt(target, prog, ir, cs, disable_opt_mask != 0, out))
     }
 }
 
@@ -4291,7 +4304,7 @@ public machine cli_stream_opt_and_check_prov(
             record_excl_facts_from_ir(src, prog, ir, cs, did, ef);
             // Keep the existing streaming budget. Disabled emission still
             // records the original verdict and publishes the unchanged body.
-            let disabled: u64 = match disable_opt || ir.block_count >= 256 {
+            let disabled: u64 = match disable_opt {
                 true -> |popt|::OPT_ALL_MASK,
                 _ -> 0
             };

@@ -15,6 +15,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use cli/standalone.omg as cli;
+use cli/build_checks.omg as bchk;
 use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
@@ -56,6 +57,7 @@ public machine compile(
     |cli|::reset_excl_facts(@mutable ef);
     mutable ledger: |lr_hlp|::StreamExclLedger;
     |lr_pol|::init_excl_ledger(@mutable ledger);
+    ledger.floor_only = policy.floor_only;
     let miss_un_std: u64 = match |lr_hlp|::pool_has_core_unsafe(pool) {
         true -> |cli|::cli_missing_unsafe_std_mask(@policy.prov),
         _ -> 0
@@ -386,8 +388,9 @@ machine emit_machine(
     fhash: u32,
     did: u64,
     target: u8,
+    disable_opt: bool,
     prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -406,7 +409,7 @@ machine emit_machine(
         true -> blocks? do_mid_flush(pool, src, sidx, fidx, pkg_id, fhash, prog, out, stats, link, fk, fp, ft),
         _ -> true
     };
-    let emitted: bool = mid_ok && |native|::emit_body_with_plan(target, prog, ir, cs, @mutable stats.plan, out);
+    let emitted: bool = mid_ok && |native|::emit_body_pipeline_opt(target, prog, ir, cs, disable_opt, @mutable stats.plan, out);
     transition emitted {
         true -> {
             match stats.pass4_machines < 1000000000 {
@@ -465,14 +468,21 @@ machine check_machine(
     terminates?
 {
     let do_emit: bool = mode == |loader|::STREAM_MODE_BUILD || mode == |loader|::STREAM_MODE_SCAN;
-    let chk0: bool = |cli|::cli_stream_opt_and_check_prov(src, prog, prov, did, do_emit, disable_opt, ir, cs, ef);
+    let prev_fo: u8 = cs.floor_only_mode;
+    cs.floor_only_mode = match ledger.floor_only {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let chk_prov: bool = |cli|::cli_stream_opt_and_check_prov(src, prog, prov, did, do_emit, disable_opt, ir, cs, ef);
+    let chk0: bool = chk_prov && (!ledger.floor_only || |bchk|::check_floor_only_machine(ir, cs));
+    cs.floor_only_mode = prev_fo;
     match chk0 && excl_active {
         true -> ledger_record_machine(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, is_ent, fidx, pkg_id, fhash, did, ledger),
         _ -> {}
     };
     transition !chk0 {
         true -> defer_check_failure(did, cs, |diag|::check_error_carrier(prog, ir, cs), retry),
-        _ -> blocks? finish_check(pool, src, sidx, fidx, pkg_id, fhash, did, target, do_emit, prog, ir, cs, out, stats, link, retry, fk, fp, ft)
+        _ -> blocks? finish_check(pool, src, sidx, fidx, pkg_id, fhash, did, target, disable_opt, do_emit, prog, ir, cs, out, stats, link, retry, fk, fp, ft)
     }
     machine defer_check_failure(
         did: u64,
@@ -509,9 +519,10 @@ machine check_machine(
         fhash: u32,
         did: u64,
         target: u8,
+        disable_opt: bool,
         do_emit: bool,
         prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
         stats: @mutable |pl_pool|::StreamPassStats,
@@ -551,7 +562,7 @@ machine check_machine(
             _ -> {}
         };
         transition do_emit {
-            true -> blocks? emit_machine(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, fk, fp, ft),
+            true -> blocks? emit_machine(pool, src, sidx, fidx, pkg_id, fhash, did, target, disable_opt, prog, ir, cs, out, stats, link, fk, fp, ft),
             _ -> {
                 match stats.file_pass_cnt[fidx] < 65535 {
                     true -> {

@@ -1,0 +1,402 @@
+// Wave 1 honesty, optimization gating, and correspondence validator tests:
+//   - S-01 / S-02: `run_backend_validators_full` fail-closed + `verify_target_op_correspondence`
+//     (catches equal-cost literal swap 42 vs 43 on x86-64 and ARM64) + `verify_fixed_frame_correspondence`.
+//   - S-08 / S-09: `emit_body_pipeline_opt` (`x * 8`) & `emit_arm64_with_ready_plan_opt` (`ldp`/`stp` gating).
+//   - S-30: `patch_calls` / `finish_program` fail-closed for Wasm and UEFI target IDs.
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
+use driver/driver.omg as nat_drv;
+use representations/target_program.omg as tp;
+use representations/regalloc_plan.omg as ra;
+use representations/output_buffer.omg as obuf;
+use representations/verify_install.omg as vinst;
+use representations/verify_provider.omg as vprov;
+use representations/verify_corresp.omg as vcorr;
+use representations/verify_body.omg as vbody;
+use pipeline/00_admit/00_published-psi-to-target-program/admit.omg as adm;
+use pipeline/02_allocate/03_target-operations-to-machine-program/frame.omg as alloc03;
+use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm64;
+use pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+
+public trait Wave1HonestyCorrespTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Wave1TestFn = machine() crashes? Trap;
+
+public machine with_wave1_runner<const Test: Wave1TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine build_const_ret(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    imm_val: u64
+) {
+    |arena|::reset_program(prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: v, arg0: 0, arg1: 0, imm: imm_val, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+}
+
+machine build_mul8(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) {
+    |arena|::reset_program(prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let p0: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let r0: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: r0, arg0: p0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let c8: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: c8, arg0: 0, arg1: 0, imm: 8, src_tok: 0 }, 0);
+    let mul: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MUL_TRAP, type_id: |psi|::TY_U64, dst: mul, arg0: r0, arg1: c8, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: mul, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+}
+
+machine bufs_differ(
+    a: @[u8],
+    alen: u64,
+    b: @[u8],
+    blen: u64
+) -> bool {
+    transition alen != blen {
+        true -> true,
+        _ -> walk(a, b, alen, 0)
+    }
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        lim: u64,
+        i: u64
+    ) -> bool
+        requires i <= lim
+        terminates by lim - i
+    {
+        transition i < lim && i < a.length && i < b.length {
+            true ->
+                match a[i] != b[i] {
+                    true -> true,
+                    _ -> walk(a, b, lim, i + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+// S-01: Fail-closed `run_backend_validators_full` & positive `run_backend_validators_with_body`
+machine w1_validators_fail_closed()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir42: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan42: |ra|::RegAllocPlan;
+    mutable out42: |obuf|::OutputBuffer;
+
+    build_const_ret(@mutable prog, @mutable ir42, @mutable cs, 42);
+    |obuf|::reset_output(@mutable out42);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir42, @cs, false, @mutable plan42, @mutable out42));
+    require_ok(|nat_drv|::patch_calls(|tp|::TARGET_LINUX_X86_64, @mutable out42));
+    let hdr42: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir42, @cs);
+
+    mutable elf_img: |elf64|::Elf64Image;
+    require_ok(|elf64|::emit_elf64(@out42, 1, @mutable elf_img));
+    let elen: u64 = elf_img.len;
+    mutable inst_t: |vinst|::InstallHandlerTable;
+    mutable prov_r: |vprov|::ProviderAdmissionReq;
+    mutable corr_t: |vcorr|::CorrespTable;
+
+    let elf_ok: bool = match elen > 32 && elen <= elf_img.bytes.length {
+        true -> {
+            let rep_no_inst: |ov|::BackendValidateReport = |ov|::run_backend_validators_full(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                |ov|::VAL_INSTALLATION_ADMISSION
+            );
+            require_ok(!rep_no_inst.ok && rep_no_inst.err_code != |cst|::CHK_OK && (rep_no_inst.failed_mask & |ov|::VAL_INSTALLATION_ADMISSION) != 0);
+
+            let rep_no_body: |ov|::BackendValidateReport = |ov|::run_backend_validators_full(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                |ov|::VAL_STAGE_ROSTER_ALL
+            );
+            require_ok(!rep_no_body.ok && rep_no_body.err_code != |cst|::CHK_OK && rep_no_body.failed_mask == |ov|::VAL_STAGE_ROSTER_ALL);
+
+            let rep_pos: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_body(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                @prog,
+                @ir42,
+                hdr42,
+                @plan42,
+                @out42,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                |ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL
+            );
+            require_ok(rep_pos.ok && rep_pos.err_code == |cst|::CHK_OK && rep_pos.passed_mask == (|ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL));
+            true
+        },
+        _ -> false
+    };
+    require_ok(elf_ok);
+}
+
+// S-02: x86-64 equal-cost literal swap (42 vs 43) & tampered `plan_sret` detection
+machine w1_corresp_x64_swap_and_frame()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir42: |psi|::TerminalMachine;
+    mutable ir43: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan42: |ra|::RegAllocPlan;
+    mutable plan43: |ra|::RegAllocPlan;
+    mutable out42: |obuf|::OutputBuffer;
+    mutable out43: |obuf|::OutputBuffer;
+
+    build_const_ret(@mutable prog, @mutable ir42, @mutable cs, 42);
+    |obuf|::reset_output(@mutable out42);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir42, @cs, false, @mutable plan42, @mutable out42));
+    require_ok(|nat_drv|::patch_calls(|tp|::TARGET_LINUX_X86_64, @mutable out42));
+    let hdr42: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir42, @cs);
+
+    build_const_ret(@mutable prog, @mutable ir43, @mutable cs, 43);
+    |obuf|::reset_output(@mutable out43);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir43, @cs, false, @mutable plan43, @mutable out43));
+    require_ok(|nat_drv|::patch_calls(|tp|::TARGET_LINUX_X86_64, @mutable out43));
+
+    let pos: |ov|::BackendValidateReport = |ov|::run_body_correspondence_validators(@prog, @ir42, hdr42, @plan42, @out42, |ov|::VAL_STAGE_ROSTER_ALL);
+    require_ok(pos.ok);
+
+    let swap_res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir42, hdr42, @plan42, @out43);
+    require_ok(!swap_res.ok && swap_res.reason == |vbody|::BODY_CORR_ERR_LITERAL_MISMATCH);
+    let rep_swap: |ov|::BackendValidateReport = |ov|::run_body_correspondence_validators(
+        @prog,
+        @ir42,
+        hdr42,
+        @plan42,
+        @out43,
+        |ov|::VAL_TARGET_OP_CORRESPONDENCE
+    );
+    require_ok(!rep_swap.ok && rep_swap.failed_mask == |ov|::VAL_TARGET_OP_CORRESPONDENCE);
+
+    let saved_leaf: u8 = plan42.is_leaf_frameless;
+    plan42.is_leaf_frameless = 0u8;
+    plan42.plan_sret = 1u8;
+    let fr_bad: |vbody|::BodyCorrespResult = |vbody|::verify_fixed_frame_correspondence(@prog, @ir42, hdr42, @plan42, @out42);
+    require_ok(!fr_bad.ok && fr_bad.reason == |vbody|::BODY_CORR_ERR_SRET);
+    plan42.plan_sret = 0u8;
+    plan42.is_leaf_frameless = saved_leaf;
+}
+
+// S-02: ARM64 body correspondence positive & equal-cost literal swap detection
+machine w1_corresp_arm64_positive_and_swap()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir42: |psi|::TerminalMachine;
+    mutable ir43: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan42: |ra|::RegAllocPlan;
+    mutable plan43: |ra|::RegAllocPlan;
+    mutable out42: |obuf|::OutputBuffer;
+    mutable out43: |obuf|::OutputBuffer;
+
+    build_const_ret(@mutable prog, @mutable ir42, @mutable cs, 42);
+    |obuf|::reset_output(@mutable out42);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir42, @cs, false, @mutable plan42, @mutable out42));
+    let hdr42_a64: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_ARM64, @prog, @ir42, @cs);
+
+    build_const_ret(@mutable prog, @mutable ir43, @mutable cs, 43);
+    |obuf|::reset_output(@mutable out43);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir43, @cs, false, @mutable plan43, @mutable out43));
+
+    let a64_pos: |ov|::BackendValidateReport = |ov|::run_body_correspondence_validators(@prog, @ir42, hdr42_a64, @plan42, @out42, |ov|::VAL_STAGE_ROSTER_ALL);
+    let a64_swap: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir42, hdr42_a64, @plan42, @out43);
+    require_ok(a64_pos.ok && !a64_swap.ok && a64_swap.reason == |vbody|::BODY_CORR_ERR_LITERAL_MISMATCH);
+}
+
+// S-08 & S-09: ARM64 post-alloc & Exp B opt gating + S-30 Wasm/UEFI fixup fail-closed
+machine w1_opt_gating_and_target_safety()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out_opt: |obuf|::OutputBuffer;
+    mutable out_noopt: |obuf|::OutputBuffer;
+
+    // 1. ARM64 `x * 8` via `emit_body_pipeline_opt`: `disable_opt=true` vs `disable_opt=false` must differ.
+    build_mul8(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_noopt);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir, @cs, true, @mutable plan, @mutable out_noopt));
+
+    build_mul8(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_opt);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir, @cs, false, @mutable plan, @mutable out_opt));
+    require_ok(bufs_differ(@out_noopt.bytes[..], out_noopt.len, @out_opt.bytes[..], out_opt.len));
+
+    // 2. S-09: `emit_arm64_with_ready_plan_opt` with two consecutive local stores (`stp` pairing candidate):
+    //    `disable_opt=true` skips `optimize_a64_block_in_buffer` so bytes differ from `disable_opt=false`.
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    cs.ok = true;
+    let l0: u64 = |psi|::push_place(
+        @mutable ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let l1: u64 = |psi|::push_place(
+        @mutable ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 8,
+            check_slot: 2,
+            field_count: 1
+        },
+        0
+    );
+    // Keep places stack-backed by taking an unused borrow/write sequence (`OP_BORROW` keeps PF_ADDR_TAKEN -> stack slots).
+    let va0: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_U64, dst: va0, arg0: l0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let va1: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_U64, dst: va1, arg0: l1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let vc1: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: vc1, arg0: 0, arg1: 0, imm: 11, src_tok: 0 }, 0);
+    let vc2: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: vc2, arg0: 0, arg1: 0, imm: 22, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: l0, arg0: vc1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: l1, arg0: vc2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+
+    let hdr_a64: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_ARM64, @prog, @ir, @cs);
+    let mb_a64: |tp|::MachineBodySummary = |alloc03|::allocate_machine_body(hdr_a64, @prog, @ir, @mutable plan);
+    require_ok(mb_a64.ok);
+
+    |obuf|::reset_output(@mutable out_noopt);
+    require_ok(|arm64|::emit_arm64_with_ready_plan_opt(@prog, @ir, @cs, |arm64|::ABI_AAPCS64, @plan, true, @mutable out_noopt));
+    |obuf|::reset_output(@mutable out_opt);
+    require_ok(|arm64|::emit_arm64_with_ready_plan_opt(@prog, @ir, @cs, |arm64|::ABI_AAPCS64, @plan, false, @mutable out_opt));
+    require_ok(bufs_differ(@out_noopt.bytes[..], out_noopt.len, @out_opt.bytes[..], out_opt.len));
+
+    // 3. S-30: `patch_calls` and `finish_program` must fail closed on Wasm & UEFI targets (never run ARM64 fixup patcher).
+    require_ok(!|nat_drv|::patch_calls(|tp|::TARGET_WASM32_WASI_P2, @mutable out_opt));
+    require_ok(!|nat_drv|::patch_calls(12u8, @mutable out_opt));
+    require_ok(|nat_drv|::finish_program(|tp|::TARGET_WASM32_WASI_P2, 1, @mutable out_opt) == 0);
+    require_ok(|nat_drv|::finish_program(12u8, 1, @mutable out_opt) == 0);
+}

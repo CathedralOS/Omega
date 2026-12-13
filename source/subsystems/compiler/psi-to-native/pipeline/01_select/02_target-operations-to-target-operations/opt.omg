@@ -14,8 +14,7 @@ use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_plan.omg as ra;
 use representations/operation-evidence/value_ranges.omg as vr;
-use pipeline/01_select/01_target-program-to-target-operations/select.omg as sel01;
-use pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
+use pipeline/01_select/02_target-operations-to-target-operations/range_strength_reduce.omg as rsr;
 use pipeline/01_select/02_target-operations-to-target-operations/range_ext_elision.omg as ree;
 use pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
 
@@ -68,7 +67,7 @@ public machine optimize_target_ir(
         _ -> {
             let sr: |rsr|::StrengthReduceCounts = |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, false);
             let elided: u32 = |ree|::eliminate_redundant_extensions(ir, ranges, false);
-            let caps: |tp|::SelectTargetCaps = |sel01|::select_target_caps(hdr);
+            let caps: |tp|::SelectTargetCaps = |tp|::select_target_caps(hdr);
             let dp: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps, ranges, ae, false);
             let diam: u32 = if_convert_diamonds(ir, false);
             |tp|::SelectOptStats {

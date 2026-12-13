@@ -6,6 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_foundation}/check_state.omg as cst;
@@ -29,11 +30,78 @@ use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 use {system}/virtual_memory.omg as vm;
+use {omega_package_manager}/package_key.omg as pkey;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/live_runner_policy.omg as lr_pol;
 use cli/live_runner_stream.omg as lr_stm;
 use cli/live_registered_tests.omg as lr_tests;
+use cli/saved_psi_input.omg as saved_in;
 use cli/source_format_cmd.omg as sfmt_cmd;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection_records.omg as records;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+
+public boundary trait HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none;
+}
+
+public LinuxX86_64HostTarget satisfies HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none
+    {
+        |cli|::TGT_LINUX_X86_64
+    }
+}
+
+public LinuxArm64HostTarget satisfies HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none
+    {
+        |cli|::TGT_LINUX_ARM64
+    }
+}
+
+public MacosArm64HostTarget satisfies HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none
+    {
+        |cli|::TGT_MACOS_ARM64
+    }
+}
+
+public WindowsX86_64HostTarget satisfies HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none
+    {
+        |cli|::TGT_WINDOWS_X86_64
+    }
+}
+
+public WindowsArm64HostTarget satisfies HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none
+    {
+        |cli|::TGT_WINDOWS_ARM64
+    }
+}
+
+public MacosX86_64HostTarget satisfies HostTargetIdentity {
+    machine target_id(
+    ) -> u8
+        reaches none
+    {
+        |cli|::TGT_MACOS_X86_64
+    }
+}
 
 public machine run_cli_loop(
     first_line: @[u8],
@@ -296,7 +364,9 @@ machine run_project(
     slots: @mutable [|lr_stm|::ProjectWorkspace]
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     transition slots.length == 1 {
@@ -313,7 +383,9 @@ machine dispatch_project(
     workspace: @mutable |lr_stm|::ProjectWorkspace
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     mutable ts: |lex|::TokenStream;
@@ -381,7 +453,9 @@ machine dispatch_project(
         project: @mutable |lr_stm|::ProjectTables
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -465,7 +539,9 @@ machine dispatch_project(
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
         blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         match pool.streaming_mode {
@@ -485,8 +561,15 @@ machine dispatch_project(
         let plen0: u64 = pool.len;
         let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, use_stream_p2, plen0, pool, sidx, ts, prog, @mutable pol, publication);
         let cmd_us: u64 = |lr_hlp|::elapsed_us_since(t_cmd);
-        let ver_rc: i32 = match plan.verify && cmd_rc == 0 && plan.cmd == |cli_spec|::SCMD_BUILD && !pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
-            true -> run_post_verify(plan, path, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog),
+        let ver_rc: i32 = match plan.verify && cmd_rc == 0 {
+            true ->
+                match pool.len <= |pl_pool|::POOL_CAP {
+                    true -> blocks? run_post_verify(plan, path, out_path, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog),
+                    _ -> {
+                        |lr_hlp|::report_err_simple("verify", path, "source pool exceeded capacity");
+                        1
+                    }
+                },
             _ -> cmd_rc
         };
         let total_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
@@ -499,10 +582,16 @@ machine dispatch_project(
             _ -> {}
         };
         match plan.dump_mask != 0 && ver_rc == 0 {
-            true -> report_pipeline_dumps(plan, pool, sidx, prog),
-            _ -> {}
-        };
-        ver_rc
+            true ->
+                match pool.len <= |loader|::POOL_CAP {
+                    true -> report_pipeline_dumps(plan, path, use_stream_p2, pool, prog),
+                    _ -> {
+                        |lr_hlp|::report_err_simple("dump", path, "source pool exceeded capacity");
+                        1
+                    }
+                },
+            _ -> ver_rc
+        }
 
         machine load_and_run_project(
             av: @|cli_spec|::CliArgv,
@@ -528,7 +617,7 @@ machine dispatch_project(
                 _ -> {}
             };
             let base_tgt: u8 = match plan.target == |cli|::TGT_NONE {
-                true -> |cli|::TGT_WINDOWS_X86_64,
+                true -> HostTargetIdentity::target_id(),
                 _ -> plan.target
             };
             let eff_tgt: u8 = match plan.cmd == |cli_spec|::SCMD_CHECK && pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(
@@ -583,7 +672,7 @@ machine dispatch_project(
                     match plan.cmd == |cli_spec|::SCMD_BUILD && |cli_spec|::count_target_mask(plan.target_mask) <= 1 {
                         true -> {
                             publication.target = match plan.target == |cli|::TGT_NONE {
-                                true -> |cli|::TGT_WINDOWS_X86_64,
+                                true -> HostTargetIdentity::target_id(),
                                 _ -> plan.target
                             };
                             publication.process_exit = |build_report|::UNKNOWN;
@@ -779,120 +868,233 @@ machine dispatch_project(
 
     machine report_pipeline_dumps(
         plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        use_stream_p2: bool,
         pool: @|pl_pool|::ProjectPool,
-        sidx: @|pops|::StreamDeclIndex,
         prog: @|pops|::ProgramArena
-    )
+    ) -> i32
+        requires pool.len <= |loader|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
-        let decls: u64 = match pool.streaming_mode {
-            true -> sidx.count,
-            _ -> prog.decl_count
-        };
-        let opt_off: bool = |popt|::psi_opt_effective_mask(prog.psi_optimizations, plan.disable_opt_mask) == 0;
-        dump_fe(plan.dump_mask, pool.file_count, decls, prog);
-        dump_be(plan.dump_mask, decls, opt_off);
+        let mask: u32 = plan.dump_mask;
+        let has_fe: bool = (mask & (|pir|::DUMP_AST | |pir|::DUMP_SYMBOLS | |pir|::DUMP_TYPES | |pir|::DUMP_SPECS)) != 0;
+        let psi_ok: bool = (mask & |pir|::DUMP_PSI) == 0 || (!pool.streaming_mode && !use_stream_p2 && plan.cmd == |cli_spec|::SCMD_CHECK && !plan.emit_psi);
+        let has_unsup_be: bool = (mask & (|pir|::DUMP_CHECKED | |pir|::DUMP_PSI_OPT | |pir|::DUMP_PUBLISHED)) != 0;
+        transition {
+            has_fe && pool.streaming_mode -> {
+                |lr_hlp|::report_err_simple("cli", path, "--dump-ast/--dump-symbols/--dump-types/--dump-specs are unsupported in streaming mode");
+                2
+            },
+            !psi_ok -> {
+                |lr_hlp|::report_err_simple("cli", path, "--dump-psi is only supported on direct check");
+                2
+            },
+            has_unsup_be -> {
+                |lr_hlp|::report_err_simple("cli", path, "--dump-checked, --dump-psi-opt, and --dump-published are unsupported");
+                2
+            },
+            _ -> {
+                let src: @[u8] = @pool.buf[0..pool.len];
+                match (mask & |pir|::DUMP_AST) != 0 {
+                    true -> dump_ast_decls(src, prog),
+                    _ -> {}
+                };
+                match (mask & |pir|::DUMP_SYMBOLS) != 0 {
+                    true -> dump_symbol_imports(src, prog),
+                    _ -> {}
+                };
+                match (mask & |pir|::DUMP_TYPES) != 0 {
+                    true -> dump_type_entries(prog),
+                    _ -> {}
+                };
+                match (mask & |pir|::DUMP_SPECS) != 0 {
+                    true -> dump_spec_entries(src, prog),
+                    _ -> {}
+                };
+                0
+            }
+        }
 
-        machine dump_fe(
-            mask: u32,
-            files: u64,
-            decls: u64,
+        machine write_src_slice(
+            src: @[u8],
+            start: u64,
+            len: u64
+        )
+            reaches |process_authority|::StandardError
+            terminates?
+        {
+            transition len > 0 && start <= src.length && len <= src.length - start {
+                true -> |stderr_svc|::ErrorConsole::write(@src[start..start + len]),
+                _ -> |stderr_svc|::ErrorConsole::write("<anon>")
+            }
+        }
+
+        machine dump_ast_decls(
+            src: @[u8],
             prog: @|pops|::ProgramArena
         )
             reaches |process_authority|::StandardError
             terminates?
         {
-            match (mask & |pir|::DUMP_AST) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[ast]: files=");
-                    |lr_hlp|::write_err_u64(files);
-                    |stderr_svc|::ErrorConsole::write(" decls=");
-                    |lr_hlp|::write_err_u64(decls);
-                    |stderr_svc|::ErrorConsole::write_line("");
-                },
-                _ -> {}
-            };
-            match (mask & |pir|::DUMP_SYMBOLS) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[symbols]: imports=");
-                    |lr_hlp|::write_err_u64(prog.import_count);
-                    |stderr_svc|::ErrorConsole::write(" decls=");
-                    |lr_hlp|::write_err_u64(decls);
-                    |stderr_svc|::ErrorConsole::write_line("");
-                },
-                _ -> {}
-            };
-            match (mask & |pir|::DUMP_TYPES) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[types]: types=");
-                    |lr_hlp|::write_err_u64(prog.type_count);
-                    |stderr_svc|::ErrorConsole::write(" params=");
-                    |lr_hlp|::write_err_u64(prog.param_count);
-                    |stderr_svc|::ErrorConsole::write_line("");
-                },
-                _ -> {}
-            };
-            match (mask & |pir|::DUMP_SPECS) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[specs]: gparams=");
-                    |lr_hlp|::write_err_u64(prog.gparam_count);
-                    |stderr_svc|::ErrorConsole::write(" decls=");
-                    |lr_hlp|::write_err_u64(decls);
-                    |stderr_svc|::ErrorConsole::write_line("");
-                },
-                _ -> {}
-            };
+            |stderr_svc|::ErrorConsole::write("dump[ast]: decls=");
+            |lr_hlp|::write_err_u64(prog.decl_count);
+            |stderr_svc|::ErrorConsole::write_line("");
+            walk_decls(src, prog, 1);
+
+            machine walk_decls(
+                src: @[u8],
+                prog: @|pops|::ProgramArena,
+                did: u64
+            )
+                reaches |process_authority|::StandardError
+                terminates?
+            {
+                transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                    true -> {
+                        let d: |ptab|::Decl = prog.decls[did];
+                        |stderr_svc|::ErrorConsole::write("  d");
+                        |lr_hlp|::write_err_u64(did);
+                        |stderr_svc|::ErrorConsole::write(": kind=");
+                        |lr_hlp|::write_err_u64(d.kind as u64);
+                        |stderr_svc|::ErrorConsole::write(" file=");
+                        |lr_hlp|::write_err_u64(d.file_id);
+                        |stderr_svc|::ErrorConsole::write(" parent=");
+                        |lr_hlp|::write_err_u64(d.parent_decl);
+                        |stderr_svc|::ErrorConsole::write(" flags=");
+                        |lr_hlp|::write_err_u64(d.flags as u64);
+                        |stderr_svc|::ErrorConsole::write(" name=");
+                        write_src_slice(src, d.name_start, d.name_len);
+                        |stderr_svc|::ErrorConsole::write_line("");
+                        walk_decls(src, prog, did + 1)
+                    },
+                    _ -> {}
+                }
+            }
         }
 
-        machine dump_be(
-            mask: u32,
-            decls: u64,
-            opt_off: bool
+        machine dump_symbol_imports(
+            src: @[u8],
+            prog: @|pops|::ProgramArena
         )
             reaches |process_authority|::StandardError
             terminates?
         {
-            match (mask & |pir|::DUMP_PSI) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[psi]: decls=");
-                    |lr_hlp|::write_err_u64(decls);
-                    |stderr_svc|::ErrorConsole::write_line("");
-                },
-                _ -> {}
-            };
-            match (mask & |pir|::DUMP_CHECKED) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[checked]: decls=");
-                    |lr_hlp|::write_err_u64(decls);
-                    |stderr_svc|::ErrorConsole::write_line(" verdict=ok");
-                },
-                _ -> {}
-            };
-            match (mask & |pir|::DUMP_PSI_OPT) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[psi-opt]: opt=");
-                    match opt_off {
-                        true -> |stderr_svc|::ErrorConsole::write_line("bypassed"),
-                        _ -> |stderr_svc|::ErrorConsole::write_line("enabled")
-                    };
-                },
-                _ -> {}
-            };
-            match (mask & |pir|::DUMP_PUBLISHED) != 0 {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write("dump[published]: decls=");
-                    |lr_hlp|::write_err_u64(decls);
-                    |stderr_svc|::ErrorConsole::write_line("");
-                },
-                _ -> {}
-            };
+            |stderr_svc|::ErrorConsole::write("dump[symbols]: imports=");
+            |lr_hlp|::write_err_u64(prog.import_count);
+            |stderr_svc|::ErrorConsole::write_line("");
+            walk_imps(src, prog, 1);
+
+            machine walk_imps(
+                src: @[u8],
+                prog: @|pops|::ProgramArena,
+                iid: u64
+            )
+                reaches |process_authority|::StandardError
+                terminates?
+            {
+                transition iid <= prog.import_count && iid < |ptab|::MAX_IMPORTS {
+                    true -> {
+                        let imp: |ptab|::Import = prog.imports[iid];
+                        |stderr_svc|::ErrorConsole::write("  imp");
+                        |lr_hlp|::write_err_u64(iid);
+                        |stderr_svc|::ErrorConsole::write(": file=");
+                        |lr_hlp|::write_err_u64(imp.file_id);
+                        |stderr_svc|::ErrorConsole::write(" alias=");
+                        write_src_slice(src, imp.alias_start, imp.alias_len);
+                        |stderr_svc|::ErrorConsole::write(" path=");
+                        write_src_slice(src, imp.path_start, imp.path_len);
+                        |stderr_svc|::ErrorConsole::write_line("");
+                        walk_imps(src, prog, iid + 1)
+                    },
+                    _ -> {}
+                }
+            }
+        }
+
+        machine dump_type_entries(
+            prog: @|pops|::ProgramArena
+        )
+            reaches |process_authority|::StandardError
+            terminates?
+        {
+            |stderr_svc|::ErrorConsole::write("dump[types]: types=");
+            |lr_hlp|::write_err_u64(prog.type_count);
+            |stderr_svc|::ErrorConsole::write_line("");
+            walk_tys(prog, 1);
+
+            machine walk_tys(
+                prog: @|pops|::ProgramArena,
+                tid: u64
+            )
+                reaches |process_authority|::StandardError
+                terminates?
+            {
+                transition tid <= prog.type_count && tid < |ptab|::MAX_TYPES {
+                    true -> {
+                        let ty: |ptab|::TypeEntry = prog.types[tid];
+                        |stderr_svc|::ErrorConsole::write("  t");
+                        |lr_hlp|::write_err_u64(tid);
+                        |stderr_svc|::ErrorConsole::write(": kind=");
+                        |lr_hlp|::write_err_u64(ty.kind as u64);
+                        |stderr_svc|::ErrorConsole::write(" decl=");
+                        |lr_hlp|::write_err_u64(ty.decl_id);
+                        |stderr_svc|::ErrorConsole::write(" bits=");
+                        |lr_hlp|::write_err_u64(ty.bit_width as u64);
+                        |stderr_svc|::ErrorConsole::write(" bytes=");
+                        |lr_hlp|::write_err_u64(ty.byte_size);
+                        |stderr_svc|::ErrorConsole::write_line("");
+                        walk_tys(prog, tid + 1)
+                    },
+                    _ -> {}
+                }
+            }
+        }
+
+        machine dump_spec_entries(
+            src: @[u8],
+            prog: @|pops|::ProgramArena
+        )
+            reaches |process_authority|::StandardError
+            terminates?
+        {
+            |stderr_svc|::ErrorConsole::write("dump[specs]: gparams=");
+            |lr_hlp|::write_err_u64(prog.gparam_count);
+            |stderr_svc|::ErrorConsole::write(" contracts=");
+            |lr_hlp|::write_err_u64(prog.contract_count);
+            |stderr_svc|::ErrorConsole::write_line("");
+            walk_gps(src, prog, 1);
+
+            machine walk_gps(
+                src: @[u8],
+                prog: @|pops|::ProgramArena,
+                gid: u64
+            )
+                reaches |process_authority|::StandardError
+                terminates?
+            {
+                transition gid <= prog.gparam_count && gid < |ptab|::MAX_GPARAMS {
+                    true -> {
+                        let gp: |ptab|::GenericParam = prog.gparams[gid];
+                        |stderr_svc|::ErrorConsole::write("  gp");
+                        |lr_hlp|::write_err_u64(gid);
+                        |stderr_svc|::ErrorConsole::write(": kind=");
+                        |lr_hlp|::write_err_u64(gp.kind as u64);
+                        |stderr_svc|::ErrorConsole::write(" name=");
+                        write_src_slice(src, gp.name_start, gp.name_len);
+                        |stderr_svc|::ErrorConsole::write_line("");
+                        walk_gps(src, prog, gid + 1)
+                    },
+                    _ -> {}
+                }
+            }
         }
     }
 
     machine run_post_verify(
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
+        out_path: @[u8],
         pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
@@ -902,15 +1104,119 @@ machine dispatch_project(
         prog: @mutable |pops|::ProgramArena
     ) -> i32
         requires pool.len <= |pl_pool|::POOL_CAP
-        reaches |process_authority|::StandardError
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
         terminates?
     {
-        let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
-        match (plan.verbose || plan.timings) && vrc == 0 {
-            true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
-            _ -> {}
-        };
-        vrc
+        let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
+        transition {
+            plan.cmd != |cli_spec|::SCMD_BUILD -> {
+                |lr_hlp|::report_err_simple("verify", path, "--verify is only supported for single-target build");
+                2
+            },
+            multi_tgt -> {
+                |lr_hlp|::report_err_simple("verify", path, "--verify is unsupported for multi-target builds");
+                2
+            },
+            _ -> blocks? verify_single_build(plan, path, out_path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog)
+        }
+
+        machine verify_single_build(
+            plan: @|cli_spec|::SpecCliPlan,
+            path: @[u8],
+            out_path: @[u8],
+            pool: @|pl_pool|::ProjectPool,
+            entry_fid: u64,
+            entry_name_s: u64,
+            entry_name_l: u64,
+            pol: @|lr_hlp|::BuildPolicyState,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |pops|::ProgramArena
+        ) -> i32
+            requires pool.len <= |pl_pool|::POOL_CAP
+            blocks?
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+            terminates?
+        {
+            let chk_rc: i32 = match !pool.streaming_mode && !plan.emit_psi {
+                true -> |lr_pol|::os_handle_check_loaded(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog),
+                _ -> 0
+            };
+            transition {
+                chk_rc != 0 -> chk_rc,
+                out_path.length == 0 || !|bytes|::no_nul(out_path) -> {
+                    |lr_hlp|::report_err_simple("verify", path, "invalid output path for --verify");
+                    1
+                },
+                _ -> blocks? verify_artifact_file(plan, out_path)
+            }
+        }
+
+        machine verify_artifact_file(
+            plan: @|cli_spec|::SpecCliPlan,
+            out_path: @[u8]
+        ) -> i32
+            requires out_path.length > 0 && |bytes|::no_nul(out_path)
+            blocks?
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+            terminates?
+        {
+            let eff_target: u8 = match plan.target == |cli|::TGT_NONE {
+                true -> HostTargetIdentity::target_id(),
+                _ -> plan.target
+            };
+            match blocks? |saved_in|::read_file(out_path as + |fshost|::Path, false, 0) {
+                |saved_in|::ReadResult::Loaded { buffer, used } -> {
+                    let data: @[u8] = |run|::Run::as_slice::<u8 in |saved_in|::FileBytes, u8>(@buffer);
+                    let ok: bool = used > 0 && used <=
+                    data.length && match {
+                        plan.emit_psi -> verify_psi_bytes(@data [0..used]), |cli|::target_is_wasm(eff_target) -> |wasm_val|::validate_wasm_image_for_target(
+                            eff_target,
+                            @data [0..used],
+                            used
+                        ).ok, eff_target >= 1 && eff_target <= 6 -> |ov|::run_backend_validators(eff_target, @data [0..used], |ov|::VAL_PUBLISHED_OBJECT) == |cst|::CHK_OK, _ -> false
+                    }
+                    ;
+                    |saved_in|::release(move buffer);
+                    transition ok {
+                        true -> {
+                            match plan.verbose || plan.timings {
+                                true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
+                                _ -> {}
+                            };
+                            0
+                        },
+                        _ -> {
+                            |lr_hlp|::report_err_simple("verify", out_path, "post-build artifact verification failed");
+                            1
+                        }
+                    }
+                },
+                _ -> {
+                    |lr_hlp|::report_err_simple("verify", out_path, "cannot read emitted artifact for --verify");
+                    1
+                }
+            }
+        }
+
+        machine verify_psi_bytes(
+            bytes: @[u8]
+        ) -> bool
+            terminates?
+        {
+            mutable ids: [|prefix|::IdentitySlot; 8192];
+            mutable decl_scratch: [u8; 65536];
+            match |records|::read(bytes, |closed|::default_load_limits(), @mutable ids[..], @mutable decl_scratch[..]) {
+                |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> true,
+                _ -> false
+            }
+        }
     }
 
     machine write_report(
@@ -1060,7 +1366,7 @@ machine dispatch_project(
         let eff_dmask: u64 = plan.disable_opt_mask;
         let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
         let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE {
-            true -> |cli|::TGT_WINDOWS_X86_64,
+            true -> HostTargetIdentity::target_id(),
             _ -> plan.target
         };
         let req_efid: u64 = |lr_hlp|::target_entry_fid_for(pool, eff_tgt);
@@ -1322,11 +1628,13 @@ public machine run_os_argv(
         terminates?
         reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
+        let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("cli", "", plan);
         let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE
             || plan.cmd == |cli_spec|::SCMD_PKG_HELP;
         transition {
             plan.cmd == |cli_spec|::SCMD_HELP -> show_help(),
             plan.cmd == |cli_spec|::SCMD_VERSION -> show_version(),
+            flag_rc != 0 -> finish(flag_rc),
             plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT -> blocks? finish(blocks? |sfmt_cmd|::os_handle_source_format(av, plan)),
             is_pkg_cmd -> blocks? finish(blocks? |lr_hlp|::os_handle_packages(av, plan)),
             _ -> blocks? dispatch_plan_ext(av, plan)
@@ -1400,7 +1708,7 @@ public machine run_os_argv(
         reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
         terminates?
     {
-        |console|::Console::write_line("Omega compiler (MARK III)");
+        |console|::Console::write_line("Omega compiler (MARK IV)");
         |console|::Console::write_line("");
         |console|::Console::write_line("Usage:");
         |console|::Console::write_line("  omega [build] [options] <root.omg|build.omg>");
@@ -1418,9 +1726,8 @@ public machine run_os_argv(
         |console|::Console::write_line("Options:");
         |console|::Console::write_line("  -o, --output <path>        Output executable or artifact path");
         |console|::Console::write_line("  --build-dir <dir>          Default output directory when -o is omitted");
-        |console|::Console::write_line("  --emit-psi <out.psi>       Emit canonical Terminal Psi wire artifact");
-        |console|::Console::write_line("  --tests                    Run registered test groups");
-        |console|::Console::write_line("  --compare-tests            Compare interpreted and native registered tests");
+        |console|::Console::write_line("  --emit-psi <out.psi>       Emit canonical Psi wire artifact");
+        |console|::Console::write_line("  --tests                    Run registered Psi test groups");
         |console|::Console::write_line("  --group <ExactGroup>       Select exact registered test group (repeatable)");
         |console|::Console::write_line("  --tag <ExactTag>           Select groups with exact tag (repeatable)");
         |console|::Console::write_line("  --exclude-tag <ExactTag>   Exclude groups with exact tag (repeatable)");
@@ -1428,16 +1735,19 @@ public machine run_os_argv(
         |console|::Console::write_line("  --outputs <new-dir>        Record stdout, stderr and termination.tsv for a single run");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
         |console|::Console::write_line("  --floor-only               Disable optimizations beyond proof floor");
+        |console|::Console::write_line("  --no-opt                   Disable Psi and native optimizations");
         |console|::Console::write_line("  --disable-optimization <ExactName> Disable one rule (repeatable, distinct names)");
         |console|::Console::write_line("  --validator <name>         Run backend validator on emitted image (repeatable)");
         |console|::Console::write_line("  --every-validator          Run all backend validators on emitted image");
-        |console|::Console::write_line("  --verify                   Run post-build verification check");
+        |console|::Console::write_line("  --verify                   Verify emitted build artifact");
         |console|::Console::write_line("  --timings                  Print per-stage telemetry on stderr");
+        |console|::Console::write_line("  --stats                    Print pipeline counters on stderr");
         |console|::Console::write_line("  -v, --verbose              Print verbose driver diagnostics on stderr");
         |console|::Console::write_line("  --report-file <path>       Write structured JSON run report to <path>");
         |console|::Console::write_line("");
         |console|::Console::write_line("Targets (--target):");
         |console|::Console::write_line("  linux_x86_64, linux_arm64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64");
+        |console|::Console::write_line("  wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, wasm64_freestanding");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
@@ -1445,7 +1755,7 @@ public machine run_os_argv(
         reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
         terminates?
     {
-        |console|::Console::write_line("omega 0.1.0 (mark3)");
+        |console|::Console::write_line("omega 0.1.0 (mark4)");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
@@ -1511,8 +1821,24 @@ public machine run_os_argv(
         mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
         transition flen > 0 && flen <= 512 {
-            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @found[0..flen], "omega-out.exe")),
+            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @found[0..flen], default_output_filename(plan.target))),
             _ -> fail_usage(1, "error: no enclosing build.omg found")
+        }
+    }
+
+    machine default_output_filename(
+        target: u8
+    ) -> @[u8]
+        terminates?
+    {
+        let eff: u8 = match target == |cli|::TGT_NONE {
+            true -> HostTargetIdentity::target_id(),
+            _ -> target
+        };
+        transition {
+            eff == |cli|::TGT_WINDOWS_X86_64 || eff == |cli|::TGT_WINDOWS_ARM64 -> "omega-out.exe",
+            |cli|::target_is_wasm(eff) -> "omega-out.wasm",
+            _ -> "omega-out"
         }
     }
 
@@ -1550,7 +1876,7 @@ public machine run_os_argv(
             out_l > 0 && out_s <= out_e && out_e <= 2048 -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e])),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "")),
             bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 -> blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e]),
-            _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe"))
+            _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, default_output_filename(plan.target)))
         }
     }
 
@@ -1567,11 +1893,7 @@ public machine run_os_argv(
         reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         mutable out_buf: [u8; 512];
-        let is_win: bool = plan.target == |cli|::TGT_NONE || plan.target == |cli|::TGT_WINDOWS_X86_64 || plan.target == |cli|::TGT_WINDOWS_ARM64;
-        let fname: @[u8] = match is_win {
-            true -> "omega-out.exe",
-            _ -> "omega-out"
-        };
+        let fname: @[u8] = default_output_filename(plan.target);
         let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
         transition {
             olen == 0 || olen > 512 -> fail_usage(64, "error: --build-dir path too long"),

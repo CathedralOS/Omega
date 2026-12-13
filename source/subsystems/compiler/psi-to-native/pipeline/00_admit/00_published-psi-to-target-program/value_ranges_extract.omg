@@ -19,6 +19,7 @@ Soundness invariants (mirroring `source-rust/` Wave 1 `#10731`):
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
 
 public data ScalarRangeSpec [copy] {
@@ -79,10 +80,7 @@ public machine i128_from_const_bits(
     bits: u64,
     is_signed: bool
 ) -> |vr|::I128 {
-    transition is_signed && (bits >= 9223372036854775808u64) {
-        true -> |vr|::I128 { hi: -1i64, lo: bits },
-        _ -> |vr|::I128 { hi: 0i64, lo: bits }
-    }
+    |vr|::i128_from_const_bits(bits, is_signed)
 }
 
 // True iff `pid` is a narrow-ABI entry parameter (`width < 64`).
@@ -90,21 +88,7 @@ public machine is_narrow_abi_entry_param(
     ir: @|psi|::TerminalMachine,
     pid: u64
 ) -> bool {
-    transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
-        true -> chk_narrow(ir, pid),
-        _ -> false
-    }
-
-    machine chk_narrow(
-        ir: @|psi|::TerminalMachine,
-        pid: u64
-    ) -> bool
-        requires pid < |psi|::MAX_PLACES
-    {
-        let p: |psi|::Place = ir.places[pid];
-        let w: u64 = |psi|::int_bit_width(p.type_id);
-        p.kind == |psi|::PLACE_PARAM && w > 0 && w < 64
-    }
+    |intr|::is_narrow_abi_entry_param(ir, pid)
 }
 
 // If `vid` is an `OP_READ` of an immutable entry parameter (`PLACE_PARAM`,
@@ -113,50 +97,7 @@ public machine val_immutable_param_place(
     ir: @|psi|::TerminalMachine,
     vid: u64
 ) -> u64 {
-    transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
-        true -> chk_val(ir, vid),
-        _ -> 0
-    }
-
-    machine chk_val(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> u64
-        requires vid < |psi|::MAX_VALS
-    {
-        let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
-            true -> chk_inst(ir, di),
-            _ -> 0
-        }
-    }
-
-    machine chk_inst(
-        ir: @|psi|::TerminalMachine,
-        di: u64
-    ) -> u64
-        requires di < |psi|::MAX_INSTS
-    {
-        let ins: |psi|::Inst = ir.insts[di];
-        let pid: u64 = ins.arg0;
-        transition ins.op == |psi|::OP_READ && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
-            true -> chk_place(ir, pid),
-            _ -> 0
-        }
-    }
-
-    machine chk_place(
-        ir: @|psi|::TerminalMachine,
-        pid: u64
-    ) -> u64
-        requires pid < |psi|::MAX_PLACES
-    {
-        let p: |psi|::Place = ir.places[pid];
-        transition p.kind == |psi|::PLACE_PARAM && p.mutable_flag == 0 {
-            true -> pid,
-            _ -> 0
-        }
-    }
+    |intr|::val_immutable_param_place(ir, vid)
 }
 
 // Extract Stage 03 certified `MachineValueRanges` for one admitted machine body.
@@ -185,8 +126,7 @@ public machine admit_value_ranges(
                 out.has_return_range = true;
                 out.return_range = ret_r.value;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         apply_entry_assumes(ir, out);
         true
@@ -205,8 +145,7 @@ public machine admit_value_ranges(
                 step_param(ir, pid, out);
                 seed_params(ir, pid + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -226,12 +165,10 @@ public machine admit_value_ranges(
                     true -> {
                         _ = |vr|::machine_ranges_push_param(out, pid, opt_r.value);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -254,8 +191,7 @@ public machine admit_value_ranges(
         };
         match n > 0 && n <= 32 {
             true -> |vr|::apply_constraints(out, @cbuf[0..n]),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

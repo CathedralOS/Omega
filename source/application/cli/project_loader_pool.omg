@@ -1760,6 +1760,210 @@ public machine extract_uses_from_tokens(
     }
 }
 
+public machine append_uses_from_tokens(
+    buf: @[u8],
+    ts: @|lex|::TokenStream,
+    out: @mutable ParsedUseList
+) -> bool
+    terminates?
+{
+    walk(buf, ts, 1, out)
+
+    machine walk(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        terminates?
+    {
+        transition i <= ts.count && i < 4092 {
+            true -> step(buf, ts, i, out),
+            _ -> true
+        }
+    }
+    machine step(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        requires i < 4092
+        terminates?
+    {
+        let k: u16 = ts.tokens[i].kind;
+        transition {
+            is_import_use_tok(ts, i) -> parse_one(buf, ts, i + 1, out),
+            k == |lex|::TOK_LBRACE -> skip_braces(buf, ts, i + 1, 1, out),
+            _ -> walk(buf, ts, i + 1, out)
+        }
+    }
+    machine skip_braces(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        terminates?
+    {
+        transition i <= ts.count && i < 4092 && depth > 0 {
+            true -> step_br(buf, ts, i, depth, out),
+            _ -> walk(buf, ts, i, out)
+        }
+    }
+    machine step_br(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        requires i < 4092, depth > 0
+        terminates?
+    {
+        let k: u16 = ts.tokens[i].kind;
+        let nd: u64 = match k == |lex|::TOK_LBRACE && depth < 1000 {
+            true -> depth + 1,
+            _ ->
+                match k == |lex|::TOK_RBRACE {
+                    true -> depth - 1,
+                    _ -> depth
+                }
+        };
+        transition {
+            _ -> skip_braces(buf, ts, i + 1, nd, out)
+        }
+    }
+    machine parse_one(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        requires i < 4093
+        terminates?
+    {
+        let has_root: bool = i < 4088 && ts.tokens[i].kind == |lex|::TOK_LBRACE && ts.tokens[i + 1].kind == |lex|::TOK_IDENT && ts.tokens[i + 2].kind == |lex|::TOK_RBRACE
+            && ts.tokens[i + 3].kind == |lex|::TOK_SLASH;
+        transition has_root {
+            true -> scan_rel(buf, ts, i + 4, ts.tokens[i + 1].start, ts.tokens[i + 1].len, ts.tokens[i + 4].start, i + 4, out),
+            _ -> scan_rel(buf, ts, i, 0, 0, ts.tokens[i].start, i, out)
+        }
+    }
+    machine scan_rel(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        terminates?
+    {
+        transition cur <= ts.count && cur < 4092 {
+            true -> step_rel(buf, ts, cur, rs, rl, rel_s, last_i, out),
+            _ -> walk(buf, ts, cur, out)
+        }
+    }
+    machine step_rel(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        requires cur < 4092
+        terminates?
+    {
+        let k: u16 = ts.tokens[cur].kind;
+        transition {
+            k == |lex|::TOK_SEMI -> emit_u(buf, ts, cur + 1, rs, rl, rel_s, last_i, out),
+            k == |lex|::TOK_AS -> skip_alias(buf, ts, cur + 1, rs, rl, rel_s, last_i, out),
+            _ -> scan_rel(buf, ts, cur + 1, rs, rl, rel_s, cur, out)
+        }
+    }
+    machine skip_alias(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        requires cur < 4093
+        terminates?
+    {
+        let next_i: u64 = match cur < 4090 && ts.tokens[cur + 1].kind == |lex|::TOK_SEMI {
+            true -> cur + 2,
+            _ -> cur + 1
+        };
+        transition {
+            _ -> emit_u(buf, ts, next_i, rs, rl, rel_s, last_i, out)
+        }
+    }
+    machine emit_u(
+        buf: @[u8],
+        ts: @|lex|::TokenStream,
+        next_i: u64,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    ) -> bool
+        terminates?
+    {
+        transition last_i < 4096 && out.count < 64 {
+            true -> {
+                push_u(ts, rs, rl, rel_s, last_i, out);
+                walk(buf, ts, next_i, out)
+            },
+            _ -> false
+        }
+    }
+    machine push_u(
+        ts: @|lex|::TokenStream,
+        rs: u64,
+        rl: u64,
+        rel_s: u64,
+        last_i: u64,
+        out: @mutable ParsedUseList
+    )
+        requires last_i < 4096, out.count < 64
+        terminates?
+    {
+        let lt: |lex|::Token = ts.tokens[last_i];
+        let end_ok: bool = lt.start <= POOL_CAP && lt.len <= POOL_CAP - lt.start;
+        let rel_e: u64 = match end_ok {
+            true -> lt.start + lt.len,
+            _ -> rel_s
+        };
+        let rel_l: u64 = match rel_e >= rel_s {
+            true -> rel_e - rel_s,
+            _ -> 0
+        };
+        let idx: u64 = out.count;
+        match rel_l >= 5 {
+            true -> {
+                out.root_s[idx] = rs;
+                out.root_l[idx] = rl;
+                out.rel_s[idx] = rel_s;
+                out.rel_l[idx] = rel_l;
+                out.count = idx + 1;
+            },
+            _ -> {}
+        };
+    }
+}
+
 // --- Bundled `{omega}` File Scannability Check ---
 
 public machine is_scannable_omega_rel(
@@ -2473,8 +2677,9 @@ public machine materialize_stream_boundaries(
             let fl: u8 = prog.effects.decl_op_flags[did];
             let rs: u64 = prog.effects.reaches_start[did];
             let rl: u64 = prog.effects.reaches_len[did];
+            let owner_fid: u64 = prog.decls[did].file_id;
             match (fl & |arena|::EFF_HAS_REACHES) != 0 && rl > 0 && rs <= src.length && rl <= src.length - rs {
-                true -> scan_list(src, prog, sidx, rs, rs + rl),
+                true -> scan_list(src, prog, sidx, owner_fid, rs, rs + rl),
                 _ -> {}
             };
             transition {
@@ -2638,6 +2843,7 @@ public machine materialize_stream_boundaries(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
+        owner_fid: u64,
         cur: u64,
         end: u64
     )
@@ -2646,13 +2852,14 @@ public machine materialize_stream_boundaries(
     {
         let p: u64 = skip_sep(src, cur, end);
         transition p < end {
-            true -> step_item(src, prog, sidx, p, end),
+            true -> step_item(src, prog, sidx, owner_fid, p, end),
             _ -> {}
         }
         machine step_item(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             sidx: @|pops|::StreamDeclIndex,
+            owner_fid: u64,
             p: u64,
             end: u64
         )
@@ -2660,6 +2867,16 @@ public machine materialize_stream_boundaries(
             terminates?
         {
             let ns: u64 = skip_qual(src, p, end);
+            let has_qual: bool = end >= 4 && p < end - 3 && src[p] == 124 && ns > p + 3 && ns <= end && src[ns - 1] == 58 && src[ns - 2] == 58
+                && src[ns - 3] == 124;
+            let alias_s: u64 = match has_qual {
+                true -> p + 1,
+                _ -> 0
+            };
+            let alias_l: u64 = match has_qual {
+                true -> (ns - 3) - (p + 1),
+                _ -> 0
+            };
             let ie: u64 = scan_id(src, ns, end);
             let np: u64 = skip_gargs(src, ie, end);
             let nl: u64 = match ie > ns {
@@ -2667,40 +2884,58 @@ public machine materialize_stream_boundaries(
                 _ -> 0
             };
             match nl > 0 && ns <= src.length && nl <= src.length - ns {
-                true -> ensure_boundary(src, prog, sidx, ns, nl),
+                true -> ensure_boundary(src, prog, sidx, owner_fid, has_qual, alias_s, alias_l, ns, nl),
                 _ -> {}
             };
             transition np > p {
-                true -> scan_list(src, prog, sidx, np, end),
+                true -> scan_list(src, prog, sidx, owner_fid, np, end),
                 _ -> {}
             }
         }
     }
 
     machine find_sidx_boundary(
+        src: @[u8],
         sidx: @|pops|::StreamDeclIndex,
-        h: u64
+        want_pkg: u16,
+        want_fhash: u32,
+        require_pub: bool,
+        h: u64,
+        ns: u64,
+        nl: u64
     ) -> u64
         terminates?
     {
         let head: u64 = sidx.buckets[h & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
-        walk_b(sidx, h, head, 0)
+        walk_b(src, sidx, want_pkg, want_fhash, require_pub, h, ns, nl, head, 0)
         machine walk_b(
+            src: @[u8],
             sidx: @|pops|::StreamDeclIndex,
+            want_pkg: u16,
+            want_fhash: u32,
+            require_pub: bool,
             h: u64,
+            ns: u64,
+            nl: u64,
             slot: u64,
             steps: u64
         ) -> u64
             terminates?
         {
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
-                true -> step_b(sidx, h, slot, steps),
+                true -> step_b(src, sidx, want_pkg, want_fhash, require_pub, h, ns, nl, slot, steps),
                 _ -> 0
             }
         }
         machine step_b(
+            src: @[u8],
             sidx: @|pops|::StreamDeclIndex,
+            want_pkg: u16,
+            want_fhash: u32,
+            require_pub: bool,
             h: u64,
+            ns: u64,
+            nl: u64,
             slot: u64,
             steps: u64
         ) -> u64
@@ -2708,9 +2943,12 @@ public machine materialize_stream_boundaries(
             terminates?
         {
             let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
-            transition e.kind == |arena|::DECL_BOUNDARY && e.name_hash == h {
+            let scope_ok: bool = e.kind == |arena|::DECL_BOUNDARY && e.name_hash == h && e.pkg_id == want_pkg && (want_fhash == 0 || e.file_path_hash == want_fhash)
+                && (!require_pub || (e.flags & |arena|::FLAG_PUBLIC) != 0);
+            let name_ok: bool = scope_ok && |pops|::stream_decl_name_matches(sidx, slot, src, ns, nl);
+            transition name_ok {
                 true -> slot,
-                _ -> walk_b(sidx, h, sidx.next_chain[slot] as u64, steps + 1)
+                _ -> walk_b(src, sidx, want_pkg, want_fhash, require_pub, h, ns, nl, sidx.next_chain[slot] as u64, steps + 1)
             }
         }
     }
@@ -2718,19 +2956,29 @@ public machine materialize_stream_boundaries(
     machine has_boundary_decl(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        want_pkg: u16,
+        want_fhash: u32,
+        require_pub: bool,
         h: u64,
+        ns: u64,
+        nl: u64,
         k: u64
     ) -> bool
         terminates?
     {
         transition k <= prog.decl_count && k < |arena|::MAX_DECLS {
-            true -> step_hb(src, prog, h, k),
+            true -> step_hb(src, prog, want_pkg, want_fhash, require_pub, h, ns, nl, k),
             _ -> false
         }
         machine step_hb(
             src: @[u8],
             prog: @|pops|::ProgramArena,
+            want_pkg: u16,
+            want_fhash: u32,
+            require_pub: bool,
             h: u64,
+            ns: u64,
+            nl: u64,
             k: u64
         ) -> bool
             requires k < |arena|::MAX_DECLS
@@ -2741,9 +2989,19 @@ public machine materialize_stream_boundaries(
                 true -> |arena|::fnv1a_span(src, d.name_start, d.name_len),
                 _ -> d.name_start
             };
-            transition d.kind == |arena|::DECL_BOUNDARY && nh == h {
+            let pkg_ok: bool = d.file_id > 0 && d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == want_pkg;
+            let file_ok: bool = want_fhash == 0 || |pops|::decl_scope_fhash(src, prog, k) == want_fhash;
+            let pub_ok: bool = !require_pub || (d.flags & |arena|::FLAG_PUBLIC) != 0;
+            let hit: bool = d.kind == |arena|::DECL_BOUNDARY && pkg_ok && file_ok && pub_ok && nh == h && |ptab|::spans_equal_arena(
+                src,
+                d.name_start,
+                d.name_len,
+                ns,
+                nl
+            );
+            transition hit {
                 true -> true,
-                _ -> has_boundary_decl(src, prog, h, k + 1)
+                _ -> has_boundary_decl(src, prog, want_pkg, want_fhash, require_pub, h, ns, nl, k + 1)
             }
         }
     }
@@ -2752,22 +3010,93 @@ public machine materialize_stream_boundaries(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
+        owner_fid: u64,
+        has_qual: bool,
+        alias_s: u64,
+        alias_l: u64,
         ns: u64,
         nl: u64
     )
         requires nl > 0, ns <= src.length, nl <= src.length - ns
         terminates?
     {
+        let safe_fid: u64 = match owner_fid > 0 && owner_fid < |arena|::MAX_FILES {
+            true -> owner_fid,
+            _ -> prog.file_count
+        };
+        let owner_pkg: u16 = match safe_fid > 0 && safe_fid < |arena|::MAX_FILES {
+            true -> prog.mods.file_pkg_id[safe_fid],
+            _ -> 0
+        };
+        let owner_fh: u32 = match safe_fid > 0 && safe_fid < |arena|::MAX_FILES {
+            true -> {
+                let sf: |ptab|::SourceFile = prog.files[safe_fid];
+                match sf.path_len > 0 && sf.path_start <= src.length && sf.path_len <= src.length - sf.path_start {
+                    true -> |arena|::fnv1a_span32(src, sf.path_start, sf.path_len),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
+        let imp: u64 = match has_qual && safe_fid > 0 && safe_fid < |arena|::MAX_FILES {
+            true -> |arena|::find_file_import(src, prog, safe_fid, alias_s, alias_l),
+            _ -> 0
+        };
+        mutable tgt_pkg: u16 = owner_pkg;
+        mutable tgt_fh: u32 = owner_fh;
+        mutable tgt_rel_s: u64 = 0;
+        mutable tgt_rel_l: u64 = 0;
+        mutable scope_valid: bool = !has_qual;
+        match has_qual && imp > 0 && imp < |arena|::MAX_IMPORTS {
+            true -> {
+                let rs: u64 = prog.mods.imp_root_start[imp];
+                let rl: u64 = prog.mods.imp_root_len[imp];
+                let rel_s: u64 = match prog.mods.imp_rel_len[imp] > 0 {
+                    true -> prog.mods.imp_rel_start[imp],
+                    _ -> prog.imports[imp].path_start
+                };
+                let rel_l: u64 = match prog.mods.imp_rel_len[imp] > 0 {
+                    true -> prog.mods.imp_rel_len[imp],
+                    _ -> prog.imports[imp].path_len
+                };
+                let resolved_pkg: u16 = match rl > 0 {
+                    true -> |arena|::resolve_pkg_dep(src, prog, owner_pkg, rs, rl),
+                    _ -> owner_pkg
+                };
+                let resolved_fh: u32 = match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
+                    true -> |arena|::fnv1a_span32(src, rel_s, rel_l),
+                    _ -> 0
+                };
+                match resolved_pkg != |arena|::PKG_INVALID && resolved_fh != 0 {
+                    true -> {
+                        tgt_pkg = resolved_pkg;
+                        tgt_fh = resolved_fh;
+                        tgt_rel_s = rel_s;
+                        tgt_rel_l = rel_l;
+                        scope_valid = true;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        let req_pub: bool = has_qual && tgt_pkg != owner_pkg;
         let h: u64 = |arena|::fnv1a_span(src, ns, nl);
-        let ex: bool = has_boundary_decl(src, prog, h, 1);
-        transition !ex && prog.decl_count < |arena|::MAX_DECLS - 1 {
-            true -> try_add(src, prog, sidx, h, ns, nl),
+        let ex: bool = scope_valid && has_boundary_decl(src, prog, tgt_pkg, tgt_fh, req_pub, h, ns, nl, 1);
+        transition scope_valid && !ex && prog.decl_count < |arena|::MAX_DECLS - 1 {
+            true -> try_add(src, prog, sidx, safe_fid, tgt_pkg, tgt_fh, req_pub, tgt_rel_s, tgt_rel_l, h, ns, nl),
             _ -> {}
         }
         machine try_add(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             sidx: @|pops|::StreamDeclIndex,
+            safe_fid: u64,
+            tgt_pkg: u16,
+            tgt_fh: u32,
+            req_pub: bool,
+            tgt_rel_s: u64,
+            tgt_rel_l: u64,
             h: u64,
             ns: u64,
             nl: u64
@@ -2775,27 +3104,90 @@ public machine materialize_stream_boundaries(
             requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
             terminates?
         {
-            let slot: u64 = find_sidx_boundary(sidx, h);
+            let slot: u64 = find_sidx_boundary(src, sidx, tgt_pkg, tgt_fh, req_pub, h, ns, nl);
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
-                true -> do_add(src, prog, ns, nl),
+                true -> do_add(src, prog, sidx, safe_fid, tgt_pkg, tgt_fh, tgt_rel_s, tgt_rel_l, slot, ns, nl),
                 _ -> {}
+            }
+        }
+        machine find_or_add_bnd_fid(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            safe_fid: u64,
+            tgt_pkg: u16,
+            tgt_fh: u32,
+            tgt_rel_s: u64,
+            tgt_rel_l: u64
+        ) -> u64
+            terminates?
+        {
+            let ex_fid: u64 = scan_f(src, prog, tgt_pkg, tgt_fh, 1);
+            transition {
+                ex_fid > 0 -> ex_fid,
+                tgt_rel_l > 0 && prog.file_count < |arena|::MAX_FILES - 1 -> {
+                    let nf: u64 = prog.file_count + 1;
+                    prog.files[nf] = |ptab|::SourceFile {
+                        path_start: tgt_rel_s,
+                        path_len: tgt_rel_l,
+                        src_start: 0,
+                        src_len: 0
+                    };
+                    prog.file_count = nf;
+                    prog.mods.file_pkg_id[nf] = tgt_pkg;
+                    prog.mods.dirty = 1;
+                    nf
+                },
+                _ -> safe_fid
+            }
+            machine scan_f(
+                src: @[u8],
+                prog: @|pops|::ProgramArena,
+                tgt_pkg: u16,
+                tgt_fh: u32,
+                i: u64
+            ) -> u64
+                terminates?
+            {
+                transition i <= prog.file_count && i < |arena|::MAX_FILES {
+                    true -> {
+                        let sf: |ptab|::SourceFile = prog.files[i];
+                        let sf_fh: u32 = match sf.path_len > 0 && sf.path_start <= src.length && sf.path_len <= src.length - sf.path_start {
+                            true -> |arena|::fnv1a_span32(src, sf.path_start, sf.path_len),
+                            _ -> 0
+                        };
+                        transition prog.mods.file_pkg_id[i] == tgt_pkg && (tgt_fh == 0 || sf_fh == tgt_fh) {
+                            true -> i,
+                            _ -> scan_f(src, prog, tgt_pkg, tgt_fh, i + 1)
+                        }
+                    },
+                    _ -> 0
+                }
             }
         }
         machine do_add(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex,
+            safe_fid: u64,
+            tgt_pkg: u16,
+            tgt_fh: u32,
+            tgt_rel_s: u64,
+            tgt_rel_l: u64,
+            slot: u64,
             ns: u64,
             nl: u64
         )
-            requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
+            requires slot < |arena|::MAX_STREAM_DECLS, nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
             terminates?
         {
+            let tgt_fid: u64 = find_or_add_bnd_fid(src, prog, safe_fid, tgt_pkg, tgt_fh, tgt_rel_s, tgt_rel_l);
+            let e_flags: u8 = sidx.entries[slot].flags;
             let d: |ptab|::Decl = |ptab|::Decl {
                 kind: |arena|::DECL_BOUNDARY,
-                flags: |arena|::FLAG_PUBLIC,
+                flags: e_flags & (~|arena|::FLAG_HAS_BODY),
                 copy_kind: 0,
                 ret_lifetime_origin: 0,
-                file_id: prog.file_count,
+                file_id: tgt_fid,
                 parent_decl: 0,
                 name_start: ns,
                 name_len: nl,
@@ -2834,6 +3226,7 @@ public machine materialize_stream_boundaries(
                     };
                     match bit <= 63 {
                         true -> {
+                            prog.effects.dirty = 1;
                             prog.effects.next_boundary_bit = bit + 1;
                             prog.effects.boundary_bit[new_did] = bit;
                             prog.effects.boundary_parent_mask[new_did] = |arena|::bit_u64(bit);

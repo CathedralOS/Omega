@@ -13,6 +13,7 @@ Adds zero bytes to `CfgStates` — uses only the 4 scalar bytes on `CheckState`.
 use {omega_bignum}/bignum.omg as bn;
 use {omega_bignum}/float_bits.omg as fbits;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
 
 public const PROOF_TIER_FLOOR: u8 = 0;
 public const PROOF_TIER_AFFINE: u8 = 1;
@@ -57,6 +58,319 @@ public machine apply_floor_only_flag(
         _ -> 0
     };
     cs.m28_dirty = 1;
+}
+
+// Enforce the `--floor-only` proof floor on a checked machine's `TerminalMachine`.
+// Rejects `requires`/`ensures` equality assertions that depend on non-constant
+// linear cancellation such as `(a + b) - b == a` or `(a - b) + b == a`, which
+// exceed the automatic floor.
+public machine check_floor_only_machine(
+    ir: @|psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool {
+    scan_insts(ir, cs, 1)
+
+    machine scan_insts(
+        ir: @|psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        idx: u64
+    ) -> bool
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
+    {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+            true -> step_i(ir, cs, idx),
+            _ -> true
+        }
+    }
+
+    machine step_i(
+        ir: @|psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        idx: u64
+    ) -> bool
+        requires idx < |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
+    {
+        let ins: |psi|::Inst = ir.insts[idx];
+        let is_assert: bool = ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS;
+        let bad: bool = is_assert && assert_uses_linear_cancel(ir, ins.arg0);
+        transition bad {
+            true -> {
+                cs.ok = false;
+                cs.verdict_kind = |cst|::VERDICT_INCOMPLETE;
+                cs.err_kind = |cst|::CHK_PROOF_FLOOR_ONLY;
+                cs.err_inst = idx;
+                cs.err_pos = ins.src_tok;
+                false
+            },
+            _ -> scan_insts(ir, cs, idx + 1)
+        }
+    }
+
+    machine find_def(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
+    {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+            true -> chk_def(ir, vid, idx),
+            _ -> |psi|::MAX_INSTS
+        }
+        machine chk_def(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            idx: u64
+        ) -> u64
+            requires idx < |psi|::MAX_INSTS
+            terminates by |psi|::MAX_INSTS - idx
+        {
+            let op: u8 = ir.insts[idx].op;
+            let is_place_dst: bool = op == |psi|::OP_STORE || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_SLICE_WRITE;
+            transition !is_place_dst && ir.insts[idx].dst == vid && vid != 0 {
+                true -> idx,
+                _ -> find_def(ir, vid, idx + 1)
+            }
+        }
+    }
+
+    machine find_store_for_place(
+        ir: @|psi|::TerminalMachine,
+        pl: u64,
+        cur: u64
+    ) -> u64
+        requires cur <= |psi|::MAX_INSTS
+        terminates by cur
+    {
+        transition cur > 1 && cur <= ir.inst_count && cur <= |psi|::MAX_INSTS {
+            true -> chk_st(ir, pl, cur - 1),
+            _ -> 0
+        }
+        machine chk_st(
+            ir: @|psi|::TerminalMachine,
+            pl: u64,
+            idx: u64
+        ) -> u64
+            requires idx < |psi|::MAX_INSTS
+            terminates by idx + 1
+        {
+            let ins: |psi|::Inst = ir.insts[idx];
+            transition ins.op == |psi|::OP_STORE && ins.dst == pl && ins.arg0 != 0 {
+                true -> ins.arg0,
+                _ -> find_store_for_place(ir, pl, idx)
+            }
+        }
+    }
+
+    machine peel_val(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        depth: u64
+    ) -> u64
+        requires depth <= 6
+        terminates by 6u64 - depth
+    {
+        transition depth < 6 && vid != 0 {
+            true -> step_p(ir, vid, depth),
+            _ -> vid
+        }
+        machine step_p(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            depth: u64
+        ) -> u64
+            requires depth < 6
+            terminates by 6u64 - depth
+        {
+            let di: u64 = find_def(ir, vid, 1);
+            transition di < |psi|::MAX_INSTS {
+                true -> inspect_def(ir, vid, di, depth),
+                _ -> vid
+            }
+        }
+        machine inspect_def(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            di: u64,
+            depth: u64
+        ) -> u64
+            requires di < |psi|::MAX_INSTS, depth < 6
+            terminates by 6u64 - depth
+        {
+            let ins: |psi|::Inst = ir.insts[di];
+            let is_copy: bool = ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE;
+            transition is_copy && ins.arg0 != 0 {
+                true -> {
+                    let stored: u64 = find_store_for_place(ir, ins.arg0, di);
+                    transition stored != 0 {
+                        true -> peel_val(ir, stored, depth + 1),
+                        _ -> vid
+                    }
+                },
+                _ -> vid
+            }
+        }
+    }
+
+    machine same_atom(
+        ir: @|psi|::TerminalMachine,
+        u: u64,
+        v: u64
+    ) -> bool {
+        let pu: u64 = peel_val(ir, u, 0);
+        let pv: u64 = peel_val(ir, v, 0);
+        transition {
+            pu == pv && pu != 0 -> true,
+            _ -> same_place(ir, pu, pv)
+        }
+        machine same_place(
+            ir: @|psi|::TerminalMachine,
+            pu: u64,
+            pv: u64
+        ) -> bool {
+            let du: u64 = find_def(ir, pu, 1);
+            let dv: u64 = find_def(ir, pv, 1);
+            transition du < |psi|::MAX_INSTS && dv < |psi|::MAX_INSTS {
+                true -> cmp_pl(ir, du, dv),
+                _ -> false
+            }
+        }
+        machine cmp_pl(
+            ir: @|psi|::TerminalMachine,
+            du: u64,
+            dv: u64
+        ) -> bool
+            requires du < |psi|::MAX_INSTS, dv < |psi|::MAX_INSTS
+        {
+            let iu: |psi|::Inst = ir.insts[du];
+            let iv: |psi|::Inst = ir.insts[dv];
+            (iu.op == |psi|::OP_READ || iu.op == |psi|::OP_MOVE) && (iv.op == |psi|::OP_READ || iv.op == |psi|::OP_MOVE) && iu.arg0 != 0 && iu.arg0 == iv.arg0
+        }
+    }
+
+    machine is_const_val(
+        ir: @|psi|::TerminalMachine,
+        v: u64
+    ) -> bool {
+        let pv: u64 = peel_val(ir, v, 0);
+        let dv: u64 = find_def(ir, pv, 1);
+        transition dv < |psi|::MAX_INSTS {
+            true -> chk_c(ir, dv),
+            _ -> false
+        }
+        machine chk_c(
+            ir: @|psi|::TerminalMachine,
+            dv: u64
+        ) -> bool
+            requires dv < |psi|::MAX_INSTS
+        {
+            ir.insts[dv].op == |psi|::OP_CONST_INT
+        }
+    }
+
+    machine is_linear_cancel(
+        ir: @|psi|::TerminalMachine,
+        expr_v: u64,
+        target_v: u64
+    ) -> bool {
+        let pe: u64 = peel_val(ir, expr_v, 0);
+        let de: u64 = find_def(ir, pe, 1);
+        transition de < |psi|::MAX_INSTS {
+            true -> chk_outer(ir, de, target_v),
+            _ -> false
+        }
+        machine chk_outer(
+            ir: @|psi|::TerminalMachine,
+            de: u64,
+            target_v: u64
+        ) -> bool
+            requires de < |psi|::MAX_INSTS
+        {
+            let outer: |psi|::Inst = ir.insts[de];
+            let is_sub: bool = outer.op == |psi|::OP_SUB_TRAP || outer.op == |psi|::OP_SUB_WRAP;
+            let is_add: bool = outer.op == |psi|::OP_ADD_TRAP || outer.op == |psi|::OP_ADD_WRAP;
+            transition {
+                is_sub -> chk_inner_add(ir, outer.arg0, outer.arg1, target_v),
+                is_add -> (chk_inner_sub(ir, outer.arg0, outer.arg1, target_v) || chk_inner_sub(ir, outer.arg1, outer.arg0, target_v)),
+                _ -> false
+            }
+        }
+        machine chk_inner_add(
+            ir: @|psi|::TerminalMachine,
+            lhs: u64,
+            sub_rhs: u64,
+            target_v: u64
+        ) -> bool {
+            let pl: u64 = peel_val(ir, lhs, 0);
+            let dl: u64 = find_def(ir, pl, 1);
+            transition dl < |psi|::MAX_INSTS && !is_const_val(ir, sub_rhs) {
+                true -> cmp_add(ir, dl, sub_rhs, target_v),
+                _ -> false
+            }
+            machine cmp_add(
+                ir: @|psi|::TerminalMachine,
+                dl: u64,
+                sub_rhs: u64,
+                target_v: u64
+            ) -> bool
+                requires dl < |psi|::MAX_INSTS
+            {
+                let inner: |psi|::Inst = ir.insts[dl];
+                let is_add: bool = inner.op == |psi|::OP_ADD_TRAP || inner.op == |psi|::OP_ADD_WRAP;
+                is_add && ((same_atom(ir, inner.arg1, sub_rhs) && same_atom(ir, inner.arg0, target_v)) || (same_atom(ir, inner.arg0, sub_rhs)
+                    && same_atom(ir, inner.arg1, target_v)))
+            }
+        }
+        machine chk_inner_sub(
+            ir: @|psi|::TerminalMachine,
+            lhs: u64,
+            add_rhs: u64,
+            target_v: u64
+        ) -> bool {
+            let pl: u64 = peel_val(ir, lhs, 0);
+            let dl: u64 = find_def(ir, pl, 1);
+            transition dl < |psi|::MAX_INSTS && !is_const_val(ir, add_rhs) {
+                true -> cmp_sub(ir, dl, add_rhs, target_v),
+                _ -> false
+            }
+            machine cmp_sub(
+                ir: @|psi|::TerminalMachine,
+                dl: u64,
+                add_rhs: u64,
+                target_v: u64
+            ) -> bool
+                requires dl < |psi|::MAX_INSTS
+            {
+                let inner: |psi|::Inst = ir.insts[dl];
+                let is_sub: bool = inner.op == |psi|::OP_SUB_TRAP || inner.op == |psi|::OP_SUB_WRAP;
+                is_sub && same_atom(ir, inner.arg1, add_rhs) && same_atom(ir, inner.arg0, target_v)
+            }
+        }
+    }
+
+    machine assert_uses_linear_cancel(
+        ir: @|psi|::TerminalMachine,
+        cond_v: u64
+    ) -> bool {
+        let pc: u64 = peel_val(ir, cond_v, 0);
+        let dc: u64 = find_def(ir, pc, 1);
+        transition dc < |psi|::MAX_INSTS {
+            true -> chk_cmp(ir, dc),
+            _ -> false
+        }
+        machine chk_cmp(
+            ir: @|psi|::TerminalMachine,
+            dc: u64
+        ) -> bool
+            requires dc < |psi|::MAX_INSTS
+        {
+            let ci: |psi|::Inst = ir.insts[dc];
+            ci.op == |psi|::OP_CMP_EQ && (is_linear_cancel(ir, ci.arg0, ci.arg1) || is_linear_cancel(ir, ci.arg1, ci.arg0))
+        }
+    }
 }
 
 // --- 2. Correlated Unsigned Remainder, Quotient & Multi-Step BigInt Affine Chains ---
@@ -409,8 +723,7 @@ public machine reset_cex_table(
                 tbl.witness[i] = 0;
                 clr(tbl, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -632,8 +945,7 @@ public machine bind_default_trait_args(
                 out.ok = true;
                 out.err_code = |cst|::CHK_OK;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         $out
     }

@@ -9,9 +9,6 @@ use {compiler_foundation}/program_ops.omg as programs;
 use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
-use representations/operation-evidence/value_ranges.omg as vr;
-use pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
-use pipeline/01_select/01_target-program-to-target-operations/scoped_ranges.omg as sr;
 use pipeline/01_select/01_target-program-to-target-operations/auto_vectorize.omg as av;
 
 machine fail_ops(
@@ -196,48 +193,7 @@ public machine select_target_operations(
 public machine select_target_caps(
     hdr: |tp|::TargetProgramHeader
 ) -> |tp|::SelectTargetCaps {
-    transition hdr.arch {
-        2 -> |tp|::SelectTargetCaps {
-                arch: |tp|::ARCH_AARCH64,
-                has_madd: true,
-                has_msub: true,
-                has_shifted_add: true,
-                gp_reg_budget: 24u8
-            },
-        1 -> |tp|::SelectTargetCaps {
-                arch: |tp|::ARCH_X86_64,
-                has_madd: false,
-                has_msub: false,
-                has_shifted_add: true,
-                gp_reg_budget: 12u8
-            },
-        _ -> |tp|::SelectTargetCaps {
-                arch: hdr.arch,
-                has_madd: false,
-                has_msub: false,
-                has_shifted_add: false,
-                gp_reg_budget: 8u8
-            }
-    }
-}
-
-// Re-export Wave 3 + v2-B dominance-scoped `ProvedValueRanges` strength reduction & static compare folding.
-public machine strength_reduce_from_proved_ranges(
-    hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |psi|::TerminalMachine,
-    ranges: @|vr|::MachineValueRanges,
-    disable_opt: bool
-) -> |rsr|::StrengthReduceCounts {
-    |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, disable_opt)
-}
-
-// Re-export v2-B dominance-scoped `ValueRange` propagation analysis.
-public machine analyze_scoped_ranges(
-    ir: @|psi|::TerminalMachine,
-    ranges: @|vr|::MachineValueRanges,
-    out: @mutable |sr|::ScopedValueRanges
-) {
-    |sr|::analyze_scoped_ranges(ir, ranges, out)
+    |tp|::select_target_caps(hdr)
 }
 
 // Re-export proof-driven 16-byte SIMD auto-vectorization v1 (`#11015`).

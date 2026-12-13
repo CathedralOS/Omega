@@ -1,8 +1,0 @@
-use source_inputs_test.omg as sitest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_source_inputs" };
-    _ = builder.tests.group::<|sitest|::SourceInputsTests::run>();
-}

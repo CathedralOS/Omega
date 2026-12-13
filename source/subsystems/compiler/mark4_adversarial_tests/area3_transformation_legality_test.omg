@@ -112,6 +112,31 @@ machine a3_gvn_dce_ffma_select_cast()
 // -----------------------------------------------------------------------------
 // A3-2: LICM must sync field_borrows[] and refuse hoisting trapping ops past guard
 // -----------------------------------------------------------------------------
+machine is_trapping_op(
+    opcode: u8
+) -> bool {
+    opcode == |psi|::OP_DIV_TRAP || opcode == |psi|::OP_MOD_TRAP || opcode == |psi|::OP_ADD_TRAP || opcode == |psi|::OP_SUB_TRAP || opcode == |psi|::OP_MUL_TRAP
+        || opcode == |psi|::OP_NEG_TRAP || opcode == |psi|::OP_CRASH
+}
+
+machine block_has_no_trapping_op(
+    ir: @|psi|::TerminalMachine,
+    inst_idx: u64,
+    end_idx: u64
+) -> bool
+    requires end_idx < |psi|::MAX_INSTS && inst_idx <= |psi|::MAX_INSTS
+    terminates by |psi|::MAX_INSTS - inst_idx
+{
+    transition inst_idx <= end_idx && inst_idx < |psi|::MAX_INSTS {
+        true ->
+            match is_trapping_op(ir.insts[inst_idx].op) {
+                true -> false,
+                _ -> block_has_no_trapping_op(ir, inst_idx + 1, end_idx)
+            },
+        _ -> true
+    }
+}
+
 machine a3_licm_field_borrows_and_guard()
     satisfies Area3TransformationLegalityTests::run
     crashes? Trap
@@ -177,8 +202,31 @@ machine a3_licm_field_borrows_and_guard()
     ir.blocks[4] = |psi|::Block { first_inst: 9, inst_count: 1, term_inst: 9 };
 
     |popt|::opt_pass_licm_buf(@mutable ir, @mutable stats, @mutable inv_flags[..]);
-    // Preheader must still have 4 insts and OP_DIV_TRAP must remain inside guarded block 3!
-    |helpers|::require_true(ir.blocks[1].inst_count == 4 && ir.insts[7].op == |psi|::OP_DIV_TRAP);
+    // Hoisting `OP_CMP_NEQ(dv, z0)` from Block 2 into Block 1 (`inst_count == 5`) is
+    // semantically legal: `OP_CMP_NEQ` is total, pure, and non-trapping, and both `dv` and `z0`
+    // are loop-invariant values defined in the unique preheader (Block 1), while `OP_BRANCH`
+    // remains the loop guard in Block 2. What MUST NOT happen is hoisting `OP_DIV_TRAP` into
+    // Block 1 (or before `OP_BRANCH` in Block 2): Block 1 and Block 2 must contain no trapping
+    // opcode, and `OP_DIV_TRAP` must remain guarded inside Block 3 after `OP_BRANCH`.
+    let b1_first: u64 = ir.blocks[1].first_inst;
+    let b1_term: u64 = ir.blocks[1].term_inst;
+    let b2_first: u64 = ir.blocks[2].first_inst;
+    let b2_term: u64 = ir.blocks[2].term_inst;
+    let b3_first: u64 = ir.blocks[3].first_inst;
+    let b3_term: u64 = ir.blocks[3].term_inst;
+    |helpers|::require_true(b1_first == 1 && (ir.blocks[1].inst_count == 4 || ir.blocks[1].inst_count == 5));
+    |helpers|::require_true(b1_term == ir.blocks[1].inst_count && b1_term < |psi|::MAX_INSTS);
+    |helpers|::require_true(ir.insts[b1_term].op == |psi|::OP_JUMP && ir.insts[b1_term].arg0 == 2);
+    |helpers|::require_true(block_has_no_trapping_op(@ir, b1_first, b1_term));
+
+    |helpers|::require_true(b2_first == b1_term + 1 && b2_term >= b2_first && b2_term < |psi|::MAX_INSTS);
+    |helpers|::require_true(ir.insts[b2_term].op == |psi|::OP_BRANCH && ir.insts[b2_term].arg0 == nz);
+    |helpers|::require_true(ir.insts[b2_term].arg1 == 3 && ir.insts[b2_term].imm == 4);
+    |helpers|::require_true(block_has_no_trapping_op(@ir, b2_first, b2_term));
+
+    |helpers|::require_true(b3_first > b2_term && b3_first < |psi|::MAX_INSTS && b3_term < |psi|::MAX_INSTS);
+    |helpers|::require_true(ir.blocks[3].inst_count == 2 && b3_term == b3_first + 1 && ir.insts[b3_first].op == |psi|::OP_DIV_TRAP);
+    |helpers|::require_true(ir.insts[b3_term].op == |psi|::OP_JUMP && ir.insts[b3_term].arg0 == 2);
 }
 
 // -----------------------------------------------------------------------------

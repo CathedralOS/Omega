@@ -5,9 +5,9 @@ This file implements MARK III Layer 13 (`m20_test.omg`): 8 focused positive +
 negative twin test groups validating Milestone 20 (100M LOC Scaling &
 Self-Hosting Architecture):
   1. Extent-backed growable slab & linear conservation (grant, 2× grow, release, leak & double-free refusal).
-  2. >4096 tokens (`TokenStreamView` 5,000 tokens + grow) & >512 decls (`ProgramView` 550 decls + widened `u32` buckets).
+  2. >4096 tokens (chunked `{omega_source}/lexer.omg::TokenStream`, 5,000 tokens + >4095 cap refusal) & >512 decls (`ProgramArena` + `StreamDeclIndex` 550 decls + capacity refusal).
   3. `.psi` Section 6 Package Interface Summary round-trip, ABI mismatch refusal & M14–M19 backward compatibility.
-  4. Zero-re-lexing cross-package import (`import_summary_into_program_view`) & topological `OutputView` linker.
+  4. Zero-re-lexing cross-package import (`StreamDeclIndex` + Section 6 summary ABI gate) & topological `OutputView` linker.
   5. Dynamic >64 KiB `.text` (80 KiB) + `.rdata` PE64 & ELF64 emission + Win64 4 KiB `__chkstk` stack-probe prologue.
   6. Multi-package `build.omg` `Source::Path`/`Source::Bundled` parser + deterministic Kahn DAG & cycle refusal.
   7. Validated host filesystem path checks (NUL / `..` / empty refusal) & deterministic artifact framing round-trip.
@@ -88,131 +88,188 @@ machine g1_extent_slab_conservation(
 // Split into 10 independent test machines so cohorts execute across workers in parallel.
 
 machine test_tokens_5000(
+    ts: @mutable |lex|::TokenStream
 ) -> bool
     terminates?
 {
-    mutable sk: [u16; 256];
-    mutable ss: [u64; 256];
-    mutable sl: [u64; 256];
-    mutable dk: [u16; 4250];
-    mutable ds: [u64; 4250];
-    mutable dl: [u64; 4250];
-    mutable tv: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_EXTENT, 256, 1);
-    let p1: bool = push_n(@mutable tv, @mutable sk[..], @mutable ss[..], @mutable sl[..], 0, 128);
-    let grew: bool = p1 && |slab|::ts_view_grow_copy(@mutable tv, @sk[..], @ss[..], @sl[..], @mutable dk[..], @mutable ds[..], @mutable dl[..], 2);
-    // Advance past legacy 4096 cap and push live tokens 4097..=4160 (>4096!)
-    tv.count = 4096;
-    let p2: bool = grew && push_n(@mutable tv, @mutable dk[..], @mutable ds[..], @mutable dl[..], 4096, 4160);
-    let pos_ok: bool = p2 && tv.ok && tv.count == 4160 && tv.growth_count == 1 && dk[1] == |lex|::TOK_IDENT && ds[1] == 0 && dk[128] == |lex|::TOK_IDENT
-        && ds[128] == 127 && dk[4097] == |lex|::TOK_IDENT && ds[4097] == 4096 && dk[4160] == |lex|::TOK_IDENT && ds[4160] == 4159;
+    mutable source_bytes: [u8; 8200];
+    let fill_pos: u64 = fill_ident_pairs(@mutable source_bytes, 0, 0, 4100);
+    let fill_ok: bool = fill_pos == 8200;
 
-    // Negative twin: pushing past small capacity fails closed with SLAB_ERR_CAPACITY
-    mutable tiny_k: [u16; 4];
-    mutable tiny_s: [u64; 4];
-    mutable tiny_l: [u64; 4];
-    mutable tiny_v: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 4, 0);
-    let fill_ok: bool = push_n(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], 0, 3);
-    let over_ok: bool = |slab|::ts_view_push(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], |lex|::TOK_IDENT, 9, 1);
-    let neg_ok: bool = fill_ok && !over_ok && !tiny_v.ok && tiny_v.err_code == |slab|::SLAB_ERR_CAPACITY;
+    |lex|::reset_tokens(ts);
+    let chunk1_ok: bool = |lex|::lex_slice(@source_bytes[0..5000], ts);
+    let chunk1_count: u64 = ts.count;
+    let chunk1_ident: bool = ts.ok && chunk1_count >= 2500 && ts.tokens[0].kind == |lex|::TOK_IDENT && ts.tokens[2499].kind == |lex|::TOK_IDENT;
+
+    |lex|::reset_tokens(ts);
+    let chunk2_ok: bool = |lex|::lex_slice(@source_bytes[0..5000], ts);
+    let total_tokens: u64 = chunk1_count + ts.count;
+    let pos_ok: bool = fill_ok && chunk1_ok && chunk1_ident && chunk2_ok && ts.ok && total_tokens >= 5000 && total_tokens > 4096;
+
+    // Negative twin: exceeding TOK_LAST (4095) in one slice fails closed on TokenStream.
+    |lex|::reset_tokens(ts);
+    let over_ok: bool = |lex|::lex_slice(@source_bytes[0..8200], ts);
+    let neg_ok: bool = !over_ok && !ts.ok;
+    |lex|::reset_tokens(ts);
     pos_ok && neg_ok
-}
 
-machine push_n(
-    tv: @mutable |slab|::TokenStreamView,
-    k: @mutable [u16],
-    s: @mutable [u64],
-    l: @mutable [u64],
-    i: u64,
-    limit: u64
-) -> bool
-    requires limit <= 5050
-    terminates?
-{
-    transition i < limit {
-        true -> step_p(tv, k, s, l, i, limit),
-        _ -> true
-    }
-}
-machine step_p(
-    tv: @mutable |slab|::TokenStreamView,
-    k: @mutable [u16],
-    s: @mutable [u64],
-    l: @mutable [u64],
-    i: u64,
-    limit: u64
-) -> bool
-    requires i < limit, limit <= 5050
-    terminates?
-{
-    transition |slab|::ts_view_push(tv, k, s, l, |lex|::TOK_IDENT, i, 4) {
-        true -> push_n(tv, k, s, l, i + 1, limit),
-        _ -> false
+    machine fill_ident_pairs(
+        buffer: @mutable [u8; 8200],
+        byte_pos: u64,
+        token_index: u64,
+        limit: u64
+    ) -> u64
+        requires byte_pos <= 8200, token_index <= limit, limit <= 4100
+        terminates by 4100 - token_index
+    {
+        transition token_index < limit && byte_pos + 2 <= 8200 {
+            true -> {
+                buffer[byte_pos] = 97;
+                buffer[byte_pos + 1] = 32;
+                fill_ident_pairs(buffer, byte_pos + 2, token_index + 1, limit)
+            },
+            _ -> byte_pos
+        }
     }
 }
 
 machine test_decls_550(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool
     terminates?
 {
-    mutable kinds: [u8; 600];
-    mutable hashes: [u64; 600];
-    mutable buckets: [u32; 2048];
-    mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 2048, 3);
-    let p1: bool = push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 1, 64);
-    // Advance past legacy 512 decl cap and push live decls 513..=550 (>512!)
-    pv.decl_count = 512;
-    let p2: bool = p1 && push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 513, 550);
-    let h1: u64 = 1000003u64;
-    let h513: u64 = 513u64 * 1000003u64;
-    let h550: u64 = 550u64 * 1000003u64;
-    let pos_ok: bool = p2 && pv.ok && pv.decl_count == 550 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h1) == 1 && |slab|::prog_view_lookup_hash(
-        @pv,
-        @hashes[..],
-        @buckets[..],
-        h513
-    ) == 513 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h550) == 550 && |slab|::prog_view_lookup_hash(
-        @pv,
-        @hashes[..],
-        @buckets[..],
-        999999999u64
-    ) == 0;
+    mutable source_buf: [u8; 12288];
+    let end_pos: u64 = fill_const_decls(@mutable source_buf, 0, 0, 550);
+    let src_len_ok: bool = end_pos == 11000;
 
-    // Negative twin: non-power-of-2 bucket capacity rejected
-    let bad_pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 1500, 4);
-    pos_ok && !bad_pv.ok && bad_pv.err_code == |slab|::SLAB_ERR_CAPACITY
-}
-
-machine push_decls(
-    pv: @mutable |slab|::ProgramView,
-    kinds: @mutable [u8],
-    hashes: @mutable [u64],
-    buckets: @mutable [u32],
-    i: u64,
-    limit: u64
-) -> bool
-    requires limit <= 600
-    terminates?
-{
-    transition i <= limit {
-        true -> step_d(pv, kinds, hashes, buckets, i, limit),
-        _ -> true
-    }
-}
-machine step_d(
-    pv: @mutable |slab|::ProgramView,
-    kinds: @mutable [u8],
-    hashes: @mutable [u64],
-    buckets: @mutable [u32],
-    i: u64,
-    limit: u64
-) -> bool
-    requires i <= limit, limit <= 600
-    terminates?
-{
-    let did: u32 = |slab|::prog_view_push_decl(pv, kinds, hashes, buckets, |arena|::DECL_MACHINE, i * 1000003u64);
-    transition did > 0 {
-        true -> push_decls(pv, kinds, hashes, buckets, i + 1, limit),
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    let scan_ok: bool = match end_pos <= 12288 {
+        true -> src_len_ok && |index|::scan_file(@source_buf[0..end_pos], ts, prog) && prog.ok && prog.decl_count == 550,
         _ -> false
+    };
+
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let slice_ok: bool = end_pos <= 12288;
+    let index_ok: bool = match scan_ok && slice_ok {
+        true -> {
+            let src_view: @[u8] = @source_buf[0..end_pos];
+            |arena|::stream_decl_record_batch(src_view, prog, |arena|::PKG_ROOT, 1, true, @mutable declarations);
+            let h_first: u64 = |ptab|::fnv1a_span("c000", 0, 4);
+            let h_mid: u64 = |ptab|::fnv1a_span("c513", 0, 4);
+            let h_last: u64 = |ptab|::fnv1a_span("c549", 0, 4);
+            let h_missing: u64 = |ptab|::fnv1a_span("missing", 0, 7);
+            let arena_ok: bool = |arena|::lookup_decl_scoped(src_view, prog, 0, 1, |arena|::DECL_CONST, false, 6, 4) == 1 && |arena|::lookup_decl_scoped(
+                src_view,
+                prog,
+                0,
+                1,
+                |arena|::DECL_CONST,
+                false,
+                20 * 513 + 6,
+                4
+            ) == 514 && |arena|::lookup_decl_scoped(src_view, prog, 0, 1, |arena|::DECL_CONST, false, 20 * 549 + 6, 4) == 550;
+            let stream_ok: bool = declarations.overflow_count == 0 && |pops|::stream_decl_lookup(
+                @declarations,
+                |arena|::PKG_ROOT,
+                1,
+                h_first,
+                |arena|::DECL_CONST,
+                false
+            ) == 1 && |pops|::stream_decl_lookup(@declarations, |arena|::PKG_ROOT, 1, h_mid, |arena|::DECL_CONST, false) == 514 && |pops|::stream_decl_lookup(
+                @declarations,
+                |arena|::PKG_ROOT,
+                1,
+                h_last,
+                |arena|::DECL_CONST,
+                false
+            ) == 550 && |pops|::stream_decl_lookup(@declarations, |arena|::PKG_ROOT, 1, h_missing, |arena|::DECL_CONST, false) == 0;
+            let bad_idx: bool = !|arena|::index_decl(src_view, prog, 0) && !|arena|::index_decl(src_view, prog, 9999);
+            arena_ok && stream_ok && bad_idx
+        },
+        _ -> false
+    };
+
+    // Negative twin: pushing past ProgramArena capacity fails closed.
+    let cap_neg_ok: bool = match index_ok {
+        true -> test_decl_cap_negative(prog),
+        _ -> false
+    };
+
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    cap_neg_ok
+
+    machine fill_const_decls(
+        buffer: @mutable [u8; 12288],
+        byte_pos: u64,
+        decl_index: u64,
+        limit: u64
+    ) -> u64
+        requires byte_pos <= 11200, decl_index <= limit, limit <= 550
+        terminates by 550 - decl_index
+    {
+        transition decl_index < limit && byte_pos + 20 <= 11200 {
+            true -> {
+                buffer[byte_pos] = 99;
+                buffer[byte_pos + 1] = 111;
+                buffer[byte_pos + 2] = 110;
+                buffer[byte_pos + 3] = 115;
+                buffer[byte_pos + 4] = 116;
+                buffer[byte_pos + 5] = 32;
+                buffer[byte_pos + 6] = 99;
+                buffer[byte_pos + 7] = (48 + ((decl_index / 100) % 10)) as u8;
+                buffer[byte_pos + 8] = (48 + ((decl_index / 10) % 10)) as u8;
+                buffer[byte_pos + 9] = (48 + (decl_index % 10)) as u8;
+                buffer[byte_pos + 10] = 58;
+                buffer[byte_pos + 11] = 32;
+                buffer[byte_pos + 12] = 117;
+                buffer[byte_pos + 13] = 54;
+                buffer[byte_pos + 14] = 52;
+                buffer[byte_pos + 15] = 32;
+                buffer[byte_pos + 16] = 61;
+                buffer[byte_pos + 17] = 32;
+                buffer[byte_pos + 18] = 49;
+                buffer[byte_pos + 19] = 59;
+                fill_const_decls(buffer, byte_pos + 20, decl_index + 1, limit)
+            },
+            _ -> byte_pos
+        }
+    }
+
+    machine test_decl_cap_negative(
+        arena: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        let filled: bool = fill_to_cap(arena);
+        let template_decl: |ptab|::Decl = arena.decls[1];
+        let push_over: bool = |arena|::push_decl(arena, template_decl, 1);
+        filled && arena.decl_count == |arena|::MAX_DECLS - 1 && !push_over && !arena.ok
+
+        machine fill_to_cap(
+            arena: @mutable |pops|::ProgramArena
+        ) -> bool
+            terminates?
+        {
+            transition arena.decl_count < |arena|::MAX_DECLS - 1 {
+                true -> step_cap(arena),
+                _ -> arena.ok
+            }
+        }
+        machine step_cap(
+            arena: @mutable |pops|::ProgramArena
+        ) -> bool
+            terminates?
+        {
+            let template_decl: |ptab|::Decl = arena.decls[1];
+            transition |arena|::push_decl(arena, template_decl, 1) {
+                true -> fill_to_cap(arena),
+                _ -> false
+            }
+        }
     }
 }
 
@@ -1041,40 +1098,13 @@ machine g3_psi_sec6_summary(
 // --- Group 4: Zero-re-lexing cross-package import & topological OutputView linker ---
 
 machine g4_zero_relex_cross_pkg_link(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool
     terminates?
 {
-    mutable sum: |pw_cod|::PsiInterfaceSummary;
-    |psi_wire|::reset_psi_summary(@mutable sum);
-    sum.pkg_name_hash = 42u64;
-    sum.abi_hash = 777777u64;
-    let a1: bool = |psi_wire|::psi_summary_add_decl(
-        @mutable sum,
-        |pw_cod|::PsiPublicDeclSummary {
-            decl_id: 1,
-            name_hash: 55555u64,
-            kind: |arena|::DECL_MACHINE,
-            ret_type: 5,
-            param_count: 1,
-            field_count: 0,
-            contract_mask: 1,
-            effect_mask: 0,
-            wcsu_bytes: 64,
-            write_frame_mask: 0
-        }
-    );
-    sum.ok = a1;
-
-    // Import upstream summary directly into downstream ProgramView (zero re-lexing / re-checking!)
-    mutable kinds: [u8; 32];
-    mutable hashes: [u64; 32];
-    mutable buckets: [u32; 64];
-    mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 32, 64, 0);
-    let imp_rc: u8 = |psi_wire|::import_summary_into_program_view(@sum, 777777u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
-    let imp_ok: bool = imp_rc == 0 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], 55555u64) == 1;
-
-    // Negative twin A: ABI mismatch refused with CHK_PSI_SUMMARY_ABI
-    let imp_bad: u8 = |psi_wire|::import_summary_into_program_view(@sum, 999999u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
+    let upstream_ok: bool = verify_upstream_stream_decl(ts, prog);
+    let summary_ok: bool = verify_summary_abi_gate(prog);
 
     // Topological cross-package linker: Pkg A (16B, export at off 0) + Pkg B (8B, E8 rel32 at local pos 1)
     let pkg_a: [u8; 16] = [
@@ -1133,7 +1163,68 @@ machine g4_zero_relex_cross_pkg_link(
         @mutable out_bytes[..]
     );
 
-    imp_ok && imp_bad == |arena|::CHK_PSI_SUMMARY_ABI && link_ok && link_bad == |arena|::CHK_PSI_LINK_UNRESOLVED
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    upstream_ok && summary_ok && link_ok && link_bad == |arena|::CHK_PSI_LINK_UNRESOLVED
+
+    machine verify_upstream_stream_decl(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        |lex|::reset_tokens(ts);
+        |arena|::reset_program(prog);
+        let upstream_src: @[u8] = "public machine helper_fn(x: u64) -> u64 { x }";
+        let scanned: bool = |index|::scan_file(upstream_src, ts, prog) && prog.ok && prog.decl_count == 1;
+        mutable declarations: |pops|::StreamDeclIndex;
+        |arena|::reset_stream_decl_index(@mutable declarations);
+        |arena|::stream_decl_record_batch(upstream_src, prog, |arena|::PKG_ROOT, 42, true, @mutable declarations);
+        let helper_hash: u64 = |ptab|::fnv1a_span("helper_fn", 0, 9);
+        let found_slot: u64 = |pops|::stream_decl_lookup(@declarations, |arena|::PKG_ROOT, 42, helper_hash, |arena|::DECL_MACHINE, true);
+        let wrong_pkg_slot: u64 = |pops|::stream_decl_lookup(@declarations, 99, 42, helper_hash, |arena|::DECL_MACHINE, true);
+        scanned && declarations.overflow_count == 0 && found_slot == 1 && wrong_pkg_slot == 0
+    }
+
+    machine verify_summary_abi_gate(
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        |arena|::reset_program(prog);
+        prog.ok = true;
+        mutable module_in: |pw_cod|::PsiModule;
+        mutable module_out: |pw_cod|::PsiModule;
+        mutable wire_buf: |pw_cod|::PsiBuffer;
+        mutable summary_in: |pw_cod|::PsiInterfaceSummary;
+        mutable summary_out: |pw_cod|::PsiInterfaceSummary;
+        |psi_wire|::reset_psi_module(@mutable module_in);
+        module_in.ok = true;
+        |psi_wire|::reset_psi_summary(@mutable summary_in);
+        summary_in.pkg_name_hash = 42u64;
+        summary_in.abi_hash = 777777u64;
+        let added: bool = |psi_wire|::psi_summary_add_decl(
+            @mutable summary_in,
+            |pw_cod|::PsiPublicDeclSummary {
+                decl_id: 1,
+                name_hash: 55555u64,
+                kind: |arena|::DECL_MACHINE,
+                ret_type: 5,
+                param_count: 1,
+                field_count: 0,
+                contract_mask: 1,
+                effect_mask: 0,
+                wcsu_bytes: 64,
+                write_frame_mask: 0
+            }
+        );
+        summary_in.ok = added;
+        let encoded: bool = added && |psi_wire|::encode_psi_with_summary(prog, @module_in, @summary_in, @mutable wire_buf);
+        let loaded_ok: bool = encoded && |psi_wire|::load_psi_interface_summary(@mutable wire_buf, 65536, 777777u64, @mutable module_out, @mutable summary_out)
+            && summary_out.ok && summary_out.decl_count == 1 && summary_out.decls[0].name_hash == 55555u64;
+        let loaded_bad_abi: bool = |psi_wire|::load_psi_interface_summary(@mutable wire_buf, 65536, 999999u64, @mutable module_out, @mutable summary_out);
+        loaded_ok && !loaded_bad_abi && !summary_out.ok && summary_out.err_code == |psi_wire|::PSI_ERR_SUMMARY_ABI
+    }
 }
 
 // --- Group 5: Dynamic >64 KiB `.text` + `.rdata` PE64 & ELF64 + Win64 `__chkstk` ---
@@ -1854,20 +1945,25 @@ machine m20_g1_extent_slab_conservation()
     |fix|::require_true(g1_extent_slab_conservation());
 }
 
-machine m20_g2_tokens_5000()
-    satisfies |fix|::AppUnitTests::run
+machine m20_g2_tokens_5000(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
     crashes? Trap
     terminates?
 {
-    |fix|::require_true(test_tokens_5000());
+    |fix|::require_true(test_tokens_5000(ts));
 }
 
-machine m20_g2_decls_550()
-    satisfies |fix|::AppUnitTests::run
+machine m20_g2_decls_550(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
     crashes? Trap
     terminates?
 {
-    |fix|::require_true(test_decls_550());
+    |fix|::require_true(test_decls_550(ts, prog));
 }
 
 machine m20_g2_program_arena_1000(
@@ -2043,12 +2139,15 @@ machine m20_g3_psi_sec6_summary(
     |fix|::require_true(g3_psi_sec6_summary(prog));
 }
 
-machine m20_g4_zero_relex_cross_pkg_link()
-    satisfies |fix|::AppUnitTests::run
+machine m20_g4_zero_relex_cross_pkg_link(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
     crashes? Trap
     terminates?
 {
-    |fix|::require_true(g4_zero_relex_cross_pkg_link());
+    |fix|::require_true(g4_zero_relex_cross_pkg_link(ts, prog));
 }
 
 machine m20_g5_dynamic_pe64_elf64_chkstk(

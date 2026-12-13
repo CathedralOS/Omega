@@ -588,3 +588,77 @@ public machine extract_operands(
         }
     }
 }
+
+// True iff `pid` is a narrow-ABI entry parameter (`width < 64`).
+public machine is_narrow_abi_entry_param(
+    ir: @|psi|::TerminalMachine,
+    pid: u64
+) -> bool {
+    transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
+        true -> chk_narrow(ir, pid),
+        _ -> false
+    }
+
+    machine chk_narrow(
+        ir: @|psi|::TerminalMachine,
+        pid: u64
+    ) -> bool
+        requires pid < |psi|::MAX_PLACES
+    {
+        let p: |psi|::Place = ir.places[pid];
+        let w: u64 = |psi|::int_bit_width(p.type_id);
+        p.kind == |psi|::PLACE_PARAM && w > 0 && w < 64
+    }
+}
+
+// If `vid` is an `OP_READ` of an immutable entry parameter (`PLACE_PARAM`,
+// `mutable_flag == 0`), returns that `PlaceId`; otherwise returns 0.
+public machine val_immutable_param_place(
+    ir: @|psi|::TerminalMachine,
+    vid: u64
+) -> u64 {
+    transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
+        true -> chk_val(ir, vid),
+        _ -> 0
+    }
+
+    machine chk_val(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> u64
+        requires vid < |psi|::MAX_VALS
+    {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
+            true -> chk_inst(ir, di),
+            _ -> 0
+        }
+    }
+
+    machine chk_inst(
+        ir: @|psi|::TerminalMachine,
+        di: u64
+    ) -> u64
+        requires di < |psi|::MAX_INSTS
+    {
+        let ins: |psi|::Inst = ir.insts[di];
+        let pid: u64 = ins.arg0;
+        transition ins.op == |psi|::OP_READ && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
+            true -> chk_place(ir, pid),
+            _ -> 0
+        }
+    }
+
+    machine chk_place(
+        ir: @|psi|::TerminalMachine,
+        pid: u64
+    ) -> u64
+        requires pid < |psi|::MAX_PLACES
+    {
+        let p: |psi|::Place = ir.places[pid];
+        transition p.kind == |psi|::PLACE_PARAM && p.mutable_flag == 0 {
+            true -> pid,
+            _ -> 0
+        }
+    }
+}

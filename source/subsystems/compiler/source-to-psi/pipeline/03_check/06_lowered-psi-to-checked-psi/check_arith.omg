@@ -2188,6 +2188,11 @@ public machine check_return_inst(
     let miss_mc: bool = (dm & |arena|::EFF_MUST_CRASH) != 0;
     let miss_ms: bool = (dm & |arena|::EFF_MUST_SUSPENDS) != 0 && (cs.must_done_flags & |arena|::EFF_MUST_SUSPENDS) == 0;
     let miss_mb: bool = (dm & |arena|::EFF_MUST_BLOCKS) != 0 && (cs.must_done_flags & |arena|::EFF_MUST_BLOCKS) == 0;
+    let n_ens_contracts: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
+        true -> count_decl_ens_nonempty(prog, ir.decl_id),
+        _ -> 0
+    };
+    let ens_assert_ok: bool = n_ens_contracts == 0 || (cs.ens_assert_count as u64) >= n_ens_contracts;
     transition {
         ir.ret_type == |psi|::TY_NEVER -> |cint|::reject(cs, |cst|::CHK_NEVER_RETURN, idx, ins.src_tok),
         miss_mc -> |cint|::reject(cs, |cst|::CHK_EFFECT_CRASHES, idx, ins.src_tok),
@@ -2196,9 +2201,46 @@ public machine check_return_inst(
         escapes_witness -> |cint|::reject(cs, |cst|::CHK_SOME_WITNESS_ESCAPE, idx, ins.src_tok),
         ir.has_m18_ops != 0 && (cs.irq_mask_depth != 0 || cs.irq_ack_pending != 0) -> |cint|::reject(cs, |cst|::CHK_IRQ_ACK_CUSTODY, idx, ins.src_tok),
         ir.has_m18_ops != 0 && cs.asm_active != 0 -> |cint|::reject(cs, |cst|::CHK_ASM_REG_INIT, idx, ins.src_tok),
+        !ens_assert_ok -> |cint|::reject(cs, |cst|::CHK_POSTCOND, idx, ins.src_tok),
         !check_return_obligations(prog, ir, idx, ins.src_tok, cs) -> false,
         ir.ret_type == |psi|::TY_UNIT -> check_unit(ins, idx, cs),
         _ -> check_val(prog, ir, ins, idx, cs)
+    }
+    machine count_decl_ens_nonempty(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u64
+        requires did < |arena|::MAX_DECLS
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        let fc: u64 = d.first_contract;
+        let cc: u64 = d.contract_count;
+        transition fc > 0 && cc > 0 && cc <= 32 && fc < |arena|::MAX_CONTRACTS && fc + cc <= |arena|::MAX_CONTRACTS {
+            true -> walk_e(prog, fc, cc, 0, 0),
+            _ -> 0
+        }
+        machine walk_e(
+            prog: @|pops|::ProgramArena,
+            fc: u64,
+            cc: u64,
+            k: u64,
+            acc: u64
+        ) -> u64
+            requires fc < |arena|::MAX_CONTRACTS, cc <= 32, fc + cc <= |arena|::MAX_CONTRACTS, k <= 32, acc <= k
+            terminates by 32u64 - k
+        {
+            transition k < cc && k < 32 {
+                true -> {
+                    let c: |ptab|::ContractSpan = prog.contracts[fc + k];
+                    let nxt: u64 = match c.kind == |arena|::CONTRACT_ENSURES && c.len > 0 {
+                        true -> acc + 1,
+                        _ -> acc
+                    };
+                    walk_e(prog, fc, cc, k + 1, nxt)
+                },
+                _ -> acc
+            }
+        }
     }
     machine check_unit(
         ins: |psi|::Inst,

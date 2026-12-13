@@ -196,6 +196,7 @@ public data ExclTargetList {
     fhash: [u32; 16];
     nhash: [u64; 16];
     name_pos: [u64; 16];
+    overflowed: bool;
 }
 
 public machine reset_excl_target_list(
@@ -204,6 +205,7 @@ public machine reset_excl_target_list(
     terminates?
 {
     tl.count = 0;
+    tl.overflowed = false;
 }
 
 public data ExclFacts {
@@ -1224,7 +1226,9 @@ public machine pol_push_excl_target(
     let c: u64 = tl.count;
     match c < 16 {
         true -> write_t(tl, c, pkg, fh, nh, pos),
-        _ -> {}
+        _ -> {
+            tl.overflowed = true;
+        }
     };
     machine write_t(
         tl: @mutable ExclTargetList,

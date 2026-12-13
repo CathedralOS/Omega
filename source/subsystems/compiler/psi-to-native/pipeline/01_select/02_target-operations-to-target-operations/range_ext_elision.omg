@@ -21,8 +21,8 @@ Mirrors `source-rust/` `#10731` (`cleanup_passes::eliminate_redundant_extensions
 */
 
 use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
-use pipeline/00_admit/00_published-psi-to-target-program/value_ranges_extract.omg as vre;
 
 const UNKNOWN_BITS: u8 = 255u8;
 
@@ -143,8 +143,7 @@ public machine eliminate_redundant_extensions(
         let elided: u32 = pass_insts(ir, ranges, @mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 1, 0u32);
         match elided > 0u32 {
             true -> rewrite_all_uses(ir, @alias, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         elided
     }
@@ -167,8 +166,7 @@ public machine eliminate_redundant_extensions(
                 alias[i] = 0u16;
                 init_tables(cb, sb, raw_narrow, alias, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -217,7 +215,7 @@ public machine eliminate_redundant_extensions(
             1 -> {
                 // OP_CONST_INT
                 let is_sig: bool = |psi|::is_signed_type(ins.type_id);
-                let c128: |vr|::I128 = |vre|::i128_from_const_bits(ins.imm, is_sig);
+                let c128: |vr|::I128 = |vr|::i128_from_const_bits(ins.imm, is_sig);
                 let r: |vr|::ValueRange = |vr|::ValueRange { min: c128, max: c128 };
                 let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r);
                 let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r);
@@ -234,10 +232,10 @@ public machine eliminate_redundant_extensions(
             2 -> {
                 // OP_READ: seed from Stage 03 ProvedValueRanges for wide immutable
                 // entry params; mark narrow-ABI entry params as unnormalized!
-                let pid: u64 = |vre|::val_immutable_param_place(ir, d);
+                let pid: u64 = |intr|::val_immutable_param_place(ir, d);
                 match pid > 0 {
                     true ->
-                        match |vre|::is_narrow_abi_entry_param(ir, pid) {
+                        match |intr|::is_narrow_abi_entry_param(ir, pid) {
                             true -> {
                                 raw_narrow[d] = 1u8;
                             },
@@ -256,13 +254,11 @@ public machine eliminate_redundant_extensions(
                                             _ -> UNKNOWN_BITS
                                         };
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             }
                         },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 elided
             },
@@ -331,8 +327,7 @@ public machine eliminate_redundant_extensions(
                             _ -> UNKNOWN_BITS
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 elided
             },
@@ -506,12 +501,10 @@ public machine eliminate_redundant_extensions(
                         cb[d] = m;
                         sb[d] = cb_to_sb(m);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         elided
     }
@@ -551,12 +544,10 @@ public machine eliminate_redundant_extensions(
                         cb[d] = out_cb;
                         sb[d] = cb_to_sb(out_cb);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         elided
     }
@@ -588,12 +579,10 @@ public machine eliminate_redundant_extensions(
                             _ -> UNKNOWN_BITS
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         elided
     }
@@ -626,16 +615,13 @@ public machine eliminate_redundant_extensions(
                                     _ -> UNKNOWN_BITS
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         elided
     }
@@ -665,7 +651,7 @@ public machine eliminate_redundant_extensions(
                 // raw narrow-ABI entry param; instead seed post-normalization bounds!
                 match raw_narrow[a] != 0u8 {
                     true -> {
-                        let pid: u64 = |vre|::val_immutable_param_place(ir, a);
+                        let pid: u64 = |intr|::val_immutable_param_place(ir, a);
                         match pid > 0 {
                             true -> {
                                 let opt_r: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, pid);
@@ -682,12 +668,10 @@ public machine eliminate_redundant_extensions(
                                             _ -> UNKNOWN_BITS
                                         };
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         elided
                     },
@@ -739,8 +723,7 @@ public machine eliminate_redundant_extensions(
                                                     _ -> UNKNOWN_BITS
                                                 };
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                 };
                                 elided
@@ -768,13 +751,11 @@ public machine eliminate_redundant_extensions(
                 let ins: |psi|::Inst = ir.insts[i];
                 match !erased && ins.op != |psi|::OP_NOP {
                     true -> rewrite_one_inst(ir, alias, i, ins),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rewrite_all_uses(ir, alias, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -821,13 +802,11 @@ public machine eliminate_redundant_extensions(
                     src_tok: ins.src_tok
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ins.op == |psi|::OP_CALL {
             true -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -849,13 +828,11 @@ public machine eliminate_redundant_extensions(
                     true -> {
                         ir.call_args[first + k] = new_v;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rewrite_call_args(ir, alias, first, cnt, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

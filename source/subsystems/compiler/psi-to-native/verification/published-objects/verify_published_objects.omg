@@ -1,3 +1,5 @@
+// Classification: Research-only (retains 15-field `RetainedInputsMatch` proof correspondence model;
+// live Wave 1 backend correspondence checks live in `representations/verify_body.omg` + `03_emit/05/.../obj_verify.omg`).
 // Top-level published object audit orchestration: retained input correspondence,
 // function ABI audit, target-operation join checks, and physical replay gates.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs` 1:1.

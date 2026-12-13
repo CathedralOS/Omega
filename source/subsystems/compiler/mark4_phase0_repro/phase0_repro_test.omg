@@ -1,10 +1,10 @@
 /*
-Mark IV Phase 0 — Executable Compiler Live Reproduction Suite
+Mark IV Phase 0 -> Wave 1/2 Permanent Regression Suite
 
-Reproduces verified correctness, false-success, and stub defects in the live
-Omega-written compiler (`source/subsystems/compiler/`), pairing each defect
-observation with a positive control. Executes on both the Psi interpreter and
-native x86-64 via:
+Converted from the Phase 0 defect-reproduction suite (originally asserting
+each defect existed at baseline `9d46a15a536549b22a8d51f58d8cbe44fcdbc05a`)
+into permanent fixed-regression tests verifying all 6 Phase 0 defects remain
+FIXED across both the Psi interpreter and native x86-64:
 
     omega build --tests source/subsystems/compiler/mark4_phase0_repro/build.omg
 
@@ -118,7 +118,8 @@ machine emit_void_op(
 }
 
 // -----------------------------------------------------------------------------
-// REPRO-1: Backend validator false PASS (obj_verify.omg:1346-1359)
+// REPRO-1 (FIXED): Backend validator fails closed (obj_verify.omg:1352-1440)
+// Phase 0 baseline had `_ -> CHK_OK` on bits 1..=3 and aliased bits 4..=5.
 // -----------------------------------------------------------------------------
 machine repro1_backend_validator_false_pass()
     satisfies Mark4Phase0ReproTests::run
@@ -129,14 +130,15 @@ machine repro1_backend_validator_false_pass()
     // Positive control: PublishedObject rejects empty 0-byte image.
     require_true(pub_obj_err != |cst|::CHK_OK);
 
-    // Defect 1A: InstallationAdmission | ProviderAdmission | ProviderCorrespondence
-    // fall through to `_ -> CHK_OK` on empty 0-byte input.
+    // Fixed Defect 1A: InstallationAdmission | ProviderAdmission | ProviderCorrespondence
+    // fail closed (!= CHK_OK) on empty 0-byte input without admission tables.
     let silent_mask: u64 = |ov|::VAL_INSTALLATION_ADMISSION | |ov|::VAL_PROVIDER_ADMISSION | |ov|::VAL_PROVIDER_CORRESPONDENCE;
     let silent_err: u8 = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], silent_mask);
-    require_true(silent_err == |cst|::CHK_OK);
+    require_true(silent_err != |cst|::CHK_OK);
 
-    // Defect 1B: Raw minimal ELF64 container passes TargetOperationCorrespondence
-    // and FixedFrameCorrespondence without checking any correspondence tables.
+    // Fixed Defect 1B: Raw minimal ELF64 container passes VAL_PUBLISHED_OBJECT
+    // but fails closed on TargetOperationCorrespondence | FixedFrameCorrespondence
+    // when correspondence inputs are absent.
     mutable out_buf: |obuf|::OutputBuffer;
     |obuf|::reset_output(@mutable out_buf);
     out_buf.ok = true;
@@ -148,6 +150,11 @@ machine repro1_backend_validator_false_pass()
     let elf_emitted: bool = |elf64|::emit_elf64(@out_buf, 1, @mutable elf_img);
     require_true(elf_emitted);
     let elf_len: u64 = elf_img.len;
+    let pub_ok_err: u8 = match elf_len > 0 && elf_len <= elf_img.bytes.length {
+        true -> |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @elf_img.bytes[0..elf_len], |ov|::VAL_PUBLISHED_OBJECT),
+        _ -> 255u8
+    };
+    require_true(pub_ok_err == |cst|::CHK_OK);
     let corresp_err: u8 = match elf_len > 0 && elf_len <= elf_img.bytes.length {
         true ->
             |ov|::run_backend_validators(
@@ -157,11 +164,12 @@ machine repro1_backend_validator_false_pass()
             ),
         _ -> 255u8
     };
-    require_true(corresp_err == |cst|::CHK_OK);
+    require_true(corresp_err != |cst|::CHK_OK);
 }
 
 // -----------------------------------------------------------------------------
-// REPRO-2: Native stage-02 & stage-04 optimizers are no-ops reporting opt_applied=true
+// REPRO-2 (FIXED): Native stage-02 & stage-04 summary stubs report opt_applied=false
+// Phase 0 baseline returned `opt_applied = !disable_opt` on summary-only no-ops.
 // -----------------------------------------------------------------------------
 machine repro2_native_opt_noop_false_applied()
     satisfies Mark4Phase0ReproTests::run
@@ -185,7 +193,7 @@ machine repro2_native_opt_noop_false_applied()
     require_true(!disabled_target.opt_applied);
 
     let enabled_target: |tp|::TargetOpSummary = |sel02|::optimize_target_operations(input_target_summary, false);
-    require_true(enabled_target.opt_applied);
+    require_true(!enabled_target.opt_applied);
     require_true(enabled_target.total_ops == 7u32 && enabled_target.branch_ops == 1u32);
 
     let input_machine_summary: |tp|::MachineBodySummary = |tp|::MachineBodySummary {
@@ -205,10 +213,10 @@ machine repro2_native_opt_noop_false_applied()
     require_true(!disabled_machine.opt_applied);
 
     let enabled_machine: |tp|::MachineBodySummary = |alloc04|::optimize_machine_body(input_machine_summary, false);
-    require_true(enabled_machine.opt_applied);
+    require_true(!enabled_machine.opt_applied);
     require_true(enabled_machine.frame_bytes == 32u32);
 
-    // Contrast control: unreachable `optimize_target_ir` genuinely rewrites `x * 8 -> x << 3` and `x ^ x -> 0`.
+    // Positive control: `optimize_target_ir` genuinely rewrites `x * 8 -> x << 3`.
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
@@ -243,7 +251,8 @@ machine repro2_native_opt_noop_false_applied()
 }
 
 // -----------------------------------------------------------------------------
-// REPRO-3: `psi_opt.omg` GVN leaves dangling `OP_FFMA.arg0` pointing at `OP_NOP`
+// REPRO-3 (FIXED): `psi_opt.omg` GVN rewrites `OP_FFMA.arg0` alongside `imm`
+// Phase 0 baseline left `OP_FFMA.arg0` dangling on `OP_NOP` (`dup_sum`).
 // -----------------------------------------------------------------------------
 machine repro3_psi_opt_gvn_ffma_dangling_arg()
     satisfies Mark4Phase0ReproTests::run
@@ -269,15 +278,15 @@ machine repro3_psi_opt_gvn_ffma_dangling_arg()
 
     require_true(stats.gvn_eliminated >= 1u32);
     require_true(ir.insts[3].op == |psi|::OP_NOP);
-    // Positive control: OP_ADD_WRAP.arg0 was rewritten to first_sum.
     require_true(ir.insts[4].arg0 == first_sum);
-    // Defect: OP_FFMA.imm was rewritten, but OP_FFMA.arg0 remains dangling on dup_sum!
+    // Fixed: BOTH OP_FFMA.imm AND OP_FFMA.arg0 rewrite cleanly to first_sum!
     require_true(ir.insts[5].imm == first_sum);
-    require_true(ir.insts[5].arg0 == dup_sum);
+    require_true(ir.insts[5].arg0 == first_sum);
 }
 
 // -----------------------------------------------------------------------------
-// REPRO-4: `psi_opt.omg` LICM shifts `insts[]` without shifting `ir.field_borrows[]`
+// REPRO-4 (FIXED): `psi_opt.omg` LICM shifts `ir.field_borrows[]` with `insts[]`
+// Phase 0 baseline left `field_borrows[4]` stranded on `OP_JUMP`.
 // -----------------------------------------------------------------------------
 machine repro4_psi_opt_licm_field_borrows_desync()
     satisfies Mark4Phase0ReproTests::run
@@ -321,15 +330,15 @@ machine repro4_psi_opt_licm_field_borrows_desync()
     // Hoisting inst 5 to dst 3 shifts inst 3 (OP_JUMP)->4 and inst 4 (OP_BORROW)->5.
     require_true(ir.insts[4].op == |psi|::OP_JUMP);
     require_true(ir.insts[5].op == |psi|::OP_BORROW);
-    // Defect: `field_borrows` was NOT shifted alongside `insts[]`!
-    // Metadata stays stranded on OP_JUMP at slot 4 while OP_BORROW at slot 5 has 0!
-    require_true(ir.field_borrows[5].domains == 0u64);
-    require_true(ir.field_borrows[4].domains == 7u64);
-    require_true(ir.field_borrows[4].restored_at == 7u16);
+    // Fixed: `field_borrows` shifted alongside `insts[]`!
+    require_true(ir.field_borrows[4].domains == 0u64);
+    require_true(ir.field_borrows[5].domains == 7u64);
+    require_true(ir.field_borrows[5].restored_at == 7u16);
 }
 
 // -----------------------------------------------------------------------------
-// REPRO-5: `check.omg` trusts unauthenticated `OP_ASSUME` (IV-B / X)
+// REPRO-5 (FIXED): `check.omg` rejects unauthenticated `OP_ASSUME` (IV-B / X)
+// Phase 0 baseline accepted forged `OP_ASSUME` with zero contract/domain auth.
 // -----------------------------------------------------------------------------
 machine repro5_check_forged_assume_silent_accept()
     satisfies Mark4Phase0ReproTests::run
@@ -355,7 +364,7 @@ machine repro5_check_forged_assume_silent_accept()
     let unguarded_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
     require_true(!unguarded_ok);
 
-    // Defect: forged OP_ASSUME (idx < 4) with zero machine requires makes check_machine accept!
+    // Fixed: forged OP_ASSUME (idx < 4) with zero provenance is REJECTED (CHK_BAD_IR)!
     |psi|::reset_terminal_machine(@mutable ir);
     ir.ok = true;
     ir.ret_type = |psi|::TY_U64;
@@ -371,11 +380,12 @@ machine repro5_check_forged_assume_silent_accept()
     ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
 
     let forged_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
-    require_true(forged_ok);
+    require_true(!forged_ok && !cs.ok && cs.err_kind == |cst|::CHK_BAD_IR);
 }
 
 // -----------------------------------------------------------------------------
-// REPRO-6: `StreamDeclIndex` silently drops `DECL_DATA` invariants (`program.omg:2753`)
+// REPRO-6 (FIXED): `StreamDeclIndex` retains `DECL_DATA` invariants
+// Phase 0 baseline skipped `d.kind != DECL_MACHINE` in `record_contracts`.
 // -----------------------------------------------------------------------------
 machine repro6_stream_decl_index_drops_data_contracts()
     satisfies Mark4Phase0ReproTests::run
@@ -385,14 +395,14 @@ machine repro6_stream_decl_index_drops_data_contracts()
     mutable prog: |pops|::ProgramArena;
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_program(@mutable prog);
-    prog.contracts[0] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 8, len: 5 };
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 8, len: 5 };
     prog.contract_count = 1;
     prog.decls[1].kind = |ptab|::DECL_DATA;
     prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
     prog.decls[1].file_id = 1;
     prog.decls[1].name_start = 0;
     prog.decls[1].name_len = 7;
-    prog.decls[1].first_contract = 0;
+    prog.decls[1].first_contract = 1;
     prog.decls[1].contract_count = 1;
     prog.decls[1].byte_size = 8;
     prog.decls[1].align = 8;
@@ -401,11 +411,11 @@ machine repro6_stream_decl_index_drops_data_contracts()
     |arena|::stream_decl_record_batch(@source_bytes[..], @prog, 1u16, 101u32, true, @mutable sidx);
     let name_hash: u64 = |arena|::fnv1a_span(@source_bytes[..], 0, 7);
     let slot: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 101u32, name_hash, |ptab|::DECL_DATA, true);
-    let dropped_contracts: bool = match slot > 0 && slot < |ptab|::MAX_STREAM_DECLS {
-        true -> sidx.entries[slot].contract_count == 0u16 && sidx.contract_count == 0,
+    let retained_contracts: bool = match slot > 0 && slot < |ptab|::MAX_STREAM_DECLS {
+        true ->
+            sidx.overflow_count == 0 && sidx.entries[slot].contract_count == 1u16 && sidx.contract_count == 1 && sidx.contracts[0].kind == |ptab|::CONTRACT_REQUIRES
+                && sidx.contracts[0].len == 5,
         _ -> false
     };
-    // Defect: `record_contracts` skips `d.kind != DECL_MACHINE` (`program.omg:2753`),
-    // so `DECL_DATA` invariants are silently zeroed on `StreamDeclSummary`!
-    require_true(dropped_contracts);
+    require_true(retained_contracts);
 }

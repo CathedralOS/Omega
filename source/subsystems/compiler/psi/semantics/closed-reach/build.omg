@@ -1,8 +1,0 @@
-use closed_reach_test.omg as test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "closed_reach" };
-    _ = builder.tests.group::<|test|::ClosedReachTests::run>();
-}

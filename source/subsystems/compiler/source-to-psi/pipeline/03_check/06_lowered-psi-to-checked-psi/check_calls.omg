@@ -2154,9 +2154,49 @@ public machine check_call_inst(
             true -> check_call_term(prog, ir, callee_id, eff_cid, idx, cs),
             _ -> ecode
         };
-        transition tcode == |cst|::CHK_OK {
-            true -> run_reqs(prog, ir, first_a, argc, r_start, r_end, ins, idx, cs),
-            _ -> |cint|::reject(cs, tcode, idx, ins.src_tok)
+        let n_req_contracts: u64 = count_decl_contract_nonempty(prog, prog.decls[eff_cid], |arena|::CONTRACT_REQUIRES);
+        let req_assert_ok: bool = n_req_contracts == 0 || (cs.req_assert_since_call as u64) >= n_req_contracts;
+        cs.req_assert_since_call = 0;
+        transition {
+            tcode != |cst|::CHK_OK -> |cint|::reject(cs, tcode, idx, ins.src_tok),
+            !req_assert_ok -> |cint|::reject(cs, |cst|::CHK_CALL_PRECOND, idx, ins.src_tok),
+            _ -> run_reqs(prog, ir, first_a, argc, r_start, r_end, ins, idx, cs)
+        }
+    }
+
+    machine count_decl_contract_nonempty(
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        want_kind: u8
+    ) -> u64 {
+        let fc: u64 = d.first_contract;
+        let cc: u64 = d.contract_count;
+        transition fc > 0 && cc > 0 && cc <= 32 && fc < |arena|::MAX_CONTRACTS && fc + cc <= |arena|::MAX_CONTRACTS {
+            true -> walk_c(prog, fc, cc, want_kind, 0, 0),
+            _ -> 0
+        }
+        machine walk_c(
+            prog: @|pops|::ProgramArena,
+            fc: u64,
+            cc: u64,
+            want_kind: u8,
+            k: u64,
+            acc: u64
+        ) -> u64
+            requires fc < |arena|::MAX_CONTRACTS, cc <= 32, fc + cc <= |arena|::MAX_CONTRACTS, k <= 32, acc <= k
+            terminates by 32u64 - k
+        {
+            transition k < cc && k < 32 {
+                true -> {
+                    let c: |ptab|::ContractSpan = prog.contracts[fc + k];
+                    let nxt: u64 = match c.kind == want_kind && c.len > 0 {
+                        true -> acc + 1,
+                        _ -> acc
+                    };
+                    walk_c(prog, fc, cc, want_kind, k + 1, nxt)
+                },
+                _ -> acc
+            }
         }
     }
 

@@ -1,0 +1,524 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-13)
+
+Lightweight, genuine per-body correspondence verifiers for `psi-to-native`:
+  - `verify_target_op_correspondence` (`VAL_TARGET_OP_CORRESPONDENCE`, bit 4):
+    Checks header/IR/plan consistency, `verify_regalloc_plan`, emitted `OutputBuffer`
+    declaration offsets and code-span bounds, block offset containment, shift-width
+    selection correspondence, and exact non-folded `OP_CONST_INT` immediate encoding
+    presence inside `out.bytes[body_start..body_end]` (detecting equal-cost literal
+    swaps and byte tampering on x86-64 and AArch64).
+  - `verify_fixed_frame_correspondence` (`VAL_FIXED_FRAME_CORRESPONDENCE`, bit 5):
+    Checks `verify_regalloc_plan`, sret parity, 16-byte aligned frame invariants,
+    frameless leaf invariants, and AArch64 prologue/stack-frame correspondence.
+
+Fails closed on any mismatch or missing invariant (`CHK_OBJ_ENTRY_OR_RELOC` / `CHK_OBJ_HEADER`).
+*/
+
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/check_state.omg as chk;
+use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as intr;
+use representations/target_program.omg as tp;
+use representations/regalloc_plan.omg as ra;
+use representations/verify_plan.omg as vplan;
+use representations/output_buffer.omg as obuf;
+
+public const BODY_CORR_OK: u8 = 0u8;
+public const BODY_CORR_ERR_HEADER: u8 = 1u8;
+public const BODY_CORR_ERR_PLAN: u8 = 2u8;
+public const BODY_CORR_ERR_EMIT_SPAN: u8 = 3u8;
+public const BODY_CORR_ERR_BLOCK_OFFSET: u8 = 4u8;
+public const BODY_CORR_ERR_OP_SELECT: u8 = 5u8;
+public const BODY_CORR_ERR_LITERAL_MISMATCH: u8 = 6u8;
+public const BODY_CORR_ERR_FRAME_ALIGN: u8 = 7u8;
+public const BODY_CORR_ERR_SRET: u8 = 8u8;
+public const BODY_CORR_ERR_ARM64_FRAME: u8 = 9u8;
+
+public data BodyCorrespResult [copy] {
+    ok: bool;
+    err_code: u8;
+    reason: u8;
+    failing_id: u32;
+}
+
+machine bcorr_ok(
+) -> BodyCorrespResult {
+    BodyCorrespResult {
+        ok: true,
+        err_code: |chk|::CHK_OK,
+        reason: BODY_CORR_OK,
+        failing_id: 0u32
+    }
+}
+
+machine bcorr_fail(
+    err_code: u8,
+    reason: u8,
+    id: u64
+) -> BodyCorrespResult {
+    let id32: u32 = match id <= 4294967295u64 {
+        true -> id as u32,
+        _ -> 4294967295u32
+    };
+    BodyCorrespResult {
+        ok: false,
+        err_code: err_code,
+        reason: reason,
+        failing_id: id32
+    }
+}
+
+machine hdr_matches_ir(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan
+) -> bool {
+    let did_ok: bool = (hdr.decl_id as u64) == ir.decl_id;
+    let cnt_ok: bool = (hdr.place_count as u64) == ir.place_count && (hdr.val_count as u64) == ir.val_count && (hdr.block_count as u64) == ir.block_count
+        && (hdr.inst_count as u64) == ir.inst_count;
+    hdr.ok && ir.ok && plan.plan_ready != 0u8 && !|tp|::target_is_wasm(hdr.target_id) && hdr.regalloc_arch == plan.arch && did_ok && cnt_ok && ir.place_count < 128
+        && ir.val_count < 1024 && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS
+}
+
+machine find_u32_le_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    needle: u32
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    scan(bytes, start, end, needle, start)
+
+    machine scan(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        needle: u32,
+        pos: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end, pos >= start, pos <= end
+        terminates by end - pos
+    {
+        transition pos + 4 <= end {
+            true -> {
+                let b0: u32 = bytes[pos] as u32;
+                let b1: u32 = bytes[pos + 1] as u32;
+                let b2: u32 = bytes[pos + 2] as u32;
+                let b3: u32 = bytes[pos + 3] as u32;
+                let word: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                transition word == needle {
+                    true -> true,
+                    _ -> scan(bytes, start, end, needle, pos + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_u64_le_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    needle: u64
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    scan(bytes, start, end, needle & 4294967295u64, needle >> 32u64, start)
+
+    machine scan(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        lo_needle: u64,
+        hi_needle: u64,
+        pos: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end, pos >= start, pos <= end
+        terminates by end - pos
+    {
+        transition pos + 8 <= end {
+            true -> {
+                let lo0: u64 = (bytes[pos] as u64) | ((bytes[pos + 1] as u64) << 8u64) | ((bytes[pos + 2] as u64) << 16u64) | ((bytes[pos + 3] as u64) << 24u64);
+                let hi0: u64 = (bytes[pos + 4] as u64) | ((bytes[pos + 5] as u64) << 8u64) | ((bytes[pos + 6] as u64) << 16u64) | ((bytes[pos + 7] as u64) << 24u64);
+                transition lo0 == lo_needle && hi0 == hi_needle {
+                    true -> true,
+                    _ -> scan(bytes, start, end, lo_needle, hi_needle, pos + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_a64_mov_imm16_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    imm16: u32,
+    inv_imm16: u32
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    scan(bytes, start, end, imm16, inv_imm16, start)
+
+    machine scan(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        imm16: u32,
+        inv_imm16: u32,
+        pos: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end, pos >= start, pos <= end
+        terminates by end - pos
+    {
+        transition pos + 4 <= end {
+            true -> {
+                let b0: u32 = bytes[pos] as u32;
+                let b1: u32 = bytes[pos + 1] as u32;
+                let b2: u32 = bytes[pos + 2] as u32;
+                let b3: u32 = bytes[pos + 3] as u32;
+                let word: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                // AArch64 MOVN/MOVZ/MOVK: bits [28:23] == 0b100101 (0x25)
+                let is_movw: bool = ((word >> 23u32) & 63u32) == 37u32;
+                let opc: u32 = (word >> 29u32) & 3u32;
+                let field16: u32 = (word >> 5u32) & 65535u32;
+                let matched: bool = is_movw && match opc {
+                    0u32 -> field16 == inv_imm16, // MOVN
+                    2u32 -> field16 == imm16, // MOVZ
+                    3u32 -> field16 == imm16, // MOVK
+                    _ -> false
+                };
+                transition matched {
+                    true -> true,
+                    _ -> scan(bytes, start, end, imm16, inv_imm16, pos + 4)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine x64_const_encoded_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    bits: u64
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    transition bits <= 4294967295u64 || |ra|::fits_simm32(bits) {
+        true -> find_u32_le_in_span(bytes, start, end, (bits & 4294967295u64) as u32),
+        _ -> find_u64_le_in_span(bytes, start, end, bits)
+    }
+}
+
+machine a64_const_encoded_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    bits: u64
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    let low16: u32 = (bits & 65535u64) as u32;
+    let inv_low16: u32 = ((bits ^ 18446744073709551615u64) & 65535u64) as u32;
+    find_a64_mov_imm16_in_span(bytes, start, end, low16, inv_low16)
+}
+
+public machine verify_target_op_correspondence(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    hdr: |tp|::TargetProgramHeader,
+    plan: @|ra|::RegAllocPlan,
+    out: @|obuf|::OutputBuffer
+) -> BodyCorrespResult {
+    transition hdr_matches_ir(hdr, ir, plan) && ir.place_count < 128 && ir.val_count < 1024 && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS
+            && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS {
+        true -> chk_plan(prog, ir, hdr, plan, out),
+        _ -> bcorr_fail(|chk|::CHK_OBJ_HEADER, BODY_CORR_ERR_HEADER, ir.decl_id)
+    }
+
+    machine chk_plan(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, ir.val_count < 1024, ir.block_count > 0, ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count > 0, ir.inst_count < |psi|::MAX_INSTS
+    {
+        let pv: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, plan);
+        let did: u64 = ir.decl_id;
+        transition !pv.ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_PLAN, pv.failing_id as u64),
+            _ -> chk_emit_span(prog, ir, hdr, plan, out, did)
+        }
+    }
+
+    machine chk_emit_span(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        did: u64
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, ir.val_count < 1024, ir.block_count > 0, ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count > 0, ir.inst_count < |psi|::MAX_INSTS
+    {
+        let did_ok: bool = did > 0 && did < 4096 && out.ok && out.len > 0 && out.len <= |obuf|::X64_CODE_CAP && out.decl_emitted[did] == 1u8;
+        transition !did_ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_EMIT_SPAN, did),
+            _ -> chk_span_bounds(prog, ir, hdr, plan, out, did)
+        }
+    }
+
+    machine chk_span_bounds(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        did: u64
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, ir.val_count < 1024, ir.block_count > 0, ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count > 0, ir.inst_count < |psi|::MAX_INSTS
+        requires did > 0, did < 4096, out.len <= |obuf|::X64_CODE_CAP
+    {
+        let body_start: u64 = out.decl_offsets[did];
+        let clen: u64 = out.decl_code_lengths[did] as u64;
+        let is_x64: bool = hdr.arch == |tp|::ARCH_X86_64;
+        let room_ok: bool = body_start < out.len && out.len <= out.bytes.length && (!is_x64 || (clen > 0 && clen <= out.len - body_start));
+        transition !room_ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_EMIT_SPAN, did),
+            _ -> {
+                transition is_x64 {
+                    true -> walk_blocks(prog, ir, hdr, plan, out, body_start, body_start + clen, 1),
+                    _ -> walk_blocks(prog, ir, hdr, plan, out, body_start, out.len, 1)
+                }
+            }
+        }
+    }
+
+    machine walk_blocks(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        bi: u64
+    ) -> BodyCorrespResult
+        requires ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count < |psi|::MAX_INSTS, body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end, bi <= |psi|::MAX_BLOCKS
+        terminates by 2 * (|psi|::MAX_BLOCKS - bi) + 1
+    {
+        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
+            true -> step_blk(prog, ir, hdr, plan, out, body_start, body_end, bi),
+            _ -> bcorr_ok()
+        }
+    }
+
+    machine step_blk(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        bi: u64
+    ) -> BodyCorrespResult
+        requires ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count < |psi|::MAX_INSTS, body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end, bi < |psi|::MAX_BLOCKS
+        terminates by 2 * (|psi|::MAX_BLOCKS - bi)
+    {
+        let b: |psi|::Block = ir.blocks[bi];
+        let boff: u64 = out.block_offsets[bi];
+        let boff_ok: bool = b.inst_count == 0 || (boff >= body_start && boff <= body_end);
+        let fi: u64 = match b.first_inst <= |psi|::MAX_INSTS {
+            true -> b.first_inst,
+            _ -> |psi|::MAX_INSTS
+        };
+        let ic: u64 = match b.inst_count <= |psi|::MAX_INSTS {
+            true -> b.inst_count,
+            _ -> 0
+        };
+        let end_i: u64 = match fi + ic <= |psi|::MAX_INSTS {
+            true -> fi + ic,
+            _ -> |psi|::MAX_INSTS
+        };
+        transition !boff_ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_BLOCK_OFFSET, bi),
+            _ -> {
+                let ri: BodyCorrespResult = walk_insts(prog, ir, hdr, plan, out, body_start, body_end, fi, end_i);
+                transition ri.ok {
+                    true -> walk_blocks(prog, ir, hdr, plan, out, body_start, body_end, bi + 1),
+                    _ -> ri
+                }
+            }
+        }
+    }
+
+    machine walk_insts(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        idx: u64,
+        end_i: u64
+    ) -> BodyCorrespResult
+        requires ir.inst_count < |psi|::MAX_INSTS, body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end, idx <= |psi|::MAX_INSTS
+        terminates by 2 * (|psi|::MAX_INSTS - idx) + 1
+    {
+        transition idx < end_i && idx < |psi|::MAX_INSTS {
+            true -> step_inst(prog, ir, hdr, plan, out, body_start, body_end, idx, end_i),
+            _ -> bcorr_ok()
+        }
+    }
+
+    machine step_inst(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        idx: u64,
+        end_i: u64
+    ) -> BodyCorrespResult
+        requires ir.inst_count < |psi|::MAX_INSTS, body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end, idx < |psi|::MAX_INSTS
+        terminates by 2 * (|psi|::MAX_INSTS - idx)
+    {
+        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[idx];
+        transition erased {
+            true -> walk_insts(prog, ir, hdr, plan, out, body_start, body_end, idx + 1, end_i),
+            _ -> {
+                let r1: BodyCorrespResult = check_inst_corresp(prog, ir, hdr, plan, out, body_start, body_end, idx, ins);
+                transition r1.ok {
+                    true -> walk_insts(prog, ir, hdr, plan, out, body_start, body_end, idx + 1, end_i),
+                    _ -> r1
+                }
+            }
+        }
+    }
+
+    machine check_inst_corresp(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        idx: u64,
+        ins: |psi|::Inst
+    ) -> BodyCorrespResult
+        requires body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end
+    {
+        let known_ok: bool = |intr|::op_is_known(ins.op);
+        let shift_needed: bool = hdr.arch == |tp|::ARCH_X86_64 && (ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && ins.imm != |psi|::ARITH_EXACT;
+        let shift_ok: bool = !shift_needed || (ins.dst > 0 && ins.dst < 1024 && plan.selected.shifts[ins.dst].width > 0);
+        transition {
+            !known_ok || !shift_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_OP_SELECT, idx),
+            ins.op == |psi|::OP_CONST_INT -> check_const_corresp(hdr, plan, out, body_start, body_end, idx, ins),
+            _ -> bcorr_ok()
+        }
+    }
+
+    machine check_const_corresp(
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        idx: u64,
+        ins: |psi|::Inst
+    ) -> BodyCorrespResult
+        requires body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end
+    {
+        let bits: u64 = |ra|::const_signed_bits(ins);
+        let folded: bool = |ra|::is_folded_all(plan, ins.dst);
+        let need_check: bool = bits != 0u64 && !folded;
+        let encoded_ok: bool = !need_check || match hdr.arch {
+            1 -> x64_const_encoded_in_span(@out.bytes[..], body_start, body_end, bits),
+            2 -> a64_const_encoded_in_span(@out.bytes[..], body_start, body_end, bits),
+            _ -> false
+        };
+        transition encoded_ok {
+            true -> bcorr_ok(),
+            _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_LITERAL_MISMATCH, idx)
+        }
+    }
+}
+
+public machine verify_fixed_frame_correspondence(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    hdr: |tp|::TargetProgramHeader,
+    plan: @|ra|::RegAllocPlan,
+    out: @|obuf|::OutputBuffer
+) -> BodyCorrespResult {
+    transition hdr_matches_ir(hdr, ir, plan) && ir.place_count < 128 && ir.val_count < 1024 && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS
+            && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS {
+        true -> chk_plan(prog, ir, hdr, plan, out),
+        _ -> bcorr_fail(|chk|::CHK_OBJ_HEADER, BODY_CORR_ERR_HEADER, ir.decl_id)
+    }
+
+    machine chk_plan(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, ir.val_count < 1024, ir.block_count > 0, ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count > 0, ir.inst_count < |psi|::MAX_INSTS
+    {
+        let pv: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, plan);
+        transition !pv.ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_PLAN, pv.failing_id as u64),
+            _ -> chk_frame(prog, ir, hdr, plan, out)
+        }
+    }
+
+    machine chk_frame(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, ir.val_count < 1024, ir.block_count > 0, ir.block_count < |psi|::MAX_BLOCKS, ir.inst_count > 0, ir.inst_count < |psi|::MAX_INSTS
+    {
+        let need_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
+        let sret_ok: bool = (plan.plan_sret != 0u8) == need_sret;
+        let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
+        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
+        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
+        let aligned: u64 = |psi|::align_up(raw_frame, 16);
+        let align_ok: bool = (aligned & 15) == 0 && aligned >= 16;
+        let leaf_ok: bool = plan.is_leaf_frameless == 0u8 || (plan.callee_saved_count == 0u8 && plan.callee_saved_fp_count == 0u8 && plan.spill_slot_count == 0u16
+            && plan.has_call == 0u8 && plan.plan_sret == 0u8);
+        let did: u64 = ir.decl_id;
+        let a64_ok: bool = hdr.arch != |tp|::ARCH_AARCH64 || match did > 0 && did < 4096 && out.ok && out.decl_emitted[did] == 1u8 {
+            true ->
+                out.arm64_prologue_end >= out.decl_offsets[did] && out.arm64_prologue_end <= out.len && match plan.is_leaf_frameless != 0u8 {
+                    true -> out.arm64_stack_bytes == 0u64,
+                    _ -> (out.arm64_stack_bytes & 15u64) == 0u64 && out.arm64_stack_bytes >= 16u64
+                },
+            _ -> false
+        };
+        transition {
+            !sret_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_SRET, did),
+            !align_ok || !leaf_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_FRAME_ALIGN, did),
+            !a64_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_ARM64_FRAME, did),
+            _ -> bcorr_ok()
+        }
+    }
+}

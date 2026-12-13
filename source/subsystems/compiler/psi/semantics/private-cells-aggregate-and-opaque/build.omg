@@ -1,8 +1,0 @@
-use private_cells_aggregate_and_opaque_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "private_cells_aggregate_and_opaque" };
-    _ = builder.tests.group::<|tests|::PrivateCellsAggregateAndOpaqueTests::run>();
-}

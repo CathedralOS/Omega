@@ -3492,6 +3492,10 @@ public data StreamDeclIndex {
     parameters: [|ptab|::StreamParameter; |ptab|::MAX_STREAM_PARAMS];
     contracts: [|ptab|::ContractSpan; |ptab|::MAX_STREAM_CONTRACTS];
     contract_count: u64;
+    reqs: [|ptab|::StreamReqClause; |ptab|::MAX_STREAM_REQS];
+    req_count: u64;
+    name_bytes: [u8; |ptab|::MAX_STREAM_NAME_BYTES];
+    name_bytes_len: u64;
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
     trait_sig_len: u64; // Always <= 65536.
     count: u64; // Number of occupied slots, excluding the sentinel.
@@ -3678,6 +3682,8 @@ public machine reset_stream_decl_index(
     sidx.field_count = 0;
     sidx.param_ty_count = 0;
     sidx.contract_count = 0;
+    sidx.req_count = 0;
+    sidx.name_bytes_len = 0;
     sidx.trait_sig_len = 0;
     sidx.overflow_count = 0;
     sidx.cur_file_hash = 0;
@@ -4090,6 +4096,237 @@ public machine stream_decl_lookup_in_tables(
     }
 }
 
+public machine stream_decl_name_matches(
+    sidx: @StreamDeclIndex,
+    slot: u64,
+    want_src: @[u8],
+    want_ns: u64,
+    want_nl: u64
+) -> bool {
+    transition slot > 0 && slot < |ptab|::MAX_STREAM_DECLS && want_nl > 0 && want_ns <= want_src.length && want_nl <= want_src.length - want_ns {
+        true -> check_name(sidx, slot, want_src, want_ns, want_nl),
+        _ -> false
+    }
+    machine check_name(
+        sidx: @StreamDeclIndex,
+        slot: u64,
+        want_src: @[u8],
+        want_ns: u64,
+        want_nl: u64
+    ) -> bool
+        requires slot < |ptab|::MAX_STREAM_DECLS, want_ns <= want_src.length, want_nl <= want_src.length - want_ns
+    {
+        let entry: |ptab|::StreamDeclSummary = sidx.entries[slot];
+        let off: u64 = entry.name_off as u64;
+        let len: u64 = entry.name_len as u64;
+        let nb: @[u8] = @sidx.name_bytes[..];
+        transition len > 0 && len == want_nl && off <= |ptab|::MAX_STREAM_NAME_BYTES && len <= |ptab|::MAX_STREAM_NAME_BYTES - off && off <= nb.length
+                && len <= nb.length - off && want_ns < 1000000000 && len < 1000000000 {
+            true -> cmp_bytes(nb, off, want_src, want_ns, len, 0),
+            _ -> len == 0
+        }
+    }
+    machine cmp_bytes(
+        name_bytes: @[u8],
+        off: u64,
+        want_src: @[u8],
+        want_ns: u64,
+        len: u64,
+        cursor: u64
+    ) -> bool
+        requires off <= |ptab|::MAX_STREAM_NAME_BYTES, off <= name_bytes.length, len <= name_bytes.length - off, want_ns < 1000000000, len < 1000000000, want_ns <= want_src.length, len <= want_src.length - want_ns, cursor <= len
+        terminates by 2 * (len - cursor) + 1
+    {
+        transition cursor < len {
+            true -> step_cmp(name_bytes, off, want_src, want_ns, len, cursor),
+            _ -> true
+        }
+    }
+    machine step_cmp(
+        name_bytes: @[u8],
+        off: u64,
+        want_src: @[u8],
+        want_ns: u64,
+        len: u64,
+        cursor: u64
+    ) -> bool
+        requires off <= |ptab|::MAX_STREAM_NAME_BYTES, off <= name_bytes.length, len <= name_bytes.length - off, want_ns < 1000000000, len < 1000000000, want_ns <= want_src.length, len <= want_src.length - want_ns, cursor < len
+        terminates by 2 * (len - cursor)
+    {
+        transition name_bytes[off + cursor] == want_src[want_ns + cursor] {
+            true -> cmp_bytes(name_bytes, off, want_src, want_ns, len, cursor + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine stream_decl_lookup_named(
+    sidx: @StreamDeclIndex,
+    pkg_id: u16,
+    file_path_hash: u32,
+    name_hash: u64,
+    want_kind: u8,
+    require_pub: bool,
+    want_src: @[u8],
+    want_ns: u64,
+    want_nl: u64
+) -> u64 {
+    let bucket_index: u64 = name_hash & |ptab|::STREAM_DECL_BUCKETS_MASK;
+    transition sidx.active != 0 && name_hash != 0 && bucket_index < |ptab|::STREAM_DECL_BUCKETS {
+        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, want_src, want_ns, want_nl, sidx.buckets[bucket_index] as u64, 0),
+        _ -> 0
+    }
+    machine walk(
+        sidx: @StreamDeclIndex,
+        pkg_id: u16,
+        fhash: u32,
+        nh: u64,
+        wk: u8,
+        rpub: bool,
+        want_src: @[u8],
+        want_ns: u64,
+        want_nl: u64,
+        cur: u64,
+        steps: u64
+    ) -> u64
+        requires steps <= |ptab|::MAX_STREAM_DECLS
+        terminates by 2 * (|ptab|::MAX_STREAM_DECLS - steps) + 1
+    {
+        transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && steps < |ptab|::MAX_STREAM_DECLS {
+            true -> step(sidx, pkg_id, fhash, nh, wk, rpub, want_src, want_ns, want_nl, cur, steps),
+            _ -> 0
+        }
+    }
+    machine step(
+        sidx: @StreamDeclIndex,
+        pkg_id: u16,
+        fhash: u32,
+        nh: u64,
+        wk: u8,
+        rpub: bool,
+        want_src: @[u8],
+        want_ns: u64,
+        want_nl: u64,
+        cur: u64,
+        steps: u64
+    ) -> u64
+        requires cur > 0, cur < |ptab|::MAX_STREAM_DECLS, steps < |ptab|::MAX_STREAM_DECLS
+        terminates by 2 * (|ptab|::MAX_STREAM_DECLS - steps)
+    {
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
+        let scope_ok: bool = e.name_hash == nh && e.pkg_id == pkg_id && (fhash == 0 || e.file_path_hash == fhash) && (wk == 0 || e.kind == wk)
+            && (!rpub || (e.flags & |ptab|::FLAG_PUBLIC) != 0);
+        let hit: bool = scope_ok && stream_decl_name_matches(sidx, cur, want_src, want_ns, want_nl);
+        transition hit {
+            true -> cur,
+            _ -> walk(sidx, pkg_id, fhash, nh, wk, rpub, want_src, want_ns, want_nl, sidx.next_chain[cur] as u64, steps + 1)
+        }
+    }
+}
+
+public machine stream_decl_lookup_exact(
+    sidx: @StreamDeclIndex,
+    pkg_id: u16,
+    file_path_hash: u32,
+    name_hash: u64,
+    want_kind: u8,
+    sig_hash: u64,
+    want_src: @[u8],
+    want_ns: u64,
+    want_nl: u64
+) -> u64 {
+    let bucket_index: u64 = name_hash & |ptab|::STREAM_DECL_BUCKETS_MASK;
+    transition sidx.active != 0 && name_hash != 0 && bucket_index < |ptab|::STREAM_DECL_BUCKETS {
+        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, sig_hash, want_src, want_ns, want_nl, sidx.buckets[bucket_index] as u64, 0),
+        _ -> 0
+    }
+    machine walk(
+        sidx: @StreamDeclIndex,
+        pkg_id: u16,
+        fhash: u32,
+        nh: u64,
+        wk: u8,
+        sh: u64,
+        want_src: @[u8],
+        want_ns: u64,
+        want_nl: u64,
+        cur: u64,
+        steps: u64
+    ) -> u64
+        requires steps <= |ptab|::MAX_STREAM_DECLS
+        terminates by 2 * (|ptab|::MAX_STREAM_DECLS - steps) + 1
+    {
+        transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && steps < |ptab|::MAX_STREAM_DECLS {
+            true -> step(sidx, pkg_id, fhash, nh, wk, sh, want_src, want_ns, want_nl, cur, steps),
+            _ -> 0
+        }
+    }
+    machine step(
+        sidx: @StreamDeclIndex,
+        pkg_id: u16,
+        fhash: u32,
+        nh: u64,
+        wk: u8,
+        sh: u64,
+        want_src: @[u8],
+        want_ns: u64,
+        want_nl: u64,
+        cur: u64,
+        steps: u64
+    ) -> u64
+        requires cur > 0, cur < |ptab|::MAX_STREAM_DECLS, steps < |ptab|::MAX_STREAM_DECLS
+        terminates by 2 * (|ptab|::MAX_STREAM_DECLS - steps)
+    {
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
+        let scope_ok: bool = e.name_hash == nh && e.pkg_id == pkg_id && (fhash == 0 || e.file_path_hash == fhash) && (wk == 0 || e.kind == wk)
+            && e.sig_hash == sh;
+        let hit: bool = scope_ok && stream_decl_name_matches(sidx, cur, want_src, want_ns, want_nl);
+        transition hit {
+            true -> cur,
+            _ -> walk(sidx, pkg_id, fhash, nh, wk, sh, want_src, want_ns, want_nl, sidx.next_chain[cur] as u64, steps + 1)
+        }
+    }
+}
+
+public machine decl_scope_pkg(
+    prog: @ProgramArena,
+    did: u64
+) -> u16 {
+    transition did > 0 && did < |ptab|::MAX_DECLS {
+        true -> {
+            let fid: u64 = prog.decls[did].file_id;
+            match fid > 0 && fid < |ptab|::MAX_FILES {
+                true -> prog.mods.file_pkg_id[fid],
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+public machine decl_scope_fhash(
+    src: @[u8],
+    prog: @ProgramArena,
+    did: u64
+) -> u32 {
+    transition did > 0 && did < |ptab|::MAX_DECLS {
+        true -> {
+            let fid: u64 = prog.decls[did].file_id;
+            match fid > 0 && fid < |ptab|::MAX_FILES {
+                true -> {
+                    let sf: |ptab|::SourceFile = prog.files[fid];
+                    match sf.path_len > 0 && sf.path_start <= src.length && sf.path_len <= src.length - sf.path_start {
+                        true -> fnv1a_span32(src, sf.path_start, sf.path_len),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine stream_decl_refresh_data(
     src: @[u8],
     prog: @ProgramArena,
@@ -4257,8 +4494,11 @@ public machine stream_decl_refresh_data(
                     },
                     array_len: 0,
                     elem_stride: 0,
+                    elem_file_hash: 0,
                     type_id: rty,
-                    elem_type_id: 0
+                    elem_type_id: 0,
+                    elem_pkg_id: 0,
+                    elem_flags: 0
                 }
         };
         match sf.type_id != 0 && (sf.type_id != 6 || sf.elem_stride > 0) {
@@ -4294,8 +4534,11 @@ public machine stream_decl_refresh_data(
                     byte_offset: boff,
                     array_len: 0,
                     elem_stride: 0,
+                    elem_file_hash: 0,
                     type_id: 10,
-                    elem_type_id: 0
+                    elem_type_id: 0,
+                    elem_pkg_id: 0,
+                    elem_flags: 0
                 },
             (te.kind == |ptab|::TYK_RECORD || te.kind == |ptab|::TYK_SUM) && te.decl_id > 0 && te.decl_id < |ptab|::MAX_DECLS ->
                 |ptab|::StreamFieldSummary {
@@ -4307,8 +4550,14 @@ public machine stream_decl_refresh_data(
                         true -> (te.byte_size as u32),
                         _ -> 0
                     },
+                    elem_file_hash: decl_scope_fhash(src, prog, te.decl_id),
                     type_id: 100,
-                    elem_type_id: 0
+                    elem_type_id: 0,
+                    elem_pkg_id: decl_scope_pkg(prog, te.decl_id),
+                    elem_flags: match (prog.decls[te.decl_id].flags & |ptab|::FLAG_PUBLIC) != 0 {
+                        true -> 1,
+                        _ -> 0
+                    }
                 },
             te.kind == |ptab|::TYK_PRIM ->
                 |ptab|::StreamFieldSummary {
@@ -4317,17 +4566,24 @@ public machine stream_decl_refresh_data(
                     byte_offset: boff,
                     array_len: 0,
                     elem_stride: 0,
+                    elem_file_hash: 0,
                     type_id: prim_te_rf(tid, te),
-                    elem_type_id: 0
+                    elem_type_id: 0,
+                    elem_pkg_id: 0,
+                    elem_flags: 0
                 },
-            _ -> |ptab|::StreamFieldSummary {
+            _ ->
+                |ptab|::StreamFieldSummary {
                     name_hash: fnh,
                     elem_name_hash: 0,
                     byte_offset: boff,
                     array_len: 0,
                     elem_stride: 0,
+                    elem_file_hash: 0,
                     type_id: 0,
-                    elem_type_id: 0
+                    elem_type_id: 0,
+                    elem_pkg_id: 0,
+                    elem_flags: 0
                 }
         }
     }
@@ -4360,8 +4616,11 @@ public machine stream_decl_refresh_data(
                     byte_offset: boff,
                     array_len: alen,
                     elem_stride: stride,
+                    elem_file_hash: 0,
                     type_id: 6,
-                    elem_type_id: 0
+                    elem_type_id: 0,
+                    elem_pkg_id: 0,
+                    elem_flags: 0
                 }
         }
     }
@@ -4396,8 +4655,20 @@ public machine stream_decl_refresh_data(
             byte_offset: boff,
             array_len: alen,
             elem_stride: stride,
+            elem_file_hash: match is_data && ete.decl_id < |ptab|::MAX_DECLS {
+                true -> decl_scope_fhash(src, prog, ete.decl_id),
+                _ -> 0
+            },
             type_id: 6,
-            elem_type_id: ety
+            elem_type_id: ety,
+            elem_pkg_id: match is_data && ete.decl_id < |ptab|::MAX_DECLS {
+                true -> decl_scope_pkg(prog, ete.decl_id),
+                _ -> 0
+            },
+            elem_flags: match is_data && ete.decl_id < |ptab|::MAX_DECLS && (prog.decls[ete.decl_id].flags & |ptab|::FLAG_PUBLIC) != 0 {
+                true -> 1,
+                _ -> 0
+            }
         }
     }
     machine prim_te_rf(

@@ -370,11 +370,11 @@ machine test_fl_rep_bits(
 ) -> bool
     terminates?
 {
-    // 2. `[e0; 64]` repeat + `Bits` field read/write.
-    let lt_fl_rep_bits: [u8; 1178] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BitP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{let e0:FieldEntry=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:0,source_lsb:0,width:8}};mutable e:[FieldEntry;64]=[e0;64];e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:8,source_lsb:0,width:16}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:4}}}machine main()->u64{mutable s:LayoutStorage<Hdr,BitP>;s.a=3u8;s.b=5u16;(s.a as u64)+(s.b as u64)}";
-    let s2: bool = |index|::scan_file(@lt_fl_rep_bits[..], ts, prog);
+    // 2. ZII `[FieldEntry; 64]` + `Bits` field read/write.
+    let lt_fl_rep_bits: @[u8] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BitP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:0,source_lsb:0,width:8}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:8,source_lsb:0,width:16}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:4}}}machine main()->u64{mutable s:LayoutStorage<Hdr,BitP>;s.a=3u8;s.b=5u16;(s.a as u64)+(s.b as u64)}";
+    let s2: bool = |index|::scan_file(lt_fl_rep_bits, ts, prog);
     let d2: u64 = find_last_machine_did(prog);
-    s2 && lower_plain(@lt_fl_rep_bits[..], prog, mono, d2, ts, ir) && ir.ok
+    s2 && lower_plain(lt_fl_rep_bits, prog, mono, d2, ts, ir) && ir.ok
 }
 
 machine test_fl_bad(

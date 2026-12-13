@@ -159,7 +159,7 @@ public machine retain_stream_declarations(
         let literal_length: u64 = entry.alias_type_len;
         let destination: u64 = pool.retained_end;
         transition {
-            entry.kind == |arena|::DECL_MACHINE && entry.parent_decl == 0 && entry.contract_count > 0 -> {
+            (entry.kind == |arena|::DECL_MACHINE || entry.kind == |arena|::DECL_DATA) && entry.parent_decl == 0 && entry.contract_count > 0 -> {
                 transition retain_signature(pool, prog, window_end, entry.first_param, entry.param_count, entry.first_contract, entry.contract_count) {
                     true -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
@@ -2055,11 +2055,16 @@ public machine prepare_stream_batch_stubs(
     let orig_decls: u64 = prog.decl_count;
     materialize_stream_stubs_for_file(pool, @pool.buf[0..src_len], prog, sidx, ts, pkg_id, fhash);
     synth_generic_stub_spans(pool, prog, src_len);
-    let _lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0..src_len], prog);
-    |arena|::stream_decl_refresh_data(@pool.buf[0..src_len], prog, pkg_id, fhash, orig_decls, sidx);
-    prog.ok = true;
-    prog.err_kind = 0;
-    prog.err_pos = 0;
+    let lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0..src_len], prog);
+    match !lay_ok || !prog.ok {
+        true -> {
+            prog.ok = false;
+            _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INDEX);
+        },
+        _ -> {
+            |arena|::stream_decl_refresh_data(@pool.buf[0..src_len], prog, pkg_id, fhash, orig_decls, sidx);
+        }
+    };
     orig_decls
 }
 

@@ -1,8 +1,0 @@
-use normal_completion_test.omg as test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "normal_completion" };
-    _ = builder.tests.group::<|test|::NormalCompletionTests::run>();
-}

@@ -143,29 +143,37 @@ public machine cli_build_wasm_emit_code_outbuf(
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 32768, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 8192, 0, 0);
     mutable wprog: |tp|::WasmProgramTable;
-    |native|::wasm_begin_program(@mutable wprog, target, |tp|::WASM_KIND_APP);
-    mutable ws: |wasm_lower|::WasmLowerWorkspace;
-    let main_id: u64 = walk_wc(src, target, ts, prog, mt, 1, 0, ir, cs, @mutable wprog, @mutable ws, @mutable body_b[..]);
-    let out_id: u64 = wasm_finish_and_validate_view_ledger(
-        main_id,
-        prog,
-        cs,
-        @mutable wprog,
-        @mutable body_b[..],
-        @mutable data_b[..],
-        @mutable ov,
-        @mutable ob_init[..],
-        @mutable ledger,
-        @mutable ob_grow[..],
-        @mutable scratch_b[..],
-        @mutable core_b[..],
-        @mutable wv,
-        @mutable wb[..]
-    );
-    let ok_cp: bool = copy_growth_view_to_outbuf(@ov, @ob_init[..], @ob_grow[..], out);
-    match out_id > 0 && ok_cp {
-        true -> out_id,
-        _ -> 0
+    transition |tp|::target_is_wasm(target) {
+        true -> {
+            |native|::wasm_begin_program(@mutable wprog, target, |tp|::WASM_KIND_APP);
+            mutable ws: |wasm_lower|::WasmLowerWorkspace;
+            let main_id: u64 = walk_wc(src, target, ts, prog, mt, 1, 0, ir, cs, @mutable wprog, @mutable ws, @mutable body_b[..]);
+            let out_id: u64 = wasm_finish_and_validate_view_ledger(
+                main_id,
+                prog,
+                cs,
+                @mutable wprog,
+                @mutable body_b[..],
+                @mutable data_b[..],
+                @mutable ov,
+                @mutable ob_init[..],
+                @mutable ledger,
+                @mutable ob_grow[..],
+                @mutable scratch_b[..],
+                @mutable core_b[..],
+                @mutable wv,
+                @mutable wb[..]
+            );
+            let ok_cp: bool = copy_growth_view_to_outbuf(@ov, @ob_init[..], @ob_grow[..], out);
+            match out_id > 0 && ok_cp {
+                true -> out_id,
+                _ -> 0
+            }
+        },
+        _ -> {
+            out.ok = false;
+            0
+        }
     }
 
     machine walk_wc(

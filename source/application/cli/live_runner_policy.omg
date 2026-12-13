@@ -13,7 +13,18 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/representations/verify_install.omg as vinst;
+use {compiler_psi_to_native}/representations/verify_provider.omg as vprov;
+use {compiler_psi_to_native}/representations/verify_corresp.omg as vcorr;
+use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/admit.omg as admit00;
+use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/select.omg as sel00;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel01;
+use {compiler_psi_to_native}/pipeline/02_allocate/03_target-operations-to-machine-program/frame.omg as alloc00;
+use {compiler_psi_to_native}/pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc01;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
@@ -28,6 +39,7 @@ use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli/standalone.omg as cli;
+use cli/target_names.omg as tn;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 use cli/build_checks.omg as bchk;
@@ -124,6 +136,196 @@ public machine handle_run(
     }
 }
 
+public machine detect_host_default_target(
+) -> u8
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition |native_provider|::NativeProviderExecution::supported() {
+        true -> |tn|::TGT_LINUX_X86_64,
+        _ -> blocks? probe_host_os()
+    }
+
+    machine probe_host_os(
+    ) -> u8
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let meta_res: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path("." as + |fshost|::Path);
+        transition meta_res {
+            |fs|::MetadataResult::Ok { meta } ->
+                match meta.permissions {
+                    |fs|::Permissions::Posix { mode as _ } -> blocks? detect_posix_target(),
+                    |fs|::Permissions::Readonly { value as _ } -> blocks? detect_windows_target(),
+                    _ -> |tn|::TGT_WINDOWS_X86_64
+                },
+            _ -> |tn|::TGT_WINDOWS_X86_64
+        }
+    }
+
+    machine read_prefix(
+        path: @[u8] in |fshost|::Path,
+        buf: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> {
+                let rd: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, buf, buf.length);
+                let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+                match rd {
+                    |fs|::IoResult::Ok { count } -> count,
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine path_exists(
+        path: @[u8] in |fshost|::Path
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(path);
+        match mr {
+            |fs|::MetadataResult::Ok { meta as _ } -> true,
+            _ -> false
+        }
+    }
+
+    machine detect_windows_target(
+    ) -> u8
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable hdr: [u8; 512];
+        let count: u64 = blocks? read_prefix("C:\\Windows\\System32\\ntdll.dll" as + |fshost|::Path, @mutable hdr[..]);
+        let pe_arch: u8 = parse_pe_arch(@hdr, count);
+        transition pe_arch != |tn|::TGT_NONE {
+            true -> pe_arch,
+            _ ->
+                match blocks? path_exists("C:\\Windows\\SysArm32" as + |fshost|::Path) {
+                    true -> |tn|::TGT_WINDOWS_ARM64,
+                    _ -> |tn|::TGT_WINDOWS_X86_64
+                }
+        }
+    }
+
+    machine parse_pe_arch(
+        hdr: @[u8; 512],
+        count: u64
+    ) -> u8
+        terminates?
+    {
+        transition count >= 64 && count <= 512 && hdr[0] == 77u8 && hdr[1] == 90u8 {
+            true -> check_lfa(hdr, count),
+            _ -> |tn|::TGT_NONE
+        }
+        machine check_lfa(
+            hdr: @[u8; 512],
+            count: u64
+        ) -> u8
+            requires count >= 64, count <= 512
+            terminates?
+        {
+            let lfa: u64 = (hdr[60] as u64) | ((hdr[61] as u64) << 8) | ((hdr[62] as u64) << 16) | ((hdr[63] as u64) << 24);
+            transition lfa >= 64 && lfa <= 506 {
+                true -> check_count_and_read(hdr, count, lfa),
+                _ -> |tn|::TGT_NONE
+            }
+        }
+        machine check_count_and_read(
+            hdr: @[u8; 512],
+            count: u64,
+            lfa: u64
+        ) -> u8
+            requires count >= 64, count <= 512, lfa >= 64, lfa <= 506
+            terminates?
+        {
+            transition lfa + 6 <= count {
+                true -> read_mach(hdr, lfa),
+                _ -> |tn|::TGT_NONE
+            }
+        }
+        machine read_mach(
+            hdr: @[u8; 512],
+            lfa: u64
+        ) -> u8
+            requires lfa >= 64, lfa <= 506
+            terminates?
+        {
+            let mach: u16 = (hdr[lfa + 4] as u16) | ((hdr[lfa + 5] as u16) << 8);
+            match mach {
+                43620u16 -> |tn|::TGT_WINDOWS_ARM64,
+                34404u16 -> |tn|::TGT_WINDOWS_X86_64,
+                _ -> |tn|::TGT_NONE
+            }
+        }
+    }
+
+    machine detect_posix_target(
+    ) -> u8
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable ehdr: [u8; 64];
+        let count: u64 = blocks? read_prefix("/proc/self/exe" as + |fshost|::Path, @mutable ehdr[..]);
+        let elf_arch: u8 = parse_elf_arch(@ehdr, count);
+        transition elf_arch != |tn|::TGT_NONE {
+            true -> elf_arch,
+            _ -> blocks? detect_macos_target()
+        }
+    }
+
+    machine parse_elf_arch(
+        ehdr: @[u8; 64],
+        count: u64
+    ) -> u8
+        terminates?
+    {
+        transition count >= 20 && count <= 64 && ehdr[0] == 127u8 && ehdr[1] == 69u8 && ehdr[2] == 76u8 && ehdr[3] == 70u8 {
+            true -> {
+                let mach: u16 = (ehdr[18] as u16) | ((ehdr[19] as u16) << 8);
+                match mach {
+                    62u16 -> |tn|::TGT_LINUX_X86_64,
+                    183u16 -> |tn|::TGT_LINUX_ARM64,
+                    _ -> |tn|::TGT_NONE
+                }
+            },
+            _ -> |tn|::TGT_NONE
+        }
+    }
+
+    machine detect_macos_target(
+    ) -> u8
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let is_arm64_cache: bool = blocks? path_exists("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e" as + |fshost|::Path)
+            || blocks? path_exists("/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e" as + |fshost|::Path) || blocks? path_exists("/System/Library/dyld/dyld_shared_cache_arm64e" as + |fshost|::Path);
+        let is_x64_cache: bool = !is_arm64_cache && (blocks? path_exists("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h" as + |fshost|::Path)
+            || blocks? path_exists("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64" as + |fshost|::Path) || blocks? path_exists("/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h" as + |fshost|::Path)
+            || blocks? path_exists("/System/Library/dyld/dyld_shared_cache_x86_64h" as + |fshost|::Path) || blocks? path_exists("/System/Library/dyld/dyld_shared_cache_x86_64" as + |fshost|::Path));
+        transition {
+            is_arm64_cache -> |tn|::TGT_MACOS_ARM64,
+            is_x64_cache -> |tn|::TGT_MACOS_X86_64,
+            blocks? path_exists("/System/Library/CoreServices/SystemVersion.plist" as + |fshost|::Path) -> |tn|::TGT_MACOS_ARM64,
+            _ -> |tn|::TGT_LINUX_X86_64
+        }
+    }
+}
+
 public machine handle_build(
     path: @[u8],
     out_path: @[u8],
@@ -138,56 +340,161 @@ public machine handle_build(
     terminates?
 {
     mutable out: |obuf|::OutputBuffer;
-    mutable img: |pe64|::Pe64Image;
     |lr_hlp|::reset_err_state(ts, prog, ir, cs);
-    let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
+    let host_target: u8 = blocks? detect_host_default_target();
+    let main_id: u64 = |cli|::cli_build_emit_code(src, host_target, ts, prog, ir, cs, @mutable out);
     transition main_id > 0 {
-        true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
+        true -> blocks? emit_img(path, out_path, host_target, main_id, @out),
         _ -> |lr_hlp|::report_compiler_fail("build", path, src, "emit", ts, prog, ir, cs)
     }
     machine emit_img(
         path: @[u8],
         out_path: @[u8],
+        host_target: u8,
         main_id: u64,
-        out: @|obuf|::OutputBuffer,
-        img: @mutable |pe64|::Pe64Image
+        out: @|obuf|::OutputBuffer
     )
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
+        transition host_target {
+            |tn|::TGT_LINUX_X86_64 -> blocks? emit_elf64_repl(path, out_path, main_id, out),
+            |tn|::TGT_LINUX_ARM64 -> blocks? emit_elf64_arm64_repl(path, out_path, main_id, out),
+            |tn|::TGT_MACOS_ARM64 -> blocks? emit_macho64_arm64_repl(path, out_path, main_id, out),
+            |tn|::TGT_WINDOWS_X86_64 -> blocks? emit_pe64_repl(path, out_path, main_id, out),
+            |tn|::TGT_WINDOWS_ARM64 -> blocks? emit_pe64_arm64_repl(path, out_path, main_id, out),
+            |tn|::TGT_MACOS_X86_64 -> blocks? emit_macho64_x64_repl(path, out_path, main_id, out),
+            _ -> |lr_hlp|::report_simple_fail("build", path, "target", "unsupported host target")
+        }
+    }
+    machine emit_elf64_repl(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|obuf|::OutputBuffer
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable img: |elf64|::Elf64Image;
+        let ok: bool = |elf64|::emit_elf64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 65792 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> |lr_hlp|::report_simple_fail("build", path, "elf64", "elf64 emission failed")
+        }
+    }
+    machine emit_elf64_arm64_repl(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|obuf|::OutputBuffer
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable img: |elf64_arm64|::Elf64Arm64Image;
+        let ok: bool = |elf64_arm64|::emit_elf64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 65792 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> |lr_hlp|::report_simple_fail("build", path, "elf64_arm64", "elf64_arm64 emission failed")
+        }
+    }
+    machine emit_macho64_arm64_repl(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|obuf|::OutputBuffer
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable img: |macho64_arm64|::MachO64Arm64Image;
+        let ok: bool = |macho64_arm64|::emit_macho64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 81920 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> |lr_hlp|::report_simple_fail("build", path, "macho64_arm64", "macho64_arm64 emission failed")
+        }
+    }
+    machine emit_pe64_repl(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|obuf|::OutputBuffer
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable img: |pe64|::Pe64Image;
+        let pe_ok: bool = |pe64|::emit_pe64(out, main_id, @mutable img);
         transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
-            true -> blocks? check_out_path(path, out_path, img),
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
             _ -> |lr_hlp|::report_simple_fail("build", path, "pe64", "pe64 emission failed")
+        }
+    }
+    machine emit_pe64_arm64_repl(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|obuf|::OutputBuffer
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable img: |pe64_arm64|::Pe64Arm64Image;
+        let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
+        transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> |lr_hlp|::report_simple_fail("build", path, "pe64_arm64", "pe64_arm64 emission failed")
+        }
+    }
+    machine emit_macho64_x64_repl(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|obuf|::OutputBuffer
+    )
+        blocks?
+        reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable img: |macho_c|::MachO64Image;
+        let ok: bool = |macho64_x64|::emit_macho64_x86_64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 81920 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> |lr_hlp|::report_simple_fail("build", path, "macho64_x86_64", "macho64_x86_64 emission failed")
         }
     }
     machine check_out_path(
         path: @[u8],
         out_path: @[u8],
-        img: @|pe64|::Pe64Image
+        data: @[u8]
     )
-        requires img.len <= |pe64|::PE64_IMAGE_SIZE
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition |bytes|::no_nul(out_path) {
-            true -> blocks? write_out(path, out_path, img),
+            true -> blocks? write_out(path, out_path, data),
             _ -> |lr_hlp|::report_simple_fail("build", path, "io_path", "output path contains NUL")
         }
     }
     machine write_out(
         path: @[u8],
         out_path: @[u8],
-        img: @|pe64|::Pe64Image
+        data: @[u8]
     )
-        requires img.len <= |pe64|::PE64_IMAGE_SIZE && |bytes|::no_nul(out_path)
+        requires |bytes|::no_nul(out_path)
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let ok: bool = blocks? |executable_output|::write_image(out_path as + |fshost|::Path, @img.bytes[0..img.len]);
+        let ok: bool = blocks? |executable_output|::write_image(out_path as + |fshost|::Path, data);
         transition ok {
             true -> ok_out(path, out_path),
             _ -> |lr_hlp|::report_simple_fail("build", path, "io_write", "cannot write output file")
@@ -631,14 +938,15 @@ public machine load_build_policies_leaf(
         true -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, 1),
         _ -> {}
     };
-    transition root_ok && !check_write_plans(pool, prog_src, prog, pol, active_target, 0) {
+    let deps_ok: bool = root_ok && pol.ok;
+    transition deps_ok && !check_write_plans(pool, prog_src, prog, pol, active_target, 0) {
         true -> {
             pol.ok = false;
             pol.err_code = 39;
             pol.err_msg_kind = 15;
             false
         },
-        _ -> root_ok
+        _ -> deps_ok
     }
 
     machine check_write_plans(
@@ -690,7 +998,7 @@ public machine load_build_policies_leaf(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition pidx < pool.pkg_count && pidx < 16 {
+        transition pol.ok && pidx < pool.pkg_count && pidx < 16 {
             true -> blocks? step_dp(pool, prog_src, prog, sidx, active_target, ts, pol, pidx),
             _ -> {}
         }
@@ -737,7 +1045,11 @@ public machine load_build_policies_leaf(
             let plen: u64 = |lr_hlp|::join_dir_file(pkg_dir, "build.omg", @mutable pbuf[..]);
             transition plen > 0 && plen <= 512 {
                 true -> blocks? check_dep_nul(@pbuf[0..plen], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {}
+                _ -> {
+                    pol.ok = false;
+                    pol.err_code = 1;
+                    pol.err_msg_kind = 18;
+                }
             }
         }
         machine check_dep_nul(
@@ -756,7 +1068,11 @@ public machine load_build_policies_leaf(
         {
             transition |bytes|::no_nul(bpath) {
                 true -> blocks? do_rd_dep(bpath, owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {}
+                _ -> {
+                    pol.ok = false;
+                    pol.err_code = 1;
+                    pol.err_msg_kind = 2;
+                }
             }
         }
         machine do_rd_dep(
@@ -780,9 +1096,21 @@ public machine load_build_policies_leaf(
                 |fs|::IoResult::Ok { count } ->
                     match count <= |lr_hlp|::CLI_SRC_CAP {
                         true -> parse_dep_build(@b_buf[0..count], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                        _ -> {}
+                        _ -> {
+                            pol.ok = false;
+                            pol.err_code = 1;
+                            pol.err_msg_kind = 4;
+                        }
                     },
-                _ -> {}
+                |fs|::IoResult::Error { kind } ->
+                    match kind {
+                        |fs|::ErrorKind::NotFound -> {},
+                        _ -> {
+                            pol.ok = false;
+                            pol.err_code = 1;
+                            pol.err_msg_kind = 3;
+                        }
+                    }
             };
         }
         machine parse_dep_build(
@@ -806,7 +1134,19 @@ public machine load_build_policies_leaf(
                     cfg.owner_pkg_id = owner_pkg;
                     apply_dep_cfg(bsrc, @cfg, prog_src, prog, sidx, active_target, pol);
                 },
-                _ -> {}
+                _ -> {
+                    pol.ok = false;
+                    pol.err_code = match cfg.err_code != 0 {
+                        true -> cfg.err_code,
+                        _ -> 1
+                    };
+                    pol.err_pos = cfg.err_pos;
+                    pol.err_msg_kind = match {
+                        cfg.unsafe_parent_rejected -> 5,
+                        cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED -> 6,
+                        _ -> 18
+                    };
+                }
             };
         }
         machine apply_dep_cfg(
@@ -823,8 +1163,9 @@ public machine load_build_policies_leaf(
             mutable dep_svc: u64 = 0;
             mutable dep_std: u64 = 0;
             mutable dep_t: |sa_cor|::ExclTargetList;
+            |cli|::reset_excl_target_list(@mutable dep_t);
             mutable dep_pos: u64 = 0;
-            let _rc: u8 = |cli|::resolve_build_policies_with_prog_ex(
+            let dep_rc: u8 = |cli|::resolve_build_policies_with_prog_ex(
                 bsrc,
                 cfg,
                 prog_src,
@@ -837,6 +1178,23 @@ public machine load_build_policies_leaf(
                 @mutable dep_t,
                 @mutable dep_pos
             );
+            match dep_rc != 0 {
+                true -> {
+                    pol.ok = false;
+                    pol.err_code = dep_rc;
+                    pol.err_pos = dep_pos;
+                    pol.err_msg_kind = 18;
+                },
+                _ -> {}
+            };
+            match dep_t.overflowed {
+                true -> {
+                    pol.ok = false;
+                    pol.err_code = |arena|::CHK_BEHAVIOR_EXCLUDED;
+                    pol.err_msg_kind = 19;
+                },
+                _ -> {}
+            };
             match cfg.nat_bind_count > 0 {
                 true ->
                     |bchk|::pol_resolve_all_nat(
@@ -1360,7 +1718,15 @@ public machine load_build_policies_leaf(
                     pol.unqual_unsafe_mask = pol.unqual_unsafe_mask | |cli|::cli_cfg_unqual_unsafe_mask(cfg);
                     pol.excl_svc_mask = step_svc_mask;
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;
-                    merge_excl_targets(@mutable pol.excl_targets, @step_targets, 0);
+                    let merge_ok: bool = merge_excl_targets(@mutable pol.excl_targets, @step_targets, 0);
+                    match !merge_ok || step_targets.overflowed {
+                        true -> {
+                            pol.ok = false;
+                            pol.err_code = |arena|::CHK_BEHAVIOR_EXCLUDED;
+                            pol.err_msg_kind = 19;
+                        },
+                        _ -> {}
+                    };
                     match rc == 0 && cfg.nat_bind_count > 0 {
                         true ->
                             |bchk|::pol_resolve_all_nat(
@@ -1387,6 +1753,7 @@ public machine load_build_policies_leaf(
             };
             transition {
                 rc != 0 -> record_rc_err(rc, pol),
+                !pol.ok -> false,
                 cyc_bad -> {
                     pol.ok = false;
                     pol.err_code = 141;
@@ -1448,27 +1815,40 @@ public machine load_build_policies_leaf(
             dst: @mutable |sa_cor|::ExclTargetList,
             src_t: @|sa_cor|::ExclTargetList,
             k: u64
-        )
+        ) -> bool
             terminates?
         {
-            transition k < src_t.count && k < 16 {
-                true -> step_m(dst, src_t, k),
-                _ -> {}
+            transition {
+                src_t.overflowed || dst.overflowed -> {
+                    dst.overflowed = true;
+                    false
+                },
+                k < src_t.count && k < 16 -> step_m(dst, src_t, k),
+                k < src_t.count -> {
+                    dst.overflowed = true;
+                    false
+                },
+                _ -> true
             }
             machine step_m(
                 dst: @mutable |sa_cor|::ExclTargetList,
                 src_t: @|sa_cor|::ExclTargetList,
                 k: u64
-            )
+            ) -> bool
                 requires k < 16
                 terminates?
             {
                 let c: u64 = dst.count;
-                match c < 16 {
-                    true -> write_m(dst, src_t, k, c),
-                    _ -> {}
-                };
-                merge_excl_targets(dst, src_t, k + 1);
+                transition c < 16 {
+                    true -> {
+                        write_m(dst, src_t, k, c);
+                        merge_excl_targets(dst, src_t, k + 1)
+                    },
+                    _ -> {
+                        dst.overflowed = true;
+                        false
+                    }
+                }
             }
             machine write_m(
                 dst: @mutable |sa_cor|::ExclTargetList,
@@ -1697,9 +2077,11 @@ public machine os_exec_psi_module_with_host(
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
+    let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("run", path, plan);
     let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
     let is_batch: bool = plan.batch_inputs_len > 0;
     transition {
+        flag_rc != 0 -> flag_rc,
         pm.has_native_provider_calls && (is_batch || (plan.target != |cli|::TGT_NONE && plan.target != |cli|::TGT_LINUX_X86_64) || !|native_provider|::can_run_native_calls(pm)) -> {
             |lr_hlp|::report_err_simple("run", path, "Build-selected native provider has no installed Psi adapter for this calling shape");
             1
@@ -2068,6 +2450,10 @@ public machine os_publish_loaded_psi(
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
+    cs.floor_only_mode = match pol.floor_only {
+        true -> 1u8,
+        _ -> 0u8
+    };
     let ok0: bool = match pool.publication {
         |pl_pool|::PublicationStatus::Ready ->
             |cli|::cli_publish_loaded_psi(
@@ -2308,523 +2694,728 @@ public machine os_handle_build_loaded_deferred(
 {
     let src: @[u8] = @pool.buf[0..pool.len];
     let eff_target: u8 = match target == |cli|::TGT_NONE {
-        true -> |cli|::TGT_WINDOWS_X86_64,
+        true -> blocks? detect_host_default_target(),
         _ -> target
     };
-    pol.prov.active_target = eff_target;
-    mutable ir: |psi|::TerminalMachine;
-    mutable cs: |cst|::CheckState;
-    mutable ef: |sa_cor|::ExclFacts;
-    mutable out: |obuf|::OutputBuffer;
-    ir.ok = true;
-    ir.err_kind = 0;
-    ir.err_pos = 0;
-    cs.ok = true;
-    cs.err_kind = 0;
-    cs.err_pos = 0;
-    let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked_scoped(
-        src,
-        entry_fid,
-        entry_name_s,
-        entry_name_l,
-        eff_target,
-        disable_opt_mask,
-        deferred,
-        0,
-        ts,
-        prog,
-        @pol.prov,
-        @mutable ef,
-        @mutable ir,
-        @mutable cs,
-        @mutable out
-    );
-    let excl_rc: u8 = match main_id0 > 0 {
-        true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
-        _ -> 0
-    };
-    match excl_rc != 0 {
+    let is_wasm: bool = |tn|::target_is_wasm(eff_target);
+    let is_uefi: bool = |tn|::target_is_uefi(eff_target);
+    let target_supported: bool = !is_uefi && (|tn|::target_is_hosted(eff_target) || is_wasm);
+    transition !target_supported {
         true -> {
-            cs.ok = false;
-            cs.err_kind = excl_rc;
-            cs.err_pos = pol.err_pos;
+            |lr_hlp|::report_err_simple("build", path, "unsupported target");
+            1
         },
-        _ -> {}
-    };
-    let main_id: u64 = match excl_rc == 0 {
-        true -> main_id0,
-        _ -> 0
-    };
-    pol.elf_imports.spec.call_patch_count = 0;
-    let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.import_count > 0 {
-        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, prog, 0),
-        false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
-    };
-    let missing_table_issuer: bool = main_id > 0 && pol.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
-    let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
-            pol,
+        _ ->
+            blocks? build_supported_target(
+                path,
+                out_path,
+                pool,
+                src,
+                entry_fid,
+                entry_name_s,
+                entry_name_l,
+                eff_target,
+                is_wasm,
+                disable_opt_mask,
+                validator_mask,
+                deferred,
+                pol,
+                ts,
+                prog,
+                publication
+            )
+    }
+    machine build_supported_target(
+        path: @[u8],
+        out_path: @[u8],
+        pool: @|pl_pool|::ProjectPool,
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        eff_target: u8,
+        is_wasm: bool,
+        disable_opt_mask: u64,
+        validator_mask: u64,
+        deferred: @[bool; 4096],
+        pol: @mutable |lr_hlp|::BuildPolicyState,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        publication: @mutable |build_report|::NativePublication
+    ) -> i32
+        requires pool.len <= |pl_pool|::POOL_CAP
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        pol.prov.active_target = eff_target;
+        mutable ir: |psi|::TerminalMachine;
+        mutable cs: |cst|::CheckState;
+        mutable ef: |sa_cor|::ExclFacts;
+        mutable out: |obuf|::OutputBuffer;
+        ir.ok = true;
+        ir.err_kind = 0;
+        ir.err_pos = 0;
+        cs.ok = true;
+        cs.err_kind = 0;
+        cs.err_pos = 0;
+        cs.floor_only_mode = match pol.floor_only {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked_scoped(
+            src,
+            entry_fid,
+            entry_name_s,
+            entry_name_l,
+            eff_target,
+            disable_opt_mask,
+            deferred,
+            0,
+            ts,
             prog,
-            @mutable out,
-            0
-        )) {
-        true -> |native|::finish_program(eff_target, main_id, @mutable out),
-        _ -> 0
-    };
-    // The same pre-optimization authority facts used by Build exclusions
-    // cover every checked direct body. Foreign and unresolved providers
-    // cannot establish the absence of a process exit.
-    publication.target = eff_target;
-    publication.process_exit = match {
-        (ef.any_direct_std_reach & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> |build_report|::POSSIBLE,
-        ef.any_unbound || pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0 || out.has_dll_import != 0 || |cli|::target_is_wasm(eff_target) ->
-            |build_report|::UNKNOWN,
-        _ -> |build_report|::EXCLUDED
-    };
-    transition {
-        linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
-            blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.elf_imports.spec),
-        linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
-        missing_table_issuer -> {
+            @pol.prov,
+            @mutable ef,
+            @mutable ir,
+            @mutable cs,
+            @mutable out
+        );
+        let excl_rc: u8 = match main_id0 > 0 {
+            true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
+            _ -> 0
+        };
+        match excl_rc != 0 {
+            true -> {
+                cs.ok = false;
+                cs.err_kind = excl_rc;
+                cs.err_pos = pol.err_pos;
+            },
+            _ -> {}
+        };
+        let main_id: u64 = match excl_rc == 0 {
+            true -> main_id0,
+            _ -> 0
+        };
+        pol.elf_imports.spec.call_patch_count = 0;
+        let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.import_count > 0 {
+            true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, prog, 0),
+            false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
+        };
+        let missing_table_issuer: bool = main_id > 0 && pol.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
+        let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
+                pol,
+                prog,
+                @mutable out,
+                0
+            )) {
+            true ->
+                match {
+                    |tn|::target_is_uefi(eff_target) -> 0,
+                    |tn|::target_is_wasm(eff_target) -> main_id,
+                    |tn|::target_is_hosted(eff_target) -> |native|::finish_program(eff_target, main_id, @mutable out),
+                    _ -> 0
+                },
+            _ -> 0
+        };
+        // The same pre-optimization authority facts used by Build exclusions
+        // cover every checked direct body. Foreign and unresolved providers
+        // cannot establish the absence of a process exit.
+        publication.target = eff_target;
+        publication.process_exit = match {
+            (ef.any_direct_std_reach & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> |build_report|::POSSIBLE,
+            ef.any_unbound || pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0 || out.has_dll_import != 0 || |tn|::target_is_wasm(eff_target) ->
+                |build_report|::UNKNOWN,
+            _ -> |build_report|::EXCLUDED
+        };
+        transition {
+            linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
+                blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, prog, @ir, @cs, @out, @pol.elf_imports.spec),
+            linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, prog, @ir, @cs, @out),
+            missing_table_issuer -> {
+                |stderr_svc|::ErrorConsole::write("error: build ");
+                |stderr_svc|::ErrorConsole::write(path);
+                |stderr_svc|::ErrorConsole::write_line(" (err=65, stage=check, pos=0): native function table needs provenance from an admitted foreign issuer");
+                1
+            },
+            imports.refused_issuer_decl > 0 && imports.refused_issuer_decl < |arena|::MAX_DECLS -> {
+                report_result_issuer_refusal(path, src, prog, imports.refused_issuer_decl);
+                1
+            },
+            main_id > 0 -> {
+                |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
+                1
+            },
+            _ -> {
+                |lr_hlp|::report_project_failure("build", path, "emit", pool, ts, prog, @ir, @cs);
+                1
+            }
+        }
+        machine bind_linux_syscalls(
+            policy: @|lr_hlp|::BuildPolicyState,
+            program: @|pops|::ProgramArena,
+            output: @mutable |obuf|::OutputBuffer,
+            binding: u64
+        ) -> bool
+            requires binding <= 32
+            terminates by 32 - binding
+        {
+            transition {
+                binding >= policy.nat_ffi_count -> true,
+                binding < 32 && (policy.nat_ffi_sym[binding] != |sa_cor|::NAT_BIND_WRITE_SYSCALL || |emit|::bind_linux_write(output, program, policy.nat_ffi_req_did[binding], 0)) ->
+                    bind_linux_syscalls(policy, program, output, binding + 1),
+                _ -> false
+            }
+        }
+        // Only reached field calls require issuer evidence. Resolve the retained
+        // binding on the original requirement even for a specialized call.
+        machine unissued_table_call(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            pol: @|lr_hlp|::BuildPolicyState,
+            out: @|obuf|::OutputBuffer,
+            index: u64
+        ) -> bool
+            terminates?
+        {
+            transition index < out.fixup_count && index < |obuf|::OUT_MAX_FIXUPS {
+                true -> {
+                    let fixup: |obuf|::Fixup = out.fixups[index];
+                    let requirement: u64 = |pops|::foreign_binding_requirement(prog, fixup.target_id as u64);
+                    transition fixup.kind == |obuf|::FIXUP_CALL && requirement > 0 && requirement < |arena|::MAX_DECLS && field_dispatch(pol, requirement, 0)
+                            && bare_table(src, prog, prog.decls[requirement], 0) {
+                        true -> true,
+                        _ -> unissued_table_call(src, prog, pol, out, index + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine field_dispatch(
+            pol: @|lr_hlp|::BuildPolicyState,
+            requirement: u64,
+            index: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                index >= pol.nat_ffi_count || index >= 32 -> false,
+                pol.nat_ffi_req_did[index] == requirement -> {
+                    pol.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD
+                },
+                _ -> field_dispatch(pol, requirement, index + 1)
+            }
+        }
+
+        machine bare_table(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            declaration: |ptab|::Decl,
+            index: u64
+        ) -> bool
+            terminates?
+        {
+            let first: u64 = declaration.first_param;
+            transition index < declaration.param_count && first < |arena|::MAX_PARAMS && index < |arena|::MAX_PARAMS - first {
+                true -> {
+                    let parameter: |ptab|::Param = prog.params[first + index];
+                    let start: u64 = parameter.type_start;
+                    let length: u64 = parameter.type_len;
+                    let record: u64 = match length > 1 && start < src.length && length <= src.length - start && src[start] == 64 {
+                        true -> |arena|::lookup_decl_scoped(src, prog, 0, declaration.file_id, |arena|::DECL_DATA, false, start + 1, length - 1),
+                        _ -> 0
+                    };
+                    transition record > 0 && record < |arena|::MAX_DECLS && prog.decls[record].member_count > 0 {
+                        true -> true,
+                        _ -> bare_table(src, prog, declaration, index + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine report_result_issuer_refusal(
+            path: @[u8],
+            source: @[u8],
+            program: @|pops|::ProgramArena,
+            requirement: u64
+        )
+            requires requirement < |arena|::MAX_DECLS
+            reaches |process_authority|::StandardError
+            terminates?
+        {
+            let declaration: |ptab|::Decl = program.decls[requirement];
             |stderr_svc|::ErrorConsole::write("error: build ");
             |stderr_svc|::ErrorConsole::write(path);
-            |stderr_svc|::ErrorConsole::write_line(" (err=65, stage=check, pos=0): native function table needs provenance from an admitted foreign issuer");
-            1
-        },
-        imports.refused_issuer_decl > 0 && imports.refused_issuer_decl < |arena|::MAX_DECLS -> {
-            report_result_issuer_refusal(path, src, prog, imports.refused_issuer_decl);
-            1
-        },
-        main_id > 0 -> {
-            |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
-            1
-        },
-        _ -> {
-            |lr_hlp|::report_project_failure("build", path, "emit", pool, ts, prog, @ir, @cs);
-            1
+            |stderr_svc|::ErrorConsole::write(" (err=65, stage=check, pos=0): native provider for `");
+            match declaration.parent_decl > 0 && declaration.parent_decl < |arena|::MAX_DECLS {
+                true -> {
+                    let parent: |ptab|::Decl = program.decls[declaration.parent_decl];
+                    write_requirement_name(source, parent);
+                    |stderr_svc|::ErrorConsole::write("::");
+                },
+                false -> {}
+            };
+            write_requirement_name(source, declaration);
+            |stderr_svc|::ErrorConsole::write_line("` cannot establish result provenance owned by another issuer; a checked provider must return the qualified value");
         }
-    }
-    machine bind_linux_syscalls(
-        policy: @|lr_hlp|::BuildPolicyState,
-        program: @|pops|::ProgramArena,
-        output: @mutable |obuf|::OutputBuffer,
-        binding: u64
-    ) -> bool
-        requires binding <= 32
-        terminates by 32 - binding
-    {
-        transition {
-            binding >= policy.nat_ffi_count -> true,
-            binding < 32 && (policy.nat_ffi_sym[binding] != |sa_cor|::NAT_BIND_WRITE_SYSCALL || |emit|::bind_linux_write(output, program, policy.nat_ffi_req_did[binding], 0)) ->
-                bind_linux_syscalls(policy, program, output, binding + 1),
-            _ -> false
-        }
-    }
-    // Only reached field calls require issuer evidence. Resolve the retained
-    // binding on the original requirement even for a specialized call.
-    machine unissued_table_call(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        pol: @|lr_hlp|::BuildPolicyState,
-        out: @|obuf|::OutputBuffer,
-        index: u64
-    ) -> bool
-        terminates?
-    {
-        transition index < out.fixup_count && index < |obuf|::OUT_MAX_FIXUPS {
-            true -> {
-                let fixup: |obuf|::Fixup = out.fixups[index];
-                let requirement: u64 = |pops|::foreign_binding_requirement(prog, fixup.target_id as u64);
-                transition fixup.kind == |obuf|::FIXUP_CALL && requirement > 0 && requirement < |arena|::MAX_DECLS && field_dispatch(pol, requirement, 0)
-                        && bare_table(src, prog, prog.decls[requirement], 0) {
-                    true -> true,
-                    _ -> unissued_table_call(src, prog, pol, out, index + 1)
-                }
-            },
-            _ -> false
-        }
-    }
 
-    machine field_dispatch(
-        pol: @|lr_hlp|::BuildPolicyState,
-        requirement: u64,
-        index: u64
-    ) -> bool
-        terminates?
-    {
-        transition {
-            index >= pol.nat_ffi_count || index >= 32 -> false,
-            pol.nat_ffi_req_did[index] == requirement -> {
-                pol.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD
-            },
-            _ -> field_dispatch(pol, requirement, index + 1)
+        machine write_requirement_name(
+            source: @[u8],
+            declaration: |ptab|::Decl
+        )
+            reaches |process_authority|::StandardError
+            terminates?
+        {
+            let name_start: u64 = declaration.name_start;
+            let name_length: u64 = declaration.name_len;
+            match name_start <= source.length && name_length <= source.length - name_start {
+                true -> |stderr_svc|::ErrorConsole::write(@source[name_start..name_start + name_length]),
+                false -> {}
+            };
         }
-    }
 
-    machine bare_table(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        declaration: |ptab|::Decl,
-        index: u64
-    ) -> bool
-        terminates?
-    {
-        let first: u64 = declaration.first_param;
-        transition index < declaration.param_count && first < |arena|::MAX_PARAMS && index < |arena|::MAX_PARAMS - first {
-            true -> {
-                let parameter: |ptab|::Param = prog.params[first + index];
-                let start: u64 = parameter.type_start;
-                let length: u64 = parameter.type_len;
-                let record: u64 = match length > 1 && start < src.length && length <= src.length - start && src[start] == 64 {
-                    true -> |arena|::lookup_decl_scoped(src, prog, 0, declaration.file_id, |arena|::DECL_DATA, false, start + 1, length - 1),
-                    _ -> 0
-                };
-                transition record > 0 && record < |arena|::MAX_DECLS && prog.decls[record].member_count > 0 {
-                    true -> true,
-                    _ -> bare_table(src, prog, declaration, index + 1)
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine report_result_issuer_refusal(
-        path: @[u8],
-        source: @[u8],
-        program: @|pops|::ProgramArena,
-        requirement: u64
-    )
-        requires requirement < |arena|::MAX_DECLS
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        let declaration: |ptab|::Decl = program.decls[requirement];
-        |stderr_svc|::ErrorConsole::write("error: build ");
-        |stderr_svc|::ErrorConsole::write(path);
-        |stderr_svc|::ErrorConsole::write(" (err=65, stage=check, pos=0): native provider for `");
-        match declaration.parent_decl > 0 && declaration.parent_decl < |arena|::MAX_DECLS {
-            true -> {
-                let parent: |ptab|::Decl = program.decls[declaration.parent_decl];
-                write_requirement_name(source, parent);
-                |stderr_svc|::ErrorConsole::write("::");
-            },
-            false -> {}
-        };
-        write_requirement_name(source, declaration);
-        |stderr_svc|::ErrorConsole::write_line("` cannot establish result provenance owned by another issuer; a checked provider must return the qualified value");
-    }
-
-    machine write_requirement_name(
-        source: @[u8],
-        declaration: |ptab|::Decl
-    )
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        let name_start: u64 = declaration.name_start;
-        let name_length: u64 = declaration.name_len;
-        match name_start <= source.length && name_length <= source.length - name_start {
-            true -> |stderr_svc|::ErrorConsole::write(@source[name_start..name_start + name_length]),
-            false -> {}
-        };
-    }
-
-    machine emit_dynamic_elf64(
-        target: u8,
-        validators: u64,
-        path: @[u8],
-        out_path: @[u8],
-        entry: u64,
-        out: @|obuf|::OutputBuffer,
-        imports: @|elf64|::ElfLinkSpec
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        transition entry < 4096 && out.decl_emitted[entry] == 1 && |obuf|::progress_entry_matches(out, entry) {
-            true -> blocks? write_dynamic_elf64(target, validators, path, out_path, out.decl_offsets[entry], out, imports),
-            _ -> 1
-        }
-    }
-    machine write_dynamic_elf64(
-        target: u8,
-        validators: u64,
-        path: @[u8],
-        out_path: @[u8],
-        entry_offset: u64,
-        out: @|obuf|::OutputBuffer,
-        imports: @|elf64|::ElfLinkSpec
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable bytes: [u8; 131072];
-        mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 131072, 0);
-        let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(imports, @out.bytes[..], out.len, entry_offset, @mutable view, @mutable bytes[..]);
-        transition layout.ok && view.ok && view.len <= 131072 {
-            true -> blocks? validate_and_write(target, validators, path, out_path, @bytes[0..view.len]),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "dynamic ELF emission failed");
-                1
-            }
-        }
-    }
-
-    machine dispatch_img(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        transition eff_target {
-            1 -> blocks? emit_elf64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
-            2 -> blocks? emit_elf64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
-            3 -> blocks? emit_macho64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
-            4 -> blocks? emit_pe64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
-            5 -> blocks? emit_pe64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
-            6 -> blocks? emit_macho64_x86_64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "unsupported target");
-                1
-            }
-        }
-    }
-    machine emit_elf64_leaf(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable img: |elf64|::Elf64Image;
-        let ok: bool = |elf64|::emit_elf64(out, main_id, @mutable img);
-        transition ok && img.ok && img.len <= 65792 {
-            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "elf64 emission failed");
-                1
-            }
-        }
-    }
-    machine emit_elf64_arm64_leaf(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable img: |elf64_arm64|::Elf64Arm64Image;
-        let ok: bool = |elf64_arm64|::emit_elf64_arm64(out, main_id, @mutable img);
-        transition ok && img.ok && img.len <= 65792 {
-            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "elf64_arm64 emission failed");
-                1
-            }
-        }
-    }
-    machine emit_macho64_arm64_leaf(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable img: |macho64_arm64|::MachO64Arm64Image;
-        let ok: bool = |macho64_arm64|::emit_macho64_arm64(out, main_id, @mutable img);
-        transition ok && img.ok && img.len <= 81920 {
-            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "macho64_arm64 emission failed");
-                1
-            }
-        }
-    }
-    machine emit_macho64_x86_64_leaf(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable img: |macho_c|::MachO64Image;
-        let ok: bool = |macho64_x64|::emit_macho64_x86_64(out, main_id, @mutable img);
-        transition ok && img.ok && img.len <= 81920 {
-            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "macho64_x86_64 emission failed");
-                1
-            }
-        }
-    }
-    machine emit_pe64_leaf(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable img: |pe64|::Pe64Image;
-        transition out.has_dll_import != 0 || out.len > |pe64|::CLASSIC_CODE_CAP {
-            true -> blocks? emit_pe64_linked(eff_target, validator_mask, path, out_path, main_id, out),
-            _ -> blocks? emit_pe64_classic(eff_target, validator_mask, path, out_path, main_id, out, @mutable img)
-        }
-        machine emit_pe64_classic(
-            eff_target: u8,
-            validator_mask: u64,
+        machine emit_dynamic_elf64(
+            target: u8,
+            validators: u64,
             path: @[u8],
             out_path: @[u8],
-            main_id: u64,
+            entry: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
             out: @|obuf|::OutputBuffer,
-            img: @mutable |pe64|::Pe64Image
+            imports: @|elf64|::ElfLinkSpec
         ) -> i32
             blocks?
             reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
-            transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
-                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
+            transition entry < 4096 && out.decl_emitted[entry] == 1 && |obuf|::progress_entry_matches(out, entry) {
+                true -> blocks? write_dynamic_elf64(target, validators, path, out_path, out.decl_offsets[entry], prog, ir, cs, out, imports),
+                _ -> 1
+            }
+        }
+        machine write_dynamic_elf64(
+            target: u8,
+            validators: u64,
+            path: @[u8],
+            out_path: @[u8],
+            entry_offset: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer,
+            imports: @|elf64|::ElfLinkSpec
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable bytes: [u8; 131072];
+            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 131072, 0);
+            let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(
+                imports,
+                @out.bytes[..],
+                out.len,
+                entry_offset,
+                @mutable view,
+                @mutable bytes[..]
+            );
+            transition layout.ok && view.ok && view.len <= 131072 {
+                true -> blocks? validate_and_write(target, validators, path, out_path, @bytes[0..view.len], prog, ir, cs, out),
                 _ -> {
-                    |lr_hlp|::report_err_simple("build", path, "pe64 emission failed");
+                    |lr_hlp|::report_err_simple("build", path, "dynamic ELF emission failed");
                     1
                 }
             }
         }
-        machine emit_pe64_linked(
+
+        machine dispatch_img(
             eff_target: u8,
             validator_mask: u64,
             path: @[u8],
             out_path: @[u8],
             main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
             out: @|obuf|::OutputBuffer
         ) -> i32
             blocks?
             reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            mutable bytes: [u8; 147456];
-            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 147456, 0);
-            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable bytes[..]);
-            transition lay.ok && view.ok && view.len <= 147456 {
-                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @bytes[0..view.len]),
+            transition {
+                |tn|::target_is_uefi(eff_target) -> {
+                    |lr_hlp|::report_err_simple("build", path, "unsupported target");
+                    1
+                },
+                eff_target == |tn|::TGT_LINUX_X86_64 -> blocks? emit_elf64_leaf(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                eff_target == |tn|::TGT_LINUX_ARM64 -> blocks? emit_elf64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                eff_target == |tn|::TGT_MACOS_ARM64 -> blocks? emit_macho64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                eff_target == |tn|::TGT_WINDOWS_X86_64 -> blocks? emit_pe64_leaf(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                eff_target == |tn|::TGT_WINDOWS_ARM64 -> blocks? emit_pe64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                eff_target == |tn|::TGT_MACOS_X86_64 -> blocks? emit_macho64_x86_64_leaf(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                |tn|::target_is_wasm(eff_target) -> blocks? emit_wasm_leaf(eff_target, validator_mask, path, out_path, prog, ir, cs, out),
                 _ -> {
-                    |lr_hlp|::report_err_simple("build", path, "pe64 linked image emission failed");
+                    |lr_hlp|::report_err_simple("build", path, "unsupported target");
                     1
                 }
             }
         }
-    }
-    machine emit_pe64_arm64_leaf(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        main_id: u64,
-        out: @|obuf|::OutputBuffer
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        mutable img: |pe64_arm64|::Pe64Arm64Image;
-        let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
-        transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
-            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "pe64_arm64 emission failed");
-                1
+        machine emit_wasm_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            transition out.ok && out.len > 0 && out.len <= 65536 {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @out.bytes[0..out.len], prog, ir, cs, out),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "wasm image emission failed");
+                    1
+                }
             }
         }
-    }
-    machine validate_and_write(
-        eff_target: u8,
-        validator_mask: u64,
-        path: @[u8],
-        out_path: @[u8],
-        data: @[u8]
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let v_err: u8 = match validator_mask != 0 {
-            true -> |ov|::run_backend_validators(eff_target, data, validator_mask),
-            _ -> 0
-        };
-        transition v_err != 0 {
-            true -> {
-                |lr_hlp|::report_err_simple("build", out_path, "backend validator failed");
-                1
-            },
-            _ -> blocks? check_out_path(path, out_path, data)
-        }
-    }
-    machine check_out_path(
-        path: @[u8],
-        out_path: @[u8],
-        data: @[u8]
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        transition |bytes|::no_nul(out_path) {
-            true -> blocks? write_out(path, out_path, data),
-            _ -> {
-                |lr_hlp|::report_err_simple("build", path, "output path contains NUL");
-                1
+        machine emit_elf64_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable img: |elf64|::Elf64Image;
+            let ok: bool = |elf64|::emit_elf64(out, main_id, @mutable img);
+            transition ok && img.ok && img.len <= 65792 {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len], prog, ir, cs, out),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "elf64 emission failed");
+                    1
+                }
             }
         }
-    }
-    machine write_out(
-        path: @[u8],
-        out_path: @[u8],
-        data: @[u8]
-    ) -> i32
-        requires |bytes|::no_nul(out_path)
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let ok: bool = blocks? |executable_output|::write_image(out_path as + |fshost|::Path, data);
-        transition ok {
-            true -> 0,
-            _ -> {
-                |lr_hlp|::report_err_simple("build", out_path, "cannot write output file");
-                1
+        machine emit_elf64_arm64_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable img: |elf64_arm64|::Elf64Arm64Image;
+            let ok: bool = |elf64_arm64|::emit_elf64_arm64(out, main_id, @mutable img);
+            transition ok && img.ok && img.len <= 65792 {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len], prog, ir, cs, out),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "elf64_arm64 emission failed");
+                    1
+                }
+            }
+        }
+        machine emit_macho64_arm64_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable img: |macho64_arm64|::MachO64Arm64Image;
+            let ok: bool = |macho64_arm64|::emit_macho64_arm64(out, main_id, @mutable img);
+            transition ok && img.ok && img.len <= 81920 {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len], prog, ir, cs, out),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "macho64_arm64 emission failed");
+                    1
+                }
+            }
+        }
+        machine emit_macho64_x86_64_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable img: |macho_c|::MachO64Image;
+            let ok: bool = |macho64_x64|::emit_macho64_x86_64(out, main_id, @mutable img);
+            transition ok && img.ok && img.len <= 81920 {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len], prog, ir, cs, out),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "macho64_x86_64 emission failed");
+                    1
+                }
+            }
+        }
+        machine emit_pe64_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable img: |pe64|::Pe64Image;
+            transition out.has_dll_import != 0 || out.len > |pe64|::CLASSIC_CODE_CAP {
+                true -> blocks? emit_pe64_linked(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out),
+                _ -> blocks? emit_pe64_classic(eff_target, validator_mask, path, out_path, main_id, prog, ir, cs, out, @mutable img)
+            }
+            machine emit_pe64_classic(
+                eff_target: u8,
+                validator_mask: u64,
+                path: @[u8],
+                out_path: @[u8],
+                main_id: u64,
+                prog: @|pops|::ProgramArena,
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                out: @|obuf|::OutputBuffer,
+                img: @mutable |pe64|::Pe64Image
+            ) -> i32
+                blocks?
+                reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+                terminates?
+            {
+                let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
+                transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
+                    true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len], prog, ir, cs, out),
+                    _ -> {
+                        |lr_hlp|::report_err_simple("build", path, "pe64 emission failed");
+                        1
+                    }
+                }
+            }
+            machine emit_pe64_linked(
+                eff_target: u8,
+                validator_mask: u64,
+                path: @[u8],
+                out_path: @[u8],
+                main_id: u64,
+                prog: @|pops|::ProgramArena,
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                out: @|obuf|::OutputBuffer
+            ) -> i32
+                blocks?
+                reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+                terminates?
+            {
+                mutable bytes: [u8; 147456];
+                mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 147456, 0);
+                let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable bytes[..]);
+                transition lay.ok && view.ok && view.len <= 147456 {
+                    true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @bytes[0..view.len], prog, ir, cs, out),
+                    _ -> {
+                        |lr_hlp|::report_err_simple("build", path, "pe64 linked image emission failed");
+                        1
+                    }
+                }
+            }
+        }
+        machine emit_pe64_arm64_leaf(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable img: |pe64_arm64|::Pe64Arm64Image;
+            let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
+            transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len], prog, ir, cs, out),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "pe64_arm64 emission failed");
+                    1
+                }
+            }
+        }
+        machine validate_wasm_image(
+            eff_target: u8,
+            data: @[u8],
+            validator_mask: u64
+        ) -> u8
+            terminates?
+        {
+            let unknown_or_unprovided: u64 = validator_mask & (~|ov|::VAL_PUBLISHED_OBJECT);
+            transition unknown_or_unprovided != 0 {
+                true -> |cst|::CHK_OBJ_HEADER,
+                _ -> {
+                    let wv: |wasm_val|::WasmValidateResult = |wasm_val|::validate_wasm_image_for_target(eff_target, data, data.length);
+                    match wv.ok {
+                        true -> |cst|::CHK_OK,
+                        _ -> |cst|::CHK_OBJ_HEADER
+                    }
+                }
+            }
+        }
+        machine validate_hosted_with_body(
+            eff_target: u8,
+            data: @[u8],
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer,
+            validator_mask: u64
+        ) -> u8
+            terminates?
+        {
+            let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(eff_target, prog, ir, cs);
+            mutable plan: |ra|::RegAllocPlan;
+            let sel0: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, prog, ir, @mutable plan.selected);
+            let sel1: |tp|::TargetOpSummary = |sel01|::optimize_target_operations(sel0, false);
+            let alloc0: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, @mutable plan);
+            let alloc1: |tp|::MachineBodySummary = |alloc01|::optimize_machine_body(alloc0, false);
+            mutable inst_t: |vinst|::InstallHandlerTable;
+            mutable prov_r: |vprov|::ProviderAdmissionReq;
+            mutable corr_t: |vcorr|::CorrespTable;
+            let rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_body(
+                eff_target,
+                data,
+                data.length,
+                prog,
+                ir,
+                hdr,
+                @plan,
+                out,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                validator_mask
+            );
+            transition hdr.ok && sel1.ok && sel1.corresp_ok && alloc1.ok && alloc1.fixed_frame_ok && rep.ok {
+                true -> |cst|::CHK_OK,
+                _ ->
+                    match rep.err_code != |cst|::CHK_OK {
+                        true -> rep.err_code,
+                        _ -> |cst|::CHK_OBJ_HEADER
+                    }
+            }
+        }
+        machine validate_and_write(
+            eff_target: u8,
+            validator_mask: u64,
+            path: @[u8],
+            out_path: @[u8],
+            data: @[u8],
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            out: @|obuf|::OutputBuffer
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let v_err: u8 = match {
+                |tn|::target_is_uefi(eff_target) -> |cst|::CHK_OBJ_HEADER,
+                validator_mask == 0 -> |cst|::CHK_OK,
+                |tn|::target_is_wasm(eff_target) -> validate_wasm_image(eff_target, data, validator_mask),
+                |tn|::target_is_hosted(eff_target) ->
+                    match (validator_mask & |ov|::VAL_STAGE_ROSTER_ALL) != 0 {
+                        true -> validate_hosted_with_body(eff_target, data, prog, ir, cs, out, validator_mask),
+                        _ -> |ov|::run_backend_validators(eff_target, data, validator_mask)
+                    },
+                _ -> |cst|::CHK_OBJ_HEADER
+            };
+            transition v_err != 0 {
+                true -> {
+                    |lr_hlp|::report_err_simple("build", out_path, "backend validator failed");
+                    1
+                },
+                _ -> blocks? check_out_path(path, out_path, data)
+            }
+        }
+        machine check_out_path(
+            path: @[u8],
+            out_path: @[u8],
+            data: @[u8]
+        ) -> i32
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            transition |bytes|::no_nul(out_path) {
+                true -> blocks? write_out(path, out_path, data),
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", path, "output path contains NUL");
+                    1
+                }
+            }
+        }
+        machine write_out(
+            path: @[u8],
+            out_path: @[u8],
+            data: @[u8]
+        ) -> i32
+            requires |bytes|::no_nul(out_path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let ok: bool = blocks? |executable_output|::write_image(out_path as + |fshost|::Path, data);
+            transition ok {
+                true -> 0,
+                _ -> {
+                    |lr_hlp|::report_err_simple("build", out_path, "cannot write output file");
+                    1
+                }
             }
         }
     }
@@ -2842,7 +3433,13 @@ public machine os_handle_psi_inspect_artifact(
     crashes? Abort
 {
     transition |bytes|::no_nul(art_path) {
-        true -> blocks? read_art(art_path, arguments, plan),
+        true -> {
+            let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("psi inspect", art_path, plan);
+            transition flag_rc != 0 {
+                true -> flag_rc,
+                _ -> blocks? read_art(art_path, arguments, plan)
+            }
+        },
         _ -> reject(art_path, "artifact path contains NUL")
     }
 
@@ -2993,6 +3590,7 @@ public machine init_excl_ledger(
     l.hit_kind = 0;
     l.miss_un_std_mask = 0;
     l.overflowed = false;
+    l.floor_only = false;
 }
 
 public machine excl_ledger_intern(
@@ -3778,10 +4376,10 @@ public machine finish_all(
             final_ok
         },
         _ -> {
-            match do_emit && !stats.out_overflowed && out.len > 0 {
+            let patch_ok: bool = match do_emit && !stats.out_overflowed && out.len > 0 {
                 true -> {
                     stats.total_code_bytes = out.len;
-                    let _p: bool = |cli|::cli_stream_patch_calls(target, out);
+                    |cli|::cli_stream_patch_calls(target, out)
                 },
                 _ -> {
                     match do_emit && stats.out_overflowed && stats.total_code_bytes <= 1073741824 && out.len <= 65536 {
@@ -3790,10 +4388,12 @@ public machine finish_all(
                         },
                         _ -> {}
                     };
+                    true
                 }
             };
-            stats.ok = all_ok;
-            all_ok
+            let final_ok: bool = all_ok && patch_ok;
+            stats.ok = final_ok;
+            final_ok
         }
     }
 }

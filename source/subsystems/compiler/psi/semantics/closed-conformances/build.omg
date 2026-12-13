@@ -1,8 +1,0 @@
-use closed_conformances_test.omg as cctest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "closed_conformances" };
-    _ = builder.tests.group::<|cctest|::ClosedConformancesTests::run>();
-}

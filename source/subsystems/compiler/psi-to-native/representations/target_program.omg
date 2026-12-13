@@ -346,3 +346,32 @@ public data WasmProgramTable {
     ok: bool;
     err_code: u8;
 }
+
+// Target ISA capability and register-budget descriptor for `01_select/` passes.
+public machine select_target_caps(
+    hdr: TargetProgramHeader
+) -> SelectTargetCaps {
+    transition hdr.arch {
+        2 -> SelectTargetCaps {
+                arch: ARCH_AARCH64,
+                has_madd: true,
+                has_msub: true,
+                has_shifted_add: true,
+                gp_reg_budget: 24u8
+            },
+        1 -> SelectTargetCaps {
+                arch: ARCH_X86_64,
+                has_madd: false,
+                has_msub: false,
+                has_shifted_add: true,
+                gp_reg_budget: 12u8
+            },
+        _ -> SelectTargetCaps {
+                arch: hdr.arch,
+                has_madd: false,
+                has_msub: false,
+                has_shifted_add: false,
+                gp_reg_budget: 8u8
+            }
+    }
+}

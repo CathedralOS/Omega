@@ -1830,7 +1830,7 @@ public machine restore_stream_parameters(
                 let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
                     type_id: parameter.type_id,
-                    lifetime_id: 0,
+                    lifetime_id: parameter.lifetime_id,
                     name_start: parameter.name_start as u64,
                     name_len: parameter.name_len as u64,
                     type_start: 0,
@@ -1874,8 +1874,54 @@ public machine restore_stream_contracts(
     {
         transition {
             remaining == 0 -> true,
-            start < |ptab|::MAX_STREAM_CONTRACTS && remaining > 0 && push_contract(program, declarations.contracts[start], position) ->
+            remaining > 0 && start < |ptab|::MAX_STREAM_CONTRACTS && push_contract(program, declarations.contracts[start], position) ->
                 restore(program, declarations, start + 1, remaining - 1, position),
+            _ -> false
+        }
+    }
+}
+
+public machine restore_stream_reqs(
+    program: @mutable |pops|::ProgramArena,
+    declarations: @|pops|::StreamDeclIndex,
+    entry: |ptab|::StreamDeclSummary,
+    position: u64
+) -> u64 {
+    let start: u64 = entry.first_req as u64;
+    let count: u64 = entry.req_count as u64;
+    let base: u64 = program.req_count;
+    transition {
+        count == 0 -> 0,
+        start <= declarations.req_count && count <= declarations.req_count - start && declarations.req_count <= |ptab|::MAX_STREAM_REQS && base < |ptab|::MAX_REQS && count < |ptab|::MAX_REQS - base && restore(program, declarations, start, count) -> {
+            program.req_count = base + count;
+            base + 1
+        },
+        _ -> {
+            _ = |pops|::fail_program(program, position);
+            0
+        }
+    }
+    machine restore(
+        program: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        start: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > 0 && start < |ptab|::MAX_STREAM_REQS && program.req_count < |ptab|::MAX_REQS - 1 -> {
+                let clause: |ptab|::StreamReqClause = declarations.reqs[start];
+                let slot: u64 = program.req_count + 1;
+                program.reqs[slot] = |ptab|::ReqClause {
+                    op: clause.op,
+                    param_index: clause.param_index as u64,
+                    imm: clause.imm
+                };
+                program.req_count = slot;
+                restore(program, declarations, start + 1, remaining - 1)
+            },
             _ -> false
         }
     }
@@ -1900,7 +1946,7 @@ public machine stream_decl_record_batch(
         sidx: @mutable |pops|::StreamDeclIndex,
         did: u64
     )
-        requires did <= |ptab|::MAX_DECLS
+        requires did > 0, did <= |ptab|::MAX_DECLS
         terminates by 2 * (|ptab|::MAX_DECLS - did) + 1
     {
         transition did <= prog.decl_count && did < |ptab|::MAX_DECLS {
@@ -1917,7 +1963,7 @@ public machine stream_decl_record_batch(
         sidx: @mutable |pops|::StreamDeclIndex,
         did: u64
     )
-        requires did < |ptab|::MAX_DECLS
+        requires did > 0, did < |ptab|::MAX_DECLS
         terminates by 2 * (|ptab|::MAX_DECLS - did)
     {
         let d: |ptab|::Decl = prog.decls[did];
@@ -1929,7 +1975,7 @@ public machine stream_decl_record_batch(
             true ->
                 match d.kind == |ptab|::DECL_DOMAIN {
                     true -> record_domain_one(src, prog, d, pkg_id, fhash, sidx),
-                    _ -> record_one(src, prog, d, pkg_id, fhash, sidx)
+                    _ -> record_one(src, prog, did, d, pkg_id, fhash, sidx)
                 },
             _ -> {}
         };
@@ -1946,6 +1992,115 @@ public machine stream_decl_record_batch(
             },
             _ -> {}
         };
+    }
+
+    machine intern_stream_name(
+        src: @[u8],
+        name_start: u64,
+        name_len: u64,
+        sidx: @mutable |pops|::StreamDeclIndex
+    ) -> u64 {
+        transition {
+            name_len == 0 -> 0,
+            name_start <= src.length && name_len <= src.length - name_start && name_len <= 65535 && sidx.name_bytes_len <= |ptab|::MAX_STREAM_NAME_BYTES && name_len <= |ptab|::MAX_STREAM_NAME_BYTES - sidx.name_bytes_len -> {
+                let off: u64 = sidx.name_bytes_len;
+                copy_name(src, name_start, name_len, sidx, off, 0);
+                sidx.name_bytes_len = off + name_len;
+                ((off & 4294967295u64) << 16) | (name_len & 65535u64)
+            },
+            _ -> {
+                note_overflow(sidx);
+                0
+            }
+        }
+        machine copy_name(
+            src: @[u8],
+            name_start: u64,
+            name_len: u64,
+            sidx: @mutable |pops|::StreamDeclIndex,
+            off: u64,
+            cursor: u64
+        )
+            requires name_start <= src.length, name_len <= src.length - name_start, off <= |ptab|::MAX_STREAM_NAME_BYTES, name_len <= |ptab|::MAX_STREAM_NAME_BYTES - off, cursor <= name_len
+            terminates by name_len - cursor
+        {
+            transition cursor < name_len {
+                true -> {
+                    sidx.name_bytes[off + cursor] = src[name_start + cursor];
+                    copy_name(src, name_start, name_len, sidx, off, cursor + 1)
+                },
+                _ -> {}
+            }
+        }
+    }
+
+    machine compute_decl_sig_hash(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl
+    ) -> u64 {
+        transition {
+            d.kind == |ptab|::DECL_MACHINE || d.kind == |ptab|::DECL_MATH_DEF -> hash_mach(src, prog, d),
+            d.kind == |ptab|::DECL_SATISFIES -> {
+                let base_h: u64 = |ptab|::canon_fnv1a_b(14695981039346656037u64, (d.const_val & 255) as u8);
+                match d.alias_type_len > 0 && d.alias_type_start <= src.length && d.alias_type_len <= src.length - d.alias_type_start {
+                    true -> |ptab|::fnv1a_nowhite_extend(src, d.alias_type_start, d.alias_type_len, base_h),
+                    _ -> base_h
+                }
+            },
+            _ -> 0
+        }
+        machine hash_mach(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            d: |ptab|::Decl
+        ) -> u64 {
+            let h0: u64 = |ptab|::canon_fnv1a_b(14695981039346656037u64, (d.param_count & 255) as u8);
+            let h1: u64 = hash_params(src, prog, d.first_param, d.param_count, 0, h0);
+            match d.ret_type_len > 0 && d.ret_type_start <= src.length && d.ret_type_len <= src.length - d.ret_type_start {
+                true -> |ptab|::fnv1a_nowhite_extend(src, d.ret_type_start, d.ret_type_len, h1),
+                _ -> h1
+            }
+        }
+        machine hash_params(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            count: u64,
+            cursor: u64,
+            acc: u64
+        ) -> u64
+            requires cursor <= 256
+            terminates by 2 * (256 - cursor) + 1
+        {
+            transition cursor < count && cursor < 256 && first > 0 && first < |ptab|::MAX_PARAMS && cursor < |ptab|::MAX_PARAMS && first + cursor <= prog.param_count
+                    && first + cursor < |ptab|::MAX_PARAMS {
+                true -> step_hp(src, prog, first, count, cursor, first + cursor, acc),
+                _ -> acc
+            }
+        }
+        machine step_hp(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            count: u64,
+            cursor: u64,
+            slot: u64,
+            acc: u64
+        ) -> u64
+            requires cursor < 256, slot < |ptab|::MAX_PARAMS
+            terminates by 2 * (256 - cursor)
+        {
+            let param: |ptab|::Param = prog.params[slot];
+            let h_ty: u64 = |ptab|::canon_fnv1a_b(|ptab|::canon_fnv1a_b(acc, (param.type_id & 255) as u8), ((param.type_id >> 8) & 255) as u8);
+            let h_next: u64 = match param.type_len > 0 && param.type_start <= src.length && param.type_len <= src.length - param.type_start {
+                true -> |ptab|::fnv1a_nowhite_extend(src, param.type_start, param.type_len, h_ty),
+                _ -> h_ty
+            };
+            transition {
+                _ -> hash_params(src, prog, first, count, cursor + 1, h_next)
+            }
+        }
     }
 
     machine record_domain_one(
@@ -1992,18 +2147,26 @@ public machine stream_decl_record_batch(
                 true -> |ptab|::fnv1a_span(src, de.parent_start, de.parent_len),
                 _ -> 0
             };
+            let name_pack: u64 = intern_stream_name(src, d.name_start, d.name_len, sidx);
             let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
             let slot: u64 = sidx.count + 1;
             sidx.entries[slot] = |ptab|::StreamDeclSummary {
                 name_hash: nh,
+                sig_hash: c_hash,
                 const_val: phash,
                 ret_lo: 0,
                 ret_dom_hash: c_hash,
+                decl_reaches: 0,
+                decl_invokes: 0,
                 file_path_hash: fhash,
+                name_off: ((name_pack >> 16) & 4294967295u64) as u32,
+                name_len: (name_pack & 65535u64) as u16,
                 first_sub: 0,
                 sub_count: 0,
                 pkg_id: pkg_id,
                 ret_ty: c_rty,
+                ret_lifetime_mask: 0,
+                ret_projected_mask: 0,
                 kind: |ptab|::DECL_DOMAIN,
                 flags: d.flags,
                 copy_kind: 0,
@@ -2011,11 +2174,26 @@ public machine stream_decl_record_batch(
                 ret_valid: 0,
                 first_contract: 0,
                 contract_count: 0,
-                ret_le_mask: 0
+                first_req: 0,
+                req_count: 0,
+                ret_le_mask: 0,
+                ret_lifetime_origin: 0,
+                lifetime_count: 0,
+                decl_crashes: 0,
+                decl_op_flags: 0,
+                decl_must_flags: 0,
+                decl_reach_is_bound: 0,
+                has_terminates: 0,
+                decl_proof_flags: 0
             };
-            sidx.next_chain[slot] = sidx.buckets[b];
-            sidx.buckets[b] = slot as u16;
-            sidx.count = slot;
+            match sidx.overflow_count == 0 {
+                true -> {
+                    sidx.next_chain[slot] = sidx.buckets[b];
+                    sidx.buckets[b] = slot as u16;
+                    sidx.count = slot;
+                },
+                _ -> {}
+            };
         }
         machine scan_ident_len(
             src: @[u8],
@@ -2051,16 +2229,20 @@ public machine stream_decl_record_batch(
     machine record_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        did: u64,
         d: |ptab|::Decl,
         pkg_id: u16,
         fhash: u32,
         sidx: @mutable |pops|::StreamDeclIndex
-    ) {
+    )
+        requires did > 0, did < |ptab|::MAX_DECLS
+    {
         let nh: u64 = |ptab|::fnv1a_span(src, d.name_start, d.name_len);
-        let dup: u64 = |pops|::stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
+        let sh: u64 = compute_decl_sig_hash(src, prog, d);
+        let dup: u64 = |pops|::stream_decl_lookup_exact(sidx, pkg_id, fhash, nh, d.kind, sh, src, d.name_start, d.name_len);
         transition {
             dup > 0 -> {},
-            sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
+            sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, did, d, nh, sh, pkg_id, fhash, sidx),
             _ -> {
                 note_overflow(sidx);
             }
@@ -2069,6 +2251,9 @@ public machine stream_decl_record_batch(
     machine record_sum_variants(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        owner_fid: u64,
+        owner_pkg: u16,
+        owner_fhash: u32,
         fv: u64,
         vc: u64,
         fgp: u64,
@@ -2083,7 +2268,7 @@ public machine stream_decl_record_batch(
         transition {
             k >= vc -> acc,
             k < 64 && fv < |ptab|::MAX_VARIANTS && fv + k < |ptab|::MAX_VARIANTS && sidx.field_count < |ptab|::MAX_STREAM_FIELDS ->
-                step_v(src, prog, fv, vc, fgp, gpc, sidx, k, fv + k, acc),
+                step_v(src, prog, owner_fid, owner_pkg, owner_fhash, fv, vc, fgp, gpc, sidx, k, fv + k, acc),
             _ -> {
                 note_overflow(sidx);
                 0
@@ -2092,6 +2277,9 @@ public machine stream_decl_record_batch(
         machine step_v(
             src: @[u8],
             prog: @|pops|::ProgramArena,
+            owner_fid: u64,
+            owner_pkg: u16,
+            owner_fhash: u32,
             fv: u64,
             vc: u64,
             fgp: u64,
@@ -2128,12 +2316,15 @@ public machine stream_decl_record_batch(
                 byte_offset: v.tag as u32,
                 array_len: fc32,
                 elem_stride: ps32,
+                elem_file_hash: 0,
                 type_id: 65535,
-                elem_type_id: pa16
+                elem_type_id: pa16,
+                elem_pkg_id: 0,
+                elem_flags: 0
             };
             sidx.field_count = fslot + 1;
             let pushed_f: u16 = match v.field_count > 0 {
-                true -> record_data_fields(src, prog, v.first_field, v.field_count, fgp, gpc, sidx, 0),
+                true -> record_data_fields(src, prog, owner_fid, owner_pkg, owner_fhash, v.first_field, v.field_count, fgp, gpc, sidx, 0),
                 _ -> 0
             };
             let sum_acc: u64 = (acc as u64) + 1 + (pushed_f as u64);
@@ -2142,7 +2333,7 @@ public machine stream_decl_record_batch(
                 _ -> acc
             };
             transition {
-                _ -> record_sum_variants(src, prog, fv, vc, fgp, gpc, sidx, k + 1, nacc)
+                _ -> record_sum_variants(src, prog, owner_fid, owner_pkg, owner_fhash, fv, vc, fgp, gpc, sidx, k + 1, nacc)
             }
         }
     }
@@ -2237,6 +2428,9 @@ public machine stream_decl_record_batch(
     machine record_data_fields(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        owner_fid: u64,
+        owner_pkg: u16,
+        owner_fhash: u32,
         fm: u64,
         mc: u64,
         fgp: u64,
@@ -2249,7 +2443,7 @@ public machine stream_decl_record_batch(
     {
         transition {
             k < mc && k < |ptab|::MAX_MEMBERS && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && sidx.field_count < |ptab|::MAX_STREAM_FIELDS ->
-                step_f(src, prog, fm, mc, fgp, gpc, sidx, k, fm + k),
+                step_f(src, prog, owner_fid, owner_pkg, owner_fhash, fm, mc, fgp, gpc, sidx, k, fm + k),
             k < mc -> {
                 note_overflow(sidx);
                 0
@@ -2259,6 +2453,9 @@ public machine stream_decl_record_batch(
         machine step_f(
             src: @[u8],
             prog: @|pops|::ProgramArena,
+            owner_fid: u64,
+            owner_pkg: u16,
+            owner_fhash: u32,
             fm: u64,
             mc: u64,
             fgp: u64,
@@ -2298,6 +2495,22 @@ public machine stream_decl_record_batch(
                 },
                 _ -> 0
             };
+            let unres_tgt: u64 = match unres_nh != 0 {
+                true -> extract_stream_ret_target(src, prog, owner_fid, owner_pkg, m.type_start, m.type_len),
+                _ -> 0
+            };
+            let unres_pkg: u16 = match unres_tgt != 0 {
+                true -> ((unres_tgt >> 32) & 65535u64) as u16,
+                _ -> owner_pkg
+            };
+            let unres_fhash: u32 = match unres_tgt != 0 {
+                true -> (unres_tgt & 4294967295u64) as u32,
+                _ -> owner_fhash
+            };
+            let unres_flags: u8 = match unres_tgt != 0 {
+                true -> 1,
+                _ -> 0
+            };
             let sf_ty: u16 = match {
                 gp1 > 0 && gp1 <= 16 -> (60000 + (gp1 - 1)) as u16,
                 unres_nh != 0 -> 100,
@@ -2315,14 +2528,26 @@ public machine stream_decl_record_batch(
                         },
                         array_len: 0,
                         elem_stride: 0,
+                        elem_file_hash: match unres_nh != 0 {
+                            true -> unres_fhash,
+                            _ -> 0
+                        },
                         type_id: sf_ty,
-                        elem_type_id: 0
+                        elem_type_id: 0,
+                        elem_pkg_id: match unres_nh != 0 {
+                            true -> unres_pkg,
+                            _ -> 0
+                        },
+                        elem_flags: match unres_nh != 0 {
+                            true -> unres_flags,
+                            _ -> 0
+                        }
                     }
             };
             let fidx: u64 = sidx.field_count;
             sidx.fields[fidx] = sf;
             sidx.field_count = fidx + 1;
-            record_data_fields(src, prog, fm, mc, fgp, gpc, sidx, k + 1)
+            record_data_fields(src, prog, owner_fid, owner_pkg, owner_fhash, fm, mc, fgp, gpc, sidx, k + 1)
         }
         machine build_te_field(
             src: @[u8],
@@ -2347,8 +2572,11 @@ public machine stream_decl_record_batch(
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: 0,
+                        elem_file_hash: 0,
                         type_id: 10,
-                        elem_type_id: 0
+                        elem_type_id: 0,
+                        elem_pkg_id: 0,
+                        elem_flags: 0
                     },
                 (te.kind == |ptab|::TYK_RECORD || te.kind == |ptab|::TYK_SUM) && te.decl_id > 0 && te.decl_id < |ptab|::MAX_DECLS ->
                     |ptab|::StreamFieldSummary {
@@ -2360,8 +2588,14 @@ public machine stream_decl_record_batch(
                             true -> (te.byte_size as u32),
                             _ -> 0
                         },
+                        elem_file_hash: |pops|::decl_scope_fhash(src, prog, te.decl_id),
                         type_id: 100,
-                        elem_type_id: 0
+                        elem_type_id: 0,
+                        elem_pkg_id: |pops|::decl_scope_pkg(prog, te.decl_id),
+                        elem_flags: match (prog.decls[te.decl_id].flags & |ptab|::FLAG_PUBLIC) != 0 {
+                            true -> 1,
+                            _ -> 0
+                        }
                     },
                 te.kind == |ptab|::TYK_PRIM ->
                     |ptab|::StreamFieldSummary {
@@ -2370,8 +2604,11 @@ public machine stream_decl_record_batch(
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: 0,
+                        elem_file_hash: 0,
                         type_id: prim_te_ty(te),
-                        elem_type_id: 0
+                        elem_type_id: 0,
+                        elem_pkg_id: 0,
+                        elem_flags: 0
                     },
                 te.kind == |ptab|::TYK_ATOMIC ->
                     |ptab|::StreamFieldSummary {
@@ -2383,8 +2620,11 @@ public machine stream_decl_record_batch(
                             true -> (te.byte_size as u32),
                             _ -> 8
                         },
+                        elem_file_hash: 0,
                         type_id: 101,
-                        elem_type_id: te.elem_ty
+                        elem_type_id: te.elem_ty,
+                        elem_pkg_id: 0,
+                        elem_flags: 0
                     },
                 _ ->
                     |ptab|::StreamFieldSummary {
@@ -2393,8 +2633,11 @@ public machine stream_decl_record_batch(
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: 0,
+                        elem_file_hash: 0,
                         type_id: 0,
-                        elem_type_id: 0
+                        elem_type_id: 0,
+                        elem_pkg_id: 0,
+                        elem_flags: 0
                     }
             }
         }
@@ -2427,8 +2670,11 @@ public machine stream_decl_record_batch(
                         byte_offset: boff,
                         array_len: alen,
                         elem_stride: stride,
+                        elem_file_hash: 0,
                         type_id: 6,
-                        elem_type_id: 0
+                        elem_type_id: 0,
+                        elem_pkg_id: 0,
+                        elem_flags: 0
                     }
             }
         }
@@ -2468,8 +2714,20 @@ public machine stream_decl_record_batch(
                 byte_offset: boff,
                 array_len: alen,
                 elem_stride: stride,
+                elem_file_hash: match is_data && ete.decl_id < |ptab|::MAX_DECLS {
+                    true -> |pops|::decl_scope_fhash(src, prog, ete.decl_id),
+                    _ -> 0
+                },
                 type_id: 6,
-                elem_type_id: ety
+                elem_type_id: ety,
+                elem_pkg_id: match is_data && ete.decl_id < |ptab|::MAX_DECLS {
+                    true -> |pops|::decl_scope_pkg(prog, ete.decl_id),
+                    _ -> 0
+                },
+                elem_flags: match is_data && ete.decl_id < |ptab|::MAX_DECLS && (prog.decls[ete.decl_id].flags & |ptab|::FLAG_PUBLIC) != 0 {
+                    true -> 1,
+                    _ -> 0
+                }
             }
         }
         machine prim_te_ty(
@@ -2519,8 +2777,13 @@ public machine stream_decl_record_batch(
         requires k <= 64
         terminates by 2 * (64 - k) + 1
     {
-        transition k < tc && k < 64 && ft < |ptab|::MAX_TRAIT_OPS && ft + k < |ptab|::MAX_TRAIT_OPS && sidx.field_count < 16383 {
-            true -> step_t(src, prog, ft, tc, pkg_id, fhash, t_gps, t_gcnt, is_gen_trait, sidx, k, ft + k, acc),
+        transition {
+            k < tc && k < 64 && ft < |ptab|::MAX_TRAIT_OPS && ft + k < |ptab|::MAX_TRAIT_OPS && sidx.field_count < 16383 ->
+                step_t(src, prog, ft, tc, pkg_id, fhash, t_gps, t_gcnt, is_gen_trait, sidx, k, ft + k, acc),
+            k < tc -> {
+                note_overflow(sidx);
+                acc
+            },
             _ -> acc
         }
         machine step_t(
@@ -2544,17 +2807,24 @@ public machine stream_decl_record_batch(
             let to: |ptab|::TraitOp = prog.trait_ops[tslot];
             let valid_sd: bool = to.sig_decl > 0 && to.sig_decl < |ptab|::MAX_DECLS;
             let before_fc: u64 = sidx.field_count;
-            let add_n: u64 = match valid_sd {
+            let need_slots: u64 = match valid_sd {
                 true ->
-                    match to.is_boundary != 0 && before_fc + 3 <= 16384 {
+                    match to.is_boundary != 0 {
                         true -> 3,
                         _ -> 2
                     },
                 _ -> 0
             };
-            match valid_sd {
-                true -> push_t(src, prog, to, pkg_id, fhash, t_gps, t_gcnt, is_gen_trait, sidx),
-                _ -> {}
+            let fits_slots: bool = valid_sd && before_fc + need_slots <= 16384;
+            match {
+                fits_slots -> push_t(src, prog, to, pkg_id, fhash, t_gps, t_gcnt, is_gen_trait, sidx),
+                _ -> {
+                    note_overflow(sidx);
+                }
+            };
+            let add_n: u64 = match fits_slots {
+                true -> need_slots,
+                _ -> 0
             };
             let nacc: u16 = match add_n > 0 && (acc as u64) + add_n <= 65535 {
                 true -> ((acc as u64) + add_n) as u16,
@@ -2637,6 +2907,12 @@ public machine stream_decl_record_batch(
             };
             let tpl_ok: bool = (!is_gen_trait || (ret_ok && par_ok && t_gcnt <= 16)) && op_gcnt <= 15 && ret_off <= 65535 && ret_len <= 65535
                 && par_off <= 65535 && par_len <= 65535;
+            match !tpl_ok {
+                true -> {
+                    note_overflow(sidx);
+                },
+                _ -> {}
+            };
             let r_u64: u64 = ((ret_off & 65535) * 65536) + (ret_len & 65535);
             let p_u64: u64 = ((par_off & 65535) * 65536) + (par_len & 65535);
             let op2_alen: u32 = match is_gen_trait && tpl_ok && r_u64 <= 4294967295u64 {
@@ -2679,8 +2955,11 @@ public machine stream_decl_record_batch(
                 byte_offset: boff,
                 array_len: alen,
                 elem_stride: (rhash & 4294967295u64) as u32,
+                elem_file_hash: 0,
                 type_id: rty,
-                elem_type_id: 1
+                elem_type_id: 1,
+                elem_pkg_id: 0,
+                elem_flags: 0
             };
             let pstart_op: u64 = match to.is_boundary != 0 {
                 true -> sidx.param_ty_count,
@@ -2715,10 +2994,20 @@ public machine stream_decl_record_batch(
                 byte_offset: ((rhash >> 32) & 4294967295u64) as u32,
                 array_len: op2_alen,
                 elem_stride: op2_estr,
+                elem_file_hash: 0,
                 type_id: op2_tid,
-                elem_type_id: 2
+                elem_type_id: 2,
+                elem_pkg_id: 0,
+                elem_flags: 0
             };
-            let b_pstart_u32: u32 = match pstart_op <= 32768 {
+            let b_pstart_ok: bool = pstart_op <= |ptab|::MAX_STREAM_PARAMS && pstart_op <= 4294967295u64;
+            match to.is_boundary != 0 && !b_pstart_ok {
+                true -> {
+                    note_overflow(sidx);
+                },
+                _ -> {}
+            };
+            let b_pstart_u32: u32 = match b_pstart_ok {
                 true -> (pstart_op as u32),
                 _ -> 0
             };
@@ -2730,10 +3019,17 @@ public machine stream_decl_record_batch(
                         byte_offset: b_pstart_u32,
                         array_len: recorded_parameters as u32,
                         elem_stride: b_rnone,
+                        elem_file_hash: 0,
                         type_id: (((b_eff_fl as u16) << 8) | (b_cr_m as u16)),
-                        elem_type_id: 3
+                        elem_type_id: 3,
+                        elem_pkg_id: 0,
+                        elem_flags: 0
                     };
                     sidx.field_count = fslot + 3;
+                },
+                to.is_boundary != 0 -> {
+                    note_overflow(sidx);
+                    sidx.field_count = fslot + 2;
                 },
                 _ -> {
                     sidx.field_count = fslot + 2;
@@ -2750,7 +3046,7 @@ public machine stream_decl_record_batch(
         let count: u64 = d.contract_count;
         let first: u64 = d.first_contract;
         transition {
-            d.kind != |ptab|::DECL_MACHINE || count == 0 -> 0,
+            count == 0 -> 0,
             first > 0 && first <= program.contract_count && program.contract_count < |ptab|::MAX_CONTRACTS && count <= program.contract_count - first + 1 && start <= |ptab|::MAX_STREAM_CONTRACTS && count <= |ptab|::MAX_STREAM_CONTRACTS - start && count < 65536 && copy_contracts(program, first, declarations, start, count) -> {
                 declarations.contract_count = start + count;
                 count as u16
@@ -2758,6 +3054,56 @@ public machine stream_decl_record_batch(
             _ -> {
                 note_overflow(declarations);
                 0
+            }
+        }
+    }
+
+    machine record_reqs(
+        program: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        declarations: @mutable |pops|::StreamDeclIndex
+    ) -> u16 {
+        let is_callable: bool = d.kind == |ptab|::DECL_MACHINE || d.kind == |ptab|::DECL_MATH_DEF;
+        let start: u64 = declarations.req_count;
+        let count: u64 = d.req_count;
+        let first: u64 = d.first_req;
+        transition {
+            !is_callable || count == 0 -> 0,
+            first > 0 && first <= program.req_count && program.req_count < |ptab|::MAX_REQS && count <= program.req_count - first + 1 && start <= |ptab|::MAX_STREAM_REQS && count <= |ptab|::MAX_STREAM_REQS - start && count < 65536 && copy_reqs(program, first, declarations, start, count) -> {
+                declarations.req_count = start + count;
+                count as u16
+            },
+            _ -> {
+                note_overflow(declarations);
+                0
+            }
+        }
+        machine copy_reqs(
+            program: @|pops|::ProgramArena,
+            first: u64,
+            declarations: @mutable |pops|::StreamDeclIndex,
+            start: u64,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> true,
+                remaining > 0 && first < |ptab|::MAX_REQS && start < |ptab|::MAX_STREAM_REQS -> {
+                    let clause: |ptab|::ReqClause = program.reqs[first];
+                    transition clause.param_index < 65536 {
+                        true -> {
+                            declarations.reqs[start] = |ptab|::StreamReqClause {
+                                op: clause.op,
+                                param_index: clause.param_index as u16,
+                                imm: clause.imm
+                            };
+                            copy_reqs(program, first + 1, declarations, start + 1, remaining - 1)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
             }
         }
     }
@@ -2845,7 +3191,8 @@ public machine stream_decl_record_batch(
                                 },
                                 name_start: name_start as u32,
                                 name_len: name_len as u32,
-                                flags: program.param_flags[first]
+                                flags: program.param_flags[first],
+                                lifetime_id: parameter.lifetime_id
                             };
                             copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1, keep_names)
                         },
@@ -3043,14 +3390,17 @@ public machine stream_decl_record_batch(
     machine insert_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        did: u64,
         d: |ptab|::Decl,
         nh: u64,
+        sh: u64,
         pkg_id: u16,
         fhash: u32,
         sidx: @mutable |pops|::StreamDeclIndex
     )
-        requires sidx.count < |ptab|::MAX_STREAM_DECLS - 1
+        requires did > 0, did < |ptab|::MAX_DECLS, sidx.count < |ptab|::MAX_STREAM_DECLS - 1
     {
+        let name_pack: u64 = intern_stream_name(src, d.name_start, d.name_len, sidx);
         let slot: u64 = sidx.count + 1;
         let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
         let has_array_initializer: bool = d.kind == |ptab|::DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length;
@@ -3122,10 +3472,10 @@ public machine stream_decl_record_batch(
                 }
         };
         let scnt: u16 = match is_rec {
-            true -> record_data_fields(src, prog, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0),
+            true -> record_data_fields(src, prog, d.file_id, pkg_id, fhash, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0),
             _ ->
                 match is_sum {
-                    true -> record_sum_variants(src, prog, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0, 0),
+                    true -> record_sum_variants(src, prog, d.file_id, pkg_id, fhash, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0, 0),
                     _ ->
                         match is_trait {
                             true -> record_trait_ops(src, prog, d.first_member, d.member_count, pkg_id, fhash, @t_gps, t_gcnt, is_gen_trait, sidx, 0, 0),
@@ -3174,8 +3524,18 @@ public machine stream_decl_record_batch(
             _ -> 0
         };
         let contract_count: u16 = record_contracts(prog, d, sidx);
+        let first_req: u16 = match sidx.req_count < 65536 {
+            true -> sidx.req_count as u16,
+            _ -> 0
+        };
+        let req_count: u16 = record_reqs(prog, d, sidx);
+        let lt_cnt: u8 = match d.lifetime_count <= 255 {
+            true -> d.lifetime_count as u8,
+            _ -> 255
+        };
         sidx.entries[slot] = |ptab|::StreamDeclSummary {
             name_hash: nh,
+            sig_hash: sh,
             const_val: cval,
             ret_lo: match is_arr_const {
                 true -> d.ret_type_start,
@@ -3185,13 +3545,21 @@ public machine stream_decl_record_batch(
                 true -> d.ret_type_len,
                 _ -> ret_dhash
             },
+            decl_reaches: prog.effects.decl_reaches[did],
+            decl_invokes: prog.effects.decl_invokes[did],
             file_path_hash: fhash,
+            name_off: ((name_pack >> 16) & 4294967295u64) as u32,
+            name_len: (name_pack & 65535u64) as u16,
             first_sub: fsub,
             sub_count: scnt,
             first_contract: first_contract,
             contract_count: contract_count,
+            first_req: first_req,
+            req_count: req_count,
             pkg_id: pkg_id,
             ret_ty: rty,
+            ret_lifetime_mask: prog.ret_lifetime_mask[did],
+            ret_projected_mask: prog.ret_projected_mask[did],
             kind: d.kind,
             flags: d.flags,
             copy_kind: d.copy_kind,
@@ -3200,7 +3568,15 @@ public machine stream_decl_record_batch(
                 true -> rv_trait,
                 _ -> d_gpc
             },
-            ret_le_mask: d_gmask
+            ret_le_mask: d_gmask,
+            ret_lifetime_origin: d.ret_lifetime_origin,
+            lifetime_count: lt_cnt,
+            decl_crashes: prog.effects.decl_crashes[did],
+            decl_op_flags: prog.effects.decl_op_flags[did],
+            decl_must_flags: prog.effects.decl_must_flags[did],
+            decl_reach_is_bound: prog.effects.decl_reach_is_bound[did],
+            has_terminates: prog.term.has_terminates[did],
+            decl_proof_flags: prog.decl_proof_flags[did]
         };
         match sidx.overflow_count == 0 {
             true -> {

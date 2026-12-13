@@ -1143,24 +1143,26 @@ machine run_single_test_psi(
         terminates?
     {
         let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(psi_module, cfg, exec_st, mem, env);
-        let out_len: u64 = match env.stdout_len <= 2048 {
+        let stdout_truncated: bool = env.stdout_len > 2048;
+        let stderr_truncated: bool = env.stderr_len > 1024;
+        let out_len: u64 = match !stdout_truncated {
             true -> env.stdout_len,
             false -> 2048
         };
-        let err_len: u64 = match env.stderr_len <= 1024 {
+        let err_len: u64 = match !stderr_truncated {
             true -> env.stderr_len,
             false -> 1024
         };
         let out_slice: @[u8] = @env.stdout_buf[0..out_len];
         let err_slice: @[u8] = @env.stderr_buf[0..err_len];
-        let stdout_ok: bool = !pool.test_group_has_exp_out[group_index] || slices_equal(
+        let stdout_ok: bool = !pool.test_group_has_exp_out[group_index] || (!stdout_truncated && slices_equal(
             out_slice,
             src_slice(@pool.buf[..], pool.test_group_exp_out_start[group_index], pool.test_group_exp_out_len[group_index])
-        );
-        let stderr_ok: bool = !pool.test_group_has_exp_err[group_index] || slices_equal(
+        ));
+        let stderr_ok: bool = !pool.test_group_has_exp_err[group_index] || (!stderr_truncated && slices_equal(
             err_slice,
             src_slice(@pool.buf[..], pool.test_group_exp_err_start[group_index], pool.test_group_exp_err_len[group_index])
-        );
+        ));
         SinglePsiRun {
             outcome: res.outcome,
             host_err: res.host_err,
@@ -1196,17 +1198,23 @@ public machine os_handle_registered_tests(
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
-    mutable selected: [bool; 32];
-    let selectors_valid: bool = validate_and_select_test_groups(argv, plan, pool, @mutable selected);
-    mutable roster: RegisteredTestPlan;
-    let target_name: @[u8] = target_display_name(target_code);
-    let status: i32 = match selectors_valid {
-        true -> plan_groups(pool, @selected, source, target_code, target_name, execution_mode, @mutable roster, program, 0, 0),
-        false -> 1
-    };
-    transition status == 0 {
-        true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0),
-        false -> status
+    let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("test", path, plan);
+    transition flag_rc != 0 {
+        true -> flag_rc,
+        _ -> {
+            mutable selected: [bool; 32];
+            let selectors_valid: bool = validate_and_select_test_groups(argv, plan, pool, @mutable selected);
+            mutable roster: RegisteredTestPlan;
+            let target_name: @[u8] = target_display_name(target_code);
+            let status: i32 = match selectors_valid {
+                true -> plan_groups(pool, @selected, source, target_code, target_name, execution_mode, @mutable roster, program, 0, 0),
+                false -> 1
+            };
+            transition status == 0 {
+                true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0),
+                false -> status
+            }
+        }
     }
 
     machine plan_groups(

@@ -415,7 +415,31 @@ public machine count_target_mask(
         true -> 1,
         _ -> 0
     };
-    b1 + b2 + b3 + b4 + b5 + b6
+    let b7: u64 = match (mask & 128) != 0 {
+        true -> 1,
+        _ -> 0
+    };
+    let b8: u64 = match (mask & 256) != 0 {
+        true -> 1,
+        _ -> 0
+    };
+    let b9: u64 = match (mask & 512) != 0 {
+        true -> 1,
+        _ -> 0
+    };
+    let b10: u64 = match (mask & 1024) != 0 {
+        true -> 1,
+        _ -> 0
+    };
+    let b11: u64 = match (mask & 2048) != 0 {
+        true -> 1,
+        _ -> 0
+    };
+    let b12: u64 = match (mask & 4096) != 0 {
+        true -> 1,
+        _ -> 0
+    };
+    b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12
 }
 
 machine arg_span_is_psi(
@@ -694,7 +718,7 @@ machine try_compile_flag(
         transition t != |tgt|::TGT_NONE {
             true -> {
                 p.target = t;
-                p.target_mask = p.target_mask | (|tgt|::target_bit(t) as u64);
+                p.target_mask = p.target_mask | (|tgt|::target_bit16(t) as u64);
                 2
             },
             _ -> 255
@@ -2081,11 +2105,11 @@ machine tsv_append(
     dst: @mutable [u8],
     len: @mutable u64,
     s: @[u8]
-) {
+) -> bool {
     let base: u64 = $len;
     transition dst.length <= 4096 && base <= dst.length && s.length <= dst.length - base {
         true -> walk(dst, base, s, 0, len),
-        _ -> {}
+        _ -> false
     }
     machine walk(
         dst: @mutable [u8],
@@ -2093,7 +2117,7 @@ machine tsv_append(
         s: @[u8],
         i: u64,
         len: @mutable u64
-    )
+    ) -> bool
         requires dst.length <= 4096, base <= dst.length, s.length <= dst.length - base, i <= s.length
         terminates by s.length - i
     {
@@ -2106,6 +2130,7 @@ machine tsv_append(
             },
             _ -> {
                 $len = base + s.length;
+                true
             }
         }
     }
@@ -2115,15 +2140,16 @@ machine tsv_append_digit(
     dst: @mutable [u8],
     len: @mutable u64,
     d: u64
-) {
+) -> bool {
     let base: u64 = $len;
     transition dst.length <= 4096 && base < dst.length {
         true -> {
             let b: u8 = (48 + (d % 10)) as u8;
             dst[base] = b;
             $len = base + 1;
+            true
         },
-        _ -> {}
+        _ -> false
     }
 }
 
@@ -2140,14 +2166,17 @@ public machine cli_run_psi_batch(
     tsv.cases_ok = 0;
     let hdr_r: [u8; 10] = "case\texit\n";
     let hdr_t: [u8; 12] = "case\tstatus\n";
-    tsv_append(@mutable tsv.results_buf[..], @mutable tsv.results_len, @hdr_r[..]);
-    tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @hdr_t[..]);
+    let hdr_ok: bool = tsv_append(@mutable tsv.results_buf[..], @mutable tsv.results_len, @hdr_r[..]) && tsv_append(
+        @mutable tsv.term_buf[..],
+        @mutable tsv.term_len,
+        @hdr_t[..]
+    );
 
     let budget: u64 = match p.has_psi_work_budget {
         true -> p.psi_work_budget,
         _ -> 10000
     };
-    transition case_count <= 8 {
+    transition hdr_ok && case_count <= 8 {
         true -> run_cases(m, budget, case_count, 0, exec_st, tsv),
         _ -> EXIT_REJECT
     }
@@ -2198,20 +2227,22 @@ public machine cli_run_psi_batch(
         let nl: [u8; 1] = "\n";
         let s_ok: [u8; 2] = "ok";
         let s_flt: [u8; 5] = "fault";
-        tsv_append_digit(@mutable tsv.results_buf[..], @mutable tsv.results_len, ci);
-        tsv_append(@mutable tsv.results_buf[..], @mutable tsv.results_len, @tab[..]);
-        tsv_append_digit(@mutable tsv.results_buf[..], @mutable tsv.results_len, res.exit_code);
-        tsv_append(@mutable tsv.results_buf[..], @mutable tsv.results_len, @nl[..]);
-
-        tsv_append_digit(@mutable tsv.term_buf[..], @mutable tsv.term_len, ci);
-        tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @tab[..]);
-        match ok {
+        let row_ok: bool = tsv_append_digit(@mutable tsv.results_buf[..], @mutable tsv.results_len, ci) && tsv_append(
+            @mutable tsv.results_buf[..],
+            @mutable tsv.results_len,
+            @tab[..]
+        ) && tsv_append_digit(@mutable tsv.results_buf[..], @mutable tsv.results_len, res.exit_code) && tsv_append(
+            @mutable tsv.results_buf[..],
+            @mutable tsv.results_len,
+            @nl[..]
+        ) && tsv_append_digit(@mutable tsv.term_buf[..], @mutable tsv.term_len, ci) && tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @tab[..])
+            && match ok {
             true -> tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @s_ok[..]),
             _ -> tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @s_flt[..])
-        };
-        tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @nl[..]);
-        transition {
-            _ -> run_cases(m, budget, total, ci + 1, exec_st, tsv)
+        } && tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @nl[..]);
+        transition row_ok {
+            true -> run_cases(m, budget, total, ci + 1, exec_st, tsv),
+            _ -> EXIT_INTERNAL_FAILURE
         }
     }
 }

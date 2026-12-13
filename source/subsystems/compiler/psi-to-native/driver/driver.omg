@@ -65,8 +65,20 @@ public machine emit_body_with_plan(
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
+    emit_body_with_plan_opt(target, prog, ir, cs, false, plan, out)
+}
+
+public machine emit_body_with_plan_opt(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    disable_opt: bool,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
     let header: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
-    prepare_hosted_body(header, prog, ir, false, plan) && emit_body_with_ready_plan(target, prog, ir, cs, plan, out)
+    prepare_hosted_body(header, prog, ir, disable_opt, plan) && emit_body_with_ready_plan_opt(target, prog, ir, cs, plan, disable_opt, out)
 }
 
 public machine emit_body_with_plan_stats(
@@ -99,12 +111,24 @@ public machine emit_body_with_ready_plan(
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
+    emit_body_with_ready_plan_opt(target, prog, ir, cs, plan, false, out)
+}
+
+public machine emit_body_with_ready_plan_opt(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    plan: @|ra|::RegAllocPlan,
+    disable_opt: bool,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
     transition target {
         1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
-        2 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
-        3 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, out),
+        2 -> |arm64|::emit_arm64_with_ready_plan_opt(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, disable_opt, out),
+        3 -> |arm64|::emit_arm64_with_ready_plan_opt(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, disable_opt, out),
         4 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
-        5 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, out),
+        5 -> |arm64|::emit_arm64_with_ready_plan_opt(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, disable_opt, out),
         6 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_MACOS_X64, plan, out),
         _ -> false
     }
@@ -119,8 +143,21 @@ public machine emit_body_with_ready_plan_stats(
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool {
+    emit_body_with_ready_plan_stats_opt(target, prog, ir, cs, plan, false, out, stats)
+}
+
+public machine emit_body_with_ready_plan_stats_opt(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    plan: @|ra|::RegAllocPlan,
+    disable_opt: bool,
+    out: @mutable |obuf|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool {
     let before: u64 = out.len;
-    let ok: bool = emit_body_with_ready_plan(target, prog, ir, cs, plan, out);
+    let ok: bool = emit_body_with_ready_plan_opt(target, prog, ir, cs, plan, disable_opt, out);
     let delta: u64 = match ok && out.len >= before {
         true -> out.len - before,
         _ -> 0
@@ -146,12 +183,9 @@ public machine emit_body_pipeline_with_stats(
     stats: @mutable |pir|::PipelineStats
 ) -> bool {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
-    transition hdr.ok {
+    transition hdr.ok && !|tp|::target_is_wasm(target) {
         true ->
-            match |tp|::target_is_wasm(target) {
-                true -> true, // Wasm targets bypass 01_select/02_allocate x86/ARM regalloc and emit via `wasm_admit_and_lower_body` + `wasm_finish_to_views`.
-                _ -> prepare_hosted_body(hdr, prog, ir, disable_opt, plan) && emit_body_with_ready_plan_stats(target, prog, ir, cs, plan, out, stats)
-            },
+            prepare_hosted_body(hdr, prog, ir, disable_opt, plan) && emit_body_with_ready_plan_stats_opt(target, prog, ir, cs, plan, disable_opt, out, stats),
         _ -> false
     }
 }
@@ -215,23 +249,55 @@ public machine emit_body_pipeline_opt_with_stats(
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     transition hdr.ok && !|tp|::target_is_wasm(target) {
         true -> {
-            let _vr_ok: bool = |admit00|::admit_value_ranges(hdr, ir, cs, ranges);
+            let _vr_ok: bool = match !disable_opt {
+                true -> |admit00|::admit_value_ranges(hdr, ir, cs, ranges),
+                _ -> false
+            };
             let sel_stats: |tp|::SelectOptStats = |sel01|::optimize_target_ir(hdr, ir, ranges, ae, disable_opt);
             $opt_stats = sel_stats;
             let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, prog, ir, @mutable plan.selected);
             let allocated: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
-            selected.ok && selected.corresp_ok && allocated.ok && allocated.fixed_frame_ok && emit_body_with_ready_plan_stats(
+            selected.ok && selected.corresp_ok && allocated.ok && allocated.fixed_frame_ok && emit_body_with_ready_plan_stats_opt(
                 target,
                 prog,
                 ir,
                 cs,
                 plan,
+                disable_opt,
                 out,
                 stats
             )
         },
         _ -> false
     }
+}
+
+public machine emit_body_pipeline_opt(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    disable_opt: bool,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    mutable opt_stats: |tp|::SelectOptStats;
+    mutable stats: |pir|::PipelineStats;
+    emit_body_pipeline_opt_with_stats(target, prog, ir, cs, disable_opt, plan, @mutable ranges, @mutable ae, @mutable opt_stats, out, @mutable stats)
+}
+
+public machine emit_body_opt(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    disable_opt: bool,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
+    mutable plan: |ra|::RegAllocPlan;
+    emit_body_pipeline_opt(target, prog, ir, cs, disable_opt, @mutable plan, out)
 }
 
 public machine emit_body(
@@ -271,7 +337,8 @@ public machine finish_program(
     main_id: u64,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64 {
-    let linked: bool = main_id > 0 && |obuf|::progress_entry_matches(out, main_id) && match target == 1 {
+    let is_hosted: bool = target >= 1 && target <= 6;
+    let linked: bool = is_hosted && main_id > 0 && |obuf|::progress_entry_matches(out, main_id) && match target == 1 {
         true -> |x64|::patch_linux_entry_calls(out, main_id),
         _ -> patch_calls(target, out)
     };
@@ -286,10 +353,13 @@ public machine patch_calls(
     target: u8,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share the x86 call encoding.
-    transition target == 1 || target == 4 || target == 6 {
-        true -> |x64|::patch_call_fixups(out),
-        _ -> |arm64|::patch_arm64_fixups(out)
+    // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share x86 call encoding;
+    // Linux ARM64 (2), macOS ARM64 (3), and Windows ARM64 (5) share AArch64 call encoding.
+    // All non-hosted targets (Wasm, UEFI, unknown) fail closed (`false`).
+    transition {
+        target == 1 || target == 4 || target == 6 -> |x64|::patch_call_fixups(out),
+        target == 2 || target == 3 || target == 5 -> |arm64|::patch_arm64_fixups(out),
+        _ -> false
     }
 }
 

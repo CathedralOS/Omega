@@ -99,8 +99,7 @@ machine copy_bytes_at(
     {
         transition i < src.length {
             true -> step(dst, base, src, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -312,8 +311,7 @@ machine sort_and_dedup_files(
     {
         transition i < n {
             true -> insert_one(list, n, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine insert_one(
@@ -1030,17 +1028,21 @@ machine format_collected_files(
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    mutable scratch: CliFormatScratch;
-    mutable any_changed: bool = false;
-    let n: u64 = match list.count <= FMT_MAX_FILES {
-        true -> list.count,
-        _ -> FMT_MAX_FILES
-    };
-    let ok: bool = blocks? walk(list, n, 0, check, @mutable scratch, @mutable any_changed);
-    transition {
-        !ok -> 1,
-        check && any_changed -> 1,
-        _ -> 0
+    transition list.overflow || list.count > FMT_MAX_FILES {
+        true -> {
+            |stderr_svc|::ErrorConsole::write_line("error: omega source format: file list exceeds capacity");
+            1
+        },
+        _ -> {
+            mutable scratch: CliFormatScratch;
+            mutable any_changed: bool = false;
+            let ok: bool = blocks? walk(list, list.count, 0, check, @mutable scratch, @mutable any_changed);
+            transition {
+                !ok -> 1,
+                check && any_changed -> 1,
+                _ -> 0
+            }
+        }
     }
 
     machine walk(

@@ -1351,8 +1351,7 @@ public machine machine_ranges_sort_params(
     let n: u64 = m.param_count;
     match n > 1u64 && n <= VR_MAX_PARAMS {
         true -> sort_p(m, n, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine sort_p(
@@ -1369,8 +1368,7 @@ public machine machine_ranges_sort_params(
                 ins_p(m, i, key);
                 sort_p(m, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1444,8 +1442,7 @@ machine tighten_param(
     let n: u64 = m.param_count;
     match n <= VR_MAX_PARAMS {
         true -> find_and_tighten(m, value_id, bound, 0u64, n, n),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine find_and_tighten(
@@ -1471,8 +1468,7 @@ machine tighten_param(
                                 m.params[mid].has_range = res.some;
                                 m.params[mid].range = res.value;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         },
                     _ ->
                         match vid < target {
@@ -1481,8 +1477,7 @@ machine tighten_param(
                         }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1518,14 +1513,12 @@ public machine apply_constraints(
                     true ->
                         match !i128_eq(c.constant, i128_min_val()) {
                             true -> tighten_param(m, c.value_id, ValueRange { min: i128_min_val(), max: i128_checked_sub1(c.constant) }),
-                            _ -> {
-                            }
+                            _ -> {}
                         },
                     _ ->
                         match !i128_eq(c.constant, i128_max_val()) {
                             true -> tighten_param(m, c.value_id, ValueRange { min: i128_checked_add1(c.constant), max: i128_max_val() }),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 },
             1u8 ->
@@ -1534,8 +1527,7 @@ public machine apply_constraints(
                     _ -> tighten_param(m, c.value_id, ValueRange { min: c.constant, max: i128_max_val() })
                 },
             2u8 -> tighten_param(m, c.value_id, ValueRange { min: c.constant, max: c.constant }),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1552,8 +1544,7 @@ public machine apply_constraints(
                 apply_one(m, constraints[i]);
                 loop_c(m, constraints, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1567,8 +1558,7 @@ public machine proved_ranges_from_entries(
     let n: u64 = out.count;
     match n > 1u64 && n <= VR_MAX_MACHINES {
         true -> sort_m(out, n, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine retain_nonempty(
@@ -1588,13 +1578,11 @@ public machine proved_ranges_from_entries(
                         out.rows[c] = row;
                         out.count = c + 1u64;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 retain_nonempty(entries, out, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1612,8 +1600,7 @@ public machine proved_ranges_from_entries(
                 ins_m(out, i, key);
                 sort_m(out, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1672,5 +1659,16 @@ public machine proved_ranges_find_machine_idx(
             },
             _ -> VR_MAX_MACHINES
         }
+    }
+}
+
+// Exact two's-complement conversion of `OP_CONST_INT.imm` to `I128`.
+public machine i128_from_const_bits(
+    bits: u64,
+    is_signed: bool
+) -> I128 {
+    transition is_signed && (bits >= 9223372036854775808u64) {
+        true -> I128 { hi: -1i64, lo: bits },
+        _ -> I128 { hi: 0i64, lo: bits }
     }
 }

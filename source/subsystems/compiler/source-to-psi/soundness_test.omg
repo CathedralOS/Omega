@@ -1460,3 +1460,453 @@ public machine soundness_shared_slice_origin_and_scalar_args(
         }
     );
 }
+
+public machine soundness_verdict_incomplete_and_floor_only(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_BOOL;
+    let p: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 1, arg0: p, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 2, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_LT, type_id: |psi|::TY_BOOL, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_BOOL, dst: 0, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_BOOL, dst: 0, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 }, 0);
+    let forged_assume_ok: bool = !|chk|::check_machine(prog, ir, cs) && |chk|::check_verdict_kind(cs) == |cst|::VERDICT_REJECTED && !|chk|::is_incomplete_verdict(cs);
+
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_BOOL;
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_BOOL, dst: 1, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_BOOL, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    |chk|::apply_floor_only_flag(cs, true);
+    let floor_ok: bool = |chk|::check_machine(prog, ir, cs) && cs.floor_only_mode == 1 && |chk|::check_verdict_kind(cs) == |cst|::VERDICT_ACCEPTED;
+    |chk|::apply_floor_only_flag(cs, false);
+
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_KERNEL_CONVERT, type_id: |psi|::TY_NONE, dst: 0, arg0: 2000, arg1: 1024, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    let incomplete_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_KERNEL_STEP_CEILING && |chk|::is_incomplete_verdict(cs)
+        && |chk|::check_verdict_kind(cs) == |cst|::VERDICT_INCOMPLETE;
+    require_zero(
+        match forged_assume_ok && floor_ok && incomplete_ok {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_branch_join_and_alias_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    |arena|::reset_program(prog);
+    prog.members[1] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 0
+    };
+    prog.members[2] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 8
+    };
+    prog.member_count = 2;
+    prog.decls[2].kind = |ptab|::DECL_DATA;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].copy_kind = |ptab|::COPY_COPY;
+    prog.decls[2].first_member = 1;
+    prog.decls[2].member_count = 2;
+    prog.decls[2].byte_size = 16;
+    prog.decls[2].align = 8;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    prog.decl_count = 2;
+    let pair_ty: u16 = |psi|::TY_DATA_BASE + 2u16;
+
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let cond_p: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BOOL,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let a_p: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: pair_ty,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 2, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_p, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_p, arg0: 2, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_BOOL, dst: 3, arg0: cond_p, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: 3, arg1: 2, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 4, arg0: 0, arg1: 0, imm: 20, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_p, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 10, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 5, arg0: 0, arg1: 0, imm: 30, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_p, arg0: 5, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 13, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_READ, type_id: |psi|::TY_U64, dst: 6, arg0: a_p, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 14, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 7, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 15, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 8, arg0: 6, arg1: 7, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSERT_ENS,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: 8,
+            arg1: 0,
+            imm: |psi|::ASSERT_REQ_FATAL,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 6, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 4;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    ir.blocks[2] = |psi|::Block { first_inst: 7, inst_count: 3, term_inst: 9 };
+    ir.blocks[3] = |psi|::Block { first_inst: 10, inst_count: 3, term_inst: 12 };
+    ir.blocks[4] = |psi|::Block { first_inst: 13, inst_count: 5, term_inst: 17 };
+    let join_ok: bool = |chk|::check_machine(prog, ir, cs);
+    // Negative control A: asserting stale a.x < 10 after join MUST fail.
+    ir.insts[13] = |psi|::Inst {
+        op: |psi|::OP_FIELD_READ,
+        type_id: |psi|::TY_U64,
+        dst: 6,
+        arg0: a_p,
+        arg1: 0,
+        imm: 0,
+        src_tok: 0
+    };
+    ir.insts[14] = |psi|::Inst {
+        op: |psi|::OP_CONST_INT,
+        type_id: |psi|::TY_U64,
+        dst: 7,
+        arg0: 0,
+        arg1: 0,
+        imm: 10,
+        src_tok: 0
+    };
+    ir.insts[15] = |psi|::Inst {
+        op: |psi|::OP_CMP_LT,
+        type_id: |psi|::TY_BOOL,
+        dst: 8,
+        arg0: 6,
+        arg1: 7,
+        imm: 0,
+        src_tok: 0
+    };
+    let neg_a_rej: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // Negative control B: aliased mutation via @mutable a (OP_DEREF_FIELD_WRITE) invalidates pre-write a.x == 5.
+    prog.decls[1].param_count = 0;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let a_al: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: pair_ty,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        0
+    );
+    let r_al: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: pair_ty,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 1
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 2, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_al, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_al, arg0: 2, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BORROW_MUT, def_inst: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_BORROW_MUT, dst: 3, arg0: a_al, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    ir.val_elem_types[3] = pair_ty;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BORROW_MUT, dst: r_al, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 4, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_FIELD_WRITE, type_id: |psi|::TY_U64, dst: r_al, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 9, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_READ, type_id: |psi|::TY_U64, dst: 5, arg0: a_al, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 10, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 6, arg0: 0, arg1: 0, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 11, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 7, arg0: 5, arg1: 6, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSERT_ENS,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: 7,
+            arg1: 0,
+            imm: |psi|::ASSERT_REQ_FATAL,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 5, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 13, term_inst: 13 };
+    let neg_b_rej: bool = !|chk|::check_machine(prog, ir, cs);
+    require_zero(
+        match join_ok {
+            true -> 0u64,
+            _ -> (cs.err_kind as u64) + 10u64
+        }
+    );
+    require_zero(
+        match neg_a_rej {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_neg_b_alias_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    |arena|::reset_program(prog);
+    prog.members[1] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 0
+    };
+    prog.members[2] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 8
+    };
+    prog.member_count = 2;
+    prog.decls[2].kind = |ptab|::DECL_DATA;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].copy_kind = |ptab|::COPY_COPY;
+    prog.decls[2].first_member = 1;
+    prog.decls[2].member_count = 2;
+    prog.decls[2].byte_size = 16;
+    prog.decls[2].align = 8;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 0;
+    prog.decl_count = 2;
+    let pair_ty: u16 = |psi|::TY_DATA_BASE + 2u16;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let a_al: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: pair_ty,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        0
+    );
+    let r_al: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: pair_ty,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 1
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 2, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_al, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: a_al, arg0: 2, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BORROW_MUT, def_inst: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_BORROW_MUT, dst: 3, arg0: a_al, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    ir.val_elem_types[3] = pair_ty;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BORROW_MUT, dst: r_al, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 4, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_FIELD_WRITE, type_id: |psi|::TY_U64, dst: r_al, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 9, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_READ, type_id: |psi|::TY_U64, dst: 5, arg0: a_al, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 10, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 6, arg0: 0, arg1: 0, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 11, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 7, arg0: 5, arg1: 6, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSERT_ENS,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: 7,
+            arg1: 0,
+            imm: |psi|::ASSERT_REQ_FATAL,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 5, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 13, term_inst: 13 };
+    let neg_b_rej: bool = !|chk|::check_machine(prog, ir, cs);
+    require_zero(
+        match neg_b_rej {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}

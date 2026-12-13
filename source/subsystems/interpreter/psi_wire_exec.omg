@@ -703,8 +703,7 @@ machine eval_simple_inner(
             let eq: bool = (prior & wmask) == (exp & wmask);
             match eq {
                 true -> |pw_cod|::mem_write_le(st, addr, width, des),
-                _ -> {
-                }
+                _ -> {}
             };
             do_set(
                 st,
@@ -1057,8 +1056,7 @@ machine eval_simple_inner(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, src_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1106,8 +1104,7 @@ machine eval_simple_inner(
     {
         transition k < fc && k < |pw_cod|::PSI_MAX_CALL_ARGS && first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step_cf(m, st, f, base, first_ca, fc, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cf(
@@ -2850,8 +2847,7 @@ machine eval_simple_inner(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, vec_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -3207,8 +3203,171 @@ machine eval_simple_inner(
             13 -> store_128_res(st, f, dst, lane_bin_32(l, r, 0, 0, 0, 0)), // VPADDD_I32
             21 -> store_128_res(st, f, dst, lane_un_16(l, 0, aux, 0, 0, 0)), // VPSRAW
             33 -> store_128_res(st, f, dst, lane_bin_32(l, r, 0, 0, 0, 0)), // VPADDD
+            53 -> {
+                let b: |pw_cod|::U128 = read_128_arg(st, f, aux);
+                store_128_res(st, f, dst, |pw_cod|::U128 { lo: (l.lo & r.lo) | ((~l.lo) & b.lo), hi: (l.hi & r.hi) | ((~l.hi) & b.hi) })
+            }, // SIMD_PK_BSL
+            54 -> {
+                let acc: |pw_cod|::U128 = read_128_arg(st, f, aux);
+                store_128_res(st, f, dst, lane_mla_32(l, r, acc, 0, 0, 0))
+            }, // SIMD_PK_MLA_I32
+            55 ->
+                match aux <= 16 {
+                    true -> store_128_res(st, f, dst, lane_sqrshrn_pair(l, r, aux, 0, 0, 0)),
+                    _ -> false
+                }, // SIMD_PK_SQRSHRN_PAIR
             59 -> do_set(st, f, dst, movmskb_128(l, 0, 0)), // PMOVMSKB
+            131 ->
+                match aux >= 1 && aux <= 8 {
+                    true -> store_128_res(st, f, dst, lane_sqshrun_pair(l, r, aux, 0, 0, 0)),
+                    _ -> false
+                }, // SIMD_PK_SQSHRUN_PAIR
+            132 ->
+                match aux >= 1 && aux <= 8 {
+                    true -> {
+                        let res_lo: u64 = lane_sqshrun_low8(l, aux, 0, 0);
+                        store_128_res(st, f, dst, |pw_cod|::U128 { lo: res_lo, hi: res_lo })
+                    },
+                    _ -> false
+                }, // SIMD_PK_SQSHRUN_LOW8
             _ -> false
+        }
+        machine sar_floor_i64(
+            x: i64,
+            sh: u64
+        ) -> i64
+            requires sh <= 16, x >= -4294967296, x <= 8589934592
+        {
+            transition {
+                sh == 0 -> x,
+                x >= 0 -> (((x as u64) >> sh) as i64),
+                _ -> {
+                    let mag: u64 = (0 - x) as u64;
+                    let bias: u64 = (1u64 << sh) - 1u64;
+                    0 - (((mag + bias) >> sh) as i64)
+                }
+            }
+        }
+        machine lane_mla_32(
+            l: |pw_cod|::U128,
+            r: |pw_cod|::U128,
+            acc: |pw_cod|::U128,
+            olo: u64,
+            ohi: u64,
+            i: u64
+        ) -> |pw_cod|::U128
+            requires i <= 4
+            terminates by 4 - i
+        {
+            transition i < 4 {
+                true -> {
+                    let lv: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 32) & 4294967295u64;
+                    let rv: u64 = |pw_cod|::get_lane_128(r.lo, r.hi, i, 32) & 4294967295u64;
+                    let av: u64 = |pw_cod|::get_lane_128(acc.lo, acc.hi, i, 32) & 4294967295u64;
+                    let ov: u64 = (av +% (lv *% rv)) & 4294967295u64;
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 32, ov);
+                    lane_mla_32(l, r, acc, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine lane_sqrshrn_pair(
+            l: |pw_cod|::U128,
+            r: |pw_cod|::U128,
+            sh: u64,
+            olo: u64,
+            ohi: u64,
+            i: u64
+        ) -> |pw_cod|::U128
+            requires sh <= 16, i <= 8
+            terminates by 8 - i
+        {
+            transition i < 8 {
+                true -> {
+                    let raw: u64 = match i < 4 {
+                        true -> |pw_cod|::get_lane_128(l.lo, l.hi, i, 32) & 4294967295u64,
+                        _ -> |pw_cod|::get_lane_128(r.lo, r.hi, i - 4, 32) & 4294967295u64
+                    };
+                    let s32: i64 = match (raw & 2147483648u64) != 0 {
+                        true -> (raw as i64) - 4294967296,
+                        _ -> raw as i64
+                    };
+                    let rounded: i64 = match sh > 0 {
+                        true -> sar_floor_i64(s32 + ((1u64 << (sh - 1)) as i64), sh),
+                        _ -> s32
+                    };
+                    let clamped: i64 = match {
+                        rounded < -32768 -> -32768,
+                        rounded > 32767 -> 32767,
+                        _ -> rounded
+                    };
+                    let ov: u64 = ((clamped + 65536) as u64) & 65535u64;
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 16, ov);
+                    lane_sqrshrn_pair(l, r, sh, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine lane_sqshrun_pair(
+            l: |pw_cod|::U128,
+            r: |pw_cod|::U128,
+            sh: u64,
+            olo: u64,
+            ohi: u64,
+            i: u64
+        ) -> |pw_cod|::U128
+            requires sh >= 1, sh <= 8, i <= 16
+            terminates by 16 - i
+        {
+            transition i < 16 {
+                true -> {
+                    let raw: u64 = match i < 8 {
+                        true -> |pw_cod|::get_lane_128(l.lo, l.hi, i, 16) & 65535u64,
+                        _ -> |pw_cod|::get_lane_128(r.lo, r.hi, i - 8, 16) & 65535u64
+                    };
+                    let s16: i64 = match (raw & 32768u64) != 0 {
+                        true -> (raw as i64) - 65536,
+                        _ -> raw as i64
+                    };
+                    let shifted: i64 = sar_floor_i64(s16, sh);
+                    let clamped: u64 = match {
+                        shifted < 0 -> 0u64,
+                        shifted > 255 -> 255u64,
+                        _ -> (shifted as u64) & 255u64
+                    };
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 8, clamped);
+                    lane_sqshrun_pair(l, r, sh, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine lane_sqshrun_low8(
+            l: |pw_cod|::U128,
+            sh: u64,
+            olo: u64,
+            i: u64
+        ) -> u64
+            requires sh >= 1, sh <= 8, i <= 8
+            terminates by 8 - i
+        {
+            transition i < 8 {
+                true -> {
+                    let raw: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 16) & 65535u64;
+                    let s16: i64 = match (raw & 32768u64) != 0 {
+                        true -> (raw as i64) - 65536,
+                        _ -> raw as i64
+                    };
+                    let shifted: i64 = sar_floor_i64(s16, sh);
+                    let clamped: u64 = match {
+                        shifted < 0 -> 0u64,
+                        shifted > 255 -> 255u64,
+                        _ -> (shifted as u64) & 255u64
+                    };
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, 0, i, 8, clamped);
+                    lane_sqshrun_low8(l, sh, u.lo, i + 1)
+                },
+                _ -> olo
+            }
         }
         machine read_128_arg(
             st: @|pw_cod|::PsiExecState,

@@ -263,6 +263,9 @@ public machine reset_check_state(
     cs.cur_ret_from_child = 0;
     cs.cur_ret_from_other_child = 0;
     cs.err_pos = 0;
+    cs.verdict_kind = |cst|::VERDICT_ACCEPTED;
+    cs.req_assert_since_call = 0;
+    cs.ens_assert_count = 0;
     cs.est_failed = 0;
     cs.loan_count = 0;
     cs.rel_count = 0;
@@ -1588,6 +1591,7 @@ public machine reject(
     pos: u64
 ) -> bool {
     cs.ok = false;
+    cs.verdict_kind = |cst|::classify_error_verdict(kind);
     cs.err_kind = kind;
     cs.err_inst = inst_id;
     cs.err_pos = pos;

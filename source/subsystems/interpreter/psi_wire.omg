@@ -920,8 +920,7 @@ public machine psi_act_step(
                 pool.state [act_id] = |pw_cod|::ACT_STATE_DONE;
                 pool.result_val[act_id] = res.exit_code;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         res
     }
@@ -1652,17 +1651,6 @@ public machine ieee_int_to_f64(
     is_signed: bool
 ) -> u64 {
     |pw_evl|::ieee_int_to_f64(v, is_signed)
-}
-
-public machine import_summary_into_program_view(
-    summary: @|pw_cod|::PsiInterfaceSummary,
-    expected_abi_hash: u64,
-    view: @mutable |slab|::ProgramView,
-    decl_kinds: @mutable [u8],
-    decl_hashes: @mutable [u64],
-    buckets: @mutable [u32]
-) -> u8 {
-    |pw_evl|::import_summary_into_program_view(summary, expected_abi_hash, view, decl_kinds, decl_hashes, buckets)
 }
 
 public machine is_valid_psi_op_tag(

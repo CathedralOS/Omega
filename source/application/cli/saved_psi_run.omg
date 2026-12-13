@@ -1,0 +1,868 @@
+// Saved `.psi` custody verification (`closed_module` + `authorization`) and
+// canonical `PSIART` v4 (`ScalarProgram`) -> `PsiModule` lowering for `omega run`.
+// Lives in `source/application/cli/` to respect the Psi/Omega firewall
+// (`source/subsystems/interpreter/` cannot import `psi_artifact_*`).
+
+use {compiler_psi}/psi.omg;
+use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use {psi_artifact_authorization}/authorization.omg as auth;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection_records.omg as records;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {omega_package_manager}/package_key.omg as pkey;
+use cli/command_spec.omg as cli_spec;
+use cli/saved_psi_inspection.omg as saved;
+use cli/live_runner_helpers.omg as lr_hlp;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem_host.omg as fshost;
+use {system}/virtual_memory.omg as vm;
+
+const SAVED_PREP_OK: i32 = 0;
+const SAVED_PREP_FAIL: i32 = 1;
+const SAVED_PREP_LIMIT: i32 = 2;
+
+// Lowering scratch for one machine at a time: maps block IDs to block-param place
+// bases and records `ScalarValue` types for integer comparison / widen metadata.
+data SavedScalarMachineMap {
+    value_types: [|scalar|::ScalarType; 1024];
+    block_param_base: [u64; 512];
+    max_block_id: u64;
+    next_place_id: u64;
+    next_trampoline_id: u64;
+}
+
+machine map_scalar_type_to_ir(
+    st: |scalar|::ScalarType
+) -> u16
+    terminates?
+{
+    transition {
+        |scalar|::is_boolean(st) -> |psi|::TY_BOOL,
+        st.tag == 255 -> |psi|::TY_UNIT,
+        _ -> |psi|::width_int_tid(st.signed, st.width as u64)
+    }
+}
+
+machine verify_contained_custody(
+    vocab: u16,
+    program_fingerprint: [u8; 32],
+    artifact_digest: [u8; 32],
+    byte_count: u64,
+    has_limit: bool,
+    max_bytes: u64
+) -> bool
+    terminates?
+{
+    let closed_id: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+        vocabulary_marker: vocab,
+        program_fingerprint: program_fingerprint
+    };
+    let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+    let limits: |closed|::PsiLoadLimits = |closed|::PsiLoadLimits {
+        has_max_input_bytes: has_limit,
+        max_input_bytes: max_bytes,
+        work_units: |closed|::DEFAULT_LOAD_WORK_UNITS
+    };
+    let acct: |closed|::LoadOpenResult = |closed|::load_account_open(limits, byte_count);
+    let closed_meta: |closed|::ClosedTerminalModuleMeta = |closed|::closed_received(
+        closed_id,
+        scope,
+        0u64,
+        byte_count,
+        acct.account,
+        acct.status == |closed|::LOAD_OK
+    );
+    let closed_res: |closed|::ClosedTransitionResult = |closed|::closed_contained_admit(closed_meta, 1u64);
+    let auth_id: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+        vocabulary_marker: vocab,
+        program_fingerprint: program_fingerprint,
+        artifact_digest: artifact_digest
+    };
+    let handle: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
+        identity: auth_id,
+        prep_status: match acct.status == |closed|::LOAD_OK {
+            true -> |auth|::PREP_OK,
+            _ -> |auth|::PREP_ERR_LOAD_WORK_EXHAUSTED
+        }
+    };
+    let cont_res: |auth|::ContainedResult = |auth|::admit_contained_interpretation(handle);
+    let adm: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_contained(cont_res.artifact);
+    acct.status == |closed|::LOAD_OK && closed_res.status == |closed|::CLOSED_OK && |closed|::closed_admitted_for_contained(@closed_res.module)
+        && cont_res.status == |auth|::TRUST_OK && |auth|::admitted_require_artifact(@adm, @auth_id) == |auth|::TRUST_OK
+}
+
+public machine load_and_prepare_saved_psi(
+    path: @[u8],
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    pm: @mutable |pw_cod|::PsiModule
+) -> i32
+    requires |bytes|::no_nul(path)
+    blocks?
+    reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable parameters: [|scalar|::ScalarValue; 1024];
+    mutable operations: [|scalar|::ScalarOperation; 2048];
+    mutable arguments: [u64; 1024];
+    let input: |saved|::SavedInput = blocks? |saved|::read_with_arguments(
+        path as + |fshost|::Path,
+        plan.has_max_psi_in,
+        plan.max_psi_input_bytes,
+        @mutable psi_buf.bytes[..],
+        @mutable parameters[..],
+        @mutable operations[..],
+        @mutable arguments[..]
+    );
+    transition input {
+        |saved|::SavedInput::InterpreterModule { used } -> prepare_raw_module(path, av, plan, used, psi_buf, pm),
+        |saved|::SavedInput::Saved { inspection } -> prepare_canonical_inspection(path, plan, @inspection, @parameters[..], @operations[..], @arguments[..], pm),
+        |saved|::SavedInput::TooLarge -> {
+            |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds --max-psi-input-bytes");
+            SAVED_PREP_LIMIT
+        },
+        |saved|::SavedInput::NoMemory -> {
+            |lr_hlp|::report_err_simple("run", path, "cannot allocate saved .psi input buffer");
+            SAVED_PREP_FAIL
+        },
+        _ -> {
+            |lr_hlp|::report_err_simple("run", path, "cannot read .psi artifact");
+            SAVED_PREP_FAIL
+        }
+    }
+
+    machine prepare_raw_module(
+        path: @[u8],
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        count: u64,
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> i32
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let max_in: u64 = match plan.has_max_psi_in {
+            true -> plan.max_psi_input_bytes,
+            _ -> |psi_wire|::PSI_MAX_BYTES
+        };
+        transition count <= max_in && count <= |psi_wire|::PSI_MAX_BYTES {
+            true -> verify_raw_bytes(path, av, plan, count, max_in, psi_buf, pm),
+            _ -> {
+                |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds --max-psi-input-bytes");
+                SAVED_PREP_LIMIT
+            }
+        }
+    }
+
+    machine verify_raw_bytes(
+        path: @[u8],
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        count: u64,
+        max_in: u64,
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> i32
+        requires count <= |psi_wire|::PSI_MAX_BYTES
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        mutable dig: |pkey|::Digest32;
+        let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
+        psi_buf.len = count;
+        psi_buf.pos = 0;
+        psi_buf.ok = true;
+        let decoded: bool = v_rc == |cli_spec|::EXIT_COMPLETE && |psi_wire|::decode_psi_module(psi_buf, max_in, pm);
+        let custody_ok: bool = decoded && verify_contained_custody(
+            |pw_cod|::PSI_VOCAB_MARKER,
+            dig.bytes,
+            dig.bytes,
+            count,
+            plan.has_max_psi_in,
+            plan.max_psi_input_bytes
+        );
+        transition {
+            v_rc != |cli_spec|::EXIT_COMPLETE -> {
+                |lr_hlp|::report_err_simple("run", path, "saved .psi failed trust or size verification");
+                v_rc as i32
+            },
+            custody_ok -> SAVED_PREP_OK,
+            _ -> {
+                |lr_hlp|::report_err_simple("run", path, "invalid .psi artifact wire format");
+                SAVED_PREP_FAIL
+            }
+        }
+    }
+
+    machine prepare_canonical_inspection(
+        path: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        inspection: @|inspect|::Inspection,
+        parameters: @[|scalar|::ScalarValue],
+        operations: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> i32
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        match inspection {
+            |inspect|::Inspection::Program { summary } -> {
+                let custody_ok: bool = verify_contained_custody(
+                    summary.identity.vocabulary_marker,
+                    summary.identity.program_fingerprint,
+                    summary.identity.program_fingerprint,
+                    1u64,
+                    plan.has_max_psi_in,
+                    plan.max_psi_input_bytes
+                );
+                let lowered_ok: bool = custody_ok && lower_scalar_program_to_psi_module(summary, parameters, operations, arguments, pm);
+                transition {
+                    !custody_ok -> {
+                        |lr_hlp|::report_err_simple("run", path, "canonical .psi artifact failed closed custody admission");
+                        SAVED_PREP_FAIL
+                    },
+                    !lowered_ok -> {
+                        |lr_hlp|::report_err_simple("run", path, "canonical .psi artifact has no runnable entry or exceeds interpreter profile");
+                        SAVED_PREP_FAIL
+                    },
+                    _ -> SAVED_PREP_OK
+                }
+            },
+            |inspect|::Inspection::RecordRefusal { reason } ->
+                match reason {
+                    |records|::InspectionRecords::InvalidEnvelope -> {
+                        |lr_hlp|::report_err_simple("run", path, "invalid canonical .psi envelope");
+                        SAVED_PREP_FAIL
+                    },
+                    |records|::InspectionRecords::InvalidSemanticPrefix -> {
+                        |lr_hlp|::report_err_simple("run", path, "invalid canonical .psi semantic prefix");
+                        SAVED_PREP_FAIL
+                    },
+                    |records|::InspectionRecords::InvalidOptimization -> {
+                        |lr_hlp|::report_err_simple("run", path, "invalid canonical .psi optimization metadata");
+                        SAVED_PREP_FAIL
+                    },
+                    |records|::InspectionRecords::InvalidDeclarations -> {
+                        |lr_hlp|::report_err_simple("run", path, "invalid canonical .psi publication declarations");
+                        SAVED_PREP_FAIL
+                    },
+                    |records|::InspectionRecords::InvalidEvidence -> {
+                        |lr_hlp|::report_err_simple("run", path, "invalid canonical .psi operation evidence");
+                        SAVED_PREP_FAIL
+                    },
+                    |records|::InspectionRecords::ResourceLimit -> {
+                        |lr_hlp|::report_err_simple("run", path, "canonical .psi exceeds artifact limits");
+                        SAVED_PREP_LIMIT
+                    },
+                    |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> {
+                        |lr_hlp|::report_err_simple("run", path, "incomplete canonical .psi publication metadata");
+                        SAVED_PREP_FAIL
+                    }
+                },
+            _ -> {
+                |lr_hlp|::report_err_simple("run", path, "unsupported canonical .psi module shape");
+                SAVED_PREP_FAIL
+            }
+        }
+    }
+}
+
+machine lower_scalar_program_to_psi_module(
+    program: @|inspect|::ScalarProgram,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    pm: @mutable |pw_cod|::PsiModule
+) -> bool
+    terminates?
+{
+    |psi_wire|::reset_psi_module(pm);
+    let entry_id: u64 = match program.entry {
+        |prefix|::CallableEntry::Machine { id } -> id,
+        _ -> 0u64
+    };
+    let ok: bool = entry_id > 0u64 && program.count > 0u64 && program.count <= 128u64 && lower_machines(program, parameters, operations, arguments, 0u64, pm);
+    match ok {
+        true -> {
+            pm.entry_machine_id = entry_id;
+            true
+        },
+        _ -> false
+    }
+
+    machine lower_machines(
+        program: @|inspect|::ScalarProgram,
+        parameters: @[|scalar|::ScalarValue],
+        operations: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        machine_index: u64,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        transition machine_index < program.count {
+            true -> {
+                transition machine_index < program.machines.length {
+                    true -> {
+                        let ok_one: bool = lower_one_machine(program.machines[machine_index], @program.blocks, parameters, operations, arguments, pm);
+                        transition ok_one {
+                            true -> lower_machines(program, parameters, operations, arguments, machine_index + 1u64, pm),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine lower_one_machine(
+        summary: |inspect|::MachineSummary,
+        blocks: @|scalar|::ScalarBlocks,
+        parameters: @[|scalar|::ScalarValue],
+        operations: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        let body: |scalar|::ScalarBodyResult = summary.body;
+        let valid_ranges: bool = summary.id > 0u64 && pm.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1u64 && pm.blk_count < |pw_cod|::PSI_MAX_BLKS
+            && body.block_count > 0u64 && body.first_block <= |scalar|::MAX_BLOCKS && body.block_count <= |scalar|::MAX_BLOCKS - body.first_block
+            && summary.first_parameter <= parameters.length && body.parameter_count <= parameters.length - summary.first_parameter && body.parameter_count <= 1024u64
+            && summary.first_operation <= operations.length && body.operation_count <= operations.length - summary.first_operation && body.argument_end <= arguments.length;
+        transition !valid_ranges {
+            true -> false,
+            _ -> {
+                let mslot: u64 = pm.machine_count + 1u64;
+                mutable map: SavedScalarMachineMap;
+                map.next_place_id = body.parameter_count + 1u64;
+                let init_ok: bool = init_machine_map(
+                    blocks,
+                    @parameters[summary.first_parameter..summary.first_parameter + body.parameter_count],
+                    body.first_block,
+                    body.block_count,
+                    0u64,
+                    @mutable map
+                );
+                let orig_blk_count: u64 = pm.blk_count;
+                let first_blk_slot: u64 = orig_blk_count + 1u64;
+                let max_bid_ok: bool = init_ok && map.max_block_id < 512u64;
+                map.next_trampoline_id = match map.max_block_id < 512u64 {
+                    true -> map.max_block_id + 1u64,
+                    _ -> 512u64
+                };
+                pm.machine_ids[mslot] = summary.id;
+                pm.machine_ret_ty[mslot] = map_scalar_type_to_ir(body.result.scalar_type);
+                pm.machine_first_blk[mslot] = first_blk_slot;
+                pm.machine_first_param[mslot] = 1u64;
+                pm.machine_param_count[mslot] = body.parameter_count;
+                pm.machine_count = mslot;
+                let blocks_ok: bool = max_bid_ok && lower_machine_blocks(
+                    blocks,
+                    @parameters[summary.first_parameter..summary.first_parameter + body.parameter_count],
+                    @operations[summary.first_operation..summary.first_operation + body.operation_count],
+                    arguments,
+                    body.first_block,
+                    body.block_count,
+                    0u64,
+                    @mutable map,
+                    pm
+                );
+                let added_blks: u64 = match pm.blk_count >= orig_blk_count {
+                    true -> pm.blk_count - orig_blk_count,
+                    _ -> 0u64
+                };
+                pm.machine_blk_count[mslot] = added_blks;
+                blocks_ok && added_blks > 0u64
+            }
+        }
+    }
+
+    machine init_machine_map(
+        blocks: @|scalar|::ScalarBlocks,
+        mparams: @[|scalar|::ScalarValue],
+        first_blk: u64,
+        blk_cnt: u64,
+        step_idx: u64,
+        map: @mutable SavedScalarMachineMap
+    ) -> bool
+        requires first_blk <= |scalar|::MAX_BLOCKS, blk_cnt <= |scalar|::MAX_BLOCKS - first_blk
+        terminates?
+    {
+        let p_ok: bool = match step_idx == 0u64 {
+            true -> record_mparams(mparams, 0u64, map),
+            _ -> true
+        };
+        transition p_ok && step_idx < blk_cnt {
+            true -> {
+                let b: |scalar|::ScalarBlock = blocks.rows[first_blk + step_idx];
+                let ok_b: bool = b.id > 0u64 && b.id < 512u64 && b.first_param <= |scalar|::MAX_BLOCK_PARAMS && b.param_count <= |scalar|::MAX_BLOCK_PARAMS - b.first_param
+                    && b.param_count <= 1024u64 && record_bparams(@blocks.params[b.first_param..b.first_param + b.param_count], 0u64, map);
+                transition ok_b {
+                    true -> {
+                        let base_pid: u64 = map.next_place_id;
+                        let pcnt: u64 = b.param_count;
+                        transition base_pid <= 65536u64 {
+                            true -> {
+                                transition pcnt <= 1024u64 {
+                                    true -> {
+                                        map.block_param_base[b.id] = base_pid;
+                                        map.next_place_id = base_pid + pcnt;
+                                        match b.id > map.max_block_id {
+                                            true -> {
+                                                map.max_block_id = b.id;
+                                            },
+                                            _ -> {}
+                                        };
+                                        init_machine_map(blocks, mparams, first_blk, blk_cnt, step_idx + 1u64, map)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> p_ok
+        }
+    }
+
+    machine record_mparams(
+        mparams: @[|scalar|::ScalarValue],
+        idx: u64,
+        map: @mutable SavedScalarMachineMap
+    ) -> bool
+        terminates?
+    {
+        transition idx >= mparams.length {
+            true -> true,
+            _ -> {
+                let pv: |scalar|::ScalarValue = mparams[idx];
+                transition pv.id > 0u64 && pv.id < 1024u64 {
+                    true -> {
+                        map.value_types[pv.id] = pv.scalar_type;
+                        record_mparams(mparams, idx + 1u64, map)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine record_bparams(
+        bparams: @[|scalar|::ScalarValue],
+        idx: u64,
+        map: @mutable SavedScalarMachineMap
+    ) -> bool
+        terminates?
+    {
+        transition idx >= bparams.length {
+            true -> true,
+            _ -> {
+                let bv: |scalar|::ScalarValue = bparams[idx];
+                transition bv.id > 0u64 && bv.id < 1024u64 {
+                    true -> {
+                        map.value_types[bv.id] = bv.scalar_type;
+                        record_bparams(bparams, idx + 1u64, map)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine append_psi_op(
+        pm: @mutable |pw_cod|::PsiModule,
+        tag: u8,
+        rty: u16,
+        dst: u64,
+        a0: u64,
+        a1: u64,
+        imm: u64
+    ) -> bool
+        terminates?
+    {
+        transition pm.op_count < |pw_cod|::PSI_MAX_OPS - 1u64 {
+            true -> {
+                let next_slot: u64 = pm.op_count + 1u64;
+                pm.op_tag[next_slot] = tag;
+                pm.op_res_ty[next_slot] = rty;
+                pm.op_dst[next_slot] = dst;
+                pm.op_arg0[next_slot] = a0;
+                pm.op_arg1[next_slot] = a1;
+                pm.op_imm[next_slot] = imm;
+                pm.op_count = next_slot;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine lower_machine_blocks(
+        blocks: @|scalar|::ScalarBlocks,
+        mparams: @[|scalar|::ScalarValue],
+        mops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        first_blk: u64,
+        blk_cnt: u64,
+        step_idx: u64,
+        map: @mutable SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        requires first_blk <= |scalar|::MAX_BLOCKS, blk_cnt <= |scalar|::MAX_BLOCKS - first_blk
+        terminates?
+    {
+        transition step_idx >= blk_cnt {
+            true -> true,
+            _ -> {
+                let row: |scalar|::ScalarBlock = blocks.rows[first_blk + step_idx];
+                let ok_b: bool = lower_one_block(row, step_idx == 0u64, mparams, @blocks.params, mops, arguments, map, pm);
+                transition ok_b {
+                    true -> lower_machine_blocks(blocks, mparams, mops, arguments, first_blk, blk_cnt, step_idx + 1u64, map, pm),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine lower_one_block(
+        blk: |scalar|::ScalarBlock,
+        is_entry_block: bool,
+        mparams: @[|scalar|::ScalarValue],
+        all_bparams: @[|scalar|::ScalarValue; 1024],
+        mops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        map: @mutable SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        let valid_b: bool = pm.blk_count < |pw_cod|::PSI_MAX_BLKS - 1u64 && pm.op_count <= |pw_cod|::PSI_MAX_OPS && blk.id < 512u64 && blk.first_param <= |scalar|::MAX_BLOCK_PARAMS
+            && blk.param_count <= |scalar|::MAX_BLOCK_PARAMS - blk.first_param && blk.first_op <= mops.length && blk.op_count <= mops.length - blk.first_op;
+        transition !valid_b {
+            true -> false,
+            _ -> {
+                let bslot: u64 = pm.blk_count + 1u64;
+                pm.blk_count = bslot;
+                pm.blk_ids[bslot] = blk.id;
+                let orig_op_count: u64 = pm.op_count;
+                pm.blk_first_op[bslot] = orig_op_count + 1u64;
+                let mp_ok: bool = !is_entry_block || emit_param_reads(mparams, 1u64, 0u64, pm);
+                let bp_ok: bool = mp_ok && emit_param_reads(
+                    @all_bparams[blk.first_param..blk.first_param + blk.param_count],
+                    map.block_param_base[blk.id],
+                    0u64,
+                    pm
+                );
+                let ops_ok: bool = bp_ok && emit_scalar_ops(@mops[blk.first_op..blk.first_op + blk.op_count], arguments, 0u64, map, pm);
+                let term_ok: bool = ops_ok && emit_block_exit(bslot, orig_op_count, blk.exit, arguments, map, pm);
+                term_ok
+            }
+        }
+    }
+
+    machine emit_param_reads(
+        params: @[|scalar|::ScalarValue],
+        base_place: u64,
+        idx: u64,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        transition idx >= params.length {
+            true -> true,
+            _ -> {
+                transition base_place <= 1048576u64 && idx <= 1024u64 {
+                    true -> {
+                        let pv: |scalar|::ScalarValue = params[idx];
+                        let ok_op: bool = append_psi_op(pm, |pw_cod|::P_OP_READ, map_scalar_type_to_ir(pv.scalar_type), pv.id, base_place + idx, 0u64, 0u64);
+                        transition ok_op {
+                            true -> emit_param_reads(params, base_place, idx + 1u64, pm),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_scalar_ops(
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        idx: u64,
+        map: @mutable SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        transition idx >= ops.length {
+            true -> true,
+            _ -> {
+                let ok_op: bool = emit_one_scalar_op(ops[idx], arguments, map, pm);
+                transition ok_op {
+                    true -> emit_scalar_ops(ops, arguments, idx + 1u64, map, pm),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_one_scalar_op(
+        op: |scalar|::ScalarOperation,
+        arguments: @[u64],
+        map: @mutable SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        let rty: u16 = map_scalar_type_to_ir(op.result.scalar_type);
+        let dst: u64 = op.result.id;
+        match dst > 0u64 && dst < 1024u64 {
+            true -> {
+                map.value_types[dst] = op.result.scalar_type;
+            },
+            _ -> {}
+        };
+        let left_cmp_imm: u64 = match op.left > 0u64 && op.left < 1024u64 {
+            true -> {
+                let lt: |scalar|::ScalarType = map.value_types[op.left];
+                match lt.signed {
+                    true -> (((lt.width as u64) & 127u64) << 1u64) | 1u64,
+                    _ -> 0u64
+                }
+            },
+            _ -> 0u64
+        };
+        let widen_imm: u64 = match op.left > 0u64 && op.left < 1024u64 {
+            true -> {
+                let st: |scalar|::ScalarType = map.value_types[op.left];
+                let sig_bit: u64 = match st.signed {
+                    true -> 256u64,
+                    _ -> 0u64
+                };
+                ((st.width as u64) & 255u64) | sig_bit
+            },
+            _ -> 0u64
+        };
+        let shift_imm: u64 = |psi|::ARITH_WRAP | (((op.result.scalar_type.width as u64) & 65535u64) << 16u64);
+        transition op.kind {
+            |scalar|::INTEGER_CONSTANT -> append_psi_op(pm, |pw_cod|::P_OP_INT_CONST, rty, dst, 0u64, 0u64, op.constant),
+            |scalar|::BOOLEAN_CONSTANT -> append_psi_op(pm, |pw_cod|::P_OP_BOOL_CONST, |psi|::TY_BOOL, dst, 0u64, 0u64, op.constant & 1u64),
+            |scalar|::WRAPPING_INTEGER_ADD -> append_psi_op(pm, |pw_cod|::P_OP_ADD_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
+            |scalar|::SATURATING_INTEGER_ADD -> append_psi_op(pm, |pw_cod|::P_OP_ADD_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
+            |scalar|::WRAPPING_INTEGER_SUBTRACT -> append_psi_op(pm, |pw_cod|::P_OP_SUB_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
+            |scalar|::SATURATING_INTEGER_SUBTRACT -> append_psi_op(pm, |pw_cod|::P_OP_SUB_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
+            |scalar|::WRAPPING_INTEGER_MULTIPLY -> append_psi_op(pm, |pw_cod|::P_OP_MUL_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
+            |scalar|::SATURATING_INTEGER_MULTIPLY -> append_psi_op(pm, |pw_cod|::P_OP_MUL_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
+            |scalar|::BOOLEAN_NOT -> append_psi_op(pm, |pw_cod|::P_OP_LOG_NOT, |psi|::TY_BOOL, dst, op.left, 0u64, 0u64),
+            |scalar|::BOOLEAN_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_EQ, |psi|::TY_BOOL, dst, op.left, op.right, 0u64),
+            |scalar|::INTEGER_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_EQ, |psi|::TY_BOOL, dst, op.left, op.right, 0u64),
+            |scalar|::INTEGER_LESS_THAN -> append_psi_op(pm, |pw_cod|::P_OP_CMP_LT, |psi|::TY_BOOL, dst, op.left, op.right, left_cmp_imm),
+            |scalar|::INTEGER_LESS_OR_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_LE, |psi|::TY_BOOL, dst, op.left, op.right, left_cmp_imm),
+            |scalar|::INTEGER_BITWISE_AND -> append_psi_op(pm, |pw_cod|::P_OP_BIT_AND, rty, dst, op.left, op.right, 0u64),
+            |scalar|::INTEGER_BITWISE_OR -> append_psi_op(pm, |pw_cod|::P_OP_BIT_OR, rty, dst, op.left, op.right, 0u64),
+            |scalar|::INTEGER_BITWISE_XOR -> append_psi_op(pm, |pw_cod|::P_OP_BIT_XOR, rty, dst, op.left, op.right, 0u64),
+            |scalar|::INTEGER_BITWISE_NOT -> append_psi_op(pm, |pw_cod|::P_OP_BIT_NOT, rty, dst, op.left, 0u64, 0u64),
+            |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> append_psi_op(pm, |pw_cod|::P_OP_SHL, rty, dst, op.left, op.right, shift_imm),
+            |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> append_psi_op(pm, |pw_cod|::P_OP_SHR, rty, dst, op.left, op.right, shift_imm),
+            |scalar|::INTEGER_WIDEN -> append_psi_op(pm, |pw_cod|::P_OP_INT_WIDEN, rty, dst, op.left, 0u64, widen_imm),
+            |scalar|::SCALAR_CALL -> emit_scalar_call(op, rty, arguments, pm),
+            _ -> false
+        }
+    }
+
+    machine emit_scalar_call(
+        op: |scalar|::ScalarOperation,
+        rty: u16,
+        arguments: @[u64],
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        transition pm.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1u64 {
+            true -> {
+                let start_ca: u64 = pm.call_arg_count + 1u64;
+                let ok_args: bool = op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start && op.argument_count <= |pw_cod|::PSI_MAX_CALL_ARGS - start_ca
+                    && copy_call_args(arguments, op.argument_start, op.argument_count, 0u64, pm);
+                let tag: u8 = match rty == |psi|::TY_UNIT || op.result.id == 0u64 {
+                    true -> |pw_cod|::P_OP_CALL_UNIT,
+                    _ -> |pw_cod|::P_OP_CALL
+                };
+                ok_args && append_psi_op(pm, tag, rty, op.result.id, op.callee, start_ca, op.argument_count)
+            },
+            _ -> false
+        }
+    }
+
+    machine copy_call_args(
+        arguments: @[u64],
+        src_start: u64,
+        cnt: u64,
+        idx: u64,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        requires src_start <= arguments.length, cnt <= arguments.length - src_start
+        terminates?
+    {
+        transition idx >= cnt {
+            true -> true,
+            _ -> {
+                transition pm.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1u64 {
+                    true -> {
+                        let next_ca: u64 = pm.call_arg_count + 1u64;
+                        pm.call_args[next_ca] = arguments[src_start + idx];
+                        pm.call_arg_count = next_ca;
+                        copy_call_args(arguments, src_start, cnt, idx + 1u64, pm)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_edge_stores(
+        succ: |scalar|::ScalarSuccessor,
+        arguments: @[u64],
+        idx: u64,
+        map: @SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        transition idx < succ.argument_count {
+            true -> {
+                transition succ.target < 512u64 && succ.argument_start <= arguments.length && idx < arguments.length - succ.argument_start {
+                    true -> {
+                        let base_place: u64 = map.block_param_base[succ.target];
+                        transition base_place <= 1048576u64 && idx <= 1024u64 {
+                            true -> {
+                                let val_id: u64 = arguments[succ.argument_start + idx];
+                                let ty: u16 = match val_id > 0u64 && val_id < 1024u64 {
+                                    true -> map_scalar_type_to_ir(map.value_types[val_id]),
+                                    _ -> |psi|::TY_U64
+                                };
+                                let ok_op: bool = append_psi_op(pm, |pw_cod|::P_OP_STORE, ty, base_place + idx, val_id, 0u64, 0u64);
+                                transition ok_op {
+                                    true -> emit_edge_stores(succ, arguments, idx + 1u64, map, pm),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine emit_trampoline_jump(
+        succ: |scalar|::ScalarSuccessor,
+        arguments: @[u64],
+        map: @mutable SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> u64
+        terminates?
+    {
+        transition succ.argument_count == 0u64 {
+            true -> succ.target,
+            _ -> {
+                transition pm.blk_count < |pw_cod|::PSI_MAX_BLKS - 1u64 && map.next_trampoline_id < 1048576u64 && pm.op_count <= |pw_cod|::PSI_MAX_OPS {
+                    true -> {
+                        let tslot: u64 = pm.blk_count + 1u64;
+                        let tbid: u64 = map.next_trampoline_id;
+                        pm.blk_count = tslot;
+                        pm.blk_ids[tslot] = tbid;
+                        map.next_trampoline_id = tbid + 1u64;
+                        let orig_op_count: u64 = pm.op_count;
+                        pm.blk_first_op[tslot] = orig_op_count + 1u64;
+                        let stores_ok: bool = emit_edge_stores(succ, arguments, 0u64, map, pm);
+                        pm.blk_op_count[tslot] = match pm.op_count >= orig_op_count {
+                            true -> pm.op_count - orig_op_count,
+                            _ -> 0u64
+                        };
+                        pm.blk_term_tag[tslot] = |pw_cod|::P_TERM_JUMP;
+                        pm.blk_term_arg0[tslot] = succ.target;
+                        match stores_ok {
+                            true -> tbid,
+                            _ -> 0u64
+                        }
+                    },
+                    _ -> 0u64
+                }
+            }
+        }
+    }
+
+    machine emit_block_exit(
+        bslot: u64,
+        orig_op_count: u64,
+        exit: |scalar|::ScalarExit,
+        arguments: @[u64],
+        map: @mutable SavedScalarMachineMap,
+        pm: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
+        match exit {
+            |scalar|::ScalarExit::Return { edge as _, value } -> {
+                pm.blk_op_count[bslot] = match pm.op_count >= orig_op_count {
+                    true -> pm.op_count - orig_op_count,
+                    _ -> 0u64
+                };
+                pm.blk_term_tag[bslot] = |pw_cod|::P_TERM_RETURN;
+                pm.blk_term_arg0[bslot] = value;
+                true
+            },
+            |scalar|::ScalarExit::ReturnUnit { edge as _ } -> {
+                pm.blk_op_count[bslot] = match pm.op_count >= orig_op_count {
+                    true -> pm.op_count - orig_op_count,
+                    _ -> 0u64
+                };
+                pm.blk_term_tag[bslot] = |pw_cod|::P_TERM_RETURN_UNIT;
+                true
+            },
+            |scalar|::ScalarExit::Jump { successor } -> {
+                let stores_ok: bool = emit_edge_stores(successor, arguments, 0u64, map, pm);
+                pm.blk_op_count[bslot] = match pm.op_count >= orig_op_count {
+                    true -> pm.op_count - orig_op_count,
+                    _ -> 0u64
+                };
+                pm.blk_term_tag[bslot] = |pw_cod|::P_TERM_JUMP;
+                pm.blk_term_arg0[bslot] = successor.target;
+                stores_ok
+            },
+            |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                pm.blk_op_count[bslot] = match pm.op_count >= orig_op_count {
+                    true -> pm.op_count - orig_op_count,
+                    _ -> 0u64
+                };
+                let true_bid: u64 = emit_trampoline_jump(when_true, arguments, map, pm);
+                let false_bid: u64 = emit_trampoline_jump(when_false, arguments, map, pm);
+                pm.blk_term_tag[bslot] = |pw_cod|::P_TERM_COND;
+                pm.blk_term_arg0[bslot] = condition;
+                pm.blk_term_arg1[bslot] = true_bid;
+                pm.blk_term_arg2[bslot] = false_bid;
+                true_bid > 0u64 && false_bid > 0u64
+            }
+        }
+    }
+}

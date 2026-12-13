@@ -2281,6 +2281,16 @@ public const MAX_STREAM_PARAMS: u64 = 65536;
 
 public const MAX_STREAM_CONTRACTS: u64 = 32768;
 
+public const MAX_STREAM_REQS: u64 = 8192;
+
+public const MAX_STREAM_NAME_BYTES: u64 = 131072;
+
+public data StreamReqClause [copy] {
+    op: u8; // REQ_* constant; 0 = None (ZII).
+    param_index: u16; // 1-based parameter index of the owning machine.
+    imm: u64; // Constant bound value.
+}
+
 // Names for contract substitution refer to retained source, never to a
 // previous file window. Signatures without contracts omit the name.
 public data StreamParameter [copy] {
@@ -2288,26 +2298,44 @@ public data StreamParameter [copy] {
     name_len: u32;
     type_id: u16;
     flags: u8;
+    lifetime_id: u8; // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
 }
 
 public data StreamDeclSummary [copy] {
     name_hash: u64; // 64-bit FNV-1a of declaration name.
+    sig_hash: u64; // Canonical signature/carrier hash for same-file overload disambiguation.
     const_val: u64; // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
     ret_lo: u64; // Return lower bound or retained type span start for an array constant.
     ret_dom_hash: u64; // Return domain name hash or retained type span length for an array constant.
+    decl_reaches: u64; // EffectTable.decl_reaches[did].
+    decl_invokes: u64; // EffectTable.decl_invokes[did].
     file_path_hash: u32; // Low 32 bits of FNV-1a of canonical relative file path.
+    name_off: u32; // Start offset in StreamDeclIndex.name_bytes.
+    name_len: u16; // Exact identifier byte length in StreamDeclIndex.name_bytes.
     first_sub: u16; // 0-based start in fields[] (DECL_DATA) or parameters[] (DECL_MACHINE).
     first_contract: u16; // Zero-based start in the index's contracts[].
     contract_count: u16;
+    first_req: u16; // Zero-based start in the index's reqs[].
+    req_count: u16;
     sub_count: u16; // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
     pkg_id: u16; // Owning package ID.
     ret_ty: u16; // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
+    ret_lifetime_mask: u16; // Bitmask of params sharing return borrow lifetime.
+    ret_projected_mask: u16; // Subset of params whose inner view carries return lifetime.
     kind: u8; // DECL_* kind.
     flags: u8; // FLAG_* bitmask.
     copy_kind: u8; // COPY_* multiplicity (or cross-batch ret summary flags/ge_mask for DECL_MACHINE).
     trait_parameter_count: u8; // Non-lifetime generic parameters of a trait or boundary.
     ret_valid: u8; // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
     ret_le_mask: u8; // Bitmask of params where result <= param_k.
+    ret_lifetime_origin: u8; // 0 = non-borrow, 1..=param_count, 255 = caller-chosen.
+    lifetime_count: u8; // Binder count on owning Decl.
+    decl_crashes: u8; // EffectTable.decl_crashes[did].
+    decl_op_flags: u8; // EffectTable.decl_op_flags[did].
+    decl_must_flags: u8; // EffectTable.decl_must_flags[did].
+    decl_reach_is_bound: u8; // EffectTable.decl_reach_is_bound[did].
+    has_terminates: u8; // TermTable.has_terminates[did].
+    decl_proof_flags: u8; // ProgramArena.decl_proof_flags[did].
 }
 
 public data StreamFieldSummary [copy] {
@@ -2316,8 +2344,11 @@ public data StreamFieldSummary [copy] {
     byte_offset: u32; // Field byte offset inside owning data record.
     array_len: u32; // For TY_ARRAY: element count N (0 if not array).
     elem_stride: u32; // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
+    elem_file_hash: u32; // Target file path hash for TY_DATA / TY_ARRAY-of-data element (0 if unknown).
     type_id: u16; // Resolved scalar/array(6)/slice(10)/data(100) TerminalMachine TypeId.
     elem_type_id: u16; // For TY_ARRAY: scalar TerminalMachine elem TypeId (or 100 if data elem).
+    elem_pkg_id: u16; // Target package ID for TY_DATA / TY_ARRAY-of-data element.
+    elem_flags: u8; // Bit 0: require FLAG_PUBLIC for cross-file resolution.
 }
 
 public machine fnv1a_nowhite_extend(

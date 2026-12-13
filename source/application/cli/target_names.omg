@@ -136,10 +136,22 @@ public machine target_bit16(
     }
 }
 
+public machine target_is_hosted(
+    tgt: u8
+) -> bool {
+    tgt >= TGT_LINUX_X86_64 && tgt <= TGT_MACOS_X86_64
+}
+
 public machine target_is_wasm(
     tgt: u8
 ) -> bool {
     tgt >= TGT_WASM32_WASI && tgt <= TGT_WASM64_FREESTANDING
+}
+
+public machine target_is_uefi(
+    tgt: u8
+) -> bool {
+    tgt == TGT_UEFI_X86_64
 }
 
 public machine target_addr_bytes(

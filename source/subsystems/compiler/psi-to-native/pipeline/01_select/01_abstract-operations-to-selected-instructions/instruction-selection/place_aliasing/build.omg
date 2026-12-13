@@ -1,8 +1,0 @@
-use place_aliasing_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "place_aliasing" };
-    _ = builder.tests.group::<|tests|::PlaceAliasingTests::run>();
-}

@@ -1,8 +1,0 @@
-use access_referent_test.omg as test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "access_referent" };
-    _ = builder.tests.group::<|test|::AccessReferentTests::run>();
-}

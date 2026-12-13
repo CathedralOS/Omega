@@ -1,8 +1,0 @@
-use reference_and_record_inputs_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "reference_and_record_inputs" };
-    _ = builder.tests.group::<|tests|::ReferenceAndRecordInputsTests::run>();
-}

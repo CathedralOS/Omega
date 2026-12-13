@@ -26,6 +26,7 @@ use {system}/time_host.omg;
 use {system}/virtual_memory.omg as vm;
 use {omega}/language/core/memory/unsafe.omg as foreign_authority;
 use cli/live_native_provider.omg as native_provider;
+use cli/live_runner.omg as cli_live;
 
 machine build(
     builder: @mutable BuildPlan
@@ -40,8 +41,6 @@ machine build(
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
     Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build-declarations-and-library" }));
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
     let foundation: DependencyRegistration = Build::dependency(
@@ -77,6 +76,7 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/authorization" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution_policy" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 13] = [
@@ -104,6 +104,12 @@ machine build(
     Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, windows_arm64);
     Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, macos_arm64);
     Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, macos_x86_64);
+    Build::select_provider::<|cli_live|::HostTargetIdentity, |cli_live|::LinuxX86_64HostTarget>(builder, linux_x86_64);
+    Build::select_provider::<|cli_live|::HostTargetIdentity, |cli_live|::LinuxArm64HostTarget>(builder, linux_arm64);
+    Build::select_provider::<|cli_live|::HostTargetIdentity, |cli_live|::MacosArm64HostTarget>(builder, macos_arm64);
+    Build::select_provider::<|cli_live|::HostTargetIdentity, |cli_live|::WindowsX86_64HostTarget>(builder, windows_x86_64);
+    Build::select_provider::<|cli_live|::HostTargetIdentity, |cli_live|::WindowsArm64HostTarget>(builder, windows_arm64);
+    Build::select_provider::<|cli_live|::HostTargetIdentity, |cli_live|::MacosX86_64HostTarget>(builder, macos_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

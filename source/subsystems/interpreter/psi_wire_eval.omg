@@ -6,7 +6,6 @@ use {compiler_psi}/psi.omg;
 use {compiler_psi}/sync-executable/report.omg as sync_report;
 use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_psi}/sync-executable/producer.omg as sync_profile;
-use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_progress.omg as progress;
@@ -783,12 +782,10 @@ public machine append_checked_ir_to_psi(
                             |psi|::FIELD_INFO_IS_ERASED -> {
                                 m.op_imm[emitted] = 4;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition {
                     !ok -> false,
@@ -2625,8 +2622,7 @@ public machine reserve_frame(
                     let end: u64 = st.frame_mem_end[f] as u64;
                     clear_frame_bytes(st, mem_base, end);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             allocated
         },
@@ -2645,8 +2641,7 @@ public machine reserve_frame(
                 st.mem[pos] = 0;
                 clear_frame_bytes(st, pos + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine alloc_places(
@@ -2717,8 +2712,7 @@ public machine reserve_frame(
     ) {
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS {
             true -> do_w(st, slot_p, off, sz),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_w(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2762,8 +2756,7 @@ public machine mem_copy_safe(
     n: u64
 ) {
     transition {
-        n == 0 || dst_addr == src_addr -> {
-        },
+        n == 0 || dst_addr == src_addr -> {},
         dst_addr < src_addr -> |pw_cod|::mem_copy_n(st, dst_addr, src_addr, n),
         _ -> mem_copy_rev(st, dst_addr, src_addr, n)
     }
@@ -2775,8 +2768,7 @@ public machine mem_copy_safe(
     ) {
         match dst_addr <= |pw_cod|::PSI_MAX_MEM && src_addr <= |pw_cod|::PSI_MAX_MEM && n <= |pw_cod|::PSI_MAX_MEM - dst_addr && n <= |pw_cod|::PSI_MAX_MEM - src_addr {
             true -> walk(st, dst_addr, src_addr, n),
-            _ -> {
-            }
+            _ -> {}
         };
         machine walk(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2793,8 +2785,7 @@ public machine mem_copy_safe(
                     st.mem[d + idx] = st.mem[s + idx];
                     walk(st, d, s, idx)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2838,8 +2829,7 @@ public machine copy_call_params(
     {
         transition first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < cnt && k < 64 && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step(m, st, cf, nf, first_ca, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2863,8 +2853,7 @@ public machine copy_call_params(
             true -> {
                 st.places_hi[param] = hi;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_agg != 0 {
             true -> {
@@ -3363,8 +3352,7 @@ public machine reset_psi_summary(
     {
         transition i < 32 {
             true -> step_z(s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -3406,57 +3394,6 @@ public machine psi_summary_add_decl(
         s.err_code = |pw_cod|::PSI_ERR_LIMIT;
         s.ok = false;
         false
-    }
-}
-
-// Import an upstream package's Section 6 summary directly into a downstream `ProgramView`
-// without re-lexing or re-checking upstream source files ($O(|public decls|)$).
-public machine import_summary_into_program_view(
-    summary: @|pw_cod|::PsiInterfaceSummary,
-    expected_abi_hash: u64,
-    view: @mutable |slab|::ProgramView,
-    decl_kinds: @mutable [u8],
-    decl_hashes: @mutable [u64],
-    buckets: @mutable [u32]
-) -> u8 {
-    transition {
-        !summary.ok -> |arena|::CHK_PSI_SUMMARY_ABI,
-        expected_abi_hash != 0 && summary.abi_hash != expected_abi_hash -> |arena|::CHK_PSI_SUMMARY_ABI,
-        _ -> walk(summary, 0, view, decl_kinds, decl_hashes, buckets)
-    }
-    machine walk(
-        summary: @|pw_cod|::PsiInterfaceSummary,
-        i: u64,
-        view: @mutable |slab|::ProgramView,
-        decl_kinds: @mutable [u8],
-        decl_hashes: @mutable [u64],
-        buckets: @mutable [u32]
-    ) -> u8
-        requires i <= 64
-        terminates by 2 * (64 - i) + 1
-    {
-        transition i < summary.decl_count && i < 64 {
-            true -> step(summary, i, view, decl_kinds, decl_hashes, buckets),
-            _ -> 0
-        }
-    }
-    machine step(
-        summary: @|pw_cod|::PsiInterfaceSummary,
-        i: u64,
-        view: @mutable |slab|::ProgramView,
-        decl_kinds: @mutable [u8],
-        decl_hashes: @mutable [u64],
-        buckets: @mutable [u32]
-    ) -> u8
-        requires i < 64
-        terminates by 2 * (64 - i)
-    {
-        let d: |pw_cod|::PsiPublicDeclSummary = summary.decls[i];
-        let pushed: u32 = |slab|::prog_view_push_decl(view, decl_kinds, decl_hashes, buckets, d.kind, d.name_hash);
-        transition pushed > 0 {
-            true -> walk(summary, i + 1, view, decl_kinds, decl_hashes, buckets),
-            _ -> |arena|::CHK_SLAB_CAPACITY
-        }
     }
 }
 
@@ -3531,8 +3468,7 @@ public machine exec_build_host_call(
     {
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {
-            }
+            _ -> {}
         };
         |pw_cod|::StepRes { status: 0, exit_code: 0 }
     }
@@ -3803,8 +3739,7 @@ public machine psi_host_write_ret(
 ) {
     transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) {
         true -> do_wr(m, st, f, oidx, rval),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_wr(
         m: @|pw_cod|::PsiModule,
@@ -3818,8 +3753,7 @@ public machine psi_host_write_ret(
         let dst: u64 = m.op_dst[oidx];
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }

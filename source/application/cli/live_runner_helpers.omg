@@ -744,8 +744,8 @@ public machine report_err_psi_dump(
         reaches |process_authority|::StandardError
         terminates?
     {
-        transition inst_index <= ir.inst_count && inst_index < |psi|::MAX_INSTS && inst_index <= 120 {
-            true -> {
+        transition {
+            inst_index <= ir.inst_count && inst_index < |psi|::MAX_INSTS -> {
                 let inst: |psi|::Inst = ir.insts[inst_index];
                 |stderr_svc|::ErrorConsole::write("  i");
                 write_err_u64(inst_index);
@@ -766,6 +766,13 @@ public machine report_err_psi_dump(
                 |stderr_svc|::ErrorConsole::write_line("");
                 dump_insts(ir, inst_index + 1)
             },
+            inst_index <= ir.inst_count -> {
+                |stderr_svc|::ErrorConsole::write("  ... truncated instructions (");
+                write_err_u64(inst_index - 1);
+                |stderr_svc|::ErrorConsole::write("/");
+                write_err_u64(ir.inst_count);
+                |stderr_svc|::ErrorConsole::write_line(")");
+            },
             _ -> {}
         }
     }
@@ -776,8 +783,8 @@ public machine report_err_psi_dump(
         reaches |process_authority|::StandardError
         terminates?
     {
-        transition loan_index <= cs.loan_count && loan_index < 32 {
-            true -> {
+        transition {
+            loan_index <= cs.loan_count && loan_index < 32 -> {
                 |stderr_svc|::ErrorConsole::write("  l");
                 write_err_u64(loan_index);
                 |stderr_svc|::ErrorConsole::write(": act=");
@@ -794,6 +801,13 @@ public machine report_err_psi_dump(
                 write_err_u64(cs.loan_child_cnt[loan_index] as u64);
                 |stderr_svc|::ErrorConsole::write_line("");
                 dump_loans(cs, loan_index + 1)
+            },
+            loan_index <= cs.loan_count -> {
+                |stderr_svc|::ErrorConsole::write("  ... truncated loans (");
+                write_err_u64(loan_index - 1);
+                |stderr_svc|::ErrorConsole::write("/");
+                write_err_u64(cs.loan_count);
+                |stderr_svc|::ErrorConsole::write_line(")");
             },
             _ -> {}
         }
@@ -1379,6 +1393,8 @@ public machine report_build_policy_error(
             ),
         pol.err_msg_kind == 16 ->
             report_err_policy_chk(path, 39, pol.err_pos, "calling policy accepted an invalid plan: value 0 placement does not cover every source byte"),
+        pol.err_msg_kind == 18 -> report_err_simple("build", path, "dependency build.omg invalid or rejected by Build policy"),
+        pol.err_msg_kind == 19 -> report_err_simple("build", path, "Build::exclude_service target count exceeds maximum of 16"),
         pol.err_code != 0 -> report_err_policy_chk(path, pol.err_code, pol.err_pos, |diag|::chk_message(pol.err_code)),
         _ -> report_err_simple("build", path, "cannot parse build.omg")
     };
@@ -1711,66 +1727,120 @@ public machine target_default_filename(
     }
 }
 
+public machine check_unsupported_runtime_flags(
+    command: @[u8],
+    path: @[u8],
+    plan: @|cli_spec|::SpecCliPlan
+) -> i32
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    let has_net: bool = (plan.grants & |cli_spec|::GRANT_NETWORK) != 0 || plan.has_network_peer || plan.network_max_datagram > 0;
+    let has_prog_containment: bool = plan.has_program_binding || plan.program_read_count > 0 || plan.program_write_count > 0 || plan.program_timeout_ms > 0;
+    transition {
+        has_net -> {
+            report_err_simple(command, path, "--allow Network and --network-* containment flags are unsupported by this host");
+            2
+        },
+        has_prog_containment -> {
+            report_err_simple(command, path, "--program* containment flags are unsupported by this host");
+            2
+        },
+        plan.keep -> {
+            report_err_simple(command, path, "--keep is unsupported by this driver");
+            2
+        },
+        _ -> 0
+    }
+}
+
+data PackageAuditScanState {
+    dir_buf: [u8; 4096];
+    dir_starts: [u32; 16];
+    dir_lens: [u16; 16];
+    rel_starts: [u32; 16];
+    rel_lens: [u16; 16];
+    dir_used: u64;
+    dir_sp: u64;
+    reach_mask: u64;
+    restricted_reqs: u64;
+    ok: bool;
+}
+
 public machine os_handle_packages(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     terminates?
 {
-    mutable buf: [u8; 65536];
-    mutable ts: |lex|::TokenStream;
-    mutable deps: |pl_pool|::BuildDepList;
-    mutable ls: |plock|::LockState;
-    mutable graph: |pgraph|::DepGraph;
-    mutable snap: |psnap|::SnapTree;
-    mutable txn: |prev|::ReviewTxn;
-    mutable pbuf: [u8; 512];
-    let in_s: u64 = plan.input_start as u64;
-    let in_l: u64 = plan.input_len as u64;
-    let loc_ok_span: bool = in_l > 0 && in_s <= 2048 && in_l <= 2048 - in_s;
-    let pr_s: u64 = plan.pkg_project_start as u64;
-    let pr_l: u64 = plan.pkg_project_len as u64;
-    let pr_e: u64 = match pr_s <= 2048 && pr_l <= 2048 - pr_s {
-        true -> pr_s + pr_l,
-        _ -> 0
-    };
-    let has_proj: bool = pr_l > 0 && pr_s <= pr_e && pr_e <= 2048;
-    transition {
-        plan.cmd == |cli_spec|::SCMD_PKG_HELP -> show_pkg_help(),
-        (plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE) && has_proj ->
-            blocks? run_install_update_live(av, plan, @av.buf[pr_s..pr_e], loc_ok_span, in_s, in_l, @mutable buf[..], @mutable pbuf[..], @mutable txn),
-        plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE ->
-            blocks? run_install_update_live(av, plan, ".", loc_ok_span, in_s, in_l, @mutable buf[..], @mutable pbuf[..], @mutable txn),
-        plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && plan.pkg_kind == |cli_spec|::PKG_KIND_GIT -> run_git_locator_audit(av, loc_ok_span, in_s, in_l),
-        plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && has_proj ->
-            blocks? run_project_audit(
-                @av.buf[pr_s..pr_e],
-                plan,
-                @mutable buf[..],
-                @mutable ts,
-                @mutable deps,
-                @mutable ls,
-                @mutable graph,
-                @mutable snap,
-                @mutable txn,
-                @mutable pbuf[..]
-            ),
-        plan.cmd == |cli_spec|::SCMD_PKG_AUDIT ->
-            blocks? run_project_audit(
-                ".",
-                plan,
-                @mutable buf[..],
-                @mutable ts,
-                @mutable deps,
-                @mutable ls,
-                @mutable graph,
-                @mutable snap,
-                @mutable txn,
-                @mutable pbuf[..]
-            ),
-        _ -> 2
+    let flag_rc: i32 = check_unsupported_runtime_flags("packages", ".", plan);
+    transition flag_rc != 0 {
+        true -> flag_rc,
+        _ -> blocks? dispatch_packages(av, plan)
+    }
+    machine dispatch_packages(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable buf: [u8; 65536];
+        mutable ts: |lex|::TokenStream;
+        mutable deps: |pl_pool|::BuildDepList;
+        mutable ls: |plock|::LockState;
+        mutable graph: |pgraph|::DepGraph;
+        mutable snap: |psnap|::SnapTree;
+        mutable txn: |prev|::ReviewTxn;
+        mutable pbuf: [u8; 512];
+        let in_s: u64 = plan.input_start as u64;
+        let in_l: u64 = plan.input_len as u64;
+        let loc_ok_span: bool = in_l > 0 && in_s <= 2048 && in_l <= 2048 - in_s;
+        let pr_s: u64 = plan.pkg_project_start as u64;
+        let pr_l: u64 = plan.pkg_project_len as u64;
+        let pr_e: u64 = match pr_s <= 2048 && pr_l <= 2048 - pr_s {
+            true -> pr_s + pr_l,
+            _ -> 0
+        };
+        let has_proj: bool = pr_l > 0 && pr_s <= pr_e && pr_e <= 2048;
+        transition {
+            plan.cmd == |cli_spec|::SCMD_PKG_HELP -> show_pkg_help(),
+            (plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE) && has_proj ->
+                blocks? run_install_update_live(av, plan, @av.buf[pr_s..pr_e], loc_ok_span, in_s, in_l, @mutable buf[..], @mutable pbuf[..], @mutable txn),
+            plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE ->
+                blocks? run_install_update_live(av, plan, ".", loc_ok_span, in_s, in_l, @mutable buf[..], @mutable pbuf[..], @mutable txn),
+            plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && plan.pkg_kind == |cli_spec|::PKG_KIND_GIT -> run_git_locator_audit(av, loc_ok_span, in_s, in_l),
+            plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && has_proj ->
+                blocks? run_project_audit(
+                    @av.buf[pr_s..pr_e],
+                    plan,
+                    @mutable buf[..],
+                    @mutable ts,
+                    @mutable deps,
+                    @mutable ls,
+                    @mutable graph,
+                    @mutable snap,
+                    @mutable txn,
+                    @mutable pbuf[..]
+                ),
+            plan.cmd == |cli_spec|::SCMD_PKG_AUDIT ->
+                blocks? run_project_audit(
+                    ".",
+                    plan,
+                    @mutable buf[..],
+                    @mutable ts,
+                    @mutable deps,
+                    @mutable ls,
+                    @mutable graph,
+                    @mutable snap,
+                    @mutable txn,
+                    @mutable pbuf[..]
+                ),
+            _ -> 2
+        }
     }
 
     machine show_pkg_help(
@@ -2513,7 +2583,7 @@ public machine os_handle_packages(
         pbuf: @mutable [u8]
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
     {
         let blen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
@@ -2541,7 +2611,7 @@ public machine os_handle_packages(
     ) -> i32
         requires blen <= pbuf.length
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
     {
         let count: u64 = blocks? read_file_checked(@pbuf[0..blen], buf);
@@ -2569,41 +2639,633 @@ public machine os_handle_packages(
     ) -> i32
         requires count <= CLI_SRC_CAP, count <= buf.length
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
     {
         let src: @[u8] = @buf[0..count];
         let lex_ok: bool = |lex|::lex_slice(src, ts);
         let dep_ok: bool = lex_ok && |pl_deps|::parse_build_dependencies(src, ts, deps);
-        let sec_ok: bool = |psec|::check_snapshot_entry("build.omg", 33188) == 0;
         let chash: u64 = fnv1a_hash(src);
         |pgraph|::reset_dep_graph(graph);
         let root_n: u8 = |pgraph|::add_or_dedup_node(graph, fnv1a_hash(proj_dir), chash, 0, 0);
         let g_pop_ok: bool = populate_graph(src, deps, graph, root_n, 0);
         let g_rc: u8 = |pgraph|::validate_dep_graph(graph, 0);
         |psnap|::reset_snap_tree(snap);
-        snap.count = 1;
-        snap.entry_kind[0] = |psnap|::SNAP_ENTRY_FILE;
-        snap.is_root_ctrl[0] = match |psnap|::local_snap_is_excluded_control_path("build.omg") {
-            true -> 1,
-            _ -> 0
-        };
-        snap.path_hash[0] = fnv1a_hash("build.omg");
-        snap.size[0] = count;
-        snap.mtime_ns[0] = 0;
-        snap.perms[0] = 33188;
-        snap.content_hash[0] = chash;
+        mutable scan: PackageAuditScanState;
+        mutable file_buf: [u8; 65536];
+        scan.ok = true;
+        let tree_ok: bool = blocks? audit_enumerate_tree(proj_dir, snap, @mutable scan, @mutable file_buf[..], ts);
         mutable snap_dig: |pkey|::Digest32;
-        let snap_rc: u8 = |psnap|::local_snap_capture(snap, @mutable snap_dig);
+        let snap_rc: u8 = match tree_ok {
+            true -> |psnap|::local_snap_capture(snap, @mutable snap_dig),
+            _ -> |psnap|::CHK_SNAPSHOT_DRIFT
+        };
+        |lex|::reset_tokens(ts);
         match plan.pkg_details {
-            true -> print_audit_details_leaf(src, count, txn),
+            true -> print_audit_details_leaf(src, count, scan.reach_mask, scan.restricted_reqs, txn),
             _ -> {}
         };
-        transition dep_ok && sec_ok && g_pop_ok && g_rc == 0 && snap_rc == 0 {
+        transition dep_ok && tree_ok && g_pop_ok && g_rc == 0 && snap_rc == 0 {
             true -> blocks? check_lockfile(proj_dir, plan, deps.count, graph.node_count, graph.edge_count, snap_dig, buf, ls, pbuf),
             _ -> {
-                report_err_simple("packages audit", proj_dir, "dependency graph, snapshot, or security check failed");
+                report_err_simple("packages audit", proj_dir, "dependency graph, snapshot, directory audit, or security check failed");
                 1
+            }
+        }
+    }
+
+    machine audit_enumerate_tree(
+        proj_dir: @[u8],
+        snap: @mutable |psnap|::SnapTree,
+        scan: @mutable PackageAuditScanState,
+        file_buf: @mutable [u8],
+        ts: @mutable |lex|::TokenStream
+    ) -> bool
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        transition push_dir_entry(scan, proj_dir, "") {
+            true -> blocks? drain_dirs(snap, scan, file_buf, ts),
+            _ -> false
+        }
+
+        machine push_dir_entry(
+            scan: @mutable PackageAuditScanState,
+            full_path: @[u8],
+            rel_path: @[u8]
+        ) -> bool
+            terminates?
+        {
+            let sp: u64 = scan.dir_sp;
+            let used: u64 = scan.dir_used;
+            transition sp < 16 && full_path.length <= 1024 && rel_path.length <= 1024 && used <= 4096 && full_path.length <= 4096 - used && rel_path.length <= 4096 - used - full_path.length {
+                true -> write_dir(scan, sp, used, full_path, rel_path),
+                _ -> false
+            }
+            machine write_dir(
+                scan: @mutable PackageAuditScanState,
+                sp: u64,
+                used: u64,
+                full_path: @[u8],
+                rel_path: @[u8]
+            ) -> bool
+                requires sp < 16, used <= 4096, full_path.length <= 1024, rel_path.length <= 1024, full_path.length <= 4096 - used, rel_path.length <= 4096 - used - full_path.length
+                terminates?
+            {
+                copy_slice(@mutable scan.dir_buf[..], used, full_path, 0);
+                let rel_start: u64 = used + full_path.length;
+                copy_slice(@mutable scan.dir_buf[..], rel_start, rel_path, 0);
+                scan.dir_starts[sp] = used as u32;
+                scan.dir_lens[sp] = full_path.length as u16;
+                scan.rel_starts[sp] = rel_start as u32;
+                scan.rel_lens[sp] = rel_path.length as u16;
+                scan.dir_used = rel_start + rel_path.length;
+                scan.dir_sp = sp + 1;
+                true
+            }
+        }
+
+        machine copy_slice(
+            dst: @mutable [u8],
+            base: u64,
+            src: @[u8],
+            idx: u64
+        )
+            requires base <= dst.length, src.length <= dst.length - base, idx <= src.length
+            terminates by src.length - idx
+        {
+            transition idx < src.length {
+                true -> {
+                    dst[base + idx] = src[idx];
+                    copy_slice(dst, base, src, idx + 1)
+                },
+                _ -> {}
+            }
+        }
+
+        machine drain_dirs(
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let dir_sp: u64 = scan.dir_sp;
+            transition dir_sp > 0 && dir_sp <= 16 {
+                true -> blocks? pop_dir(snap, scan, dir_sp - 1, file_buf, ts),
+                _ -> scan.ok
+            }
+        }
+
+        machine pop_dir(
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            idx: u64,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            requires idx < 16
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let fs: u64 = scan.dir_starts[idx] as u64;
+            let fl: u64 = scan.dir_lens[idx] as u64;
+            let rs: u64 = scan.rel_starts[idx] as u64;
+            let rl: u64 = scan.rel_lens[idx] as u64;
+            scan.dir_sp = idx;
+            transition fs <= 4096 && fl <= 4096 - fs && fl <= 1024 && rs <= 4096 && rl <= 4096 - rs && rl <= 1024 {
+                true -> blocks? open_popped(fs, fl, rs, rl, snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine open_popped(
+            fs_off: u64,
+            fl: u64,
+            rs: u64,
+            rl: u64,
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            requires fs_off <= 4096, fl <= 4096 - fs_off, fl <= 1024, rs <= 4096, rl <= 4096 - rs, rl <= 1024
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            mutable cur_dir: [u8; 1024];
+            mutable cur_rel: [u8; 1024];
+            copy_slice(@mutable cur_dir[..], 0, @scan.dir_buf[fs_off..fs_off + fl], 0);
+            copy_slice(@mutable cur_rel[..], 0, @scan.dir_buf[rs..rs + rl], 0);
+            scan.dir_used = fs_off;
+            let ok: bool = blocks? check_and_walk_dir(@cur_dir[0..fl], @cur_rel[0..rl], snap, scan, file_buf, ts);
+            transition ok {
+                true -> blocks? drain_dirs(snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine check_and_walk_dir(
+            dir_path: @[u8],
+            rel_prefix: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            transition |bytes|::no_nul(dir_path) {
+                true -> blocks? open_and_walk_dir(dir_path, rel_prefix, snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine open_and_walk_dir(
+            dir_path: @[u8],
+            rel_prefix: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            requires |bytes|::no_nul(dir_path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(dir_path as + |fshost|::Path);
+            transition opened {
+                |fs|::OpenDirResult::Ok { directory } -> {
+                    mutable dir_handle: |fs|::ReadDir = directory;
+                    let walk_ok: bool = blocks? loop_dir(dir_path, rel_prefix, @mutable dir_handle, snap, scan, file_buf, ts);
+                    let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(dir_handle);
+                    walk_ok
+                },
+                _ -> false
+            }
+        }
+
+        machine loop_dir(
+            dir_path: @[u8],
+            rel_prefix: @[u8],
+            dir_handle: @mutable |fs|::ReadDir,
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let entry_res: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(dir_handle);
+            transition entry_res {
+                |fs|::DirEntryResult::End -> true,
+                |fs|::DirEntryResult::Ok { entry } -> {
+                    let nlen: u64 = entry.name_len;
+                    let nm: [u8; 765] = entry.name;
+                    let step_ok: bool = match nlen > 0 && nlen <= 765 {
+                        true -> blocks? visit_entry(dir_path, rel_prefix, @nm[0..nlen], snap, scan, file_buf, ts),
+                        _ -> true
+                    };
+                    transition step_ok {
+                        true -> blocks? loop_dir(dir_path, rel_prefix, dir_handle, snap, scan, file_buf, ts),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine visit_entry(
+            dir_path: @[u8],
+            rel_prefix: @[u8],
+            name: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let is_dot: bool = (name.length == 1 && name[0] == 46) || (name.length == 2 && name[0] == 46 && name[1] == 46);
+            transition is_dot {
+                true -> true,
+                _ -> blocks? build_entry_paths(dir_path, rel_prefix, name, snap, scan, file_buf, ts)
+            }
+        }
+
+        machine build_entry_paths(
+            dir_path: @[u8],
+            rel_prefix: @[u8],
+            name: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            mutable full_p: [u8; 1024];
+            mutable rel_p: [u8; 1024];
+            let flen: u64 = join_dir_file(dir_path, name, @mutable full_p[..]);
+            let rlen: u64 = match rel_prefix.length == 0 {
+                true ->
+                    match name.length <= 1024 {
+                        true -> {
+                            copy_slice(@mutable rel_p[..], 0, name, 0);
+                            name.length
+                        },
+                        _ -> 0
+                    },
+                _ -> join_rel_slash(rel_prefix, name, @mutable rel_p[..])
+            };
+            transition flen > 0 && flen <= 1024 && rlen > 0 && rlen <= 1024 {
+                true -> blocks? check_nul_and_stat_entry(@full_p[0..flen], @rel_p[0..rlen], name, snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine check_nul_and_stat_entry(
+            full_path: @[u8],
+            rel_path: @[u8],
+            name: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            transition |bytes|::no_nul(full_path) {
+                true -> blocks? check_and_stat_entry(full_path, rel_path, name, snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine join_rel_slash(
+            pref: @[u8],
+            name: @[u8],
+            dst: @mutable [u8]
+        ) -> u64
+            terminates?
+        {
+            transition pref.length < dst.length {
+                true -> do_join(pref, name, dst),
+                _ -> 0
+            }
+            machine do_join(
+                pref: @[u8],
+                name: @[u8],
+                dst: @mutable [u8]
+            ) -> u64
+                requires pref.length < dst.length
+                terminates?
+            {
+                copy_slice(dst, 0, pref, 0);
+                dst[pref.length] = 47;
+                let base: u64 = pref.length + 1;
+                transition base <= dst.length && name.length <= dst.length - base {
+                    true -> finish(name, dst, base),
+                    _ -> 0
+                }
+            }
+            machine finish(
+                name: @[u8],
+                dst: @mutable [u8],
+                base: u64
+            ) -> u64
+                requires base <= dst.length, name.length <= dst.length - base
+                terminates?
+            {
+                copy_slice(dst, base, name, 0);
+                base + name.length
+            }
+        }
+
+        machine check_and_stat_entry(
+            full_path: @[u8],
+            rel_path: @[u8],
+            name: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            requires |bytes|::no_nul(full_path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let sec_ok: bool = |psec|::check_snapshot_entry(rel_path, 33188) == 0;
+            let meta_res: |fs|::MetadataResult = match sec_ok {
+                true -> blocks? |fs|::Filesystem::metadata_path(full_path as + |fshost|::Path),
+                _ -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+            };
+            transition meta_res {
+                |fs|::MetadataResult::Ok { meta } -> blocks? classify_entry(full_path, rel_path, name, meta, snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine classify_entry(
+            full_path: @[u8],
+            rel_path: @[u8],
+            name: @[u8],
+            meta: |fs|::Metadata,
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            requires |bytes|::no_nul(full_path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let is_dir: bool = |fs|::metadata_is_dir(@meta);
+            let is_file: bool = |fs|::metadata_is_file(@meta);
+            let is_sym: bool = |fs|::metadata_is_symlink(@meta);
+            let excluded_ctrl: bool = |psnap|::local_snap_is_excluded_control_path(rel_path);
+            let skip_dir: bool = is_dir && (excluded_ctrl || slice_eq(name, "target") || slice_eq(name, ".git"));
+            transition {
+                is_sym -> false,
+                skip_dir -> true,
+                is_dir -> push_dir_entry(scan, full_path, rel_path),
+                excluded_ctrl && is_file -> true,
+                is_file -> blocks? audit_file_entry(full_path, rel_path, name, meta, snap, scan, file_buf, ts),
+                _ -> false
+            }
+        }
+
+        machine audit_file_entry(
+            full_path: @[u8],
+            rel_path: @[u8],
+            name: @[u8],
+            meta: |fs|::Metadata,
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            file_buf: @mutable [u8],
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            requires |bytes|::no_nul(full_path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(full_path as + |fshost|::Path, file_buf, CLI_SRC_CAP);
+            transition io_res {
+                |fs|::IoResult::Ok { count } ->
+                    match count <= CLI_SRC_CAP && count <= file_buf.length {
+                        true -> record_and_check_file(rel_path, name, meta, @file_buf[0..count], snap, scan, ts),
+                        _ -> false
+                    },
+                _ -> false
+            }
+        }
+
+        machine record_and_check_file(
+            rel_path: @[u8],
+            name: @[u8],
+            meta: |fs|::Metadata,
+            data: @[u8],
+            snap: @mutable |psnap|::SnapTree,
+            scan: @mutable PackageAuditScanState,
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            terminates?
+        {
+            let is_omg: bool = name.length >= 4 && name[name.length - 4] == 46 && name[name.length - 3] == 111 && name[name.length - 2] == 109
+                && name[name.length - 1] == 103;
+            let file_ok: bool = match is_omg {
+                true -> check_omg_source(data, scan, ts),
+                _ -> true
+            };
+            let idx: u64 = snap.count as u64;
+            match idx < 16 {
+                true -> store_snap_entry(snap, idx, rel_path, meta, data),
+                _ -> {
+                    snap.count = 17u8;
+                }
+            };
+            file_ok && idx < 16
+        }
+
+        machine store_snap_entry(
+            snap: @mutable |psnap|::SnapTree,
+            idx: u64,
+            rel_path: @[u8],
+            meta: |fs|::Metadata,
+            data: @[u8]
+        )
+            requires idx < 16
+            terminates?
+        {
+            snap.entry_kind[idx] = |psnap|::SNAP_ENTRY_FILE;
+            snap.is_root_ctrl[idx] = 0;
+            snap.path_hash[idx] = fnv1a_hash(rel_path);
+            snap.size[idx] = match meta.length >= 0 {
+                true -> meta.length as u64,
+                _ -> data.length
+            };
+            snap.mtime_ns[idx] = secs_to_ns(meta.modified_secs);
+            snap.perms[idx] = match meta.permissions {
+                |fs|::Permissions::Posix { mode } -> mode,
+                |fs|::Permissions::Readonly { value } ->
+                    match value {
+                        true -> 292u32,
+                        _ -> 420u32
+                    },
+                _ -> 33188u32
+            };
+            snap.content_hash[idx] = fnv1a_hash(data);
+            snap.count = (idx + 1) as u8;
+            machine secs_to_ns(
+                secs: i64
+            ) -> u64
+                terminates?
+            {
+                transition {
+                    secs >= 0 && secs <= 18446744073 -> mul_ns(secs as u64),
+                    secs > 18446744073 -> 18446744073709551615u64,
+                    _ -> 0u64
+                }
+                machine mul_ns(
+                    s: u64
+                ) -> u64
+                    requires s <= 18446744073
+                    terminates?
+                {
+                    s * 1000000000u64
+                }
+            }
+        }
+
+        machine check_omg_source(
+            data: @[u8],
+            scan: @mutable PackageAuditScanState,
+            ts: @mutable |lex|::TokenStream
+        ) -> bool
+            terminates?
+        {
+            |lex|::reset_tokens(ts);
+            let lex_ok: bool = |lex|::lex_slice(data, ts);
+            let bal_ok: bool = lex_ok && check_delims_and_audit_tokens(data, ts, scan, 0, 0, 0, 0);
+            |lex|::reset_tokens(ts);
+            bal_ok
+        }
+
+        machine check_delims_and_audit_tokens(
+            data: @[u8],
+            ts: @|lex|::TokenStream,
+            scan: @mutable PackageAuditScanState,
+            tok_idx: u64,
+            braces: i64,
+            parens: i64,
+            brackets: i64
+        ) -> bool
+            requires tok_idx <= 4096, braces >= 0, braces <= 4096, parens >= 0, parens <= 4096, brackets >= 0, brackets <= 4096
+            terminates?
+        {
+            transition tok_idx < ts.count && tok_idx < 4096 {
+                true -> step(data, ts, scan, tok_idx, braces, parens, brackets),
+                _ -> braces == 0 && parens == 0 && brackets == 0
+            }
+            machine step(
+                data: @[u8],
+                ts: @|lex|::TokenStream,
+                scan: @mutable PackageAuditScanState,
+                tok_idx: u64,
+                braces: i64,
+                parens: i64,
+                brackets: i64
+            ) -> bool
+                requires tok_idx < 4096, braces >= 0, braces <= 4096, parens >= 0, parens <= 4096, brackets >= 0, brackets <= 4096
+                terminates?
+            {
+                let tok: |lex|::Token = ts.tokens[tok_idx];
+                let next_br: i64 = match tok.kind {
+                    |lex|::TOK_LBRACE -> braces + 1,
+                    |lex|::TOK_RBRACE -> braces - 1,
+                    _ -> braces
+                };
+                let next_pa: i64 = match tok.kind {
+                    |lex|::TOK_LPAREN -> parens + 1,
+                    |lex|::TOK_RPAREN -> parens - 1,
+                    _ -> parens
+                };
+                let next_bk: i64 = match tok.kind {
+                    |lex|::TOK_LBRACKET -> brackets + 1,
+                    |lex|::TOK_RBRACKET -> brackets - 1,
+                    _ -> brackets
+                };
+                match tok.kind == |lex|::TOK_IDENT && tok.start <= data.length && tok.len <= data.length - tok.start {
+                    true -> record_audit_ident(@data [tok.start..tok.start + tok.len], scan),
+                    _ -> {}
+                };
+                transition next_br >= 0 && next_br <= 4096 && next_pa >= 0 && next_pa <= 4096 && next_bk >= 0 && next_bk <= 4096 {
+                    true -> check_delims_and_audit_tokens(data, ts, scan, tok_idx + 1, next_br, next_pa, next_bk),
+                    _ -> false
+                }
+            }
+        }
+
+        machine record_audit_ident(
+            ident: @[u8],
+            scan: @mutable PackageAuditScanState
+        )
+            terminates?
+        {
+            match {
+                slice_eq(ident, "FilesystemContentRead") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_FS_CONTENT_READ;
+                },
+                slice_eq(ident, "FilesystemContentWrite") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_FS_CONTENT_WRITE;
+                },
+                slice_eq(ident, "FilesystemMetadataQuery") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_FS_META_QUERY;
+                },
+                slice_eq(ident, "FilesystemMetadataMutation") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_FS_META_MUTATION;
+                },
+                slice_eq(ident, "DirectoryEnumeration") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_DIR_ENUM;
+                },
+                slice_eq(ident, "FilesystemNamespaceMutation") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_FS_NS_MUTATION;
+                },
+                slice_eq(ident, "StandardInput") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_STDIN;
+                },
+                slice_eq(ident, "StandardOutput") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_STDOUT;
+                },
+                slice_eq(ident, "ProcessExit") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_PROCESS_EXIT;
+                },
+                slice_eq(ident, "Network") -> {
+                    scan.reach_mask = scan.reach_mask | |prev|::CRIT_NETWORK;
+                },
+                slice_eq(ident, "Unsafe") || slice_eq(ident, "ForeignCodeExecution") || slice_eq(ident, "bind_native") -> {
+                    scan.restricted_reqs = scan.restricted_reqs | 1u64;
+                },
+                _ -> {}
             }
         }
     }
@@ -2611,13 +3273,15 @@ public machine os_handle_packages(
     machine print_audit_details_leaf(
         src: @[u8],
         count: u64,
+        reach_mask: u64,
+        restricted_reqs: u64,
         txn: @mutable |prev|::ReviewTxn
     )
         reaches |process_authority|::StandardOutput
         terminates?
     {
         mutable adet: |ptxn|::PmAuditDetailsOut;
-        let rc: u8 = |ptxn|::pm_live_audit_details(src, count, false, "", 0, 0, 0, txn, @mutable adet);
+        let rc: u8 = |ptxn|::pm_live_audit_details(src, count, false, "", reach_mask, restricted_reqs, 0, txn, @mutable adet);
         match rc == 0 && adet.ok && adet.text_len > 0 && adet.text_len <= 2048 {
             true -> |console|::Console::write(@adet.text[0..adet.text_len]),
             _ -> {}
@@ -2849,6 +3513,7 @@ public data StreamExclLedger {
     hit_kind: u8;
     miss_un_std_mask: u64;
     overflowed: bool;
+    floor_only: bool;
     node_pkg: [u16; 4096];
     node_fhash: [u32; 4096];
     node_phash: [u64; 4096];
