@@ -1,0 +1,2079 @@
+// Comprehensive positive and negative unit tests for Stage 06 proof reuse
+// (`specialization.rs`, `carry.rs`, and `transport.rs`) ported in
+// `specialization_and_transport.omg`.
+
+use transport_and_oracle_tables.omg as tables;
+use specialization_and_transport.omg as reuse;
+
+public trait SpecializationAndTransportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_prop_node(
+    props: @[|reuse|::PropositionNode],
+    node_index: u64
+) -> |reuse|::PropositionNode
+    crashes? Trap
+{
+    match node_index < props.length {
+        true -> props[node_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_term_node(
+    terms: @[|reuse|::ScalarTermNode],
+    node_index: u64
+) -> |reuse|::ScalarTermNode
+    crashes? Trap
+{
+    match node_index < terms.length {
+        true -> terms[node_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_proof_node(
+    proofs: @[|reuse|::ProofNodeRecord],
+    node_index: u64
+) -> |reuse|::ProofNodeRecord
+    crashes? Trap
+{
+    match node_index < proofs.length {
+        true -> proofs[node_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_u64_slot(
+    slots: @[u64],
+    slot_index: u64
+) -> u64
+    crashes? Trap
+{
+    match slot_index < slots.length {
+        true -> slots[slot_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_lit_axiom_slot(
+    slots: @[|reuse|::AffineLiteralAxiomSlot],
+    slot_index: u64
+) -> |reuse|::AffineLiteralAxiomSlot
+    crashes? Trap
+{
+    match slot_index < slots.length {
+        true -> slots[slot_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_zero_counts(
+) -> |reuse|::ArenaCounts
+    ensures result.scalar_term_count == 0u64
+    ensures result.math_term_count == 0u64
+    ensures result.proposition_count == 0u64
+    ensures result.prop_child_count == 0u64
+    ensures result.proof_node_count == 0u64
+    ensures result.proof_child_count == 0u64
+    ensures result.def_axiom_count == 0u64
+    ensures result.lit_axiom_count == 0u64
+    ensures result.transport_index_entry_count == 0u64
+{
+    |reuse|::ArenaCounts {
+        scalar_term_count: 0u64,
+        math_term_count: 0u64,
+        proposition_count: 0u64,
+        prop_child_count: 0u64,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: 0u64,
+        lit_axiom_count: 0u64,
+        transport_index_entry_count: 0u64
+    }
+}
+
+machine make_default_policy(
+    mode: u8
+) -> |reuse|::TransportPolicy {
+    |reuse|::TransportPolicy {
+        mode: mode,
+        override_scalar_type: false,
+        forced_scalar_type: |reuse|::scalar_type_boolean(),
+        assumption_index_offset: 0u64,
+        axiom_index_offset: 0u64,
+        witness_formal_count: 0u64,
+        witness_has_result_value: false,
+        witness_result_value_id: 0u64,
+        caller_has_result_value: false,
+        caller_result_value_id: 0u64,
+        evidence_assumption_count: 0u64,
+        target_assumption_count: 0u64,
+        forbid_axioms: false
+    }
+}
+
+machine make_value_term(
+    value_id: u64,
+    scalar_type: |reuse|::ScalarTypeDesc
+) -> |reuse|::ScalarTermNode {
+    |reuse|::ScalarTermNode {
+        kind: |reuse|::SCALAR_TERM_VALUE,
+        value_id: value_id,
+        scalar_type: scalar_type,
+        integer_value: |reuse|::integer_literal_unsigned(0u64),
+        boolean_value: false,
+        float_format: |reuse|::FLOAT_FORMAT_BINARY32,
+        float_bits: 0u64,
+        left_term: 0u64,
+        right_term: 0u64
+    }
+}
+
+machine make_unsigned_int_term(
+    scalar_type: |reuse|::ScalarTypeDesc,
+    unsigned_value: u64
+) -> |reuse|::ScalarTermNode {
+    |reuse|::ScalarTermNode {
+        kind: |reuse|::SCALAR_TERM_INTEGER,
+        value_id: 0u64,
+        scalar_type: scalar_type,
+        integer_value: |reuse|::integer_literal_unsigned(unsigned_value),
+        boolean_value: false,
+        float_format: |reuse|::FLOAT_FORMAT_BINARY32,
+        float_bits: 0u64,
+        left_term: 0u64,
+        right_term: 0u64
+    }
+}
+
+machine make_float_lit_term(
+    float_format: u8,
+    float_bits: u64
+) -> |reuse|::ScalarTermNode {
+    |reuse|::ScalarTermNode {
+        kind: |reuse|::SCALAR_TERM_IEEE_FLOAT_LITERAL,
+        value_id: 0u64,
+        scalar_type: |reuse|::scalar_type_ieee_float(float_format),
+        integer_value: |reuse|::integer_literal_unsigned(0u64),
+        boolean_value: false,
+        float_format: float_format,
+        float_bits: float_bits,
+        left_term: 0u64,
+        right_term: 0u64
+    }
+}
+
+machine make_scalar_rel_prop(
+    prop_kind: u8,
+    left_term: u64,
+    right_term: u64
+) -> |reuse|::PropositionNode {
+    |reuse|::PropositionNode {
+        kind: prop_kind,
+        left_index: left_term,
+        right_index: right_term,
+        float_cmp_kind: 0u8,
+        float_format: 0u8,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 0u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 0u64
+    }
+}
+
+machine make_float_cmp_prop(
+    cmp_kind: u8,
+    float_format: u8,
+    left_term: u64,
+    right_term: u64
+) -> |reuse|::PropositionNode {
+    |reuse|::PropositionNode {
+        kind: |reuse|::PROP_SCALAR_IEEE_FLOAT_COMPARISON,
+        left_index: left_term,
+        right_index: right_term,
+        float_cmp_kind: cmp_kind,
+        float_format: float_format,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 0u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 0u64
+    }
+}
+
+machine make_assumption_proof(
+    conclusion_prop: u64,
+    assumption_index: u64
+) -> |reuse|::ProofNodeRecord {
+    mutable node: |reuse|::ProofNodeRecord;
+    node.conclusion_prop_index = conclusion_prop;
+    node.rule_kind = |reuse|::PROOF_RULE_ASSUMPTION;
+    node.cited_index = assumption_index;
+    node
+}
+
+// 1. Mirrors `tests.rs::type_argument_tests` and `tests.rs::width_transport_tests`.
+public machine test_type_parameter_and_width_argument_instantiation()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    // `a_type_parameter_keeps_one_type_across_scalar_and_storage_uses`
+    mutable type_instance: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 0u64, 0u64);
+    let bool_no_storage: |reuse|::TypeArgument = |reuse|::TypeArgument {
+        kind: |reuse|::TYPE_ARG_SCALAR,
+        scalar_type: |reuse|::scalar_type_boolean(),
+        has_storage: false,
+        storage_type_id: 0u64
+    };
+    let bool_storage_one: |reuse|::TypeArgument = |reuse|::TypeArgument {
+        kind: |reuse|::TYPE_ARG_SCALAR,
+        scalar_type: |reuse|::scalar_type_boolean(),
+        has_storage: true,
+        storage_type_id: 1u64
+    };
+    let bool_storage_two: |reuse|::TypeArgument = |reuse|::TypeArgument {
+        kind: |reuse|::TYPE_ARG_SCALAR,
+        scalar_type: |reuse|::scalar_type_boolean(),
+        has_storage: true,
+        storage_type_id: 2u64
+    };
+    let structural_one: |reuse|::TypeArgument = |reuse|::TypeArgument {
+        kind: |reuse|::TYPE_ARG_STRUCTURAL,
+        scalar_type: |reuse|::scalar_type_boolean(),
+        has_storage: true,
+        storage_type_id: 1u64
+    };
+    assert_true(|reuse|::instantiation_bind_type(@mutable type_instance, 0u64, bool_no_storage));
+    assert_true(|reuse|::instantiation_bind_type(@mutable type_instance, 0u64, bool_storage_one));
+    assert_true(|reuse|::instantiation_bind_type(@mutable type_instance, 0u64, bool_storage_one));
+    assert_true(!|reuse|::instantiation_bind_type(@mutable type_instance, 0u64, bool_storage_two));
+    assert_true(!|reuse|::instantiation_bind_type(@mutable type_instance, 0u64, structural_one));
+
+    // `a_width_argument_substitutes_only_its_own_machine_carriers`
+    let u64_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 64u64);
+    let u8_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 8u64);
+    mutable width_instance: |reuse|::InstantiationState = |reuse|::instantiation_state_new(7u64, 1u64, 1u64);
+    assert_true(|reuse|::instantiation_bind_value_parameter(@mutable width_instance, 2u64, u64_type, |reuse|::integer_literal_unsigned(8u64)));
+    let width_seven: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_parameterized_integer(|reuse|::INT_SIGN_UNSIGNED, 7u64, 2u64);
+    let width_eight: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_parameterized_integer(|reuse|::INT_SIGN_UNSIGNED, 8u64, 2u64);
+    let resolved_seven: |reuse|::ScalarTypeLookup = |reuse|::instantiation_resolve_scalar_type(@width_instance, width_seven);
+    let resolved_eight: |reuse|::ScalarTypeLookup = |reuse|::instantiation_resolve_scalar_type(@width_instance, width_eight);
+    assert_true(resolved_seven.present && |reuse|::scalar_types_equal(resolved_seven.scalar_type, u8_type));
+    assert_true(!resolved_eight.present);
+
+    // Zero width is rejected by `IntegerType::new` (`1..=4096`).
+    mutable zero_width_instance: |reuse|::InstantiationState = |reuse|::instantiation_state_new(7u64, 1u64, 1u64);
+    assert_true(|reuse|::instantiation_bind_value_parameter(@mutable zero_width_instance, 2u64, u64_type, |reuse|::integer_literal_unsigned(0u64)));
+    let resolved_zero: |reuse|::ScalarTypeLookup = |reuse|::instantiation_resolve_scalar_type(@zero_width_instance, width_seven);
+    assert_true(!resolved_zero.present);
+
+    // `one_width_binder_cannot_be_two_specialization_arguments`
+    assert_true(|reuse|::instantiation_bind_value_parameter(@mutable width_instance, 2u64, u64_type, |reuse|::integer_literal_unsigned(8u64)));
+    assert_true(!|reuse|::instantiation_bind_value_parameter(@mutable width_instance, 2u64, u64_type, |reuse|::integer_literal_unsigned(32u64)));
+    assert_true(!|reuse|::instantiation_bind_value_parameter(@mutable width_instance, 1u64, u64_type, |reuse|::integer_literal_unsigned(8u64)));
+
+    // `a_carried_clause_changes_value_ids_and_integer_width_together`
+    mutable spec_values: [|reuse|::ValueTableRow; 2];
+    spec_values[0u64] = |reuse|::ValueTableRow {
+        value_id: 1u64,
+        scalar_type: u8_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    spec_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u8_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    mutable src_terms: [|reuse|::ScalarTermNode; 3];
+    src_terms[0u64] = make_value_term(3u64, width_seven);
+    src_terms[1u64] = make_value_term(1u64, width_seven);
+    src_terms[2u64] = make_value_term(1u64, width_eight);
+    mutable src_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable src_props: [|reuse|::PropositionNode; 1];
+    src_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64);
+    mutable src_children: [u64; 1];
+
+    mutable dst_terms: [|reuse|::ScalarTermNode; 8];
+    mutable dst_maths: [|reuse|::IntegerMathTermNode; 4];
+    mutable dst_props: [|reuse|::PropositionNode; 4];
+    mutable dst_children: [u64; 4];
+    mutable empty_actuals: [u64; 1];
+    mutable empty_explicit: [|reuse|::ExplicitValueMapping; 1];
+    let inst_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_INSTANTIATION);
+
+    let moved_prop: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        inst_policy,
+        @width_instance,
+        @spec_values[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_children[0u64..0u64],
+        0u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_children[..],
+        make_zero_counts()
+    );
+    assert_true(moved_prop.status == |reuse|::STATUS_OK && moved_prop.result_node_index < 4u64);
+
+    // Expected: Equal(Value(2, u8), Value(1, u8))
+    mutable exp_terms: [|reuse|::ScalarTermNode; 2];
+    exp_terms[0u64] = make_value_term(2u64, u8_type);
+    exp_terms[1u64] = make_value_term(1u64, u8_type);
+    mutable exp_props: [|reuse|::PropositionNode; 1];
+    exp_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64);
+    assert_true(|reuse|::propositions_equal(
+        @dst_terms[..],
+        @dst_maths[..],
+        @dst_props[..],
+        @dst_children[..],
+        moved_prop.result_node_index,
+        @exp_terms[..],
+        @src_maths[0u64..0u64],
+        @exp_props[..],
+        @src_children[0u64..0u64],
+        0u64
+    ));
+
+    // Foreign width owner (machine 8) fails scalar term transport.
+    let bad_width_term: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+        inst_policy,
+        @width_instance,
+        @spec_values[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        2u64,
+        @mutable dst_terms[..],
+        moved_prop.counts
+    );
+    assert_true(bad_width_term.status == |reuse|::STATUS_UNMAPPED_NODE);
+}
+
+// 2. Mirrors `specialization.rs::tests`, structural type matching, and `specialized_index`.
+public machine test_instantiation_from_machines_requires_pairing_cap_and_structural_matching()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+
+    // Generic: machine entry<const Units: u32>(input: u32) -> u32
+    //   requires input <= Units (v1 <= v2)
+    //   ensures result <= Units (v3 <= v2)
+    mutable generic_values: [|reuse|::ValueTableRow; 3];
+    generic_values[0u64] = |reuse|::ValueTableRow {
+        value_id: 1u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    generic_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 1u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    generic_values[2u64] = |reuse|::ValueTableRow {
+        value_id: 3u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+
+    mutable spec_values: [|reuse|::ValueTableRow; 2];
+    spec_values[0u64] = |reuse|::ValueTableRow {
+        value_id: 1u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    spec_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+
+    mutable g_terms: [|reuse|::ScalarTermNode; 3];
+    g_terms[0u64] = make_value_term(1u64, u32_type);
+    g_terms[1u64] = make_value_term(2u64, u32_type);
+    g_terms[2u64] = make_value_term(3u64, u32_type);
+    mutable g_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable g_props: [|reuse|::PropositionNode; 2];
+    g_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 1u64);
+    g_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 2u64, 1u64);
+    mutable g_children: [u64; 1];
+    mutable g_requires: [u64; 9];
+    g_requires[0u64] = 0u64;
+    mutable g_ensures: [u64; 1];
+    g_ensures[0u64] = 1u64;
+
+    mutable s_terms: [|reuse|::ScalarTermNode; 4];
+    s_terms[0u64] = make_value_term(1u64, u32_type);
+    s_terms[1u64] = make_unsigned_int_term(u32_type, 7u64);
+    s_terms[2u64] = make_value_term(2u64, u32_type);
+    s_terms[3u64] = make_unsigned_int_term(u32_type, 9u64);
+    mutable s_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable s_props: [|reuse|::PropositionNode; 4];
+    s_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 3u64); // extra req: input <= 9
+    s_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 1u64); // matching req: input <= 7
+    s_props[2u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 2u64, 1u64); // matching ens: result <= 7
+    s_props[3u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 2u64, 3u64); // mismatched ens: result <= 9
+    mutable s_children: [u64; 1];
+    mutable s_requires: [u64; 9];
+    s_requires[0u64] = 0u64;
+    s_requires[1u64] = 1u64;
+    mutable s_ensures: [u64; 2];
+    s_ensures[0u64] = 2u64;
+    s_ensures[1u64] = 3u64;
+
+    mutable empty_storage: [|reuse|::GenericStorageBinding; 1];
+    mutable empty_types: [|reuse|::StructuralTypeRow; 1];
+    mutable empty_sparams: [|reuse|::StructuralParamRow; 1];
+
+    let g_summary: |reuse|::MachineContractSummary = |reuse|::MachineContractSummary {
+        machine_id: 1u64,
+        scalar_parameter_count: 2u64,
+        rigid_value_parameter_count: 1u64,
+        structural_parameter_count: 0u64,
+        result_kind: |reuse|::RESULT_KIND_SCALAR,
+        result_structural_type_id: 0u64,
+        result_metadata_fingerprint: 0u64,
+        membership_requires_count: 0u64,
+        membership_ensures_count: 0u64,
+        membership_requires_fingerprint: 0u64,
+        membership_ensures_fingerprint: 0u64,
+        requires_start: 0u64,
+        requires_count: 1u64,
+        ensures_start: 0u64,
+        ensures_count: 1u64
+    };
+    let s_summary_ok: |reuse|::MachineContractSummary = |reuse|::MachineContractSummary {
+        machine_id: 1u64,
+        scalar_parameter_count: 1u64,
+        rigid_value_parameter_count: 0u64,
+        structural_parameter_count: 0u64,
+        result_kind: |reuse|::RESULT_KIND_SCALAR,
+        result_structural_type_id: 0u64,
+        result_metadata_fingerprint: 0u64,
+        membership_requires_count: 0u64,
+        membership_ensures_count: 0u64,
+        membership_requires_fingerprint: 0u64,
+        membership_ensures_fingerprint: 0u64,
+        requires_start: 0u64,
+        requires_count: 2u64,
+        ensures_start: 0u64,
+        ensures_count: 1u64
+    };
+
+    // Positive twin: matches even with extra requires clause in slot 0 and matching requires in slot 1.
+    let ok_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+        true,
+        g_summary,
+        s_summary_ok,
+        @generic_values[..],
+        @spec_values[..],
+        @empty_storage[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @g_terms[..],
+        @g_maths[0u64..0u64],
+        @g_props[..],
+        @g_children[0u64..0u64],
+        @g_requires[..],
+        @g_ensures[..],
+        @s_terms[..],
+        @s_maths[0u64..0u64],
+        @s_props[..],
+        @s_children[0u64..0u64],
+        @s_requires[..],
+        @s_ensures[..]
+    );
+    assert_true(ok_build.status == |reuse|::STATUS_OK);
+    let moved_param: |reuse|::MovedValueResult = |reuse|::instantiation_moved_value(@ok_build.state, 2u64);
+    assert_true(moved_param.kind == |reuse|::MOVED_LITERAL && moved_param.literal_value.unsigned_value == 7u64);
+
+    // Negative twin 1: mismatched guarantee (`result <= 9` vs `input <= 7`) -> ForeignIdentity.
+    mutable s_summary_bad_ens: |reuse|::MachineContractSummary = s_summary_ok;
+    s_summary_bad_ens.ensures_start = 1u64;
+    s_summary_bad_ens.requires_start = 1u64;
+    s_summary_bad_ens.requires_count = 1u64;
+    let bad_ens_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+        true,
+        g_summary,
+        s_summary_bad_ens,
+        @generic_values[..],
+        @spec_values[..],
+        @empty_storage[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @g_terms[..],
+        @g_maths[0u64..0u64],
+        @g_props[..],
+        @g_children[0u64..0u64],
+        @g_requires[..],
+        @g_ensures[..],
+        @s_terms[..],
+        @s_maths[0u64..0u64],
+        @s_props[..],
+        @s_children[0u64..0u64],
+        @s_requires[..],
+        @s_ensures[..]
+    );
+    assert_true(bad_ens_build.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative twin 2: mismatched formal count -> ForeignIdentity.
+    mutable s_summary_bad_formals: |reuse|::MachineContractSummary = s_summary_ok;
+    s_summary_bad_formals.scalar_parameter_count = 2u64;
+    let bad_formals_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+        true,
+        g_summary,
+        s_summary_bad_formals,
+        @generic_values[..],
+        @spec_values[..],
+        @empty_storage[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @g_terms[..],
+        @g_maths[0u64..0u64],
+        @g_props[..],
+        @g_children[0u64..0u64],
+        @g_requires[..],
+        @g_ensures[..],
+        @s_terms[..],
+        @s_maths[0u64..0u64],
+        @s_props[..],
+        @s_children[0u64..0u64],
+        @s_requires[..],
+        @s_ensures[..]
+    );
+    assert_true(bad_formals_build.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative twin 3: > 8 requires clauses -> Unsupported (pairing complexity cap).
+    mutable g_summary_large: |reuse|::MachineContractSummary = g_summary;
+    g_summary_large.requires_count = 9u64;
+    mutable s_summary_large: |reuse|::MachineContractSummary = s_summary_ok;
+    s_summary_large.requires_count = 9u64;
+    let capped_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+        true,
+        g_summary_large,
+        s_summary_large,
+        @generic_values[..],
+        @spec_values[..],
+        @empty_storage[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_types[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @empty_sparams[0u64..0u64],
+        @g_terms[..],
+        @g_maths[0u64..0u64],
+        @g_props[..],
+        @g_children[0u64..0u64],
+        @g_requires[..],
+        @g_ensures[..],
+        @s_terms[..],
+        @s_maths[0u64..0u64],
+        @s_props[..],
+        @s_children[0u64..0u64],
+        @s_requires[..],
+        @s_ensures[..]
+    );
+    assert_true(capped_build.status == |reuse|::STATUS_UNSUPPORTED);
+
+    // Structural type matching: Reference -> FixedArray(Parameter) -> TypeParameter binds both extent and rigid type!
+    mutable struct_state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 1u64, 1u64);
+    mutable g_storage: [|reuse|::GenericStorageBinding; 1];
+    g_storage[0u64] = |reuse|::GenericStorageBinding {
+        storage_type_id: 30u64,
+        ordinal: 0u64,
+        multiplicity: |reuse|::MULTIPLICITY_AFFINE
+    };
+    mutable g_stypes: [|reuse|::StructuralTypeRow; 3];
+    g_stypes[0u64].type_id = 10u64;
+    g_stypes[0u64].declaration_identity_hash = 100u64;
+    g_stypes[0u64].shape_kind = |reuse|::STRUCT_SHAPE_REFERENCE;
+    g_stypes[0u64].referent_type_id = 20u64;
+    g_stypes[0u64].reference_access = 1u8;
+
+    g_stypes[1u64].type_id = 20u64;
+    g_stypes[1u64].declaration_identity_hash = 200u64;
+    g_stypes[1u64].shape_kind = |reuse|::STRUCT_SHAPE_FIXED_ARRAY;
+    g_stypes[1u64].element_type_id = 30u64;
+    g_stypes[1u64].array_extent_kind = |reuse|::ARRAY_EXTENT_PARAMETER;
+    g_stypes[1u64].array_extent_owner_machine_id = 1u64;
+    g_stypes[1u64].array_extent_parameter_value_id = 2u64;
+
+    g_stypes[2u64].type_id = 30u64;
+    g_stypes[2u64].shape_kind = |reuse|::STRUCT_SHAPE_TYPE_PARAMETER;
+
+    mutable s_stypes: [|reuse|::StructuralTypeRow; 3];
+    s_stypes[0u64].type_id = 110u64;
+    s_stypes[0u64].declaration_identity_hash = 100u64;
+    s_stypes[0u64].shape_kind = |reuse|::STRUCT_SHAPE_REFERENCE;
+    s_stypes[0u64].referent_type_id = 120u64;
+    s_stypes[0u64].reference_access = 1u8;
+
+    s_stypes[1u64].type_id = 120u64;
+    s_stypes[1u64].declaration_identity_hash = 200u64;
+    s_stypes[1u64].shape_kind = |reuse|::STRUCT_SHAPE_FIXED_ARRAY;
+    s_stypes[1u64].element_type_id = 130u64;
+    s_stypes[1u64].array_extent_kind = |reuse|::ARRAY_EXTENT_LITERAL;
+    s_stypes[1u64].array_extent_literal = 16u64;
+
+    s_stypes[2u64].type_id = 130u64;
+    s_stypes[2u64].shape_kind = |reuse|::STRUCT_SHAPE_PRIMITIVE_SCALAR;
+    s_stypes[2u64].primitive_scalar = u32_type;
+
+    mutable visited: [|reuse|::StructuralTypePair; 32];
+    let struct_res: |reuse|::StructuralMatchResult = |reuse|::instantiation_match_structural_type(
+        @mutable struct_state,
+        1u64,
+        @generic_values[..],
+        @g_storage[..],
+        @g_stypes[..],
+        @s_stypes[..],
+        10u64,
+        110u64,
+        @mutable visited[..],
+        0u64
+    );
+    assert_true(struct_res.matched && struct_res.next_visited_count == 3u64);
+    let moved_extent: |reuse|::MovedValueResult = |reuse|::instantiation_moved_value(@struct_state, 2u64);
+    assert_true(moved_extent.kind == |reuse|::MOVED_LITERAL && moved_extent.literal_value.unsigned_value == 16u64);
+    assert_true(struct_state.type_binding_count == 1u64 && struct_state.type_bindings[0u64].argument.storage_type_id == 130u64);
+
+    // `check_specialized_index_identity` positive & negative twins.
+    mutable tpl_ops: [|reuse|::ClauseIdentityOperand; 2];
+    tpl_ops[0u64].carrier_kind = |reuse|::CLAUSE_CARRIER_SCALAR;
+    tpl_ops[0u64].carrier_tag = 1u64;
+    tpl_ops[0u64].operand_kind = |reuse|::CLAUSE_OPERAND_APPLICATION;
+    tpl_ops[0u64].declaration_id = 50u64;
+    tpl_ops[0u64].arguments_hash = 999u64;
+    tpl_ops[1u64].carrier_kind = |reuse|::CLAUSE_CARRIER_SCALAR;
+    tpl_ops[1u64].carrier_tag = 2u64;
+    tpl_ops[1u64].operand_kind = |reuse|::CLAUSE_OPERAND_SCALAR_VALUE;
+    tpl_ops[1u64].scalar_value_id = 2u64;
+    tpl_ops[1u64].scalar_type = u32_type;
+
+    mutable goal_ops: [|reuse|::ClauseIdentityOperand; 2];
+    goal_ops[0u64].carrier_kind = |reuse|::CLAUSE_CARRIER_SCALAR;
+    goal_ops[0u64].carrier_tag = 1u64;
+    goal_ops[0u64].operand_kind = |reuse|::CLAUSE_OPERAND_APPLICATION;
+    goal_ops[0u64].declaration_id = 60u64;
+    goal_ops[0u64].arguments_hash = 999u64;
+    goal_ops[1u64].carrier_kind = |reuse|::CLAUSE_CARRIER_SCALAR;
+    goal_ops[1u64].carrier_tag = 2u64;
+    goal_ops[1u64].operand_kind = |reuse|::CLAUSE_OPERAND_SCALAR_INTEGER;
+    goal_ops[1u64].scalar_type = u32_type;
+    goal_ops[1u64].integer_value = |reuse|::integer_literal_unsigned(7u64);
+
+    mutable open_sc: [|reuse|::IndexScalarBinding; 1];
+    open_sc[0u64].symbol_id = 88u64;
+    open_sc[0u64].is_value = true;
+    open_sc[0u64].value_id = 2u64;
+    open_sc[0u64].scalar_type = u32_type;
+
+    mutable closed_sc: [|reuse|::IndexScalarBinding; 1];
+    closed_sc[0u64].symbol_id = 88u64;
+    closed_sc[0u64].is_value = false;
+    closed_sc[0u64].scalar_type = u32_type;
+    closed_sc[0u64].integer_value = |reuse|::integer_literal_unsigned(7u64);
+
+    mutable closed_ops: [|reuse|::IndexOperationPair; 1];
+    closed_ops[0u64] = |reuse|::IndexOperationPair {
+        required_declaration_id: 50u64,
+        selected_declaration_id: 60u64
+    };
+    let clause_desc: |reuse|::ClauseIdentityDescriptor = |reuse|::ClauseIdentityDescriptor {
+        left_id: 1u64,
+        right_id: 2u64,
+        value_start: 0u64,
+        value_count: 2u64
+    };
+    assert_true(|reuse|::check_specialized_index_identity(clause_desc, @tpl_ops[..], clause_desc, @goal_ops[..], @open_sc[..], @closed_sc[..], @closed_ops[..]));
+    assert_true(!|reuse|::check_specialized_index_identity(
+        clause_desc,
+        @tpl_ops[..],
+        clause_desc,
+        @goal_ops[..],
+        @open_sc[..],
+        @closed_sc[..],
+        @closed_ops[0u64..0u64]
+    ));
+}
+
+// 3. Mirrors `ieee_transport_tests`, `meaning_unification_tests`, and `integer_float_reuse_tests`.
+public machine test_ieee_float_and_meaning_and_conversion_transport()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let f32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_ieee_float(|reuse|::FLOAT_FORMAT_BINARY32);
+    let f64_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_ieee_float(|reuse|::FLOAT_FORMAT_BINARY64);
+    let i32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_SIGNED, 32u64);
+
+    mutable dummy_state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(7u64, 3u64, 0u64);
+    mutable empty_values: [|reuse|::ValueTableRow; 1];
+    mutable empty_actuals: [u64; 1];
+    mutable swap_map: [|reuse|::ExplicitValueMapping; 2];
+    swap_map[0u64] = |reuse|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 2u64 };
+    swap_map[1u64] = |reuse|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 1u64 };
+
+    mutable src_terms: [|reuse|::ScalarTermNode; 6];
+    src_terms[0u64] = make_value_term(1u64, f64_type);
+    src_terms[1u64] = make_value_term(2u64, f64_type);
+    src_terms[2u64] = make_float_lit_term(|reuse|::FLOAT_FORMAT_BINARY64, 9223372036854775808u64); // -0.0 f64
+    src_terms[3u64] = make_float_lit_term(|reuse|::FLOAT_FORMAT_BINARY32, 2143289410u64); // quiet NaN payload f32
+    src_terms[4u64] = make_value_term(2u64, i32_type);
+    src_terms[5u64] = make_value_term(1u64, i32_type);
+
+    mutable src_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable src_props: [|reuse|::PropositionNode; 5];
+    src_props[0u64] = make_float_cmp_prop(|reuse|::FLOAT_CMP_EQUAL, |reuse|::FLOAT_FORMAT_BINARY64, 0u64, 1u64);
+    src_props[1u64] = make_float_cmp_prop(|reuse|::FLOAT_CMP_LESS_OR_EQUAL, |reuse|::FLOAT_FORMAT_BINARY64, 0u64, 1u64);
+    src_props[2u64] = |reuse|::PropositionNode {
+        kind: |reuse|::PROP_FLOAT_INT_CONVERSION,
+        left_index: 0u64,
+        right_index: 4u64,
+        float_cmp_kind: 0u8,
+        float_format: 0u8,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 404u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 0u64
+    };
+    src_props[3u64] = |reuse|::PropositionNode {
+        kind: |reuse|::PROP_INT_IEEE_FLOAT_EXACT,
+        left_index: 5u64,
+        right_index: 0u64,
+        float_cmp_kind: 0u8,
+        float_format: 0u8,
+        target_scalar_type: f64_type,
+        operation_identity: 0u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 0u64
+    };
+    src_props[4u64] = |reuse|::PropositionNode {
+        kind: |reuse|::PROP_DECLARATION_IDENTITY,
+        left_index: 0u64,
+        right_index: 0u64,
+        float_cmp_kind: 0u8,
+        float_format: |reuse|::FLOAT_FORMAT_BINARY64,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 707u64,
+        is_float_meaning: true,
+        child_start: 0u64,
+        child_count: 2u64
+    };
+    mutable src_prop_children: [u64; 2];
+    src_prop_children[0u64] = 0u64;
+    src_prop_children[1u64] = 1u64;
+
+    mutable dst_terms: [|reuse|::ScalarTermNode; 32];
+    mutable dst_maths: [|reuse|::IntegerMathTermNode; 8];
+    mutable dst_props: [|reuse|::PropositionNode; 16];
+    mutable dst_prop_children: [u64; 16];
+
+    let swap_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_EXPLICIT_MAP);
+
+    // Symmetric float Equal swaps (Value(2), Value(1)) back to canonical (Value(1), Value(2)).
+    let sym_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[..],
+        0u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        make_zero_counts()
+    );
+    assert_true(sym_res.status == |reuse|::STATUS_OK);
+    let sym_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], sym_res.result_node_index);
+    let sym_left_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], sym_prop.left_index);
+    let sym_right_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], sym_prop.right_index);
+    assert_true(sym_left_term.value_id == 1u64 && sym_right_term.value_id == 2u64);
+
+    // Asymmetric float LessOrEqual preserves swapped order (Value(2), Value(1)).
+    let asym_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[..],
+        1u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        sym_res.counts
+    );
+    assert_true(asym_res.status == |reuse|::STATUS_OK);
+    let asym_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], asym_res.result_node_index);
+    let asym_left_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], asym_prop.left_index);
+    let asym_right_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], asym_prop.right_index);
+    assert_true(asym_left_term.value_id == 2u64 && asym_right_term.value_id == 1u64);
+
+    // Float literals preserve exact bits & format.
+    let f64_lit_res: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[..],
+        2u64,
+        @mutable dst_terms[..],
+        asym_res.counts
+    );
+    assert_true(f64_lit_res.status == |reuse|::STATUS_OK);
+    let moved_f64_lit: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], f64_lit_res.result_node_index);
+    assert_true(moved_f64_lit.float_bits == 9223372036854775808u64);
+
+    let f32_lit_res: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[..],
+        3u64,
+        @mutable dst_terms[..],
+        f64_lit_res.counts
+    );
+    assert_true(f32_lit_res.status == |reuse|::STATUS_OK);
+    let moved_f32_lit: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], f32_lit_res.result_node_index);
+    assert_true(moved_f32_lit.float_bits == 2143289410u64);
+
+    // FloatIntegerConversion & IntegerIeeeFloatExact & FloatMeaning DeclarationIdentity.
+    mutable shift_map: [|reuse|::ExplicitValueMapping; 2];
+    shift_map[0u64] = |reuse|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 11u64 };
+    shift_map[1u64] = |reuse|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 12u64 };
+
+    let conv_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @shift_map[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[..],
+        2u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        f32_lit_res.counts
+    );
+    assert_true(conv_res.status == |reuse|::STATUS_OK);
+    let conv_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], conv_res.result_node_index);
+    assert_true(conv_prop.operation_identity == 404u64);
+    let conv_src_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], conv_prop.left_index);
+    let conv_dst_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], conv_prop.right_index);
+    assert_true(conv_src_term.value_id == 11u64 && conv_dst_term.value_id == 12u64);
+
+    let int_float_exact_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @shift_map[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[..],
+        3u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        conv_res.counts
+    );
+    assert_true(int_float_exact_res.status == |reuse|::STATUS_OK);
+    let exact_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], int_float_exact_res.result_node_index);
+    let exact_src_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], exact_prop.left_index);
+    assert_true(exact_src_term.value_id == 11u64);
+
+    // Format override to Boolean refuses float comparison and float literal transport.
+    mutable bad_policy: |reuse|::TransportPolicy = swap_policy;
+    bad_policy.override_scalar_type = true;
+    bad_policy.forced_scalar_type = |reuse|::scalar_type_boolean();
+    let refused_cmp: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        bad_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[..],
+        1u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        int_float_exact_res.counts
+    );
+    assert_true(refused_cmp.status == |reuse|::STATUS_UNMAPPED_NODE);
+
+    // `float_meaning_template_pairing_checks_the_whole_catalog_equation`
+    mutable f32_values: [|reuse|::ValueTableRow; 3];
+    f32_values[0u64] = |reuse|::ValueTableRow {
+        value_id: 1u64,
+        scalar_type: f32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    f32_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: f32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 1u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    f32_values[2u64] = |reuse|::ValueTableRow {
+        value_id: 3u64,
+        scalar_type: f32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 2u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    mutable m_terms: [|reuse|::ScalarTermNode; 3];
+    m_terms[0u64] = make_value_term(1u64, f32_type);
+    m_terms[1u64] = make_value_term(2u64, f32_type);
+    m_terms[2u64] = make_value_term(3u64, f32_type);
+    mutable m_children: [u64; 3];
+    m_children[0u64] = 2u64;
+    m_children[1u64] = 0u64;
+    m_children[2u64] = 1u64;
+    mutable m_props: [|reuse|::PropositionNode; 2];
+    m_props[0u64] = |reuse|::PropositionNode {
+        kind: |reuse|::PROP_DECLARATION_IDENTITY,
+        left_index: 0u64,
+        right_index: 0u64,
+        float_cmp_kind: 0u8,
+        float_format: |reuse|::FLOAT_FORMAT_BINARY32,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 1001u64, // subtract
+        is_float_meaning: true,
+        child_start: 0u64,
+        child_count: 3u64
+    };
+    m_props[1u64] = m_props[0u64];
+    m_props[1u64].operation_identity = 1002u64; // divide
+
+    assert_true(|reuse|::instantiation_unify_proposition(
+        @mutable dummy_state,
+        @f32_values[..],
+        @m_terms[..],
+        @src_maths[0u64..0u64],
+        @m_props[..],
+        @m_children[..],
+        0u64,
+        @m_terms[..],
+        @src_maths[0u64..0u64],
+        @m_props[..],
+        @m_children[..],
+        0u64
+    ));
+    assert_true(!|reuse|::instantiation_unify_proposition(
+        @mutable dummy_state,
+        @f32_values[..],
+        @m_terms[..],
+        @src_maths[0u64..0u64],
+        @m_props[..],
+        @m_children[..],
+        0u64,
+        @m_terms[..],
+        @src_maths[0u64..0u64],
+        @m_props[..],
+        @m_children[..],
+        1u64
+    ));
+}
+
+// 4. Diamond DAG sharing, CITED_PROOF replacement, affine witness axioms, and unsupported rules.
+public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_replacement()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+    mutable dummy_state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 1u64, 0u64);
+    mutable empty_values: [|reuse|::ValueTableRow; 1];
+    mutable empty_actuals: [u64; 1];
+    mutable explicit_vals: [|reuse|::ExplicitValueMapping; 2];
+    explicit_vals[0u64] = |reuse|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 11u64 };
+    explicit_vals[1u64] = |reuse|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 12u64 };
+
+    mutable src_terms: [|reuse|::ScalarTermNode; 2];
+    src_terms[0u64] = make_value_term(1u64, u32_type);
+    src_terms[1u64] = make_value_term(2u64, u32_type);
+    mutable src_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable src_props: [|reuse|::PropositionNode; 2];
+    src_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64);
+    src_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 1u64);
+    mutable src_prop_children: [u64; 1];
+
+    // Diamond DAG: node 1 (EqualityTransitivity) references shared leaf node 0 (Assumption 0) twice!
+    // Also node 2 is IntegerAffineBound over node 0; node 3 is unsupported IntegerCastBound;
+    // node 4 is SemanticAxiom(0); node 5 is local assumption (index 2 with evidence_assumption_count = 1).
+    mutable src_proofs: [|reuse|::ProofNodeRecord; 6];
+    src_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+
+    src_proofs[1u64].conclusion_prop_index = 0u64;
+    src_proofs[1u64].rule_kind = |reuse|::PROOF_RULE_EQUALITY_TRANSITIVITY;
+    src_proofs[1u64].first_child_proof = 0u64;
+    src_proofs[1u64].second_child_proof = 0u64;
+
+    src_proofs[2u64].conclusion_prop_index = 1u64;
+    src_proofs[2u64].rule_kind = |reuse|::PROOF_RULE_INTEGER_AFFINE_BOUND;
+    src_proofs[2u64].first_child_proof = 0u64;
+    src_proofs[2u64].affine_root_term = 0u64;
+    src_proofs[2u64].affine_target_term = 1u64;
+    src_proofs[2u64].affine_def_axiom_start = 0u64;
+    src_proofs[2u64].affine_def_axiom_count = 1u64;
+    src_proofs[2u64].affine_lit_axiom_start = 0u64;
+    src_proofs[2u64].affine_lit_axiom_count = 2u64;
+
+    src_proofs[3u64].conclusion_prop_index = 1u64;
+    src_proofs[3u64].rule_kind = |reuse|::PROOF_RULE_INTEGER_CAST_BOUND;
+
+    src_proofs[4u64].conclusion_prop_index = 0u64;
+    src_proofs[4u64].rule_kind = |reuse|::PROOF_RULE_SEMANTIC_AXIOM;
+    src_proofs[4u64].cited_index = 0u64;
+
+    src_proofs[5u64] = make_assumption_proof(0u64, 2u64);
+
+    mutable src_proof_children: [u64; 1];
+    mutable src_def_axioms: [u64; 1];
+    src_def_axioms[0u64] = 3u64;
+    mutable src_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 2];
+    src_lit_axioms[0u64] = |reuse|::AffineLiteralAxiomSlot { present: true, axiom_index: 5u64 };
+    src_lit_axioms[1u64] = |reuse|::AffineLiteralAxiomSlot { present: false, axiom_index: 0u64 };
+
+    mutable dst_terms: [|reuse|::ScalarTermNode; 32];
+    mutable dst_maths: [|reuse|::IntegerMathTermNode; 8];
+    mutable dst_props: [|reuse|::PropositionNode; 16];
+    mutable dst_prop_children: [u64; 8];
+    mutable dst_proofs: [|reuse|::ProofNodeRecord; 16];
+    mutable dst_proof_children: [u64; 16];
+    mutable dst_def_axioms: [u64; 8];
+    mutable dst_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 8];
+    mutable t_entries: [|tables|::TransportedProofEntry; 16];
+    mutable t_buckets: [u32; 32];
+    mutable empty_assumptions: [|reuse|::ExplicitAssumptionSubstitution; 1];
+    mutable explicit_axioms: [|reuse|::ExplicitAxiomMapping; 2];
+    explicit_axioms[0u64] = |reuse|::ExplicitAxiomMapping { source_axiom_index: 3u64, target_axiom_index: 13u64 };
+    explicit_axioms[1u64] = |reuse|::ExplicitAxiomMapping { source_axiom_index: 5u64, target_axiom_index: 15u64 };
+
+    mutable policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_EXPLICIT_MAP);
+    policy.assumption_index_offset = 4u64;
+    policy.evidence_assumption_count = 1u64;
+    policy.target_assumption_count = 10u64;
+
+    // Transport diamond DAG (root = 1): shared child 0 emitted ONCE, both edges share identical ID!
+    let dag_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @empty_assumptions[0u64..0u64],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        1u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts()
+    );
+    assert_true(dag_res.status == |reuse|::STATUS_OK && dag_res.counts.proof_node_count == 2u64);
+    let root_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], dag_res.result_node_index);
+    assert_true(root_node.first_child_proof == root_node.second_child_proof);
+    let shared_child_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], root_node.first_child_proof);
+    assert_true(shared_child_node.cited_index == 4u64);
+
+    // Local introduced premise (source index 2 >= evidence_assumption_count 1 -> target 10 + 1 = 11).
+    let local_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @empty_assumptions[0u64..0u64],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        5u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        dag_res.counts
+    );
+    assert_true(local_res.status == |reuse|::STATUS_OK);
+    let local_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], local_res.result_node_index);
+    assert_true(local_node.cited_index == 11u64);
+
+    // Affine bound witness remaps def_axioms and present lit_axioms while keeping absent slots.
+    let affine_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @empty_assumptions[0u64..0u64],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        2u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        local_res.counts
+    );
+    assert_true(affine_res.status == |reuse|::STATUS_OK);
+    let affine_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], affine_res.result_node_index);
+    assert_true(read_u64_slot(@dst_def_axioms[..], affine_node.affine_def_axiom_start) == 13u64);
+    let first_lit_slot: |reuse|::AffineLiteralAxiomSlot = read_lit_axiom_slot(@dst_lit_axioms[..], affine_node.affine_lit_axiom_start);
+    assert_true(first_lit_slot.present && first_lit_slot.axiom_index == 15u64);
+    match affine_node.affine_lit_axiom_start < 7u64 {
+        true -> {
+            let second_lit_slot: |reuse|::AffineLiteralAxiomSlot = read_lit_axiom_slot(@dst_lit_axioms[..], affine_node.affine_lit_axiom_start + 1u64);
+            assert_true(!second_lit_slot.present);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // CITED_PROOF replacement succeeds with matching conclusion (`root_node.first_child_proof`) and fails with mismatched conclusion (`affine_res.result_node_index`).
+    mutable good_sub: [|reuse|::ExplicitAssumptionSubstitution; 1];
+    good_sub[0u64] = |reuse|::ExplicitAssumptionSubstitution {
+        source_assumption_index: 0u64,
+        cited_kind: |reuse|::CITED_PROOF,
+        target_index_or_proof_id: root_node.first_child_proof
+    };
+    let good_cited_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @good_sub[..],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        0u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        affine_res.counts
+    );
+    assert_true(good_cited_res.status == |reuse|::STATUS_OK && good_cited_res.result_node_index == root_node.first_child_proof);
+
+    mutable bad_sub: [|reuse|::ExplicitAssumptionSubstitution; 1];
+    bad_sub[0u64] = |reuse|::ExplicitAssumptionSubstitution {
+        source_assumption_index: 0u64,
+        cited_kind: |reuse|::CITED_PROOF,
+        target_index_or_proof_id: affine_res.result_node_index
+    };
+    let bad_cited_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @bad_sub[..],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        0u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        good_cited_res.counts
+    );
+    assert_true(bad_cited_res.status == |reuse|::STATUS_UNMAPPED_NODE);
+
+    // Unsupported rule (`IntegerCastBound`) fails closed with STATUS_UNMAPPED_NODE.
+    let cast_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @empty_assumptions[0u64..0u64],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        3u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        good_cited_res.counts
+    );
+    assert_true(cast_res.status == |reuse|::STATUS_UNMAPPED_NODE);
+
+    // Witness policy with `forbid_axioms: true` refuses `SemanticAxiom` with ForeignIdentity.
+    mutable witness_policy: |reuse|::TransportPolicy = policy;
+    witness_policy.forbid_axioms = true;
+    let forbid_axiom_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        witness_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @explicit_vals[..],
+        @empty_assumptions[0u64..0u64],
+        @explicit_axioms[..],
+        @src_terms[..],
+        @src_maths[0u64..0u64],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[0u64..0u64],
+        @src_def_axioms[..],
+        @src_lit_axioms[..],
+        4u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        good_cited_res.counts
+    );
+    assert_true(forbid_axiom_res.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+}
+
+// 5. Carry correspondence, selection, witness validation, obligations, and assumption resolution.
+public machine test_carry_correspondence_selection_witness_and_assumption_resolution()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+    mutable state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 1u64, 1u64);
+    assert_true(|reuse|::instantiation_bind_value_parameter(@mutable state, 2u64, u32_type, |reuse|::integer_literal_unsigned(5u64)));
+
+    // Template values: v1 (formal 0), v2 (value param), v3 (result).
+    // Specialization values: v1 (formal 0), v2 (result), v3 (trailing storage observation -> allowed!).
+    mutable tpl_values: [|reuse|::ValueTableRow; 3];
+    tpl_values[0u64] = |reuse|::ValueTableRow {
+        value_id: 1u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    tpl_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 1u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    tpl_values[2u64] = |reuse|::ValueTableRow {
+        value_id: 3u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+
+    mutable spec_values: [|reuse|::ValueTableRow; 3];
+    spec_values[0u64] = tpl_values[0u64];
+    spec_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    spec_values[2u64] = |reuse|::ValueTableRow {
+        value_id: 3u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_STORAGE_OBSERVATION,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+
+    mutable tpl_invs: [|reuse|::InvocationTableRow; 2];
+    tpl_invs[0u64] = |reuse|::InvocationTableRow {
+        invocation_id: 1u64,
+        site_kind: |reuse|::INVOCATION_SITE_OPERATION,
+        site_operation_id: 10u64,
+        callee_kind: |reuse|::CALLEE_KIND_DECLARED_MACHINE,
+        callee_machine_id: 40u64,
+        actual_start: 0u64,
+        actual_count: 1u64,
+        requirement_start: 0u64,
+        requirement_count: 0u64,
+        has_result_value: true,
+        result_value_id: 3u64
+    };
+    tpl_invs[1u64] = |reuse|::InvocationTableRow {
+        invocation_id: 2u64,
+        site_kind: |reuse|::INVOCATION_SITE_OPERATION,
+        site_operation_id: 11u64,
+        callee_kind: |reuse|::CALLEE_KIND_DECLARED_MACHINE,
+        callee_machine_id: 41u64,
+        actual_start: 0u64,
+        actual_count: 1u64,
+        requirement_start: 0u64,
+        requirement_count: 0u64,
+        has_result_value: false,
+        result_value_id: 0u64
+    };
+    mutable tpl_actuals: [|reuse|::InvocationActualRow; 1];
+    tpl_actuals[0u64] = |reuse|::InvocationActualRow {
+        kind: |reuse|::ACTUAL_KIND_VALUE,
+        value_id: 1u64,
+        payload_tag: 0u64
+    };
+
+    assert_true(|reuse|::carry_verify_correspondence(
+        @state,
+        @tpl_values[..],
+        @spec_values[..],
+        @tpl_invs[..],
+        @tpl_actuals[..],
+        @tpl_invs[..],
+        @tpl_actuals[..]
+    ) == |reuse|::STATUS_OK);
+
+    // Negative correspondence: trailing non-storage-observation value refused.
+    spec_values[2u64].origin_kind = |reuse|::VALUE_ORIGIN_OPERATION;
+    assert_true(|reuse|::carry_verify_correspondence(
+        @state,
+        @tpl_values[..],
+        @spec_values[..],
+        @tpl_invs[..],
+        @tpl_actuals[..],
+        @tpl_invs[..],
+        @tpl_actuals[..]
+    ) == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Selection lookup: requirement 40 selected, requirement 41 is an applied generic -> None, unselected requirement -> ForeignIdentity.
+    mutable reqs: [u64; 2];
+    reqs[0u64] = 40u64;
+    reqs[1u64] = 41u64;
+    mutable apps: [u64; 1];
+    apps[0u64] = 41u64;
+    mutable sels: [|reuse|::SelectionRow; 1];
+    sels[0u64] = |reuse|::SelectionRow { requirement_machine_id: 40u64, witness_index: 9u64 };
+
+    let sel_hit: |reuse|::SelectionLookupResult = |reuse|::carry_find_selection(@tpl_invs[..], @reqs[..], @apps[..], @sels[..], 1u64);
+    assert_true(sel_hit.status == |reuse|::STATUS_OK && sel_hit.found && sel_hit.witness_index == 9u64);
+
+    let sel_applied: |reuse|::SelectionLookupResult = |reuse|::carry_find_selection(@tpl_invs[..], @reqs[..], @apps[..], @sels[..], 2u64);
+    assert_true(sel_applied.status == |reuse|::STATUS_OK && !sel_applied.found);
+
+    let sel_missing: |reuse|::SelectionLookupResult = |reuse|::carry_find_selection(@tpl_invs[..], @reqs[..], @apps[0u64..0u64], @sels[..], 2u64);
+    assert_true(sel_missing.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Witness validation: forwards 1, 2 in order succeeds; out of order fails.
+    mutable w_actuals_ok: [|reuse|::InvocationActualRow; 2];
+    w_actuals_ok[0u64] = |reuse|::InvocationActualRow {
+        kind: |reuse|::ACTUAL_KIND_VALUE,
+        value_id: 1u64,
+        payload_tag: 0u64
+    };
+    w_actuals_ok[1u64] = |reuse|::InvocationActualRow {
+        kind: |reuse|::ACTUAL_KIND_VALUE,
+        value_id: 2u64,
+        payload_tag: 0u64
+    };
+    mutable w_actuals_bad: [|reuse|::InvocationActualRow; 2];
+    w_actuals_bad[0u64] = w_actuals_ok[1u64];
+    w_actuals_bad[1u64] = w_actuals_ok[0u64];
+    let w_desc: |reuse|::WitnessDescriptor = |reuse|::WitnessDescriptor {
+        valid_machine: true,
+        checked_verdicts: true,
+        lowered_parameter_count: 2u64,
+        invocation_count: 1u64,
+        invocation_id: 1u64,
+        invocation_site_kind: |reuse|::INVOCATION_SITE_OPERATION,
+        has_result_value: true,
+        result_value_id: 3u64,
+        actual_start: 0u64,
+        actual_count: 2u64
+    };
+    let w_ok: |reuse|::WitnessValidationResult = |reuse|::carry_validate_witness(w_desc, @w_actuals_ok[..]);
+    assert_true(w_ok.status == |reuse|::STATUS_OK && w_ok.formal_count == 2u64 && w_ok.has_result_value && w_ok.result_value_id == 3u64);
+    let w_bad: |reuse|::WitnessValidationResult = |reuse|::carry_validate_witness(w_desc, @w_actuals_bad[..]);
+    assert_true(w_bad.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Unique obligation evidence lookup.
+    mutable obls: [|reuse|::ObligationRow; 3];
+    obls[0u64] = |reuse|::ObligationRow {
+        obligation_id: 10u64,
+        kind: |reuse|::OBLIGATION_NORMAL_GUARANTEE,
+        invocation_id: 0u64,
+        exit_id: 1u64,
+        clause_index: 0u64,
+        detail_tag: 0u64,
+        verdict_discharged: true,
+        evidence_index: 77u64
+    };
+    obls[1u64] = |reuse|::ObligationRow {
+        obligation_id: 11u64,
+        kind: |reuse|::OBLIGATION_OPERATION_SAFETY,
+        invocation_id: 0u64,
+        exit_id: 0u64,
+        clause_index: 0u64,
+        detail_tag: 5u64,
+        verdict_discharged: false,
+        evidence_index: 0u64
+    };
+    obls[2u64] = |reuse|::ObligationRow {
+        obligation_id: 12u64,
+        kind: |reuse|::OBLIGATION_CONSERVED,
+        invocation_id: 0u64,
+        exit_id: 0u64,
+        clause_index: 0u64,
+        detail_tag: 0u64,
+        verdict_discharged: true,
+        evidence_index: 88u64
+    };
+    let found_norm: |reuse|::ObligationEvidenceLookup = |reuse|::carry_find_unique_obligation_evidence(@obls[..], obls[0u64]);
+    assert_true(found_norm.status == |reuse|::STATUS_OK && found_norm.evidence_index == 77u64);
+    let unproved_op: |reuse|::ObligationEvidenceLookup = |reuse|::carry_find_unique_obligation_evidence(@obls[..], obls[1u64]);
+    assert_true(unproved_op.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
+    let refused_conserved: |reuse|::ObligationEvidenceLookup = |reuse|::carry_find_unique_obligation_evidence(@obls[..], obls[2u64]);
+    assert_true(refused_conserved.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Carried assumption resolution & witness assumption resolution.
+    mutable tpl_know: [|reuse|::KnowledgeRow; 3];
+    tpl_know[0u64] = |reuse|::KnowledgeRow {
+        knowledge_id: 1u64,
+        justification_kind: |reuse|::JUSTIFICATION_ENTRY_REQUIREMENT,
+        justification_invocation_id: 0u64,
+        justification_tag: 0u64
+    };
+    tpl_know[1u64] = |reuse|::KnowledgeRow {
+        knowledge_id: 2u64,
+        justification_kind: |reuse|::JUSTIFICATION_CALLEE_GUARANTEE,
+        justification_invocation_id: 1u64,
+        justification_tag: 0u64
+    };
+    tpl_know[2u64] = |reuse|::KnowledgeRow {
+        knowledge_id: 3u64,
+        justification_kind: |reuse|::JUSTIFICATION_BRANCH_GUARD,
+        justification_invocation_id: 0u64,
+        justification_tag: 9u64
+    };
+
+    mutable spec_know: [|reuse|::KnowledgeRow; 2];
+    spec_know[0u64] = |reuse|::KnowledgeRow {
+        knowledge_id: 101u64,
+        justification_kind: |reuse|::JUSTIFICATION_ENTRY_REQUIREMENT,
+        justification_invocation_id: 0u64,
+        justification_tag: 0u64
+    };
+    spec_know[1u64] = |reuse|::KnowledgeRow {
+        knowledge_id: 102u64,
+        justification_kind: |reuse|::JUSTIFICATION_BRANCH_GUARD,
+        justification_invocation_id: 0u64,
+        justification_tag: 9u64
+    };
+
+    mutable ev_assumptions: [u64; 3];
+    ev_assumptions[0u64] = 1u64;
+    ev_assumptions[1u64] = 2u64;
+    ev_assumptions[2u64] = 3u64;
+    mutable target_rows: [u64; 2];
+    target_rows[0u64] = 101u64;
+    target_rows[1u64] = 102u64;
+    mutable target_props: [u64; 2];
+    target_props[0u64] = 0u64;
+    target_props[1u64] = 1u64;
+
+    mutable p_terms: [|reuse|::ScalarTermNode; 2];
+    p_terms[0u64] = make_value_term(1u64, u32_type);
+    p_terms[1u64] = make_unsigned_int_term(u32_type, 5u64);
+    mutable p_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable p_props: [|reuse|::PropositionNode; 2];
+    p_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 1u64);
+    p_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64);
+    mutable p_children: [u64; 1];
+
+    // Entry requirement matches by moved proposition at index 0.
+    let res_entry: |reuse|::CitedResolutionResult = |reuse|::carry_resolve_carried_assumption(
+        @ev_assumptions[..],
+        @tpl_know[..],
+        @tpl_invs[..],
+        @reqs[..],
+        @apps[..],
+        @sels[..],
+        @spec_know[..],
+        @target_rows[..],
+        @target_props[..],
+        @p_terms[..],
+        @p_maths[0u64..0u64],
+        @p_props[..],
+        @p_children[0u64..0u64],
+        0u64,
+        0u64
+    );
+    assert_true(res_entry.status == |reuse|::STATUS_OK && res_entry.cited_kind == |reuse|::CITED_INDEX && res_entry.target_index == 0u64);
+
+    // Callee guarantee missing from target triggers selection refinement (`CITED_NEED_REQUIREMENT_GUARANTEE`).
+    let res_refinement: |reuse|::CitedResolutionResult = |reuse|::carry_resolve_carried_assumption(
+        @ev_assumptions[..],
+        @tpl_know[..],
+        @tpl_invs[..],
+        @reqs[..],
+        @apps[..],
+        @sels[..],
+        @spec_know[..],
+        @target_rows[..],
+        @target_props[..],
+        @p_terms[..],
+        @p_maths[0u64..0u64],
+        @p_props[..],
+        @p_children[0u64..0u64],
+        1u64,
+        1u64
+    );
+    assert_true(res_refinement.status == |reuse|::STATUS_OK && res_refinement.cited_kind == |reuse|::CITED_NEED_REQUIREMENT_GUARANTEE);
+
+    // Branch guard resolves via justification ordinal to target index 1.
+    let res_guard: |reuse|::CitedResolutionResult = |reuse|::carry_resolve_carried_assumption(
+        @ev_assumptions[..],
+        @tpl_know[..],
+        @tpl_invs[..],
+        @reqs[..],
+        @apps[..],
+        @sels[..],
+        @spec_know[..],
+        @target_rows[..],
+        @target_props[..],
+        @p_terms[..],
+        @p_maths[0u64..0u64],
+        @p_props[..],
+        @p_children[0u64..0u64],
+        2u64,
+        1u64
+    );
+    assert_true(res_guard.status == |reuse|::STATUS_OK && res_guard.cited_kind == |reuse|::CITED_INDEX && res_guard.target_index == 1u64);
+
+    // Local premise past evidence_assumptions (index 3 -> target_len 2 + 0 = 2).
+    let res_local: |reuse|::CitedResolutionResult = |reuse|::carry_resolve_carried_assumption(
+        @ev_assumptions[..],
+        @tpl_know[..],
+        @tpl_invs[..],
+        @reqs[..],
+        @apps[..],
+        @sels[..],
+        @spec_know[..],
+        @target_rows[..],
+        @target_props[..],
+        @p_terms[..],
+        @p_maths[0u64..0u64],
+        @p_props[..],
+        @p_children[0u64..0u64],
+        3u64,
+        0u64
+    );
+    assert_true(res_local.status == |reuse|::STATUS_OK && res_local.cited_kind == |reuse|::CITED_INDEX && res_local.target_index == 2u64);
+
+    // Witness assumption resolution: EntryRequirement -> CITED_NEED_CALL_REQUIREMENT_PROOF, BranchGuard -> ForeignIdentity.
+    let w_entry: |reuse|::CitedResolutionResult = |reuse|::carry_resolve_witness_assumption(
+        @ev_assumptions[..],
+        @tpl_know[..],
+        1u64,
+        1u64,
+        @spec_know[..],
+        @target_rows[..],
+        @target_props[..],
+        @p_terms[..],
+        @p_maths[0u64..0u64],
+        @p_props[..],
+        @p_children[0u64..0u64],
+        0u64,
+        0u64
+    );
+    assert_true(w_entry.status == |reuse|::STATUS_OK && w_entry.cited_kind == |reuse|::CITED_NEED_CALL_REQUIREMENT_PROOF);
+
+    let w_foreign: |reuse|::CitedResolutionResult = |reuse|::carry_resolve_witness_assumption(
+        @ev_assumptions[..],
+        @tpl_know[..],
+        1u64,
+        1u64,
+        @spec_know[..],
+        @target_rows[..],
+        @target_props[..],
+        @p_terms[..],
+        @p_maths[0u64..0u64],
+        @p_props[..],
+        @p_children[0u64..0u64],
+        2u64,
+        1u64
+    );
+    assert_true(w_foreign.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+}
+
+// 6. Relation lifting, restatement, unique proof matching, ScalarActuals, and reverify_at_call.
+public machine test_relation_lifting_restatement_unique_proof_match_and_reverify_at_call()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+
+    // Fixed-width Equal(v2, v1) lifts to canonical IntegerMathEqual(MathValue(1), MathValue(2))!
+    mutable terms: [|reuse|::ScalarTermNode; 2];
+    terms[0u64] = make_value_term(2u64, u32_type);
+    terms[1u64] = make_value_term(1u64, u32_type);
+
+    mutable maths: [|reuse|::IntegerMathTermNode; 8];
+    maths[0u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_VALUE,
+        source_type: u32_type,
+        value_id: 1u64,
+        literal_value: |reuse|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    maths[1u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_VALUE,
+        source_type: u32_type,
+        value_id: 2u64,
+        literal_value: |reuse|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+
+    mutable props: [|reuse|::PropositionNode; 8];
+    props[0u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64); // fixed Equal(v2, v1)
+    props[1u64] = make_scalar_rel_prop(|reuse|::PROP_INT_MATH_EQUAL, 0u64, 1u64); // math Equal(v1, v2)
+    mutable prop_children: [u64; 1];
+
+    assert_true(|reuse|::carry_same_relation(@terms[..], @maths[..], @props[..], @prop_children[0u64..0u64], 0u64, 1u64));
+    assert_true(|reuse|::carry_same_relation(@terms[..], @maths[..], @props[..], @prop_children[0u64..0u64], 1u64, 0u64));
+
+    // Unique proof matching with derived-proof restatement (ImplicationElimination(ImplicationIntroduction(Assumption), proof)).
+    mutable proofs: [|reuse|::ProofNodeRecord; 16];
+    proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    proofs[1u64].conclusion_prop_index = 0u64;
+    proofs[1u64].rule_kind = |reuse|::PROOF_RULE_EQUALITY_SYMMETRY;
+    proofs[1u64].first_child_proof = 0u64;
+
+    let match_counts: |reuse|::ArenaCounts = |reuse|::ArenaCounts {
+        scalar_term_count: 0u64,
+        math_term_count: 2u64,
+        proposition_count: 2u64,
+        prop_child_count: 0u64,
+        proof_node_count: 2u64,
+        proof_child_count: 0u64,
+        def_axiom_count: 0u64,
+        lit_axiom_count: 0u64,
+        transport_index_entry_count: 0u64
+    };
+
+    mutable single_cand: [|reuse|::CandidateProofMatchInput; 1];
+    single_cand[0u64] = |reuse|::CandidateProofMatchInput {
+        discharged: true,
+        transported_status: |reuse|::STATUS_OK,
+        proof_node_index: 1u64
+    };
+    let matched: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof(
+        @single_cand[..],
+        1u64,
+        3u64,
+        @terms[..],
+        @mutable maths[..],
+        @mutable props[..],
+        @prop_children[0u64..0u64],
+        @mutable proofs[..],
+        match_counts
+    );
+    assert_true(matched.status == |reuse|::STATUS_OK && matched.restated);
+    let restated_proof: |reuse|::ProofNodeRecord = read_proof_node(@proofs[..], matched.matched_proof_node_index);
+    assert_true(restated_proof.rule_kind == |reuse|::PROOF_RULE_IMPLICATION_ELIMINATION);
+
+    // Ambiguous two matching proofs -> STATUS_FOREIGN_IDENTITY.
+    mutable dup_cands: [|reuse|::CandidateProofMatchInput; 2];
+    dup_cands[0u64] = single_cand[0u64];
+    dup_cands[1u64] = |reuse|::CandidateProofMatchInput {
+        discharged: true,
+        transported_status: |reuse|::STATUS_OK,
+        proof_node_index: 0u64
+    };
+    let ambig: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof(
+        @dup_cands[..],
+        1u64,
+        3u64,
+        @terms[..],
+        @mutable maths[..],
+        @mutable props[..],
+        @prop_children[0u64..0u64],
+        @mutable proofs[..],
+        matched.counts
+    );
+    assert_true(ambig.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // `substitute_scalar_actual_value` (post-formal result slot `actuals.len() + 1` in guarantees).
+    mutable caller_values: [|reuse|::ValueTableRow; 3];
+    caller_values[0u64] = |reuse|::ValueTableRow {
+        value_id: 10u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    caller_values[1u64] = |reuse|::ValueTableRow {
+        value_id: 20u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 1u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    caller_values[2u64] = |reuse|::ValueTableRow {
+        value_id: 30u64,
+        scalar_type: u32_type,
+        origin_kind: |reuse|::VALUE_ORIGIN_OPERATION,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    mutable call_actuals: [u64; 2];
+    call_actuals[0u64] = 10u64;
+    call_actuals[1u64] = 20u64;
+
+    let sub_formal: |reuse|::FormalActualResult = |reuse|::substitute_scalar_actual_value(@call_actuals[..], true, 30u64, @caller_values[..], 2u64, u32_type);
+    assert_true(sub_formal.status == |reuse|::STATUS_OK && sub_formal.actual_value_id == 20u64);
+
+    let sub_result: |reuse|::FormalActualResult = |reuse|::substitute_scalar_actual_value(@call_actuals[..], true, 30u64, @caller_values[..], 3u64, u32_type);
+    assert_true(sub_result.status == |reuse|::STATUS_OK && sub_result.actual_value_id == 30u64);
+
+    // Refuses result slot in `requires` (`has_result_value == false`).
+    let sub_no_res: |reuse|::FormalActualResult = |reuse|::substitute_scalar_actual_value(@call_actuals[..], false, 0u64, @caller_values[..], 3u64, u32_type);
+    assert_true(sub_no_res.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
+
+    // `reverify_at_call_prepare` positive & negative twins.
+    let inv_row: |reuse|::InvocationTableRow = |reuse|::InvocationTableRow {
+        invocation_id: 1u64,
+        site_kind: |reuse|::INVOCATION_SITE_OPERATION,
+        site_operation_id: 5u64,
+        callee_kind: |reuse|::CALLEE_KIND_DECLARED_MACHINE,
+        callee_machine_id: 2u64,
+        actual_start: 0u64,
+        actual_count: 2u64,
+        requirement_start: 0u64,
+        requirement_count: 1u64,
+        has_result_value: false,
+        result_value_id: 0u64
+    };
+    mutable caller_req_ids: [u64; 1];
+    caller_req_ids[0u64] = 55u64;
+    mutable caller_obls: [|reuse|::ObligationRow; 1];
+    caller_obls[0u64] = |reuse|::ObligationRow {
+        obligation_id: 55u64,
+        kind: |reuse|::OBLIGATION_CALL_REQUIREMENT,
+        invocation_id: 1u64,
+        exit_id: 0u64,
+        clause_index: 0u64,
+        detail_tag: 0u64,
+        verdict_discharged: true,
+        evidence_index: 0u64
+    };
+
+    mutable callee_terms: [|reuse|::ScalarTermNode; 3];
+    callee_terms[0u64] = make_value_term(1u64, u32_type);
+    callee_terms[1u64] = make_value_term(2u64, u32_type);
+    callee_terms[2u64] = make_value_term(99u64, u32_type); // callee local, not a formal!
+    mutable callee_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable callee_props: [|reuse|::PropositionNode; 2];
+    callee_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 1u64);
+    callee_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_LESS_OR_EQUAL, 0u64, 2u64);
+    mutable callee_prop_children: [u64; 1];
+    mutable callee_reqs: [u64; 1];
+    callee_reqs[0u64] = 0u64;
+    mutable callee_ens: [u64; 1];
+    callee_ens[0u64] = 0u64;
+    mutable saved_proofs: [|reuse|::ProofNodeRecord; 2];
+    saved_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    saved_proofs[1u64] = make_assumption_proof(1u64, 0u64); // cites non-formal local 99!
+    mutable saved_proof_children: [u64; 1];
+    mutable saved_def_axioms: [u64; 1];
+    mutable saved_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 1];
+
+    mutable out_terms: [|reuse|::ScalarTermNode; 32];
+    mutable out_maths: [|reuse|::IntegerMathTermNode; 8];
+    mutable out_props: [|reuse|::PropositionNode; 16];
+    mutable out_prop_children: [u64; 8];
+    mutable out_proofs: [|reuse|::ProofNodeRecord; 16];
+    mutable out_proof_children: [u64; 8];
+    mutable out_def_axioms: [u64; 4];
+    mutable out_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 4];
+    mutable out_req_props: [u64; 4];
+    mutable t_entries: [|tables|::TransportedProofEntry; 16];
+    mutable t_buckets: [u32; 32];
+
+    let call_ok: |reuse|::ReverifyAtCallResult = |reuse|::reverify_at_call_prepare(
+        inv_row,
+        @caller_req_ids[..],
+        @caller_obls[..],
+        @caller_values[..],
+        @call_actuals[..],
+        @callee_terms[..],
+        @callee_maths[0u64..0u64],
+        @callee_props[..],
+        @callee_prop_children[0u64..0u64],
+        @callee_reqs[..],
+        @callee_ens[..],
+        0u64,
+        @saved_proofs[..],
+        @saved_proof_children[0u64..0u64],
+        @saved_def_axioms[0u64..0u64],
+        @saved_lit_axioms[0u64..0u64],
+        0u64,
+        @mutable out_terms[..],
+        @mutable out_maths[..],
+        @mutable out_props[..],
+        @mutable out_prop_children[..],
+        @mutable out_proofs[..],
+        @mutable out_proof_children[..],
+        @mutable out_def_axioms[..],
+        @mutable out_lit_axioms[..],
+        @mutable out_req_props[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts()
+    );
+    assert_true(call_ok.status == |reuse|::STATUS_OK && call_ok.substituted_requires_count == 1u64);
+    let substituted_goal: |reuse|::PropositionNode = read_prop_node(@out_props[..], call_ok.substituted_goal_prop);
+    let goal_left_term: |reuse|::ScalarTermNode = read_term_node(@out_terms[..], substituted_goal.left_index);
+    let goal_right_term: |reuse|::ScalarTermNode = read_term_node(@out_terms[..], substituted_goal.right_index);
+    assert_true(goal_left_term.value_id == 10u64 && goal_right_term.value_id == 20u64);
+
+    // Negative twin: saved proof names a callee local (not a formal) -> ForeignIdentity.
+    let call_bad_local: |reuse|::ReverifyAtCallResult = |reuse|::reverify_at_call_prepare(
+        inv_row,
+        @caller_req_ids[..],
+        @caller_obls[..],
+        @caller_values[..],
+        @call_actuals[..],
+        @callee_terms[..],
+        @callee_maths[0u64..0u64],
+        @callee_props[..],
+        @callee_prop_children[0u64..0u64],
+        @callee_reqs[..],
+        @callee_ens[..],
+        0u64,
+        @saved_proofs[..],
+        @saved_proof_children[0u64..0u64],
+        @saved_def_axioms[0u64..0u64],
+        @saved_lit_axioms[0u64..0u64],
+        1u64,
+        @mutable out_terms[..],
+        @mutable out_maths[..],
+        @mutable out_props[..],
+        @mutable out_prop_children[..],
+        @mutable out_proofs[..],
+        @mutable out_proof_children[..],
+        @mutable out_def_axioms[..],
+        @mutable out_lit_axioms[..],
+        @mutable out_req_props[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts()
+    );
+    assert_true(call_bad_local.status == |reuse|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative twin: undischarged call requirement -> Unproved(NoDerivation).
+    caller_obls[0u64].verdict_discharged = false;
+    let call_unproved: |reuse|::ReverifyAtCallResult = |reuse|::reverify_at_call_prepare(
+        inv_row,
+        @caller_req_ids[..],
+        @caller_obls[..],
+        @caller_values[..],
+        @call_actuals[..],
+        @callee_terms[..],
+        @callee_maths[0u64..0u64],
+        @callee_props[..],
+        @callee_prop_children[0u64..0u64],
+        @callee_reqs[..],
+        @callee_ens[..],
+        0u64,
+        @saved_proofs[..],
+        @saved_proof_children[0u64..0u64],
+        @saved_def_axioms[0u64..0u64],
+        @saved_lit_axioms[0u64..0u64],
+        0u64,
+        @mutable out_terms[..],
+        @mutable out_maths[..],
+        @mutable out_props[..],
+        @mutable out_prop_children[..],
+        @mutable out_proofs[..],
+        @mutable out_proof_children[..],
+        @mutable out_def_axioms[..],
+        @mutable out_lit_axioms[..],
+        @mutable out_req_props[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts()
+    );
+    assert_true(call_unproved.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
+}
