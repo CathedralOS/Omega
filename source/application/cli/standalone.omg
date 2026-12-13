@@ -3148,7 +3148,7 @@ public machine cli_publish_loaded_psi_scoped(
                 select_publication(emitted, ef, prog.decl_count, @mutable publication.canonical, 1);
                 // Replay the checks in declaration order with the same initial
                 // return-summary state as --check.
-                cs.ret_sum_dcount = |arena|::MAX_DECLS;
+                |chk|::reset_return_summaries(prog, cs);
                 emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, publication)
             },
             nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
