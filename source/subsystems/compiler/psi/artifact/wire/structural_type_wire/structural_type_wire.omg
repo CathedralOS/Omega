@@ -4,13 +4,15 @@
 // Wire tags, pre-encode validation, requires-wrapper decoding, and authored field
 // storage (None/Scalar/Repeated/Direct/Fragmented 40-byte bit fragments) codecs.
 
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+
 public const OK: u32 = 0u32;
 public const ERR_UNEXPECTED_END: u32 = 1u32;
-public const ERR_BUFFER_FULL: u32 = 2u32;
 public const ERR_INVALID_SHAPE_TAG: u32 = 3u32;
 public const ERR_INVALID_MULTIPLICITY_TAG: u32 = 4u32;
 public const ERR_INVALID_EXTENT_TAG: u32 = 5u32;
-public const ERR_INVALID_FIELD_STORAGE_TAG: u32 = 6u32;
 public const ERR_TYPE_PARAMETER_UNSERIALIZABLE: u32 = 7u32;
 public const ERR_OPAQUE_PREDICATE_OR_CARRIER: u32 = 8u32;
 public const ERR_ATOMIC_INVALID_RESIDENT: u32 = 9u32;
@@ -20,7 +22,6 @@ public const ERR_REQUIRES_NON_RECORD_SUM: u32 = 12u32;
 public const ERR_RECORD_WRAPPER_INNER: u32 = 13u32;
 public const ERR_EMPTY_REQUIRES_CLAUSES: u32 = 14u32;
 public const ERR_BORROWING_OPAQUE_ZERO_LIFETIMES: u32 = 15u32;
-public const ERR_FRAGMENTED_EMPTY_OR_TRUNCATED: u32 = 16u32;
 public const ERR_INVALID_BOOLEAN: u32 = 17u32;
 public const ERR_ZERO_IDENTITY: u32 = 18u32;
 
@@ -107,65 +108,16 @@ public data BitFragmentRec [copy] {
 }
 
 public data FieldStorageDecoded [copy] {
-    code: u32;
+    status: u8;
     tag: u8;
     byte_offset: u64;
     element_stride: u64;
-    stored_scalar_tag: u8;
+    stored_scalar: |places|::ScalarTypeWire;
     fragment_count: u64;
     offset: u64;
 }
 
 // --- Low-level LE helpers ---
-
-machine write_u8(
-    buf: @mutable [u8],
-    offset: u64,
-    value: u8
-) -> WireCursor {
-    match offset >= buf.length {
-        true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
-        false -> {
-            buf[offset] = value;
-            WireCursor { code: OK, offset: offset + 1u64 }
-        }
-    }
-}
-
-machine write_u32_le(
-    buf: @mutable [u8],
-    offset: u64,
-    value: u32
-) -> WireCursor {
-    match buf.length < 4u64 {
-        true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
-        false ->
-            match offset > buf.length - 4u64 {
-                true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
-                false -> {
-                    buf[offset] = (value & 255u32) as u8;
-                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
-                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
-                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
-                    WireCursor { code: OK, offset: offset + 4u64 }
-                }
-            }
-    }
-}
-
-machine write_u64_le(
-    buf: @mutable [u8],
-    offset: u64,
-    value: u64
-) -> WireCursor {
-    let lo: u32 = (value & 4294967295u64) as u32;
-    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
-    let c1: WireCursor = write_u32_le(buf, offset, lo);
-    match c1.code == OK {
-        false -> c1,
-        true -> write_u32_le(buf, c1.offset, hi)
-    }
-}
 
 machine read_u32_le(
     buf: @[u8],
@@ -347,8 +299,7 @@ public machine decode_declaration_header(
                             out.cleanup_machine = cleanup_machine;
                             out.shape = shape;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     shape.code
                 }
@@ -510,385 +461,145 @@ public machine validate_borrowing_opaque_lifetimes(
 
 // --- AuthoredFieldStorage wire codec (including 40-byte BitFragments) ---
 
-machine encode_fragments_loop(
-    buf: @mutable [u8],
-    offset: u64,
-    frags: @[BitFragmentRec],
-    idx: u64
-) -> WireCursor
-    requires idx <= frags.length
-    terminates by frags.length - idx
-{
-    match idx >= frags.length {
-        true -> WireCursor { code: OK, offset: offset },
-        false -> {
-            let f: BitFragmentRec = frags[idx];
-            let c0: WireCursor = write_u64_le(buf, offset, f.container_byte_offset);
-            match c0.code == OK {
-                false -> c0,
-                true -> {
-                    let c1: WireCursor = write_u64_le(buf, c0.offset, f.container_width_bits);
-                    match c1.code == OK {
-                        false -> c1,
-                        true -> {
-                            let c2: WireCursor = write_u64_le(buf, c1.offset, f.destination_lsb);
-                            match c2.code == OK {
-                                false -> c2,
-                                true -> {
-                                    let c3: WireCursor = write_u64_le(buf, c2.offset, f.source_lsb);
-                                    match c3.code == OK {
-                                        false -> c3,
-                                        true -> {
-                                            let c4: WireCursor = write_u64_le(buf, c3.offset, f.width);
-                                            match c4.code == OK {
-                                                false -> c4,
-                                                true -> encode_fragments_loop(buf, c4.offset, frags, idx + 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine encode_authored_field_storage(
+    writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
-    offset: u64,
     tag: u8,
     byte_offset: u64,
     element_stride: u64,
-    stored_scalar_tag: u8,
+    stored_scalar: |places|::ScalarTypeWire,
     frags: @[BitFragmentRec]
-) -> WireCursor {
-    match tag == FIELD_STORAGE_NONE {
-        true -> write_u8(buf, offset, FIELD_STORAGE_NONE),
-        false ->
-            match tag == FIELD_STORAGE_SCALAR_PLAIN || tag == FIELD_STORAGE_DIRECT {
-                true -> {
-                    let c0: WireCursor = write_u8(buf, offset, tag);
-                    match c0.code == OK {
-                        false -> c0,
-                        true -> write_u64_le(buf, c0.offset, byte_offset)
-                    }
-                },
-                false ->
-                    match tag == FIELD_STORAGE_SCALAR_STORED {
-                        true -> {
-                            let c0: WireCursor = write_u8(buf, offset, tag);
-                            match c0.code == OK {
-                                false -> c0,
-                                true -> {
-                                    let c1: WireCursor = write_u64_le(buf, c0.offset, byte_offset);
-                                    match c1.code == OK {
-                                        false -> c1,
-                                        true -> write_u8(buf, c1.offset, stored_scalar_tag)
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            match tag == FIELD_STORAGE_REPEATED {
-                                true -> {
-                                    let c0: WireCursor = write_u8(buf, offset, tag);
-                                    match c0.code == OK {
-                                        false -> c0,
-                                        true -> {
-                                            let c1: WireCursor = write_u64_le(buf, c0.offset, byte_offset);
-                                            match c1.code == OK {
-                                                false -> c1,
-                                                true -> write_u64_le(buf, c1.offset, element_stride)
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match tag == FIELD_STORAGE_FRAGMENTED {
-                                        false -> WireCursor { code: ERR_INVALID_FIELD_STORAGE_TAG, offset: offset },
-                                        true ->
-                                            match frags.length > 4294967295u64 {
-                                                true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
-                                                false -> {
-                                                    let c0: WireCursor = write_u8(buf, offset, FIELD_STORAGE_FRAGMENTED);
-                                                    match c0.code == OK {
-                                                        false -> c0,
-                                                        true -> {
-                                                            let c1: WireCursor = write_u32_le(buf, c0.offset, frags.length as u32);
-                                                            match c1.code == OK {
-                                                                false -> c1,
-                                                                true -> encode_fragments_loop(buf, c1.offset, frags, 0u64)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                    }
+) -> u8 {
+    transition {
+        tag != FIELD_STORAGE_FRAGMENTED && tag > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
+        |wire|::write_u8(writer, buf, tag) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        tag == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
+        tag == FIELD_STORAGE_FRAGMENTED -> {
+            let status: u8 = |wire|::write_len(writer, buf, frags.length);
+            transition status == |codec|::CODEC_OK {
+                true -> encode_fragments(writer, buf, frags, 0),
+                false -> status
             }
+        },
+        |wire|::write_u64(writer, buf, byte_offset) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        tag == FIELD_STORAGE_REPEATED -> |wire|::write_u64(writer, buf, element_stride),
+        tag == FIELD_STORAGE_SCALAR_STORED -> |places|::encode_scalar_type_wire(writer, buf, stored_scalar),
+        _ -> |codec|::CODEC_OK
     }
 }
 
-machine skip_fragments_loop(
-    buf: @[u8],
-    offset: u64,
-    rem: u64
-) -> WireCursor
-    terminates by rem
+machine encode_fragments(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    frags: @[BitFragmentRec],
+    index: u64
+) -> u8
+    requires index <= frags.length
+    terminates by frags.length - index
 {
-    match rem == 0u64 {
-        true -> WireCursor { code: OK, offset: offset },
-        false -> {
-            let r0: DecodeU64 = read_u64_le(buf, offset);
-            match r0.code == OK {
-                false -> WireCursor { code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED, offset: offset },
-                true -> {
-                    let r1: DecodeU64 = read_u64_le(buf, r0.offset);
-                    match r1.code == OK {
-                        false -> WireCursor { code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED, offset: offset },
-                        true -> {
-                            let r2: DecodeU64 = read_u64_le(buf, r1.offset);
-                            match r2.code == OK {
-                                false -> WireCursor { code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED, offset: offset },
-                                true -> {
-                                    let r3: DecodeU64 = read_u64_le(buf, r2.offset);
-                                    match r3.code == OK {
-                                        false -> WireCursor { code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED, offset: offset },
-                                        true -> {
-                                            let r4: DecodeU64 = read_u64_le(buf, r3.offset);
-                                            match r4.code == OK {
-                                                false -> WireCursor { code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED, offset: offset },
-                                                true -> skip_fragments_loop(buf, r4.offset, rem - 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    transition index < frags.length {
+        false -> |codec|::CODEC_OK,
+        true -> {
+            let f: BitFragmentRec = frags[index];
+            transition |wire|::write_u64(writer, buf, f.container_byte_offset) == |codec|::CODEC_OK && |wire|::write_u64(writer, buf, f.container_width_bits) == |codec|::CODEC_OK
+                    && |wire|::write_u64(writer, buf, f.destination_lsb) == |codec|::CODEC_OK && |wire|::write_u64(writer, buf, f.source_lsb) == |codec|::CODEC_OK
+                    && |wire|::write_u64(writer, buf, f.width) == |codec|::CODEC_OK {
+                true -> encode_fragments(writer, buf, frags, index + 1),
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
             }
         }
     }
 }
 
+// Read just one storage entry. Publish neither a partial descriptor nor a
+// new offset on failure. Fragments are five u64s each, with no inner tags.
 public machine decode_authored_field_storage(
     buf: @[u8],
     offset: u64
 ) -> FieldStorageDecoded {
-    match offset >= buf.length {
-        true ->
-            FieldStorageDecoded {
-                code: ERR_UNEXPECTED_END,
-                tag: 0u8,
-                byte_offset: 0u64,
-                element_stride: 0u64,
-                stored_scalar_tag: 0u8,
-                fragment_count: 0u64,
-                offset: offset
-            },
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    mutable result: FieldStorageDecoded;
+    let status: u8 = read_storage(@mutable reader, buf, @mutable result);
+    match status == |codec|::CODEC_OK {
+        true -> {
+            result.status = |codec|::CODEC_OK;
+            result.offset = reader.offset;
+            result
+        },
         false -> {
-            let tag: u8 = buf[offset];
-            let next: u64 = offset + 1u64;
-            match tag == FIELD_STORAGE_NONE {
-                true ->
-                    FieldStorageDecoded {
-                        code: OK,
-                        tag: tag,
-                        byte_offset: 0u64,
-                        element_stride: 0u64,
-                        stored_scalar_tag: 0u8,
-                        fragment_count: 0u64,
-                        offset: next
-                    },
-                false ->
-                    match tag == FIELD_STORAGE_SCALAR_PLAIN || tag == FIELD_STORAGE_DIRECT {
-                        true -> {
-                            let bo: DecodeU64 = read_u64_le(buf, next);
-                            match bo.code == OK {
-                                false ->
-                                    FieldStorageDecoded {
-                                        code: bo.code,
-                                        tag: tag,
-                                        byte_offset: 0u64,
-                                        element_stride: 0u64,
-                                        stored_scalar_tag: 0u8,
-                                        fragment_count: 0u64,
-                                        offset: offset
-                                    },
-                                true ->
-                                    FieldStorageDecoded {
-                                        code: OK,
-                                        tag: tag,
-                                        byte_offset: bo.value,
-                                        element_stride: 0u64,
-                                        stored_scalar_tag: 0u8,
-                                        fragment_count: 0u64,
-                                        offset: bo.offset
-                                    }
-                            }
-                        },
-                        false ->
-                            match tag == FIELD_STORAGE_SCALAR_STORED {
-                                true -> {
-                                    let bo: DecodeU64 = read_u64_le(buf, next);
-                                    match bo.code == OK {
-                                        false ->
-                                            FieldStorageDecoded {
-                                                code: bo.code,
-                                                tag: tag,
-                                                byte_offset: 0u64,
-                                                element_stride: 0u64,
-                                                stored_scalar_tag: 0u8,
-                                                fragment_count: 0u64,
-                                                offset: offset
-                                            },
-                                        true ->
-                                            match bo.offset >= buf.length {
-                                                true ->
-                                                    FieldStorageDecoded {
-                                                        code: ERR_UNEXPECTED_END,
-                                                        tag: tag,
-                                                        byte_offset: 0u64,
-                                                        element_stride: 0u64,
-                                                        stored_scalar_tag: 0u8,
-                                                        fragment_count: 0u64,
-                                                        offset: offset
-                                                    },
-                                                false ->
-                                                    FieldStorageDecoded {
-                                                        code: OK,
-                                                        tag: tag,
-                                                        byte_offset: bo.value,
-                                                        element_stride: 0u64,
-                                                        stored_scalar_tag: buf[bo.offset],
-                                                        fragment_count: 0u64,
-                                                        offset: bo.offset + 1u64
-                                                    }
-                                            }
-                                    }
-                                },
-                                false ->
-                                    match tag == FIELD_STORAGE_REPEATED {
-                                        true -> {
-                                            let bo: DecodeU64 = read_u64_le(buf, next);
-                                            match bo.code == OK {
-                                                false ->
-                                                    FieldStorageDecoded {
-                                                        code: bo.code,
-                                                        tag: tag,
-                                                        byte_offset: 0u64,
-                                                        element_stride: 0u64,
-                                                        stored_scalar_tag: 0u8,
-                                                        fragment_count: 0u64,
-                                                        offset: offset
-                                                    },
-                                                true -> {
-                                                    let st: DecodeU64 = read_u64_le(buf, bo.offset);
-                                                    match st.code == OK {
-                                                        false ->
-                                                            FieldStorageDecoded {
-                                                                code: st.code,
-                                                                tag: tag,
-                                                                byte_offset: 0u64,
-                                                                element_stride: 0u64,
-                                                                stored_scalar_tag: 0u8,
-                                                                fragment_count: 0u64,
-                                                                offset: offset
-                                                            },
-                                                        true ->
-                                                            FieldStorageDecoded {
-                                                                code: OK,
-                                                                tag: tag,
-                                                                byte_offset: bo.value,
-                                                                element_stride: st.value,
-                                                                stored_scalar_tag: 0u8,
-                                                                fragment_count: 0u64,
-                                                                offset: st.offset
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false ->
-                                            match tag == FIELD_STORAGE_FRAGMENTED {
-                                                false ->
-                                                    FieldStorageDecoded {
-                                                        code: ERR_INVALID_FIELD_STORAGE_TAG,
-                                                        tag: tag,
-                                                        byte_offset: 0u64,
-                                                        element_stride: 0u64,
-                                                        stored_scalar_tag: 0u8,
-                                                        fragment_count: 0u64,
-                                                        offset: offset
-                                                    },
-                                                true -> {
-                                                    let cnt: DecodeU32 = read_u32_le(buf, next);
-                                                    match cnt.code == OK {
-                                                        false ->
-                                                            FieldStorageDecoded {
-                                                                code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED,
-                                                                tag: tag,
-                                                                byte_offset: 0u64,
-                                                                element_stride: 0u64,
-                                                                stored_scalar_tag: 0u8,
-                                                                fragment_count: 0u64,
-                                                                offset: offset
-                                                            },
-                                                        true -> {
-                                                            let n: u64 = cnt.value as u64;
-                                                            let rem_bytes: u64 = match cnt.offset <= buf.length {
-                                                                true -> buf.length - cnt.offset,
-                                                                false -> 0u64
-                                                            };
-                                                            match n == 0u64 || n >(rem_bytes / 40u64) {
-                                                                true ->
-                                                                    FieldStorageDecoded {
-                                                                        code: ERR_FRAGMENTED_EMPTY_OR_TRUNCATED,
-                                                                        tag: tag,
-                                                                        byte_offset: 0u64,
-                                                                        element_stride: 0u64,
-                                                                        stored_scalar_tag: 0u8,
-                                                                        fragment_count: 0u64,
-                                                                        offset: offset
-                                                                    },
-                                                                false -> {
-                                                                    let sk: WireCursor = skip_fragments_loop(buf, cnt.offset, n);
-                                                                    match sk.code == OK {
-                                                                        false ->
-                                                                            FieldStorageDecoded {
-                                                                                code: sk.code,
-                                                                                tag: tag,
-                                                                                byte_offset: 0u64,
-                                                                                element_stride: 0u64,
-                                                                                stored_scalar_tag: 0u8,
-                                                                                fragment_count: 0u64,
-                                                                                offset: offset
-                                                                            },
-                                                                        true ->
-                                                                            FieldStorageDecoded {
-                                                                                code: OK,
-                                                                                tag: tag,
-                                                                                byte_offset: 0u64,
-                                                                                element_stride: 0u64,
-                                                                                stored_scalar_tag: 0u8,
-                                                                                fragment_count: n,
-                                                                                offset: sk.offset
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                    }
+            mutable failed: FieldStorageDecoded;
+            failed.status = status;
+            failed.offset = offset;
+            failed
+        }
+    }
+}
+
+machine read_storage(
+    reader: @mutable |wire|::WireReader,
+    buf: @[u8],
+    out: @mutable FieldStorageDecoded
+) -> u8 {
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, buf);
+    out.tag = tag.value;
+    transition {
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        tag.value == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
+        tag.value == FIELD_STORAGE_FRAGMENTED -> read_fragments(reader, buf, out),
+        tag.value > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> read_offset_storage(reader, buf, tag.value, out)
+    }
+}
+
+machine read_offset_storage(
+    reader: @mutable |wire|::WireReader,
+    buf: @[u8],
+    tag: u8,
+    out: @mutable FieldStorageDecoded
+) -> u8 {
+    let at: |wire|::ReadU64Result = |wire|::read_u64(reader, buf);
+    out.byte_offset = at.value;
+    transition {
+        at.status != |codec|::CODEC_OK -> at.status,
+        tag == FIELD_STORAGE_SCALAR_STORED -> {
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buf);
+            out.stored_scalar = scalar.value;
+            scalar.status
+        },
+        tag == FIELD_STORAGE_REPEATED -> {
+            let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buf);
+            out.element_stride = stride.value;
+            stride.status
+        },
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+machine read_fragments(
+    reader: @mutable |wire|::WireReader,
+    buf: @[u8],
+    out: @mutable FieldStorageDecoded
+) -> u8 {
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, buf);
+    transition count.status == |codec|::CODEC_OK && count.value != 0 {
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            out.fragment_count = count.value as u64;
+            take_recipe(reader, buf, (count.value as u64) * 40)
+        }
+    }
+
+    machine take_recipe(
+        reader: @mutable |wire|::WireReader,
+        buf: @[u8],
+        size: u64
+    ) -> u8 {
+        let start: u64 = reader.offset;
+        transition start <= buf.length && size <= buf.length - start {
+            false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            true -> {
+                reader.offset = start + size;
+                |codec|::CODEC_OK
             }
         }
     }

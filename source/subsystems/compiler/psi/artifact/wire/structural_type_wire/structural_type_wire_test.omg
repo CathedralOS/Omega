@@ -1,3 +1,6 @@
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
 use structural_type_wire.omg as stw;
 
 public trait StructuralTypeWireTests {
@@ -12,8 +15,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +29,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -51,8 +52,7 @@ public machine test_structural_declaration_header()
     assert_eq_u64(header.shape.offset, 26);
     match !header.owns_linear_claim && header.no_code_affine_cleanup && header.descriptor_cleanup && !header.has_erased_lifetimes && header.multiplicity == 1
             && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -122,8 +122,7 @@ public machine test_structural_header_selections_and_refusals()
     assert_eq_u64(header.shape.offset, 44);
     match header.owns_linear_claim && !header.no_code_affine_cleanup && !header.descriptor_cleanup && header.has_erased_lifetimes && header.multiplicity == 3
             && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_SUM_WITH_REQUIRES {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -160,8 +159,7 @@ public machine test_structural_header_selections_and_refusals()
         crashes? Trap
     {
         match remaining == 0 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 mutable row: |stw|::DeclarationHeader;
                 assert_eq_u32(|stw|::decode_declaration_header(@bytes[0..remaining - 1], 0, @mutable row), |stw|::ERR_UNEXPECTED_END);
@@ -215,22 +213,16 @@ public machine test_authored_field_storage_wire_round_trip()
     mutable buf: [u8; 128];
     let empty_frags: [|stw|::BitFragmentRec; 0] = [];
 
+    mutable unused: |places|::ScalarTypeWire;
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Repeated (offset 3, stride 5).
-    let w_rep: |stw|::WireCursor = |stw|::encode_authored_field_storage(
-        @mutable buf[..],
-        0u64,
-        |stw|::FIELD_STORAGE_REPEATED,
-        3u64,
-        5u64,
-        0u8,
-        @empty_frags[..]
-    );
-    assert_eq_u32(w_rep.code, |stw|::OK);
+    let w_rep: u8 = |stw|::encode_authored_field_storage(@mutable writer, @mutable buf[..], |stw|::FIELD_STORAGE_REPEATED, 3u64, 5u64, unused, @empty_frags[..]);
+    assert_eq_u32(w_rep as u32, |codec|::CODEC_OK as u32);
     let d_rep: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buf[..], 0u64);
-    assert_eq_u32(d_rep.code, |stw|::OK);
+    assert_eq_u32(d_rep.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(d_rep.byte_offset, 3u64);
     assert_eq_u64(d_rep.element_stride, 5u64);
-    assert_eq_u64(d_rep.offset, w_rep.offset);
+    assert_eq_u64(d_rep.offset, writer.offset);
 
     // Fragmented (2 fragments = 80 bytes payload + 5 header = 85 bytes).
     let frags: [|stw|::BitFragmentRec; 2] = [
@@ -249,23 +241,86 @@ public machine test_authored_field_storage_wire_round_trip()
             width: 2u64
         }
     ];
-    let w_frag: |stw|::WireCursor = |stw|::encode_authored_field_storage(@mutable buf[..], 0u64, |stw|::FIELD_STORAGE_FRAGMENTED, 0u64, 0u64, 0u8, @frags[..]);
-    assert_eq_u32(w_frag.code, |stw|::OK);
+    writer.offset = 0;
+    let w_frag: u8 = |stw|::encode_authored_field_storage(@mutable writer, @mutable buf[..], |stw|::FIELD_STORAGE_FRAGMENTED, 0u64, 0u64, unused, @frags[..]);
+    assert_eq_u32(w_frag as u32, |codec|::CODEC_OK as u32);
     let d_frag: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buf[..], 0u64);
-    assert_eq_u32(d_frag.code, |stw|::OK);
+    assert_eq_u32(d_frag.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(d_frag.fragment_count, 2u64);
-    assert_eq_u64(d_frag.offset, w_frag.offset);
+    assert_eq_u64(d_frag.offset, writer.offset);
+
+    assert_eq_u64(d_frag.offset, 85);
+    let short: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buf[..84], 0);
+    assert_eq_u32(short.status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    assert_eq_u64(short.offset, 0);
 
     // Empty fragmented recipe rejects.
-    let w_empty_frag: |stw|::WireCursor = |stw|::encode_authored_field_storage(
+    writer.offset = 0;
+    let w_empty_frag: u8 = |stw|::encode_authored_field_storage(
+        @mutable writer,
         @mutable buf[..],
-        0u64,
         |stw|::FIELD_STORAGE_FRAGMENTED,
         0u64,
         0u64,
-        0u8,
+        unused,
         @empty_frags[..]
     );
-    assert_eq_u32(w_empty_frag.code, |stw|::OK);
-    assert_eq_u32(|stw|::decode_authored_field_storage(@buf[..], 0u64).code, |stw|::ERR_FRAGMENTED_EMPTY_OR_TRUNCATED);
+    assert_eq_u32(w_empty_frag as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|stw|::decode_authored_field_storage(@buf[..], 0u64).status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+}
+
+public machine test_stored_integer_consumes_its_whole_descriptor()
+    satisfies StructuralTypeWireTests::run
+    crashes? Trap
+{
+    // Rust Scalar::Integer follows the offset with tag, sign and u16 width.
+    // Leave a direct storage record immediately after it.
+    let bytes: @[u8] = "\x02\x07\0\0\0\0\0\0\0\x02\x03\x40\0\x04\x09\0\0\0\0\0\0\0";
+    let stored: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(bytes, 0);
+    assert_eq_u32(stored.status as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u64(stored.offset, 13);
+    assert_eq_u64(stored.byte_offset, 7);
+    assert_eq_u64(stored.stored_scalar.sub_tag as u64, 3);
+    assert_eq_u64(stored.stored_scalar.width_bits as u64, 64);
+    mutable written: [u8; 13];
+    mutable w: |wire|::WireWriter = |wire|::writer_new();
+    let no_fragments: [|stw|::BitFragmentRec; 0] = [];
+    let status: u8 = |stw|::encode_authored_field_storage(
+        @mutable w,
+        @mutable written[..],
+        stored.tag,
+        stored.byte_offset,
+        0,
+        stored.stored_scalar,
+        @no_fragments[..]
+    );
+    assert_eq_u32(status as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u64(w.offset, 13);
+    match @written[..] == @bytes[..13] {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let direct: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(bytes, stored.offset);
+    assert_eq_u32(direct.status as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u64(direct.byte_offset, 9);
+    assert_eq_u64(direct.offset, bytes.length);
+}
+
+public machine test_stored_scalar_failure_keeps_the_entry_offset()
+    satisfies StructuralTypeWireTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "\xaa\x02\x08\0\0\0\0\0\0\0\x03\x01";
+    let stored: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(valid, 1);
+    assert_eq_u32(stored.status as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u64(stored.offset, valid.length);
+    assert_eq_u64(stored.stored_scalar.sub_tag as u64, 1);
+    let partial: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@valid[..11], 1);
+    assert_eq_u32(partial.status as u32, |codec|::CODEC_ERR_UNEXPECTED_END as u32);
+    assert_eq_u64(partial.offset, 1);
+    let invalid: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage("\xaa\x02\x08\0\0\0\0\0\0\0\x03\xff", 1);
+    assert_eq_u32(invalid.status as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);
+    assert_eq_u64(invalid.offset, 1);
 }
