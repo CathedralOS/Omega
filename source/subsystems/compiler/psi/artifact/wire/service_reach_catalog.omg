@@ -100,6 +100,37 @@ data SubtableReadResult [copy] {
     used_count: u64;
 }
 
+// Encode one 14-byte `Referent` row (`id: u64`, `identity: u32`,
+// `foreign_descriptor: bool`, `abstract_opaque: bool`) into `buffer`.
+// Rejects a zero `referent_id` to match `decode_structural_referents`.
+public machine encode_structural_referent(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    referent_id: u64,
+    identity: u32,
+    foreign_descriptor: bool,
+    abstract_opaque: bool
+) -> u8 {
+    match referent_id == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let s0: u8 = |wire|::write_u64(writer, buffer, referent_id);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, buffer, identity),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, buffer, foreign_descriptor),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, buffer, abstract_opaque),
+                false -> s2
+            }
+        }
+    }
+}
+
 // Decode `structural_referents: List<Referent>` starting at `offset` and
 // verify strictly increasing `referent_id` canonical order.
 public machine decode_structural_referents(
