@@ -2718,6 +2718,14 @@ public machine shared_byte_projection_start(
     }
 }
 
+data ProjectedArray [copy] {
+    backing: u64;
+    header: u64;
+    length: u64;
+    element: u16;
+    borrow: u16;
+}
+
 public machine lower_borrow_expr(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -4121,20 +4129,18 @@ public machine lower_borrow_expr(
             _ -> |lcor|::err_expr_d(body, 125, position)
         }
     }
-    machine emit_fb_subslice(
-        src: @[u8],
+    // The borrow describes the entire field, even if a subsequent
+    // operation selects just one element or a shorter view.
+    machine project_array(
         prog: @|pops|::ProgramArena,
-        ts: @|lex|::TokenStream,
-        lo_i: u64,
         op: u8,
         pid: u64,
         fp: |lcor|::FieldPathResult,
         access: u64,
         pos: u64,
-        base: u64,
         ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires lo_i < 4091, access <= 3, fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
+    ) -> ProjectedArray
+        requires access <= 3, fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
         terminates?
     {
         let tid: u64 = fp.array_type_entry;
@@ -4169,6 +4175,13 @@ public machine lower_borrow_expr(
         match bvid > 0 && bvid < 1024 {
             true -> {
                 ir.val_elem_types[bvid] = elem;
+                let definition: u64 = ir.vals[bvid].def_inst;
+                match definition > 0 && definition < |psi|::MAX_INSTS && tid < 65536 {
+                    true -> {
+                        ir.field_borrows[definition].carrier = tid as u16;
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
         };
@@ -4227,6 +4240,37 @@ public machine lower_borrow_expr(
                 ),
             _ -> 0
         };
+        ProjectedArray {
+            backing: tmp_p,
+            header: hdr_p,
+            length: arr_len,
+            element: elem,
+            borrow: bty
+        }
+    }
+
+    machine emit_fb_subslice(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lo_i: u64,
+        op: u8,
+        pid: u64,
+        fp: |lcor|::FieldPathResult,
+        access: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires lo_i < 4091, access <= 3, fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
+        terminates?
+    {
+        let view: ProjectedArray = project_array(prog, op, pid, fp, access, pos, ir);
+        let tmp_p: u64 = view.backing;
+        let hdr_p: u64 = view.header;
+        let arr_len: u64 = view.length;
+        let elem: u16 = view.element;
+        let bty: u16 = view.borrow;
         let is_to: bool = |lcor|::tok_kind(ts, lo_i) == |lex|::TOK_DOT2;
         let lo_r: |lcor|::ExprResult = match hdr_p > 0 {
             true ->
@@ -4361,96 +4405,11 @@ public machine lower_borrow_expr(
         requires access <= 3, fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
         terminates?
     {
-        let tid: u64 = fp.array_type_entry;
-        let arr_len: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> prog.types[tid].array_len,
-            _ -> 0
-        };
-        let elem_idx: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> prog.types[tid].elem_ty as u64,
-            _ -> 0
-        };
-        let elem: u16 = match elem_idx > 0 && elem_idx < |arena|::MAX_TYPES {
-            true -> |lcor|::resolve_type_entry_to_psi(prog, elem_idx),
-            _ -> |psi|::TY_NONE
-        };
-        let bty: u16 = match access == |psi|::ACCESS_MUT {
-            true -> |psi|::TY_BORROW_MUT,
-            _ -> |psi|::TY_BORROW
-        };
-        let mflag: u8 = match access == |psi|::ACCESS_MUT {
-            true -> 1,
-            _ -> 0
-        };
-        let sck: u8 = match access == |psi|::ACCESS_MUT {
-            true -> |arena|::COPY_AFFINE,
-            _ -> |arena|::COPY_COPY
-        };
-        let bvid: u64 = match elem != |psi|::TY_NONE && access != |psi|::ACCESS_WRITE {
-            true -> |lcor|::emit_val_inst_local(op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
-            _ -> 0
-        };
-        match bvid > 0 && bvid < 1024 {
-            true -> {
-                ir.val_elem_types[bvid] = elem;
-            },
-            _ -> {}
-        };
-        let tmp_p: u64 = match bvid > 0 {
-            true ->
-                |psi|::push_place(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: mflag,
-                        copy_kind: sck,
-                        lifetime_origin: 0,
-                        type_id: bty,
-                        elem_type: elem,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: arr_len
-                    },
-                    pos
-                ),
-            _ -> 0
-        };
-        let st_ok: bool = tmp_p > 0 && |psi|::push_inst(
-            ir,
-            |psi|::Inst {
-                op: |psi|::OP_STORE,
-                type_id: bty,
-                dst: tmp_p,
-                arg0: bvid,
-                arg1: 0,
-                imm: 0,
-                src_tok: pos
-            },
-            pos
-        ) > 0;
-        let hdr_p: u64 = match st_ok {
-            true ->
-                |psi|::push_place(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: mflag,
-                        copy_kind: sck,
-                        lifetime_origin: 0,
-                        type_id: |psi|::TY_SLICE,
-                        elem_type: elem,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: 2
-                    },
-                    pos
-                ),
-            _ -> 0
-        };
+        let view: ProjectedArray = project_array(prog, op, pid, fp, access, pos, ir);
+        let tmp_p: u64 = view.backing;
+        let hdr_p: u64 = view.header;
+        let arr_len: u64 = view.length;
+        let elem: u16 = view.element;
         let vid: u64 = match hdr_p > 0 {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_MAKE_SLICE, |psi|::TY_SLICE, tmp_p, hdr_p, arr_len, pos, ir),
             _ -> 0

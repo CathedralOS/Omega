@@ -1,5 +1,6 @@
 // Pass 3 place read/move/store, field, index, borrow, reborrow, and deref checkers.
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/zero_initialization.omg as zero;
@@ -4006,6 +4007,76 @@ public machine check_borrow_inst(
     }
 }
 
+// A zero end denotes an unknown or empty range, never disjointness.
+machine array_extent_end(
+    base: u64,
+    count: u64,
+    layout: |cmem|::LayoutTypeInfo
+) -> u64 {
+    transition base <= 4194304 && count > 0 && count <= 1000000000 && layout.ok && layout.byte_size > 0 && layout.byte_size <= 1000000 {
+        true -> base + count * layout.byte_size,
+        _ -> 0
+    }
+}
+
+// A flattened field number can saturate. Use the declared storage
+// extent only for a fixed array with a known root-relative projection.
+// An empty interval keeps the ordinary field conflict check conservative.
+data FieldExtent [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine array_field_extent(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    idx: u64,
+    root: u64,
+    parent: u64
+) -> FieldExtent {
+    let tid: u64 = match idx > 0 && idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+        true -> ir.field_borrows[idx].carrier as u64,
+        _ -> 0
+    };
+    transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && idx < |psi|::MAX_INSTS {
+        true -> {
+            let array: |ptab|::TypeEntry = prog.types[tid];
+            let projection: |psi|::Inst = ir.insts[idx];
+            let start: u64 = |cmem|::direct_field_base(cs, projection, root, parent);
+            let value: u64 = projection.dst;
+            match array.kind == |arena|::TYK_ARRAY && array.array_len > 0 && array.byte_size > 0 && value > 0 && value < |psi|::MAX_VALS && array.elem_ty > 0
+                    && |cown|::member_type_to_data_ty(prog, array.elem_ty) == ir.val_elem_types[value] && start <= |psi|::MAX_BORROW_FIELD_OFFSET
+                    && array.byte_size <= |cint|::U64_MAX - start {
+                true -> FieldExtent { start: start, end: start + array.byte_size },
+                _ -> FieldExtent { .. }
+            }
+        },
+        _ -> FieldExtent { .. }
+    }
+}
+
+machine allocate_field_loan(
+    cs: @mutable |cst|::CheckState,
+    access: u8,
+    root: u64,
+    mask: u64,
+    dst: u64,
+    parent: u8,
+    origin: u8,
+    extent: FieldExtent
+) -> u8 {
+    let loan: u8 = |cown|::alloc_loan(cs, access, root, mask, 0, dst, parent, origin);
+    match loan > 0 && loan < 32 {
+        true -> {
+            cs.loan_byte_lo[loan as u64] = extent.start;
+            cs.loan_byte_hi[loan as u64] = extent.end;
+        },
+        _ -> {}
+    };
+    loan
+}
+
 public machine check_borrow_field_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -4032,6 +4103,7 @@ public machine check_borrow_field_inst(
     {
         let mask: u64 = |cown|::field_bit(f_idx);
         let hf: u16 = |cown|::high_field_tag(f_idx);
+        let extent: FieldExtent = array_field_extent(prog, ir, cs, idx, pid, 0);
         let need_excl: bool = access != (|psi|::ACCESS_SHARED as u8);
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == |cst|::PSTATE_MOVED || ps == |cst|::PSTATE_PARTIAL {
@@ -4069,8 +4141,9 @@ public machine check_borrow_field_inst(
             !erased_obs && |psi|::strip_domains(prog, ir.places[pid].type_id) != |psi|::TY_ARRAY && (cs.place_init_mask[pid] & mask) != mask ->
                 |cint|::reject(cs, miss_err, idx, ins.src_tok),
             need_excl && ir.places[pid].mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
-            |cown|::has_loan_conflict_hf(cs, pid, mask, hf, need_excl) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            true -> record_fb(prog, ir, dst, pid, f_idx, access, mask, hf, idx, ins.src_tok, cs)
+            |cown|::has_loan_conflict_hf_bytes(cs, pid, mask, hf, extent.start, extent.end, need_excl) ->
+                |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            true -> record_fb(prog, ir, dst, pid, f_idx, access, mask, hf, extent, idx, ins.src_tok, cs)
         }
     }
     machine record_fb(
@@ -4082,13 +4155,14 @@ public machine check_borrow_field_inst(
         access: u8,
         mask: u64,
         hf: u16,
+        extent: FieldExtent,
         idx: u64,
         pos: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires dst < |psi|::MAX_VALS, pid < |psi|::MAX_PLACES
     {
-        let lid: u8 = |cown|::alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
+        let lid: u8 = allocate_field_loan(cs, access, pid, mask, dst, 0, 0, extent);
         let fty: u16 = |cown|::field_type_of_place(prog, ir, pid, f_idx);
         let base: u64 = |cint|::place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
@@ -4152,46 +4226,6 @@ machine exact_stored_loan(
             }
         },
         _ -> recorded
-    }
-}
-
-// A zero end denotes an unknown or empty range, never disjointness.
-machine array_extent_end(
-    base: u64,
-    count: u64,
-    layout: |cmem|::LayoutTypeInfo
-) -> u64 {
-    transition base <= 4194304 && count > 0 && count <= 1000000000 && layout.ok && layout.byte_size > 0 && layout.byte_size <= 1000000 {
-        true -> base + count * layout.byte_size,
-        _ -> 0
-    }
-}
-
-// Full fixed-array arguments are lowered as REBORROW, STORE, MAKE_SLICE.
-// The second argument can arrive before either slice is bound to a local.
-// Recover the same extent here only for an exact temporary and a direct
-// projection from the root. Keep the field mask for all other accesses.
-machine projected_slice_end(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    idx: u64,
-    dst: u64,
-    base: u64
-) -> u64
-    requires dst < |psi|::MAX_VALS
-{
-    transition base <= 4194304 && idx > 0 && idx < 1022 && idx + 2 <= ir.inst_count {
-        true -> {
-            let bind: |psi|::Inst = ir.insts[idx + 1];
-            let make: |psi|::Inst = ir.insts[idx + 2];
-            let tmp: u64 = bind.dst;
-            transition bind.op == |psi|::OP_STORE && bind.arg0 == dst && tmp > 0 && tmp <= ir.place_count && tmp < |psi|::MAX_PLACES && make.op == |psi|::OP_MAKE_SLICE
-                    && make.arg0 == tmp && ir.places[tmp].kind == |psi|::PLACE_LOCAL && ir.places[tmp].field_count == make.imm && ir.places[tmp].elem_type == ir.val_elem_types[dst] {
-                true -> array_extent_end(base, make.imm, |cmem|::type_layout_info(prog, ir.val_elem_types[dst], 0, 1)),
-                _ -> 0
-            }
-        },
-        _ -> 0
     }
 }
 
@@ -4452,19 +4486,10 @@ public machine check_reborrow_inst(
         let mut_k: u8 = |psi|::ACCESS_MUT as u8;
         let need_excl: bool = child_acc != sh;
         let root: u64 = cs.loan_root[plid] as u64;
+        let extent: FieldExtent = array_field_extent(prog, ir, cs, idx, root, plid);
         let cover_ok: bool = (cs.loan_field_mask[plid] & cmask) == cmask;
-        // Flattened field slots saturate at 255. Distinct arrays can
-        // therefore share a tag, even for two fields of the same record.
-        let base: u64 = match f_idx == 255 && ins.arg1 == f_idx && ins.op == |psi|::OP_REBORROW && |psi|::is_data_type(|psi|::strip_domains(
-                prog,
-                ir.places[parent_p].elem_type
-            )) {
-            true -> |cmem|::direct_field_base(cs, ins, root, plid),
-            _ -> |cint|::U64_MAX
-        };
-        let end: u64 = projected_slice_end(prog, ir, idx, dst, base);
         let state_ok: bool = p_act == |cst|::LOAN_ACTIVE || (p_act == |cst|::LOAN_FROZEN && child_acc == sh) || (p_act != |cst|::LOAN_DEAD && !is_whole
-            && cover_ok && !|cown|::has_reborrow_conflict_hf_bytes(cs, plid, root, cmask, chf, base, end, need_excl));
+            && cover_ok && !|cown|::has_reborrow_conflict_hf_bytes(cs, plid, root, cmask, chf, extent.start, extent.end, need_excl));
         let uninit_recast_blk: bool = cs.place_recast_uninit[parent_p] != 0 && (child_acc == sh || is_whole);
         transition {
             !state_ok -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -4474,18 +4499,7 @@ public machine check_reborrow_inst(
             (cs.place_rest_mask[parent_p] & cmask) != 0 -> |cint|::reject(cs, |cst|::CHK_RESTORE_MISSING, idx, ins.src_tok),
             cs.has_param_data_write != 0 && root > 0 && root < 32 && cs.param_field_written[root] != 0 && !|cari|::verify_param_standing_invariants(prog, ir, root, idx, ins.src_tok, cs) ->
                 false,
-            true -> {
-                let ok: bool = alloc_child(prog, ir, dst, parent_p, plid, f_idx, p_kind, child_acc, cmask, chf, idx, ins.src_tok, cs);
-                let lid: u64 = cs.val_loan_id[dst] as u64;
-                match ok && end > base && lid > 0 && lid < 32 {
-                    true -> {
-                        cs.loan_byte_lo[lid] = base;
-                        cs.loan_byte_hi[lid] = end;
-                    },
-                    _ -> {}
-                };
-                ok
-            }
+            true -> alloc_child(prog, ir, dst, parent_p, plid, f_idx, p_kind, child_acc, cmask, chf, extent, idx, ins.src_tok, cs)
         }
     }
     machine alloc_child(
@@ -4499,6 +4513,7 @@ public machine check_reborrow_inst(
         child_acc: u8,
         cmask: u64,
         chf: u16,
+        extent: FieldExtent,
         idx: u64,
         pos: u64,
         cs: @mutable |cst|::CheckState
@@ -4529,7 +4544,7 @@ public machine check_reborrow_inst(
             is_arr_par -> cs.loan_root_fty[plid],
             _ -> |cown|::field_type_of_place(prog, ir, parent_p, f_idx)
         };
-        let clid: u8 = |cown|::alloc_loan(cs, child_acc, root, cmask, 0, dst, plid as u8, orig);
+        let clid: u8 = allocate_field_loan(cs, child_acc, root, cmask, dst, plid as u8, orig, extent);
         let pbase: u64 = |cint|::place_slot(ir, parent_p);
         let pfc: u64 = ir.places[parent_p].field_count;
         let rk: u16 = match child_acc == sh && pbase > 0 && pbase < 128 && pfc <= 16 && (ir.place_flags[parent_p] & |psi|::PLACE_COLLAPSE_SLOTS) == 0
