@@ -1,0 +1,131 @@
+// Match std::str::from_utf8. The first bad sequence spans valid_up_to..span_end.
+// An invalid continuation starts a new sequence, so exclude it from the span.
+// At EOF include every byte of an incomplete sequence.
+public data Utf8ValidationOutcome [copy] {
+    ok: bool;
+    valid_up_to: u64;
+    span_end: u64;
+}
+
+public data SourcePosition [copy] {
+    line: u64;
+    column: u64;
+}
+
+public machine validate_utf8_span(
+    bytes: @[u8]
+) -> Utf8ValidationOutcome {
+    validate_utf8_at(bytes, 0)
+}
+
+public machine validate_utf8_at(
+    bytes: @[u8],
+    i: u64
+) -> Utf8ValidationOutcome
+    requires i <= bytes.length
+    terminates by bytes.length - i
+{
+    transition i < bytes.length {
+        true -> {
+            let lead: u8 = bytes[i];
+            transition {
+                lead < 128 -> validate_utf8_at(bytes, i + 1),
+                lead < 194 || lead > 244 || i + 1 >= bytes.length -> invalid(i, i + 1),
+                _ -> {
+                    let second: u64 = i + 1;
+                    transition {
+                        !valid_second(lead, bytes[second]) -> invalid(i, second),
+                        lead < 224 -> validate_utf8_at(bytes, second + 1),
+                        second + 1 >= bytes.length -> invalid(i, second + 1),
+                        _ -> {
+                            let third: u64 = second + 1;
+                            transition {
+                                !continuation(bytes[third]) -> invalid(i, third),
+                                lead < 240 -> validate_utf8_at(bytes, third + 1),
+                                third + 1 >= bytes.length -> invalid(i, third + 1),
+                                _ -> {
+                                    let fourth: u64 = third + 1;
+                                    transition continuation(bytes[fourth]) {
+                                        true -> validate_utf8_at(bytes, fourth + 1),
+                                        _ -> invalid(i, fourth)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Utf8ValidationOutcome { ok: true, valid_up_to: bytes.length, span_end: bytes.length }
+    }
+
+    machine invalid(
+        start: u64,
+        end: u64
+    ) -> Utf8ValidationOutcome {
+        Utf8ValidationOutcome { ok: false, valid_up_to: start, span_end: end }
+    }
+
+    machine continuation(
+        b: u8
+    ) -> bool {
+        b >= 128 && b <= 191
+    }
+
+    machine valid_second(
+        lead: u8,
+        b: u8
+    ) -> bool {
+        // Exclude overlong encodings, UTF-16 surrogates and scalars above U+10FFFF.
+        match lead {
+            224 -> b >= 160 && b <= 191,
+            237 -> b >= 128 && b <= 159,
+            240 -> b >= 144 && b <= 191,
+            244 -> b >= 128 && b <= 143,
+            _ -> continuation(b)
+        }
+    }
+}
+
+// Source parse diagnostics use one-based lines and byte columns.
+machine compute_line_column_loop(
+    bytes: @[u8],
+    limit: u64,
+    byte_index: u64,
+    line_number: u64,
+    line_start_offset: u64
+) -> SourcePosition
+    requires limit <= bytes.length
+    requires limit < 18446744073709551615u64
+    requires byte_index <= limit
+    requires line_start_offset <= byte_index
+    requires line_number >= 1u64
+    requires line_number <= byte_index + 1u64
+    terminates by limit - byte_index
+{
+    match byte_index < limit {
+        false -> SourcePosition {
+                line: line_number,
+                column: 1u64 + (limit - line_start_offset)
+            },
+        true ->
+            match bytes[byte_index] == 10u8 {
+                true -> compute_line_column_loop(bytes, limit, byte_index + 1u64, line_number + 1u64, byte_index + 1u64),
+                false -> compute_line_column_loop(bytes, limit, byte_index + 1u64, line_number, line_start_offset)
+            }
+    }
+}
+
+public machine line_column_at_offset(
+    bytes: @[u8],
+    offset: u64
+) -> SourcePosition {
+    let clamped_offset: u64 = match offset <= bytes.length {
+        true -> offset,
+        false -> bytes.length
+    };
+    match clamped_offset < 18446744073709551615u64 {
+        true -> compute_line_column_loop(bytes, clamped_offset, 0u64, 1u64, 0u64),
+        false -> SourcePosition { line: 1u64, column: 1u64 }
+    }
+}

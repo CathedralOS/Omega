@@ -3,6 +3,7 @@
 // syntax checking, formatting, rewrite contracts, complexity algebra, and
 // analysis model/timing contracts inside `omega_source`.
 
+use utf8.omg;
 use lexer.omg as lex;
 use format/format.omg as fmt;
 use format/rules.omg as fmt_rules;
@@ -41,17 +42,6 @@ const MSG_UNTERMINATED_STRING: [u8; 27] = "unterminated string literal";
 const MSG_UNTERMINATED_COMMENT: [u8; 26] = "unterminated block comment";
 const MSG_STACK_CAPACITY: [u8; 32] = "delimiter stack capacity too low";
 
-public data Utf8ValidationOutcome [copy] {
-    ok: bool;
-    valid_up_to: u64;
-    error_length: u64;
-}
-
-public data SourcePosition [copy] {
-    line: u64;
-    column: u64;
-}
-
 public data ParseSourceOutcome [copy] {
     ok: bool;
     status: u8;
@@ -71,217 +61,6 @@ public data SourceWorkspace {
     diagnostic_buffer: [u8; 256];
 }
 
-// ---------------------------------------------------------------------------
-// 1. Exact UTF-8 validation (`std::str::from_utf8` `valid_up_to` / `error_len`)
-// ---------------------------------------------------------------------------
-
-machine is_utf8_continuation(
-    byte_value: u8
-) -> bool {
-    byte_value >= 128u8 && byte_value <= 191u8
-}
-
-data Utf8StepResult [copy] {
-    ok: bool;
-    next_offset: u64;
-    error_length: u64;
-}
-
-machine utf8_step_at(
-    bytes: @[u8],
-    offset: u64
-) -> Utf8StepResult
-    requires offset < bytes.length
-    ensures result.next_offset <= bytes.length
-{
-    let lead: u8 = bytes[offset];
-    match lead < 128u8 {
-        true -> Utf8StepResult { ok: true, next_offset: offset + 1u64, error_length: 0u64 },
-        false ->
-            match lead >= 194u8 && lead <= 223u8 {
-                true ->
-                    match offset + 1u64 >= bytes.length {
-                        true -> Utf8StepResult {
-                                ok: false,
-                                next_offset: offset,
-                                error_length: bytes.length - offset
-                            },
-                        false ->
-                            match is_utf8_continuation(bytes[offset + 1u64]) {
-                                true -> Utf8StepResult { ok: true, next_offset: offset + 2u64, error_length: 0u64 },
-                                false -> Utf8StepResult { ok: false, next_offset: offset, error_length: 1u64 }
-                            }
-                    },
-                false ->
-                    match lead >= 224u8 && lead <= 239u8 {
-                        true ->
-                            match offset + 1u64 >= bytes.length {
-                                true -> Utf8StepResult {
-                                        ok: false,
-                                        next_offset: offset,
-                                        error_length: bytes.length - offset
-                                    },
-                                false -> {
-                                    let second_byte: u8 = bytes[offset + 1u64];
-                                    let second_valid: bool = match lead == 224u8 {
-                                        true -> second_byte >= 160u8 && second_byte <= 191u8,
-                                        false ->
-                                            match lead == 237u8 {
-                                                true -> second_byte >= 128u8 && second_byte <= 159u8,
-                                                false -> is_utf8_continuation(second_byte)
-                                            }
-                                    };
-                                    match !second_valid {
-                                        true -> Utf8StepResult { ok: false, next_offset: offset, error_length: 1u64 },
-                                        false ->
-                                            match offset + 2u64 >= bytes.length {
-                                                true -> Utf8StepResult {
-                                                        ok: false,
-                                                        next_offset: offset,
-                                                        error_length: bytes.length - offset
-                                                    },
-                                                false ->
-                                                    match is_utf8_continuation(bytes[offset + 2u64]) {
-                                                        true -> Utf8StepResult { ok: true, next_offset: offset + 3u64, error_length: 0u64 },
-                                                        false -> Utf8StepResult { ok: false, next_offset: offset, error_length: 2u64 }
-                                                    }
-                                            }
-                                    }
-                                }
-                            },
-                        false ->
-                            match lead >= 240u8 && lead <= 244u8 {
-                                true ->
-                                    match offset + 1u64 >= bytes.length {
-                                        true -> Utf8StepResult {
-                                                ok: false,
-                                                next_offset: offset,
-                                                error_length: bytes.length - offset
-                                            },
-                                        false -> {
-                                            let second_byte: u8 = bytes[offset + 1u64];
-                                            let second_valid: bool = match lead == 240u8 {
-                                                true -> second_byte >= 144u8 && second_byte <= 191u8,
-                                                false ->
-                                                    match lead == 244u8 {
-                                                        true -> second_byte >= 128u8 && second_byte <= 143u8,
-                                                        false -> is_utf8_continuation(second_byte)
-                                                    }
-                                            };
-                                            match !second_valid {
-                                                true -> Utf8StepResult { ok: false, next_offset: offset, error_length: 1u64 },
-                                                false ->
-                                                    match offset + 2u64 >= bytes.length {
-                                                        true -> Utf8StepResult {
-                                                                ok: false,
-                                                                next_offset: offset,
-                                                                error_length: bytes.length - offset
-                                                            },
-                                                        false ->
-                                                            match !is_utf8_continuation(bytes[offset + 2u64]) {
-                                                                true -> Utf8StepResult { ok: false, next_offset: offset, error_length: 2u64 },
-                                                                false ->
-                                                                    match offset + 3u64 >= bytes.length {
-                                                                        true ->
-                                                                            Utf8StepResult {
-                                                                                ok: false,
-                                                                                next_offset: offset,
-                                                                                error_length: bytes.length - offset
-                                                                            },
-                                                                        false ->
-                                                                            match is_utf8_continuation(bytes[offset + 3u64]) {
-                                                                                true ->
-                                                                                    Utf8StepResult { ok: true, next_offset: offset + 4u64, error_length: 0u64 },
-                                                                                false -> Utf8StepResult { ok: false, next_offset: offset, error_length: 3u64 }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    },
-                                false -> Utf8StepResult { ok: false, next_offset: offset, error_length: 1u64 }
-                            }
-                    }
-            }
-    }
-}
-
-machine validate_utf8_at(
-    bytes: @[u8],
-    offset: u64
-) -> Utf8ValidationOutcome
-    requires offset <= bytes.length
-    terminates by bytes.length - offset
-{
-    match offset >= bytes.length {
-        true -> Utf8ValidationOutcome { ok: true, valid_up_to: bytes.length, error_length: 0u64 },
-        false -> {
-            let step: Utf8StepResult = utf8_step_at(bytes, offset);
-            match step.ok && step.next_offset <= bytes.length && bytes.length - step.next_offset < bytes.length - offset {
-                true -> validate_utf8_at(bytes, step.next_offset),
-                false -> Utf8ValidationOutcome {
-                        ok: false,
-                        valid_up_to: offset,
-                        error_length: step.error_length
-                    }
-            }
-        }
-    }
-}
-
-public machine validate_utf8_span(
-    bytes: @[u8]
-) -> Utf8ValidationOutcome {
-    validate_utf8_at(bytes, 0u64)
-}
-
-// ---------------------------------------------------------------------------
-// 2. 1-based line and column computation (`source.rs:28-34`)
-// ---------------------------------------------------------------------------
-
-machine compute_line_column_loop(
-    bytes: @[u8],
-    limit: u64,
-    byte_index: u64,
-    line_number: u64,
-    line_start_offset: u64
-) -> SourcePosition
-    requires limit <= bytes.length
-    requires limit < 18446744073709551615u64
-    requires byte_index <= limit
-    requires line_start_offset <= byte_index
-    requires line_number >= 1u64
-    requires line_number <= byte_index + 1u64
-    terminates by limit - byte_index
-{
-    match byte_index < limit {
-        false -> SourcePosition {
-                line: line_number,
-                column: 1u64 + (limit - line_start_offset)
-            },
-        true ->
-            match bytes[byte_index] == 10u8 {
-                true -> compute_line_column_loop(bytes, limit, byte_index + 1u64, line_number + 1u64, byte_index + 1u64),
-                false -> compute_line_column_loop(bytes, limit, byte_index + 1u64, line_number, line_start_offset)
-            }
-    }
-}
-
-public machine line_column_at_offset(
-    bytes: @[u8],
-    offset: u64
-) -> SourcePosition {
-    let clamped_offset: u64 = match offset <= bytes.length {
-        true -> offset,
-        false -> bytes.length
-    };
-    match clamped_offset < 18446744073709551615u64 {
-        true -> compute_line_column_loop(bytes, clamped_offset, 0u64, 1u64, 0u64),
-        false -> SourcePosition { line: 1u64, column: 1u64 }
-    }
-}
-
 machine fail_parse(
     bytes: @[u8],
     status: u8,
@@ -290,7 +69,7 @@ machine fail_parse(
     max_depth: u64,
     token_count: u64
 ) -> ParseSourceOutcome {
-    let position: SourcePosition = line_column_at_offset(bytes, span_start);
+    let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, span_start);
     ParseSourceOutcome {
         ok: false,
         status: status,
@@ -736,16 +515,6 @@ machine scan_streaming_syntax_loop(
     }
 }
 
-machine utf8_error_end(
-    bytes: @[u8],
-    utf8_outcome: Utf8ValidationOutcome
-) -> u64 {
-    match utf8_outcome.valid_up_to <= bytes.length && utf8_outcome.error_length <= bytes.length - utf8_outcome.valid_up_to {
-        true -> utf8_outcome.valid_up_to + utf8_outcome.error_length,
-        false -> bytes.length
-    }
-}
-
 // Streaming syntax and nesting-depth check matching `source.rs::parse_file`
 // (handles arbitrarily large inputs including 1,000+ nested delimiters on a
 // fixed 1 KiB delimiter stack without deep call recursion).
@@ -753,9 +522,9 @@ public machine parse_source_bytes_streaming(
     bytes: @[u8],
     delimiter_stack: @mutable [u8]
 ) -> ParseSourceOutcome {
-    let utf8_outcome: Utf8ValidationOutcome = validate_utf8_span(bytes);
+    let utf8_outcome: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
     match !utf8_outcome.ok {
-        true -> fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8_outcome.valid_up_to, utf8_error_end(bytes, utf8_outcome), 0u64, 0u64),
+        true -> fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8_outcome.valid_up_to, utf8_outcome.span_end, 0u64, 0u64),
         false -> scan_streaming_syntax_loop(bytes, 0u64, delimiter_stack, 0u64, 0u64, 0u64)
     }
 }
@@ -767,9 +536,9 @@ public machine parse_source_bytes(
     bytes: @[u8],
     workspace: @mutable SourceWorkspace
 ) -> ParseSourceOutcome {
-    let utf8_outcome: Utf8ValidationOutcome = validate_utf8_span(bytes);
+    let utf8_outcome: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
     match !utf8_outcome.ok {
-        true -> fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8_outcome.valid_up_to, utf8_error_end(bytes, utf8_outcome), 0u64, 0u64),
+        true -> fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8_outcome.valid_up_to, utf8_outcome.span_end, 0u64, 0u64),
         false -> {
             let streaming_outcome: ParseSourceOutcome = scan_streaming_syntax_loop(bytes, 0u64, @mutable workspace.delimiter_stack[..], 0u64, 0u64, 0u64);
             match !streaming_outcome.ok {
