@@ -9,7 +9,7 @@ public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 160;
 public const MAX_DATAS: u64 = 16;
 public const MAX_FIELDS: u64 = 128;
-public const MAX_MACHINES: u64 = 400;
+public const MAX_MACHINES: u64 = 512;
 public const MAX_FIXUPS: u64 = 5120;
 public const TOP_SCOPE: u64 = 999999;
 public const MAX_SRC_UNITS: u64 = 64;
@@ -180,15 +180,16 @@ public data CompilerState {
     f_owner: [u64; 128];
     f_count: u64;
     data_size: u64;
-    m_start: [u64; 400];
-    m_len: [u64; 400];
-    m_addr: [u64; 400];
-    m_nparams: [u64; 400];
-    m_defined: [u64; 400];
-    m_byte_result: [u8; 400];
-    m_param_access: [u8; 19200];
-    m_param_record: [u8; 19200];
-    m_parent: [u64; 400];
+    m_start: [u64; 512];
+    m_len: [u64; 512];
+    m_addr: [u64; 512];
+    m_nparams: [u8; 512];
+    m_defined: [u8; 512];
+    m_byte_result: [u8; 512];
+    // 512 machines * 48 parameters. The low two bits store the access
+    // constraint. The remaining bits store the one-based record tag.
+    m_param: [u8; 24576];
+    m_parent: [u64; 512];
     m_count: u64;
     fx_pos: [u64; 5120];
     fx_fn: [u64; 5120];
@@ -1663,7 +1664,7 @@ machine add_machine_ok(
     st.m_len[idx] = l;
     st.m_addr[idx] = 0;
     // No declaration or call has established the arity yet. Zero is valid.
-    st.m_nparams[idx] = MAX_VARS + 1;
+    st.m_nparams[idx] = (MAX_VARS + 1) as u8;
     st.m_defined[idx] = 0;
     st.m_byte_result[idx] = 0;
     st.m_parent[idx] = parent;
@@ -1695,11 +1696,12 @@ public machine check_arity(
         idx: u64,
         count: u64
     )
-        requires idx < MAX_MACHINES
+        requires idx < MAX_MACHINES, count <= MAX_VARS
     {
-        transition st.m_nparams[idx] == MAX_VARS + 1 || st.m_nparams[idx] == count {
+        let prior: u64 = st.m_nparams[idx] as u64;
+        transition prior == MAX_VARS + 1 || prior == count {
             true -> {
-                st.m_nparams[idx] = count;
+                st.m_nparams[idx] = count as u8;
             },
             _ -> set_err(st, ERR_TYPING)
         }
@@ -1719,7 +1721,7 @@ public machine constrain_parameter(
     access: u8,
     record: u64
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && record <= MAX_DATAS {
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && record <= MAX_DATAS && access <= EXCLUSIVE {
         true -> constrain(compiler, machine_index, position, access, record),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
@@ -1731,23 +1733,20 @@ public machine constrain_parameter(
         access: u8,
         record: u64
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, record <= MAX_DATAS
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, record <= MAX_DATAS, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
-        let tag: u8 = (record + 1) as u8;
-        let prior: u8 = compiler.m_param_access[slot];
-        let previous_tag: u8 = compiler.m_param_record[slot];
+        let packed: u64 = compiler.m_param[slot] as u64;
+        let previous_tag: u64 = packed / 4;
+        let prior: u64 = packed % 4;
+        let tag: u64 = record + 1;
         transition {
             previous_tag != 0 && previous_tag != tag -> set_err(compiler, ERR_TYPING),
-            prior != 0 && access != 0 && prior != access -> set_err(compiler, ERR_CHECKING),
+            prior != 0 && access != 0 && prior != access as u64 -> set_err(compiler, ERR_CHECKING),
+            // An unconstrained argument cannot erase an earlier restriction.
+            prior != 0 -> {},
             _ -> {
-                compiler.m_param_record[slot] = tag;
-                match access != 0 {
-                    true -> {
-                        compiler.m_param_access[slot] = access;
-                    },
-                    _ -> {}
-                };
+                compiler.m_param[slot] = (tag * 4 + access as u64) as u8;
             }
         }
     }
