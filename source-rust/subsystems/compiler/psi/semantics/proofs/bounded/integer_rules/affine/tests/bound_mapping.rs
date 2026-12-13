@@ -990,8 +990,7 @@ fn direct_shift_bound_uses_arithmetic_right_shift_for_signed_endpoints() {
 }
 
 #[test]
-
-fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
+fn unsigned_remainder_intersects_dividend_bounds_and_rejects_total_image() {
     let integer_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
     let root = value(1, integer_type);
     let target = value(2, integer_type);
@@ -1028,13 +1027,22 @@ fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
             check_integer_affine_bound_conversion(&form, &premise, &conclusion),
             Ok(())
         );
-        assert_eq!(
-            check!(&form => &premise => &Proposition::LessOrEqual(target.clone(), literal(255))),
-            Ok(()),
-            "the previous total-image proof evidence remains valid",
-        );
+        if expected < 255 {
+            assert_eq!(
+                check!(&form => &premise => &Proposition::LessOrEqual(target.clone(), literal(255))),
+                Err(IntegerAffineBoundConversionError::ConclusionMismatch),
+                "non-Truth total-image remainder conclusion is rejected",
+            );
+        }
     }
-    for wrong in [56, 58] {
+    assert_eq!(
+        integer_affine_truth_bounds(&form),
+        Ok(vec![
+            Proposition::LessOrEqual(literal(0), target.clone()),
+            Proposition::LessOrEqual(target.clone(), literal(255)),
+        ]),
+    );
+    for wrong in [56, 58, 255] {
         assert_eq!(
             check_integer_affine_bound_conversion(
                 &form,
@@ -1042,7 +1050,7 @@ fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
                 &Proposition::LessOrEqual(target.clone(), literal(wrong)),
             ),
             Err(IntegerAffineBoundConversionError::ConclusionMismatch),
-            "only the tight or legacy mapping is admitted; relaxation needs evidence",
+            "only the intersected mapping is admitted; relaxation needs order evidence",
         );
     }
     assert_eq!(

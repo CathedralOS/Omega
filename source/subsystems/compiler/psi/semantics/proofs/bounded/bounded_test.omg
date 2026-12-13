@@ -20,8 +20,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -141,8 +140,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
                 buf[i] = 97u8;
                 fill_ascii(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1265,17 +1263,27 @@ public machine test_affine_prefix_relative_translation_and_mapping()
         |apm|::EndpointStep { kind: |apm|::STEP_MUL, value: -2i64 },
         |apm|::EndpointStep { kind: |apm|::STEP_ADD, value: 5i64 }
     ];
-    let mapped_neg: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, false, true, true, 10i64, @neg_chain[..]);
+    let mapped_neg: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, false, true, 10i64, @neg_chain[..]);
     require_true(mapped_neg.status == |apm|::AFF_OK && mapped_neg.mapped == -15i64 && mapped_neg.reverses_order);
     // Strict bound through Multiply is rejected.
-    require_true(|apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, true, true, true, 10i64, @neg_chain[..]).status == |apm|::AFF_ERR_STRICT_NOT_TRANSLATION);
+    require_true(|apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, true, true, 10i64, @neg_chain[..]).status == |apm|::AFF_ERR_STRICT_NOT_TRANSLATION);
 
-    // Unsigned dividend-intersection remainder upper bound: x <= 3 => x % 10 <= 3 (tighter than 9!).
+    // Unsigned dividend-intersection remainder upper bound:
+    // x <= 3 => x % 10 <= 3 (tighter than divisor - 1 = 9; never widens to total image),
+    // x <= 20 => x % 10 <= 9 (clamped by divisor - 1).
     let rem_step: [|apm|::EndpointStep; 1] = [|apm|::EndpointStep { kind: |apm|::STEP_REM, value: 10i64 }];
-    let rem_tight: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, true, 3i64, @rem_step[..]);
-    require_true(rem_tight.status == |apm|::AFF_OK && rem_tight.mapped == 3i64);
-    let rem_total: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, false, 3i64, @rem_step[..]);
-    require_true(rem_total.status == |apm|::AFF_OK && rem_total.mapped == 9i64);
+    let remainder_tight: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, 3i64, @rem_step[..]);
+    require_true(remainder_tight.status == |apm|::AFF_OK && remainder_tight.mapped == 3i64 && remainder_tight.mapped != 9i64);
+    let remainder_clamped: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, 20i64, @rem_step[..]);
+    require_true(remainder_clamped.status == |apm|::AFF_OK && remainder_clamped.mapped == 9i64);
+    // Signed remainder upper bound: positive upper bound maps to divisor - 1; non-positive maps to 0.
+    let remainder_signed_positive: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, false, false, 3i64, @rem_step[..]);
+    require_true(remainder_signed_positive.status == |apm|::AFF_OK && remainder_signed_positive.mapped == 9i64);
+    let remainder_signed_nonpositive: |apm|::ChainMapResult = |apm|::walk_affine_endpoint_steps(true, -32768i64, 32767i64, false, false, 0i64, @rem_step[..]);
+    require_true(remainder_signed_nonpositive.status == |apm|::AFF_OK && remainder_signed_nonpositive.mapped == 0i64);
+    // Zero-divisor remainder step is rejected with AFF_ERR_OVERFLOW.
+    let remainder_zero_divisor: [|apm|::EndpointStep; 1] = [|apm|::EndpointStep { kind: |apm|::STEP_REM, value: 0i64 }];
+    require_true(|apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, false, 3i64, @remainder_zero_divisor[..]).status == |apm|::AFF_ERR_OVERFLOW);
 
     // 4. Correlated remainder premise eligibility checks:
     require_true(|apm|::check_correlated_remainder_premises(true, 0i64, false, 1i64, false));

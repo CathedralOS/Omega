@@ -151,8 +151,6 @@ pub struct ConstructorArguments<'a> {
 /// A constructor's value of type `I[levels] uniform... index`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndexedValue {
-    /// Same as `value` under native inductives; retained for caller compatibility.
-    pub label: TermHandle,
     /// The index tuple the value has.
     pub index: TermHandle,
     pub value: TermHandle,
@@ -766,11 +764,7 @@ impl IndexedInstance<'_> {
             .collect();
         let index = b.index_value(index_values).closed(arena)?;
 
-        Ok(IndexedValue {
-            label: value,
-            index,
-            value,
-        })
+        Ok(IndexedValue { index, value })
     }
 
     /// Declare `invariant : index_type -> Type(result_level)` as a definition

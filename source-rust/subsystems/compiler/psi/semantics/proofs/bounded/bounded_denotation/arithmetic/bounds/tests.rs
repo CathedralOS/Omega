@@ -1099,7 +1099,8 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         );
     }
 
-    // 5. Unsigned remainder chain (both DividendIntersection and TotalImage upper bounds):
+    // 5. Unsigned remainder chain: intersected upper bound from `x <= 4`,
+    //    unconditional image `9` from `Truth`, and rejection of `9` from `x <= 4`:
     let rem_ax = vec![Proposition::Equal(
         v1u.clone(),
         ScalarTerm::ExactIntegerRemainder {
@@ -1109,36 +1110,102 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         },
     )];
     let prem_u = Proposition::LessOrEqual(xu.clone(), ulit(4));
-    for bound in [4u128, 9u128] {
-        let goal_u = Proposition::LessOrEqual(v1u.clone(), ulit(bound));
-        let d = verify_bounded_proof_evidence(
-            &uctx,
-            &goal_u,
-            std::slice::from_ref(&prem_u),
-            &rem_ax,
-            &ProofNode {
-                conclusion: goal_u.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem_u.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: IntegerAffineWitness {
-                        root: xu.clone(),
-                        target: v1u.clone(),
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    },
+    let intersected_goal = Proposition::LessOrEqual(v1u.clone(), ulit(4));
+    let intersected_derivation = verify_bounded_proof_evidence(
+        &uctx,
+        &intersected_goal,
+        std::slice::from_ref(&prem_u),
+        &rem_ax,
+        &ProofNode {
+            conclusion: intersected_goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: std::sync::Arc::new(ProofNode {
+                    conclusion: prem_u.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: IntegerAffineWitness {
+                    root: xu.clone(),
+                    target: v1u.clone(),
+                    definition_axioms: vec![0],
+                    literal_axioms: vec![None],
                 },
             },
-            &mut Budget::default(),
+        },
+        &mut Budget::default(),
+    )
+    .expect("unsigned remainder dividend-intersection bound derives cleanly");
+    assert_eq!(
+        proof_evidence_assumption_closure(
+            &intersected_derivation.arena,
+            &intersected_derivation.proof_evidence,
         )
-        .expect("unsigned remainder chain derives cleanly");
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
-            2
-        );
-    }
+        .len(),
+        2
+    );
+
+    let truth_remainder_goal = Proposition::LessOrEqual(v1u.clone(), ulit(9));
+    let truth_derivation = verify_bounded_proof_evidence(
+        &uctx,
+        &truth_remainder_goal,
+        &[],
+        &rem_ax,
+        &ProofNode {
+            conclusion: truth_remainder_goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: std::sync::Arc::new(ProofNode {
+                    conclusion: Proposition::Truth,
+                    rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
+                }),
+                witness: IntegerAffineWitness {
+                    root: xu.clone(),
+                    target: v1u.clone(),
+                    definition_axioms: vec![0],
+                    literal_axioms: vec![None],
+                },
+            },
+        },
+        &mut Budget::default(),
+    )
+    .expect("unsigned remainder unconditional Truth-rooted image derives cleanly");
+    assert_eq!(
+        proof_evidence_assumption_closure(
+            &truth_derivation.arena,
+            &truth_derivation.proof_evidence,
+        )
+        .len(),
+        2
+    );
+
+    let rejected_total_image = verify_bounded_proof_evidence(
+        &uctx,
+        &truth_remainder_goal,
+        std::slice::from_ref(&prem_u),
+        &rem_ax,
+        &ProofNode {
+            conclusion: truth_remainder_goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: std::sync::Arc::new(ProofNode {
+                    conclusion: prem_u.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: IntegerAffineWitness {
+                    root: xu,
+                    target: v1u,
+                    definition_axioms: vec![0],
+                    literal_axioms: vec![None],
+                },
+            },
+        },
+        &mut Budget::default(),
+    );
+    assert!(matches!(
+        rejected_total_image,
+        Err(crate::BoundedDenotationError::ProofEvidence(
+            crate::ProofError::IntegerAffineBoundConversion(
+                crate::IntegerAffineBoundConversionError::ConclusionMismatch
+            )
+        ))
+    ));
 
     // Negative twin: tighter than `0x3f` for `x & 0x3f` is refused.
     let bad_goal = Proposition::LessOrEqual(v1i.clone(), ilit(0x3e));

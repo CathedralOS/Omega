@@ -227,7 +227,6 @@ public machine walk_affine_endpoint_steps(
     cmax: i64,
     strict: bool,
     root_is_lower: bool,
-    dividend_intersection: bool,
     init_bound: i64,
     steps: @[EndpointStep]
 ) -> ChainMapResult {
@@ -238,7 +237,7 @@ public machine walk_affine_endpoint_steps(
                 reverses_order: false,
                 wrapping_evidence_count: 0u32
             },
-        _ -> walk(signed, cmin, cmax, strict, root_is_lower, dividend_intersection, steps, 0u64, init_bound, false, 0u32)
+        _ -> walk(signed, cmin, cmax, strict, root_is_lower, steps, 0u64, init_bound, false, 0u32)
     }
 
     machine walk(
@@ -247,7 +246,6 @@ public machine walk_affine_endpoint_steps(
         cmax: i64,
         strict: bool,
         root_is_lower: bool,
-        div_inter: bool,
         steps: @[EndpointStep],
         i: u64,
         mapped: i64,
@@ -278,8 +276,8 @@ public machine walk_affine_endpoint_steps(
                                 },
                             _ ->
                                 match st.kind {
-                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped + st.value, rev, ev),
-                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped - st.value, rev, ev),
+                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped + st.value, rev, ev),
+                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped - st.value, rev, ev),
                                     2u8 ->
                                         match mapped < -2147483648i64 || mapped > 4294967295i64 {
                                             true -> ChainMapResult {
@@ -295,7 +293,6 @@ public machine walk_affine_endpoint_steps(
                                                     cmax,
                                                     strict,
                                                     root_is_lower,
-                                                    div_inter,
                                                     steps,
                                                     i + 1u64,
                                                     mapped * st.value,
@@ -318,7 +315,6 @@ public machine walk_affine_endpoint_steps(
                                                     cmax,
                                                     strict,
                                                     root_is_lower,
-                                                    div_inter,
                                                     steps,
                                                     i + 1u64,
                                                     mapped / st.value,
@@ -349,7 +345,7 @@ public machine walk_affine_endpoint_steps(
                                                         match signed && mapped <= 0i64 {
                                                             true -> 0i64,
                                                             _ ->
-                                                                match !signed && div_inter {
+                                                                match !signed {
                                                                     true ->
                                                                         match mapped < max_mag {
                                                                             true -> mapped,
@@ -359,7 +355,7 @@ public machine walk_affine_endpoint_steps(
                                                                 }
                                                         }
                                                 };
-                                                walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
                                             }
                                         },
                                     5u8 ->
@@ -372,7 +368,7 @@ public machine walk_affine_endpoint_steps(
                                                 },
                                             _ -> {
                                                 let scale: i64 = (1u64 << (st.value as u32)) as i64;
-                                                walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped * scale, rev, ev)
+                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped * scale, rev, ev)
                                             }
                                         },
                                     6u8 ->
@@ -389,43 +385,30 @@ public machine walk_affine_endpoint_steps(
                                                     true -> (mapped / div) - 1i64,
                                                     _ -> mapped / div
                                                 };
-                                                walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
                                             }
                                         },
-                                    7u8 ->
-                                        walk(
-                                            signed,
-                                            cmin,
-                                            cmax,
-                                            strict,
-                                            root_is_lower,
-                                            div_inter,
-                                            steps,
-                                            i + 1u64,
-                                            clamp_i64(mapped + st.value, cmin, cmax),
-                                            rev,
-                                            ev
-                                        ),
+                                    7u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, clamp_i64(mapped + st.value, cmin, cmax), rev, ev),
                                     8u8 -> {
                                         let next_ev: u32 = match ev < 4294967295u32 {
                                             true -> ev + 1u32,
                                             _ -> ev
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped + st.value, rev, next_ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped + st.value, rev, next_ev)
                                     },
                                     9u8 -> {
                                         let next_ev: u32 = match ev < 4294967295u32 {
                                             true -> ev + 1u32,
                                             _ -> ev
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped - st.value, rev, next_ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped - st.value, rev, next_ev)
                                     },
                                     10u8 -> {
                                         let next_m: i64 = match cur_lower {
                                             true -> 0i64,
                                             _ -> st.value
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
                                     },
                                     _ -> {
                                         let next_m: i64 = match cur_lower {
@@ -436,7 +419,7 @@ public machine walk_affine_endpoint_steps(
                                                     _ -> mapped + st.value
                                                 }
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
                                     }
                                 }
                         }
