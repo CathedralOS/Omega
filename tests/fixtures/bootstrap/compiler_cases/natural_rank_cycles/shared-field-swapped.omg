@@ -1,0 +1,25 @@
+data Context { size: u32; valid: u32; }
+machine walk(input: @Context, other: @Context, pkg: u32) -> u8
+    requires pkg <= input.size
+    terminates by input.size - pkg
+{
+    transition pkg < input.size {
+        true -> {
+            let role: u32 = read_role(input);
+            transition role <= 2 && pkg < other.size {
+                true -> walk(other, input, pkg + 1),
+                _ -> 7
+            }
+        },
+        _ -> 42
+    }
+}
+machine main() -> u8 {
+    mutable input: Context;
+    input.size = 3;
+    mutable other: Context;
+    other.size = 4;
+    walk(@input, @other, 0)
+}
+
+machine read_role(input: @Context) -> u32 { input.valid }
