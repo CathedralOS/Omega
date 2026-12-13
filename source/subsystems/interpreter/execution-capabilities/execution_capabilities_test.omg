@@ -14,8 +14,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -410,4 +409,48 @@ public machine test_flat_visited_machines_and_scalar_entry_conditions()
     let kept: u64 = |cap|::collect_reachable_scalar_entry_conditions(@rows[..], 4u64, @visited[..], dup.new_count, @mutable out_apps[..]);
     require_true(kept == 2u64);
     require_true(out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+}
+
+public machine test_dense_visited_idset_and_scalar_conditions()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+{
+    mutable visited: |cap|::DenseVisitedIdSet = |cap|::dense_visited_empty();
+    require_true(|cap|::dense_visited_insert(@mutable visited, 30u64));
+    require_true(|cap|::dense_visited_insert(@mutable visited, 10u64));
+    require_true(|cap|::dense_visited_insert(@mutable visited, 200u64));
+    require_true(|cap|::dense_visited_insert(@mutable visited, 512u64));
+    require_true(!|cap|::dense_visited_insert(@mutable visited, 200u64));
+    require_true(!|cap|::dense_visited_insert(@mutable visited, 512u64));
+    require_true(|cap|::dense_visited_contains(@visited, 10u64));
+    require_true(|cap|::dense_visited_contains(@visited, 200u64));
+    require_true(|cap|::dense_visited_contains(@visited, 512u64));
+    require_true(!|cap|::dense_visited_contains(@visited, 99u64));
+    require_true(!|cap|::dense_visited_contains(@visited, 777u64));
+
+    let rows: [|cap|::ScalarEntryConditionRow; 4] = [
+        |cap|::ScalarEntryConditionRow {
+            application_id: 1u64,
+            entry_machine_id: 10u64,
+            has_condition: true
+        },
+        |cap|::ScalarEntryConditionRow {
+            application_id: 2u64,
+            entry_machine_id: 200u64,
+            has_condition: false
+        },
+        |cap|::ScalarEntryConditionRow {
+            application_id: 3u64,
+            entry_machine_id: 99u64,
+            has_condition: true
+        },
+        |cap|::ScalarEntryConditionRow {
+            application_id: 4u64,
+            entry_machine_id: 512u64,
+            has_condition: true
+        }
+    ];
+    mutable out_apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let kept: u64 = |cap|::collect_reachable_scalar_entry_conditions_idset(@rows[..], 4u64, @visited, @mutable out_apps[..]);
+    require_true(kept == 2u64 && out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
 }

@@ -521,20 +521,14 @@ fn check_reach(
     // Filled only while collecting witnesses. Each pending callee receives
     // the ordinal of the machine that scheduled it.
     let mut pending_parents = Vec::new();
-    let mut visited: Vec<MachineId> = Vec::new();
+    let mut visited = arena::IdSet::<MachineId>::new();
     let mut block_positions: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
     let mut blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
     let mut visited_blocks: Vec<bool> = Vec::new();
     while let Some(machine_id) = pending.pop() {
         let parent = pending_parents.pop();
-        match visited.last() {
-            None => visited.push(machine_id),
-            Some(&last) if machine_id > last => visited.push(machine_id),
-            Some(&last) if machine_id == last => continue,
-            Some(_) => match find_sorted_machine(&visited, machine_id) {
-                Ok(_) => continue,
-                Err(slot) => visited.insert(slot, machine_id),
-            },
+        if !visited.insert(machine_id) {
+            continue;
         }
         let ordinal = paths.as_deref_mut().map(|paths| {
             let index = paths.machines.len();
@@ -1027,8 +1021,9 @@ fn check_reach(
             .collect();
         let graph = terminal_access_origin_graph(&program.catalogs, &selected_calls);
         if let Some(graph) = graph {
+            let visited_machines: Vec<MachineId> = visited.iter().collect();
             let mut origins =
-                AccessRamOriginAnalysis::new(&program.catalogs, &graph, &visited, entry)
+                AccessRamOriginAnalysis::new(&program.catalogs, &graph, &visited_machines, entry)
                     .with_private_entry_roots(
                         private_entry_ram
                             .iter()
@@ -1077,7 +1072,7 @@ fn check_reach(
             let terminal_psi::TargetMachineCallable::Machine(machine) = entry else {
                 continue;
             };
-            if find_sorted_machine(&visited, *machine).is_err() {
+            if !visited.contains(*machine) {
                 continue;
             }
             let application = u64::try_from(position)
@@ -1112,44 +1107,6 @@ fn check_reach(
         scalar_applications,
         scalar_entry_conditions,
     })
-}
-
-fn find_sorted_machine(visited: &[MachineId], target: MachineId) -> Result<usize, usize> {
-    let Some(&first) = visited.first() else {
-        return Err(0);
-    };
-    if target < first {
-        return Err(0);
-    }
-    if target == first {
-        return Ok(0);
-    }
-    let last_index = visited.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    let last = visited[last_index];
-    if target > last {
-        return Err(visited.len());
-    }
-    if target == last {
-        return Ok(last_index);
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    let first_raw = first.get();
-    let offset = (target.get() - first_raw) as usize;
-    if last.get() - first_raw == last_index as u64 {
-        return Ok(offset);
-    }
-    if offset < last_index && visited[offset] == target {
-        return Ok(offset);
-    }
-    match visited[1..last_index].binary_search(&target) {
-        Ok(interior) => Ok(interior + 1),
-        Err(interior) => Err(interior + 1),
-    }
 }
 
 fn first_block_position(
