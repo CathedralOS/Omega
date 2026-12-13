@@ -18,8 +18,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -140,35 +139,47 @@ machine test_structural_return_range_frontier()
     let live: [|sr|::ReturnFrontierRow; 8] = [r0, r1, r2, r3, z, z, z, z];
 
     // Destination vacancy: empty, below-first, interior vacant, above-last vs first/interior/last occupied.
-    assert_true(|sr|::destination_frontier_is_vacant(live, 0u64, 5u64));
-    assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 0u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 1u64));
-    assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 4u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 5u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 9u64));
-    assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 12u64));
+    assert_true(|sr|::destination_frontier_is_vacant(@live, 0u64, 5u64));
+    assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 0u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 1u64));
+    assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 4u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 5u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 9u64));
+    assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 12u64));
 
     // Out-of-range place matches empty expected with 0 rows inspected.
-    let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 12u64, live, 0u64);
+    let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 12u64, @live, 0u64);
     assert_true(oob_hit.matches && oob_hit.rows_inspected == 0u64);
     let first_exp: [|sr|::ReturnFrontierRow; 8] = [r0, z, z, z, z, z, z, z];
-    let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 1u64, first_exp, 1u64);
+    let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 1u64, @first_exp, 1u64);
     assert_true(first_hit.matches && first_hit.rows_inspected == 2u64);
 
     // Range check for place 5 inspects r1, r2, and breaks at r3 (3 rows, skipping r0).
     let exp_ok: [|sr|::ReturnFrontierRow; 8] = [r1, r2, z, z, z, z, z, z];
-    let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 5u64, exp_ok, 2u64);
+    let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @exp_ok, 2u64);
     assert_true(hit.matches && hit.rows_inspected == 3u64);
 
-    // Extra expected row fails mismatch cleanly.
+    // A short expectation fails at the second live row.
     let exp_bad: [|sr|::ReturnFrontierRow; 8] = [r1, z, z, z, z, z, z, z];
-    let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 5u64, exp_bad, 1u64);
-    assert_true(!miss.matches);
+    let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @exp_bad, 1u64);
+    assert_true(!miss.matches && miss.rows_inspected == 2u64);
+
+    let gap: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 4u64, @live, 0u64);
+    assert_true(gap.matches && gap.rows_inspected == 1u64);
+    let truncated: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 2u64, 5u64, @exp_ok, 2u64);
+    assert_true(!truncated.matches && truncated.rows_inspected == 1u64);
+    let reversed: [|sr|::ReturnFrontierRow; 8] = [r2, r1, z, z, z, z, z, z];
+    let wrong_path: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @reversed, 2u64);
+    assert_true(!wrong_path.matches && wrong_path.rows_inspected == 1u64);
+    let full: [|sr|::ReturnFrontierRow; 8] = [r0, r0, r0, r0, r0, r0, r0, r0];
+    let capped: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@full, 9u64, 1u64, @full, 9u64);
+    assert_true(capped.matches && capped.rows_inspected == 8u64);
 
     // Cleanup action touching returned source place is rejected.
     let acts: [u64; 8] = [1u64, 5u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|sr|::cleanup_touches_source(acts, 3u64, 5u64));
-    assert_true(!|sr|::cleanup_touches_source(acts, 3u64, 4u64));
+    assert_true(|sr|::cleanup_touches_source(@acts, 3u64, 5u64));
+    assert_true(!|sr|::cleanup_touches_source(@acts, 3u64, 4u64));
+    assert_true(!|sr|::cleanup_touches_source(@acts, 1u64, 5u64));
 }
 
 machine test_borrowed_descriptor_and_carried_multiplicity()
