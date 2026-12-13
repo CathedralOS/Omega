@@ -106,6 +106,40 @@ def executable(directory, name, tape):
     return runner
 
 
+def previous_compiler(previous, directory):
+    """Bind the local Alpha runner to both self-builds of a trusted prior run."""
+    receipt = (previous / "result.json").read_bytes()
+    prior = json.loads(receipt)
+    first, second, third = ((previous / f"omega-{number}.tape").read_bytes() for number in (1, 2, 3))
+    if not first or not second or second != third:
+        raise ValueError("missing or unequal predecessor tapes")
+    require_fields(prior, {"verified": True, "first_tape_sha256": digest(first),
+                           "reproduced_tape_sha256": digest(second)}, "predecessor")
+    packet = prior.get("input_sha256")
+    if not isinstance(packet, str) or len(packet) != 64 or any(c not in "0123456789abcdef" for c in packet):
+        raise ValueError("invalid predecessor input digest")
+    stages = prior.get("stages")
+    if not isinstance(stages, list) or not all(isinstance(stage, dict) for stage in stages):
+        raise ValueError("invalid predecessor observations")
+    builds = [stage for stage in stages if stage.get("stage") in ("omega-1-self-build", "omega-2-self-build")]
+    if len(builds) != 2 or builds[-1] is not stages[-1]:
+        raise ValueError("expected both predecessor self-builds ending at the fixed point")
+
+    # Never run a supplied executable from the prior directory. Stamp both
+    # tapes with the verified local seed and check the observed runner hashes.
+    with TemporaryDirectory(dir=directory) as temporary:
+        initial = executable(Path(temporary), "initial", first)
+        producer = executable(directory, "previous-omega", second)
+        for number, runner in enumerate((initial, producer), 1):
+            require_fields(builds[number - 1], {
+                "stage": f"omega-{number}-self-build", "runner_sha256": digest(runner.read_bytes()),
+                "input_sha256": packet, "exit": 0, "stdout_bytes": len(second),
+                "stdout_sha256": digest(second), "stderr_bytes": 0, "stderr_sha256": digest(b""),
+            }, "predecessor self-build")
+    return producer, {"previous_report_sha256": digest(receipt), "previous_input_sha256": packet,
+                      "previous_tape_sha256": digest(second), "runner_sha256": builds[-1]["runner_sha256"]}
+
+
 # Shared fixture manifests describe the Epsilon compiler's refusals.
 # Here the same sources exercise the construction compiler's exit codes.
 CONSTRUCTION_REFUSALS = {
@@ -114,6 +148,9 @@ CONSTRUCTION_REFUSALS = {
     "byte_bindings": 249,
     "byte_arguments": 249,
     "scalar_constants": 249,
+    "cast_operands": 249,
+    "boolean_values": 249,
+    "boolean_arguments": 249,
     "byte_literals": 249,
     "word_immediates": 249,
     "word_literal_overflow": 246,
@@ -177,7 +214,7 @@ def interpreter_input(directory, mode, packet, manifest, report, source_root):
 
 
 def first_input(directory, mode, packet, manifest, report, bootstrap_revision=None):
-    if mode == "constructor":
+    if mode in ("constructor", "omega"):
         return packet
     if not bootstrap_revision:
         return interpreter_input(directory, mode, packet, manifest, report, ROOT)
@@ -200,7 +237,7 @@ def first_input(directory, mode, packet, manifest, report, bootstrap_revision=No
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="product.bin captured by construct.py")
-    parser.add_argument("first_runner", type=Path, help="seed-built executable for the selected first-generation route")
+    parser.add_argument("first_runner", type=Path, help="first executable, or a verified rebuild directory for --first-route omega")
     parser.add_argument("output", type=Path, help="fresh directory for tapes and evidence")
     reuse = parser.add_mutually_exclusive_group()
     reuse.add_argument("--reuse-tape", type=Path,
@@ -209,9 +246,9 @@ def main():
                        help="reuse omega-1.tape from a verified native constructor run in this directory")
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="check a v2 packet against this immutable production source revision")
-    parser.add_argument("--first-route", choices=("constructor", "epsilon-evaluator", "direct-delta"),
+    parser.add_argument("--first-route", choices=("constructor", "epsilon-evaluator", "direct-delta", "omega"),
                         dest="first_mode", default="constructor",
-                        help="run a compiled constructor, a native Epsilon evaluator or a direct Delta interpreter")
+                        help="select a constructor, an interpreter or a previously reproduced Omega compiler")
     parser.add_argument("--bootstrap-revision", metavar="COMMIT",
                         help="assemble interpreted compiler sources from this immutable Git revision")
     parser.add_argument("--compiler-cases", action="append", default=[], choices=CONSTRUCTION_REFUSALS,
@@ -219,8 +256,8 @@ def main():
     args = parser.parse_args()
     if len(set(args.compiler_cases)) != len(args.compiler_cases):
         parser.error("select each --compiler-cases suite only once")
-    if args.bootstrap_revision and args.first_mode == "constructor":
-        parser.error("--bootstrap-revision applies to interpreted source; a compiled constructor is identified by its digest")
+    if args.bootstrap_revision and args.first_mode in ("constructor", "omega"):
+        parser.error("--bootstrap-revision applies only to interpreted source")
     if (args.reuse_tape or args.reuse_rebuild) and args.first_mode != "constructor":
         parser.error("first-generation reuse requires the native constructor route")
     cases = compiler_cases(args.compiler_cases)
@@ -236,11 +273,15 @@ def main():
     if canonical != packet:
         raise ValueError("input differs from the full product closure in the selected source tree")
     producer = args.first_runner.resolve(strict=True)
-    producer_hash = digest(producer.read_bytes())
     directory = args.output.resolve()
     directory.mkdir(parents=True)
+    if args.first_mode == "omega":
+        producer, identity = previous_compiler(producer, directory)
+    else:
+        identity = {"runner_sha256": digest(producer.read_bytes())}
+    producer_hash = identity["runner_sha256"]
     report = {"input_sha256": digest(packet), "units": len(manifest["units"]),
-              "first_generation": {"route": args.first_mode, "runner_sha256": producer_hash},
+              "first_generation": {"route": args.first_mode, **identity},
               "stages": [], "verified": False}
     if args.first_mode == "constructor":
         report["epsilon_compiler_sha256"] = producer_hash
@@ -268,10 +309,15 @@ def main():
             status, observation = run(producer, request, "build-omega-1")
             if report["stages"][-1]["runner_sha256"] != producer_hash:
                 raise ValueError("first-generation runner changed after capture")
-            first, outcome = constructor["construction_observation"](observation, packet, manifest)
-            report["stages"][-1].update(outcome)
-            if status != 0 or not first or outcome.get("epsilon_exit") != 0:
-                raise ValueError(f"Epsilon construction failed with process exit {status}, guest {outcome}")
+            if args.first_mode == "omega":
+                if status != 0 or not observation:
+                    raise ValueError(f"previous Omega exited {status} and wrote {len(observation)} bytes")
+                first = observation
+            else:
+                first, outcome = constructor["construction_observation"](observation, packet, manifest)
+                report["stages"][-1].update(outcome)
+                if status != 0 or not first or outcome.get("epsilon_exit") != 0:
+                    raise ValueError(f"Epsilon construction failed with process exit {status}, guest {outcome}")
         report["first_tape_sha256"] = digest(first)
         previous = first
         observations = None
