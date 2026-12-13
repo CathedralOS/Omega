@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine pick(v: Item) -> Item { move v }
+machine main() -> u8 { let x: Item = pick(Item { value: 42 }); x.value }

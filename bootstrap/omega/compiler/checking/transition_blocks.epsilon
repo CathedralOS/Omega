@@ -201,7 +201,7 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
     }
     machine value(expected: i32) {
         let before_invocations: i32 = self.state_invocation_count;
-        transition self.check_result_value(source, owner, state, before, expression, expected) {
+        transition self.check_result_value(source, owner, state, before, expression, expected, terminal) {
             1 -> tail_check(before_invocations)
             _ -> return 0
         }
