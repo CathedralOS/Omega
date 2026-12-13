@@ -8,5 +8,6 @@ machine build(
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi" }));
     let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../.." }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../aegraph-dp-extract" }));
     _ = builder.tests.group::<|v2a_test|::AegraphV2aWave6Tests::run, |v2a_test|::with_ae_arenas>();
 }

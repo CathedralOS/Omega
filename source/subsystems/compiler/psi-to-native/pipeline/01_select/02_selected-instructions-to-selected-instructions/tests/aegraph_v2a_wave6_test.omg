@@ -3,11 +3,13 @@
 //   2. Select (csel/cmov), shifted-ALU, msub, and x86-64 lea displacement folding
 //   3. 128-bit SIMD vector e-nodes (mla.8h, mls.8h, sqshrun.8b, xor-self -> zero)
 //   4. Range-proven SIMD width narrowing (i32x4 -> i16x8) positive + negative twins
-// Verified with `omega build --compare-tests` (Psi == native `macos_arm64`).
+//   5. Multi-root shared-subexpression DAG extraction (`solve_dp_roots`) positive + negative twins
+// Verified with `omega build --compare-tests` (Psi == native).
 
 use {compiler_psi}/psi.omg;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {selected_aegraph_dp_extract}/cost_model.omg as cm;
 use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_cost.omg as aec;
 use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
 
@@ -138,16 +140,16 @@ machine t1_calibrated_m4_zen4_cost_tables_and_dual_su_dp(
     crashes? Trap
 {
     |vr|::machine_ranges_init(ranges);
-    let m4: |aec|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_AARCH64);
-    let zen4: |aec|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_X86_64);
+    let m4: |cm|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_AARCH64);
+    let zen4: |cm|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_X86_64);
 
-    let m4_ok: bool = m4.gpr_reg_budget == 24u8 && m4.vec_reg_budget == 24u8 && m4.gpr_spill_penalty_per_reg == 6u16 && m4.vec_spill_penalty_per_reg == 7u16
-        && m4.mul.latency == 3u16 && m4.mul.recip_throughput_q4 == 2u16 && m4.madd.latency == 3u16 && m4.madd.recip_throughput_q4 == 2u16 && m4.msub.latency == 3u16
-        && m4.msub.recip_throughput_q4 == 2u16 && m4.vec_int_alu.latency == 2u16 && m4.vec_int_alu.recip_throughput_q4 == 1u16 && m4.vec_fp_fma.latency == 3u16
-        && m4.vec_fp_fma.recip_throughput_q4 == 2u16 && m4.select.latency == 1u16 && m4.select.recip_throughput_q4 == 2u16;
+    let m4_ok: bool = m4.gpr_reg_budget == 24u16 && m4.vec_reg_budget == 24u16 && m4.gpr_spill_penalty_per_reg == 6u32 && m4.vec_spill_penalty_per_reg == 7u32
+        && m4.mul.latency == 3u32 && m4.mul.recip_throughput_q4 == 2u16 && m4.madd.latency == 3u32 && m4.madd.recip_throughput_q4 == 2u16 && m4.msub.latency == 3u32
+        && m4.msub.recip_throughput_q4 == 2u16 && m4.vec_int_alu.latency == 2u32 && m4.vec_int_alu.recip_throughput_q4 == 1u16 && m4.vec_fp_fma.latency == 3u32
+        && m4.vec_fp_fma.recip_throughput_q4 == 2u16 && m4.select.latency == 1u32 && m4.select.recip_throughput_q4 == 2u16;
 
-    let zen4_ok: bool = zen4.gpr_reg_budget == 12u8 && zen4.vec_reg_budget == 14u8 && zen4.gpr_spill_penalty_per_reg == 6u16 && zen4.vec_spill_penalty_per_reg == 7u16
-        && zen4.lea_3op.latency == 1u16 && zen4.lea_3op.recip_throughput_q4 == 2u16 && zen4.select.latency == 2u16 && zen4.select.recip_throughput_q4 == 2u16;
+    let zen4_ok: bool = zen4.gpr_reg_budget == 12u16 && zen4.vec_reg_budget == 14u16 && zen4.gpr_spill_penalty_per_reg == 6u32 && zen4.vec_spill_penalty_per_reg == 7u32
+        && zen4.lea_3op.latency == 1u32 && zen4.lea_3op.recip_throughput_q4 == 2u16 && zen4.select.latency == 2u32 && zen4.select.recip_throughput_q4 == 2u16;
 
     // Build a block with both an independent GPR tree (needs 3 GPR, 0 Vec) and a
     // Vec128 tree (needs 0 GPR, 3 Vec) to verify independent register-file tracking.
@@ -440,4 +442,124 @@ machine t4_range_proven_simd_narrowing_positive_and_negative_twins(
         && ir.insts[mpk_i].arg1 == vmb && (ir.insts[mpk_i].imm >> 8u64) == vmc;
 
     require_true(pos_mul_ok && neg_mul_ok && pos_mla_ok);
+}
+
+machine add_local(
+    ir: @mutable |psi|::TerminalMachine,
+    ty: u16
+) -> u64 {
+    |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: ty,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    )
+}
+
+machine val_ec_u16(
+    ae: @|aedp|::AeGraph,
+    v: u64
+) -> u16 {
+    transition v > 0u64 && v < 1024u64 {
+        true -> ae.val_to_ec[v],
+        _ -> 0u16
+    }
+}
+
+machine best_kind_for_val(
+    ae: @|aedp|::AeGraph,
+    v: u64
+) -> u8 {
+    let ec: u64 = val_ec_u16(ae, v) as u64;
+    transition ec > 0u64 && ec < |tp|::AE_MAX_ECLASSES {
+        true -> {
+            let bn: u64 = ae.eclasses[ec].best_node as u64;
+            transition bn > 0u64 && bn < |tp|::AE_MAX_NODES {
+                true -> ae.nodes[bn].kind,
+                _ -> |tp|::AE_NONE
+            }
+        },
+        _ -> |tp|::AE_NONE
+    }
+}
+
+// Test 5: Multi-root shared-subexpression DAG extraction (`solve_dp_roots`) in live Stage 1.
+// Positive twin: `prod = va * vb` shared by two live roots `r1 = prod + vc` (stored) and
+// `r2 = prod + vd` (returned) chooses shared `MUL(3) + ADD(1) + ADD(1) = 5 cyc` over two
+// duplicated `MADD(3) + MADD(3) = 6 cyc`. Negative twin: private single-use `prod` still fuses `MADD`.
+machine t5_multi_root_shared_subexpr_dag_extraction(
+    ir: @mutable |psi|::TerminalMachine,
+    ae: @mutable |aedp|::AeGraph,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies AegraphV2aWave6Tests::run
+    crashes? Trap
+{
+    |vr|::machine_ranges_init(ranges);
+
+    // --- Positive twin: shared `prod = va * vb` across two live roots (`r1`, `r2`) ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let pa: u64 = add_param(ir, |psi|::TY_U64);
+    let pb: u64 = add_param(ir, |psi|::TY_U64);
+    let pc: u64 = add_param(ir, |psi|::TY_U64);
+    let pd: u64 = add_param(ir, |psi|::TY_U64);
+    let out_p: u64 = add_local(ir, |psi|::TY_U64);
+    let va: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pa, 0, 0);
+    let vb: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pb, 0, 0);
+    let vc: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pc, 0, 0);
+    let vd: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pd, 0, 0);
+    let prod: u64 = emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, va, vb, 0);
+    let r1: u64 = emit_val(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, prod, vc, 0);
+    let r2: u64 = emit_val(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, prod, vd, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: out_p, arg0: r1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: r2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    let res_shared: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
+    let live_shared_ok: bool = res_shared.madd_matched == 0u32 && best_kind_for_val(ae, prod) == |tp|::AE_MUL && best_kind_for_val(ae, r1) == |tp|::AE_ADD
+        && best_kind_for_val(ae, r2) == |tp|::AE_ADD;
+
+    // Directly compare single-tree DP (`sethi_ullman_solve`) vs multi-root DAG DP (`sethi_ullman_solve_roots`)
+    // on the exact same saturated `AeGraph`.
+    |aedp|::sethi_ullman_solve(ae, caps_arm64());
+    let tree_ok: bool = best_kind_for_val(ae, r1) == |tp|::AE_MADD && best_kind_for_val(ae, r2) == |tp|::AE_MADD;
+
+    let r1_ec: u16 = val_ec_u16(ae, r1);
+    let r2_ec: u16 = val_ec_u16(ae, r2);
+    let roots: [u16; 2] = [r1_ec, r2_ec];
+    let chose_dag: bool = |aedp|::sethi_ullman_solve_roots(ae, caps_arm64(), @roots[0u64..2u64]);
+    let dag_ok: bool = chose_dag && best_kind_for_val(ae, r1) == |tp|::AE_ADD && best_kind_for_val(ae, r2) == |tp|::AE_ADD;
+
+    // --- Negative twin: private single-use `prod` still fuses into `AE_MADD` ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let pa2: u64 = add_param(ir, |psi|::TY_U64);
+    let pb2: u64 = add_param(ir, |psi|::TY_U64);
+    let pc2: u64 = add_param(ir, |psi|::TY_U64);
+    let va2: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pa2, 0, 0);
+    let vb2: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pb2, 0, 0);
+    let vc2: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, pc2, 0, 0);
+    let prod2: u64 = emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, va2, vb2, 0);
+    let r_single: u64 = emit_val(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, prod2, vc2, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: r_single, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    let res_single: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
+    let single_ok: bool = res_single.madd_matched == 1u32 && best_kind_for_val(ae, r_single) == |tp|::AE_MADD;
+
+    require_true(live_shared_ok && tree_ok && dag_ok && single_ok);
 }

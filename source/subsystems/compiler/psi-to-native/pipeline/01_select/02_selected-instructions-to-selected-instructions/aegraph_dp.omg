@@ -1,11 +1,12 @@
 /*
 Stage 01_select/02_selected-instructions-to-selected-instructions — Greenfield v2-A (#10814) + Wave 6 (#10850)
 Arena-backed Acyclic E-Graph (`AeGraph`) + Empirically Calibrated Dual GPR/Vec128
-Sethi-Ullman DP + 128-bit SIMD E-Nodes + Range-Proven SIMD Width Narrowing (`i32x4 -> i16x8`).
+Sethi-Ullman DP & Multi-Root DAG Extraction + 128-bit SIMD E-Nodes + Range-Proven SIMD Width Narrowing (`i32x4 -> i16x8`).
 
 Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
-- Empirically calibrated `IsaCostTable` presets (`AARCH64_M4_NEOVERSE`, `X86_64_ZEN4_SKYLAKE`)
-  in `aegraph_cost.omg` with independent `gpr_regs_needed` and `vec_regs_needed` DP tracking.
+- Delegates ISA cost modeling (`TargetCostModel`) and Sethi-Ullman DP / multi-root
+  DAG extraction (`solve_dp_roots` / `solve_dp_extraction`) to the Rust-1:1
+  `{selected_aegraph_dp_extract}` package via `aegraph_cost.omg`.
 - Expanded algebraic & ISA rewrite catalog:
   1. Scalar identities, constant folding, strength reduction, AArch64 `madd`/`msub`
      (including constant-factor `a - b*C -> madd(b, -C, a)`) and shifted-ALU,
@@ -22,7 +23,10 @@ Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
 
 use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
+use {selected_aegraph_dp_extract}/cost_model.omg as cm;
+use {selected_aegraph_dp_extract}/dp_extract.omg as dp;
 use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_cost.omg as aec;
 use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_ranges.omg as aer;
 use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_ir_helpers.omg as aeir;
@@ -412,334 +416,557 @@ machine ec_find_mul_node(
 }
 
 // Sethi-Ullman register demand for a binary operation on children `(ra, rb)`:
-// if `ra == rb`, needs `ra + 1`; otherwise `max(ra, rb)` (heavier child first).
+// delegates to `{selected_aegraph_dp_extract}/cost_model.omg::sethi_ullman_regs3`.
 public machine sethi_ullman_bin_regs(
     ra: u8,
     rb: u8
 ) -> u8 {
-    |aec|::sethi_ullman_k3_regs(ra, rb, 0u8, 2u8)
+    let r: u16 = |cm|::sethi_ullman_regs3(2u8, ra as u16, rb as u16, 0u16);
+    match r > 255u16 {
+        true -> 255u8,
+        _ -> r as u8
+    }
 }
 
-// Bottom-up topological Sethi-Ullman DP over `g` with empirically calibrated
-// `TargetCostModel` and independent GPR / Vec128 register file pressure tracking.
+// Bottom-up topological Sethi-Ullman tree DP over `g` using `{selected_aegraph_dp_extract}`.
 public machine sethi_ullman_solve(
     g: @mutable AeGraph,
     caps: |tp|::SelectTargetCaps
 ) {
-    let model: |aec|::TargetCostModel = |aec|::cost_model_for_arch(caps.arch);
+    let model: |cm|::TargetCostModel = |aec|::cost_model_for_arch(caps.arch);
     sethi_ullman_solve_with_model(g, model);
 }
 
 public machine sethi_ullman_solve_with_model(
     g: @mutable AeGraph,
-    model: |aec|::TargetCostModel
+    model: |cm|::TargetCostModel
 ) {
-    solve_ec(g, model, 1);
-    solve_ec(g, model, 1);
-    solve_ec(g, model, 1);
+    let empty_roots: [u16; 1] = [0u16];
+    _ = sethi_ullman_solve_roots_with_model(g, model, @empty_roots[0u64..0u64]);
+}
 
-    machine solve_ec(
-        g: @mutable AeGraph,
-        model: |aec|::TargetCostModel,
-        ec: u64
-    )
-        requires ec <= |tp|::AE_MAX_ECLASSES
-        terminates by (|tp|::AE_MAX_ECLASSES - ec)
-    {
-        transition ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
-            true -> {
-                let first: u16 = g.eclasses[ec].first_node;
-                eval_nodes(g, model, ec, first, 0u8);
-                solve_ec(g, model, ec + 1)
-            },
-            _ -> {}
+// Multi-root DAG/forest-aware Sethi-Ullman DP over `g` using `{selected_aegraph_dp_extract}::solve_dp_roots`.
+// `roots` holds 1-based `AeGraph` e-class IDs. Returns `true` iff the multi-root shared-DAG
+// proposal strictly beat independent tree extraction; writes the winning plan back into `g.eclasses`.
+public machine sethi_ullman_solve_roots(
+    g: @mutable AeGraph,
+    caps: |tp|::SelectTargetCaps,
+    roots: @[u16]
+) -> bool {
+    let model: |cm|::TargetCostModel = |aec|::cost_model_for_arch(caps.arch);
+    sethi_ullman_solve_roots_with_model(g, model, roots)
+}
+
+public machine sethi_ullman_solve_roots_with_model(
+    g: @mutable AeGraph,
+    model: |cm|::TargetCostModel,
+    roots: @[u16]
+) -> bool {
+    let ec_count: u64 = g.eclass_count;
+    transition ec_count == 0u64 || ec_count >= |tp|::AE_MAX_ECLASSES {
+        true -> false,
+        _ -> run_dp(g, model, roots, ec_count)
+    }
+
+    machine ec_has_const_zero(
+        g: @AeGraph,
+        ec_id: u16
+    ) -> bool {
+        let cn: u16 = ec_find_const_node(g, ec_id);
+        match cn > 0u16 && (cn as u64) < |tp|::AE_MAX_NODES {
+            true -> g.nodes[cn as u64].imm == 0u64,
+            _ -> false
         }
     }
 
-    machine eval_nodes(
-        g: @mutable AeGraph,
-        model: |aec|::TargetCostModel,
-        ec: u64,
+    machine ae_node_to_record(
+        n: AeNode,
+        ec_count: u64
+    ) -> |dp|::ENodeRecord
+        requires ec_count < |tp|::AE_MAX_ECLASSES
+    {
+        let is_leaf: bool = n.kind == |tp|::AE_OPAQUE || n.kind == |tp|::AE_CONST || n.kind == |aec|::AE_VEC_OPAQUE || n.kind == |aec|::AE_VEC_ZERO;
+        let op_tag: u8 = |aec|::ae_kind_to_cm_op_tag(n.kind);
+        transition is_leaf {
+            true -> |dp|::ENodeRecord {
+                    const_val: n.imm,
+                    c0: 0u32,
+                    c1: 0u32,
+                    c2: 0u32,
+                    op_tag: op_tag,
+                    arity: 0u8
+                },
+            _ -> {
+                let raw0: u64 = n.lhs as u64;
+                let raw1: u64 = n.rhs as u64;
+                let raw2: u64 = n.aux as u64;
+                let ok0: bool = raw0 > 0u64 && raw0 <= ec_count;
+                let ok1: bool = raw1 > 0u64 && raw1 <= ec_count;
+                let ok2: bool = raw2 > 0u64 && raw2 <= ec_count;
+                let v0: u32 = match raw0 > 0u64 && raw0 <= ec_count {
+                    true -> (raw0 - 1u64) as u32,
+                    _ -> 0u32
+                };
+                let v1: u32 = match raw1 > 0u64 && raw1 <= ec_count {
+                    true -> (raw1 - 1u64) as u32,
+                    _ -> 0u32
+                };
+                let v2: u32 = match raw2 > 0u64 && raw2 <= ec_count {
+                    true -> (raw2 - 1u64) as u32,
+                    _ -> 0u32
+                };
+                transition {
+                    ok0 && ok1 && ok2 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v0,
+                            c1: v1,
+                            c2: v2,
+                            op_tag: op_tag,
+                            arity: 3u8
+                        },
+                    ok0 && ok1 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v0,
+                            c1: v1,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 2u8
+                        },
+                    ok0 && ok2 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v0,
+                            c1: v2,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 2u8
+                        },
+                    ok1 && ok2 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v1,
+                            c1: v2,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 2u8
+                        },
+                    ok0 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v0,
+                            c1: 0u32,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 1u8
+                        },
+                    ok1 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v1,
+                            c1: 0u32,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 1u8
+                        },
+                    ok2 -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: v2,
+                            c1: 0u32,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 1u8
+                        },
+                    _ -> |dp|::ENodeRecord {
+                            const_val: n.imm,
+                            c0: 0u32,
+                            c1: 0u32,
+                            c2: 0u32,
+                            op_tag: op_tag,
+                            arity: 0u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine flatten_class_list(
+        g: @AeGraph,
+        ec_count: u64,
+        has_zero: bool,
         cur: u16,
-        steps: u8
-    )
-        requires ec < |tp|::AE_MAX_ECLASSES, steps <= 32u8
+        steps: u8,
+        flat_nodes: @mutable [|dp|::ENodeRecord; 256],
+        flat_to_ae_nid: @mutable [u16; 256],
+        write_pos: u64
+    ) -> u64
+        requires ec_count < |tp|::AE_MAX_ECLASSES, steps <= 32u8, write_pos <= 256u64
         terminates by (32u8 - steps)
     {
         let nid: u64 = cur as u64;
-        transition nid > 0 && nid < |tp|::AE_MAX_NODES && steps < 32u8 {
+        transition nid > 0u64 && nid < |tp|::AE_MAX_NODES && steps < 32u8 && write_pos < 256u64 {
             true -> {
-                let next_n: u16 = eval_one(g, model, ec, nid);
-                eval_nodes(g, model, ec, next_n, steps + 1u8)
+                let n: AeNode = g.nodes[nid];
+                let next_n: u16 = g.node_next[nid];
+                // Skip self-canceling `x ^ x` / `x - x` when the e-class already carries `AE_CONST(0)`
+                // so the zero-dependency constant always beats keeping `x` live.
+                let skip_self_zero: bool = has_zero && (n.kind == |tp|::AE_XOR || n.kind == |tp|::AE_SUB) && n.lhs > 0u16 && n.lhs == n.rhs;
+                match skip_self_zero {
+                    true -> flatten_class_list(g, ec_count, has_zero, next_n, steps + 1u8, flat_nodes, flat_to_ae_nid, write_pos),
+                    _ -> {
+                        flat_nodes[write_pos] = ae_node_to_record(n, ec_count);
+                        flat_to_ae_nid[write_pos] = nid as u16;
+                        flatten_class_list(g, ec_count, has_zero, next_n, steps + 1u8, flat_nodes, flat_to_ae_nid, write_pos + 1u64)
+                    }
+                }
             },
-            _ -> {}
+            _ -> write_pos
         }
     }
 
-    machine ec_cycles(
+    machine flatten_all_classes(
         g: @AeGraph,
-        ec_id: u16
-    ) -> u16 {
-        let idx: u64 = ec_id as u64;
-        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
-            true ->
-                match g.eclasses[idx].best_cycles >= 65000u16 {
-                    true -> 0u16,
-                    _ -> g.eclasses[idx].best_cycles
-                },
-            _ -> 0u16
-        }
-    }
-
-    machine ec_q4(
-        g: @AeGraph,
-        ec_id: u16
-    ) -> u16 {
-        let idx: u64 = ec_id as u64;
-        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
-            true ->
-                match g.eclasses[idx].best_throughput_q4 >= 65000u16 {
-                    true -> 0u16,
-                    _ -> g.eclasses[idx].best_throughput_q4
-                },
-            _ -> 0u16
-        }
-    }
-
-    machine ec_gpr_regs(
-        g: @AeGraph,
-        ec_id: u16
-    ) -> u8 {
-        let idx: u64 = ec_id as u64;
-        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
-            true ->
-                match g.eclasses[idx].best_gpr_regs == 255u8 {
-                    true -> 0u8,
-                    _ -> g.eclasses[idx].best_gpr_regs
-                },
-            _ -> 0u8
-        }
-    }
-
-    machine ec_vec_regs(
-        g: @AeGraph,
-        ec_id: u16
-    ) -> u8 {
-        let idx: u64 = ec_id as u64;
-        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
-            true ->
-                match g.eclasses[idx].best_vec_regs == 255u8 {
-                    true -> 0u8,
-                    _ -> g.eclasses[idx].best_vec_regs
-                },
-            _ -> 0u8
-        }
-    }
-
-    machine sat_add_u16(
-        a: u16,
-        b: u16
-    ) -> u16 {
-        let sum: u32 = (a as u32) + (b as u32);
-        match sum > 65000u32 {
-            true -> 65000u16,
-            _ -> sum as u16
-        }
-    }
-
-    machine max3_u8(
-        a: u8,
-        b: u8,
-        c: u8
-    ) -> u8 {
-        let m0: u8 = match a >= b {
-            true -> a,
-            _ -> b
-        };
-        match m0 >= c {
-            true -> m0,
-            _ -> c
-        }
-    }
-
-    machine is_better_dp(
-        total: u32,
-        cyc: u16,
-        q4: u16,
-        own_regs: u8,
-        rank: u8,
-        cur: AeEClass,
-        cur_rank: u8
-    ) -> bool {
-        transition {
-            total < cur.best_total_cost -> true,
-            total > cur.best_total_cost -> false,
-            cyc < cur.best_cycles -> true,
-            cyc > cur.best_cycles -> false,
-            q4 < cur.best_throughput_q4 -> true,
-            q4 > cur.best_throughput_q4 -> false,
-            own_regs < cur.best_regs -> true,
-            own_regs > cur.best_regs -> false,
-            _ -> (rank < cur_rank)
-        }
-    }
-
-    machine eval_one(
-        g: @mutable AeGraph,
-        model: |aec|::TargetCostModel,
-        ec: u64,
-        nid: u64
-    ) -> u16
-        requires ec < |tp|::AE_MAX_ECLASSES, nid < |tp|::AE_MAX_NODES
+        ec_count: u64,
+        cid: u64,
+        flat_nodes: @mutable [|dp|::ENodeRecord; 256],
+        flat_to_ae_nid: @mutable [u16; 256],
+        classes: @mutable [|dp|::EClassSpan; 128],
+        write_pos: u64
+    ) -> u64
+        requires ec_count < |tp|::AE_MAX_ECLASSES, cid <= ec_count, write_pos <= 256u64
+        terminates by ec_count - cid
     {
-        let n: AeNode = g.nodes[nid];
-        let op: |aec|::OpCost = |aec|::node_op_cost(model, n.kind, n.imm);
-        let is_leaf: bool = n.kind == |tp|::AE_OPAQUE || n.kind == |tp|::AE_CONST || n.kind == |aec|::AE_VEC_OPAQUE || n.kind == |aec|::AE_VEC_ZERO;
-
-        // Deduplicate child e-classes (up to 3 children) so shared subexpressions
-        // are counted once in cycles, throughput, and Ershov register demand.
-        let c0: u16 = match is_leaf {
-            true -> 0u16,
-            _ -> n.lhs
-        };
-        let c1_raw: u16 = match is_leaf {
-            true -> 0u16,
-            _ -> n.rhs
-        };
-        let c1: u16 = match c1_raw > 0u16 && c1_raw != c0 {
-            true -> c1_raw,
-            _ -> 0u16
-        };
-        let c2_raw: u16 = match is_leaf {
-            true -> 0u16,
-            _ -> n.aux
-        };
-        let c2: u16 = match c2_raw > 0u16 && c2_raw != c0 && c2_raw != c1 {
-            true -> c2_raw,
-            _ -> 0u16
-        };
-
-        let ar0: u8 = match c0 > 0u16 {
-            true -> 1u8,
-            _ -> 0u8
-        };
-        let ar1: u8 = match c1 > 0u16 {
-            true -> 1u8,
-            _ -> 0u8
-        };
-        let ar2: u8 = match c2 > 0u16 {
-            true -> 1u8,
-            _ -> 0u8
-        };
-        let arity: u8 = ar0 + ar1 + ar2;
-
-        // Pack active children contiguously for k-ary Ershov calculation.
-        let g0: u8 = match c0 > 0u16 {
-            true -> ec_gpr_regs(g, c0),
-            _ -> 0u8
-        };
-        let g1: u8 = match c1 > 0u16 {
-            true -> ec_gpr_regs(g, c1),
-            _ -> 0u8
-        };
-        let g2: u8 = match c2 > 0u16 {
-            true -> ec_gpr_regs(g, c2),
-            _ -> 0u8
-        };
-        let v0: u8 = match c0 > 0u16 {
-            true -> ec_vec_regs(g, c0),
-            _ -> 0u8
-        };
-        let v1: u8 = match c1 > 0u16 {
-            true -> ec_vec_regs(g, c1),
-            _ -> 0u8
-        };
-        let v2: u8 = match c2 > 0u16 {
-            true -> ec_vec_regs(g, c2),
-            _ -> 0u8
-        };
-
-        let reg_cls: u8 = |aec|::node_reg_class(n.kind);
-        let gpr_regs: u8 = match reg_cls == |aec|::REG_CLASS_GPR {
-            true -> |aec|::sethi_ullman_k3_regs(g0, g1, g2, arity),
-            _ -> max3_u8(g0, g1, g2)
-        };
-        let vec_regs: u8 = match reg_cls == |aec|::REG_CLASS_VEC128 {
-            true -> |aec|::sethi_ullman_k3_regs(v0, v1, v2, arity),
-            _ -> max3_u8(v0, v1, v2)
-        };
-        let own_regs: u8 = match reg_cls == |aec|::REG_CLASS_GPR {
-            true -> gpr_regs,
-            _ -> vec_regs
-        };
-
-        let cyc_children: u16 = sat_add_u16(
-            sat_add_u16(
-                match c0 > 0u16 {
-                    true -> ec_cycles(g, c0),
-                    _ -> 0u16
-                },
-                match c1 > 0u16 {
-                    true -> ec_cycles(g, c1),
-                    _ -> 0u16
-                }
-            ),
-            match c2 > 0u16 {
-                true -> ec_cycles(g, c2),
-                _ -> 0u16
-            }
-        );
-        let cyc: u16 = sat_add_u16(op.latency, cyc_children);
-
-        let q4_children: u16 = sat_add_u16(
-            sat_add_u16(
-                match c0 > 0u16 {
-                    true -> ec_q4(g, c0),
-                    _ -> 0u16
-                },
-                match c1 > 0u16 {
-                    true -> ec_q4(g, c1),
-                    _ -> 0u16
-                }
-            ),
-            match c2 > 0u16 {
-                true -> ec_q4(g, c2),
-                _ -> 0u16
-            }
-        );
-        let q4: u16 = sat_add_u16(op.recip_throughput_q4, q4_children);
-
-        let gpr_excess: u32 = match gpr_regs > model.target_reg_budget {
-            true -> (gpr_regs - model.target_reg_budget) as u32,
-            _ -> 0u32
-        };
-        let vec_excess: u32 = match vec_regs > model.target_vec_reg_budget {
-            true -> (vec_regs - model.target_vec_reg_budget) as u32,
-            _ -> 0u32
-        };
-        let spill_pen: u32 = gpr_excess * (model.spill_penalty_per_reg as u32) + vec_excess * (model.vec_spill_penalty_per_reg as u32);
-        let total: u32 = (cyc as u32) + spill_pen;
-
-        let cur: AeEClass = g.eclasses[ec];
-        let cur_bn: u64 = cur.best_node as u64;
-        let cur_rank: u8 = match cur_bn > 0 && cur_bn < |tp|::AE_MAX_NODES {
-            true -> |aec|::node_tie_rank(g.nodes[cur_bn].kind),
-            _ -> 255u8
-        };
-        let better: bool = is_better_dp(total, cyc, q4, own_regs, |aec|::node_tie_rank(n.kind), cur, cur_rank);
-        match better {
+        transition cid < ec_count {
             true -> {
-                g.eclasses[ec].best_node = nid as u16;
-                g.eclasses[ec].best_total_cost = total;
-                g.eclasses[ec].best_cycles = cyc;
-                g.eclasses[ec].best_throughput_q4 = q4;
-                g.eclasses[ec].best_regs = own_regs;
-                g.eclasses[ec].best_gpr_regs = gpr_regs;
-                g.eclasses[ec].best_vec_regs = vec_regs;
+                let ec: u64 = cid + 1u64;
+                let has_zero: bool = ec_has_const_zero(g, ec as u16);
+                let first: u16 = g.eclasses[ec].first_node;
+                let end_raw: u64 = flatten_class_list(g, ec_count, has_zero, first, 0u8, flat_nodes, flat_to_ae_nid, write_pos);
+                transition end_raw >= write_pos && end_raw <= 256u64 {
+                    true -> {
+                        let span_len: u64 = end_raw - write_pos;
+                        classes[cid] = |dp|::EClassSpan { nodes_start: write_pos as u32, nodes_len: span_len as u32 };
+                        flatten_all_classes(g, ec_count, cid + 1u64, flat_nodes, flat_to_ae_nid, classes, end_raw)
+                    },
+                    _ -> {
+                        classes[cid] = |dp|::EClassSpan { nodes_start: write_pos as u32, nodes_len: 0u32 };
+                        flatten_all_classes(g, ec_count, cid + 1u64, flat_nodes, flat_to_ae_nid, classes, write_pos)
+                    }
+                }
+            },
+            _ -> write_pos
+        }
+    }
+
+    machine init_placed(
+        placed: @mutable [bool; 128],
+        ec_count: u64,
+        i: u64
+    )
+        requires ec_count <= 128u64, i <= ec_count
+        terminates by ec_count - i
+    {
+        transition i < ec_count {
+            true -> {
+                placed[i] = false;
+                init_placed(placed, ec_count, i + 1u64)
             },
             _ -> {}
+        }
+    }
+
+    machine child_is_ready(
+        placed: @[bool; 128],
+        cid: u32,
+        ec_count: u64
+    ) -> bool
+        requires ec_count <= 128u64
+    {
+        let idx: u64 = cid as u64;
+        transition idx < ec_count {
+            true -> placed[idx],
+            _ -> true
+        }
+    }
+
+    machine node_children_ready(
+        node: |dp|::ENodeRecord,
+        placed: @[bool; 128],
+        ec_count: u64
+    ) -> bool
+        requires ec_count <= 128u64
+    {
+        transition node.arity {
+            0u8 -> true,
+            1u8 -> child_is_ready(placed, node.c0, ec_count),
+            2u8 -> child_is_ready(placed, node.c0, ec_count) && child_is_ready(placed, node.c1, ec_count),
+            _ -> child_is_ready(placed, node.c0, ec_count) && child_is_ready(placed, node.c1, ec_count) && child_is_ready(placed, node.c2, ec_count)
+        }
+    }
+
+    machine class_all_children_ready(
+        flat_nodes: @[|dp|::ENodeRecord; 256],
+        ni: u64,
+        n_end: u64,
+        placed: @[bool; 128],
+        ec_count: u64
+    ) -> bool
+        requires ec_count <= 128u64, ni <= n_end, n_end <= 256u64
+        terminates by n_end - ni
+    {
+        transition ni < n_end {
+            true ->
+                match node_children_ready(flat_nodes[ni], placed, ec_count) {
+                    true -> class_all_children_ready(flat_nodes, ni + 1u64, n_end, placed, ec_count),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine topo_pass(
+        classes: @[|dp|::EClassSpan; 128],
+        flat_nodes: @[|dp|::ENodeRecord; 256],
+        flat_n: u64,
+        ec_count: u64,
+        c: u64,
+        placed: @mutable [bool; 128],
+        topo: @mutable [u32; 128],
+        topo_len: u64
+    ) -> u64
+        requires ec_count <= 128u64, flat_n <= 256u64, c <= ec_count, topo_len <= ec_count
+        terminates by ec_count - c
+    {
+        transition c < ec_count {
+            true ->
+                match !placed[c] && topo_len < ec_count {
+                    true -> {
+                        let sp: |dp|::EClassSpan = classes[c];
+                        let s: u64 = sp.nodes_start as u64;
+                        let e: u64 = s + (sp.nodes_len as u64);
+                        let ready: bool = match s <= flat_n && e <= flat_n {
+                            true -> class_all_children_ready(flat_nodes, s, e, placed, ec_count),
+                            _ -> true
+                        };
+                        match ready {
+                            true -> {
+                                placed[c] = true;
+                                topo[topo_len] = c as u32;
+                                topo_pass(classes, flat_nodes, flat_n, ec_count, c + 1u64, placed, topo, topo_len + 1u64)
+                            },
+                            _ -> topo_pass(classes, flat_nodes, flat_n, ec_count, c + 1u64, placed, topo, topo_len)
+                        }
+                    },
+                    _ -> topo_pass(classes, flat_nodes, flat_n, ec_count, c + 1u64, placed, topo, topo_len)
+                },
+            _ -> topo_len
+        }
+    }
+
+    machine topo_rounds(
+        classes: @[|dp|::EClassSpan; 128],
+        flat_nodes: @[|dp|::ENodeRecord; 256],
+        flat_n: u64,
+        ec_count: u64,
+        round: u64,
+        placed: @mutable [bool; 128],
+        topo: @mutable [u32; 128],
+        topo_len: u64
+    ) -> u64
+        requires ec_count <= 128u64, flat_n <= 256u64, round <= ec_count, topo_len <= ec_count
+        terminates by ec_count - round
+    {
+        transition round < ec_count && topo_len < ec_count {
+            true -> {
+                let next_len: u64 = topo_pass(classes, flat_nodes, flat_n, ec_count, 0u64, placed, topo, topo_len);
+                transition next_len > topo_len && next_len <= ec_count {
+                    true -> topo_rounds(classes, flat_nodes, flat_n, ec_count, round + 1u64, placed, topo, next_len),
+                    _ -> topo_len
+                }
+            },
+            _ -> topo_len
+        }
+    }
+
+    machine topo_append_remaining(
+        ec_count: u64,
+        c: u64,
+        placed: @[bool; 128],
+        topo: @mutable [u32; 128],
+        topo_len: u64
+    ) -> u64
+        requires ec_count <= 128u64, c <= ec_count, topo_len <= ec_count
+        terminates by ec_count - c
+    {
+        transition c < ec_count {
+            true ->
+                match !placed[c] && topo_len < ec_count {
+                    true -> {
+                        topo[topo_len] = c as u32;
+                        topo_append_remaining(ec_count, c + 1u64, placed, topo, topo_len + 1u64)
+                    },
+                    _ -> topo_append_remaining(ec_count, c + 1u64, placed, topo, topo_len)
+                },
+            _ -> topo_len
+        }
+    }
+
+    machine contains_u32(
+        arr: @[u32; 128],
+        len: u64,
+        want: u32,
+        i: u64
+    ) -> bool
+        requires len <= 128u64, i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match arr[i] == want {
+                    true -> true,
+                    _ -> contains_u32(arr, len, want, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine convert_roots(
+        roots: @[u16],
+        ec_count: u64,
+        i: u64,
+        roots0: @mutable [u32; 128],
+        out_len: u64
+    ) -> u64
+        requires ec_count < |tp|::AE_MAX_ECLASSES, i <= roots.length, out_len <= 128u64
+        terminates by roots.length - i
+    {
+        transition i < roots.length && out_len < 128u64 {
+            true -> {
+                let raw: u64 = roots[i] as u64;
+                match raw > 0u64 && raw <= ec_count {
+                    true -> {
+                        let r0: u32 = (raw - 1u64) as u32;
+                        match contains_u32(roots0, out_len, r0, 0u64) {
+                            true -> convert_roots(roots, ec_count, i + 1u64, roots0, out_len),
+                            _ -> {
+                                roots0[out_len] = r0;
+                                convert_roots(roots, ec_count, i + 1u64, roots0, out_len + 1u64)
+                            }
+                        }
+                    },
+                    _ -> convert_roots(roots, ec_count, i + 1u64, roots0, out_len)
+                }
+            },
+            _ -> out_len
+        }
+    }
+
+    machine clamp_u32_u16(
+        v: u32
+    ) -> u16 {
+        match v > 65535u32 {
+            true -> 65535u16,
+            _ -> v as u16
+        }
+    }
+
+    machine clamp_u16_u8(
+        v: u16
+    ) -> u8 {
+        match v > 255u16 {
+            true -> 255u8,
+            _ -> v as u8
+        }
+    }
+
+    machine write_back_costs(
+        g: @mutable AeGraph,
+        costs: @[|dp|::ClassCost],
+        flat_to_ae_nid: @[u16; 256],
+        flat_n: u64,
+        ec_count: u64,
+        cid: u64
+    )
+        requires ec_count < |tp|::AE_MAX_ECLASSES, flat_n <= 256u64, cid <= ec_count, ec_count <= costs.length
+        terminates by ec_count - cid
+    {
+        transition cid < ec_count {
+            true -> {
+                let cc: |dp|::ClassCost = costs[cid];
+                let ec: u64 = cid + 1u64;
+                let bn_flat: u64 = cc.best_node as u64;
+                match cc.ready && bn_flat < flat_n {
+                    true -> {
+                        g.eclasses[ec].best_node = flat_to_ae_nid[bn_flat];
+                        g.eclasses[ec].best_total_cost = cc.total_cost;
+                        g.eclasses[ec].best_cycles = clamp_u32_u16(cc.cycle_cost);
+                        g.eclasses[ec].best_throughput_q4 = clamp_u32_u16(cc.throughput_q4);
+                        g.eclasses[ec].best_regs = clamp_u16_u8(cc.regs_needed);
+                        g.eclasses[ec].best_gpr_regs = clamp_u16_u8(cc.gpr_regs_needed);
+                        g.eclasses[ec].best_vec_regs = clamp_u16_u8(cc.vec_regs_needed);
+                    },
+                    _ -> {}
+                };
+                write_back_costs(g, costs, flat_to_ae_nid, flat_n, ec_count, cid + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine run_dp(
+        g: @mutable AeGraph,
+        model: |cm|::TargetCostModel,
+        roots: @[u16],
+        ec_count: u64
+    ) -> bool
+        requires ec_count > 0u64, ec_count < |tp|::AE_MAX_ECLASSES
+    {
+        mutable flat_nodes: [|dp|::ENodeRecord; 256];
+        mutable flat_to_ae_nid: [u16; 256];
+        mutable classes: [|dp|::EClassSpan; 128];
+        mutable topo: [u32; 128];
+        mutable placed: [bool; 128];
+        mutable tree: [|dp|::ClassCost; 128];
+        mutable proposal: [|dp|::ClassCost; 128];
+        mutable marks: [|dp|::ForestClass; 128];
+        mutable shared: [u64; 128];
+        mutable roots0: [u32; 128];
+
+        let flat_n_raw: u64 = flatten_all_classes(g, ec_count, 0u64, @mutable flat_nodes, @mutable flat_to_ae_nid, @mutable classes, 0u64);
+        let flat_n: u64 = match flat_n_raw <= 256u64 {
+            true -> flat_n_raw,
+            _ -> 256u64
         };
-        g.node_next[nid]
+
+        init_placed(@mutable placed, ec_count, 0u64);
+        let tl0_raw: u64 = topo_rounds(@classes, @flat_nodes, flat_n, ec_count, 0u64, @mutable placed, @mutable topo, 0u64);
+        let tl0: u64 = match tl0_raw <= ec_count {
+            true -> tl0_raw,
+            _ -> ec_count
+        };
+        let tl1_raw: u64 = topo_append_remaining(ec_count, 0u64, @placed, @mutable topo, tl0);
+        let topo_len: u64 = match tl1_raw <= ec_count {
+            true -> tl1_raw,
+            _ -> ec_count
+        };
+
+        let r0_raw: u64 = convert_roots(roots, ec_count, 0u64, @mutable roots0, 0u64);
+        let r0_len: u64 = match r0_raw <= 128u64 {
+            true -> r0_raw,
+            _ -> 128u64
+        };
+
+        let chose_dag: bool = |dp|::solve_dp_roots(
+            @topo[0u64..topo_len],
+            @classes[0u64..ec_count],
+            @flat_nodes[0u64..flat_n],
+            @roots0[0u64..r0_len],
+            model,
+            @mutable tree[0u64..ec_count],
+            @mutable proposal[0u64..ec_count],
+            @mutable marks[0u64..ec_count],
+            @mutable shared[0u64..ec_count]
+        );
+        match chose_dag {
+            true -> write_back_costs(g, @proposal[0u64..ec_count], @flat_to_ae_nid, flat_n, ec_count, 0u64),
+            _ -> write_back_costs(g, @tree[0u64..ec_count], @flat_to_ae_nid, flat_n, ec_count, 0u64)
+        };
+        chose_dag
     }
 }
 
@@ -855,7 +1082,7 @@ public machine optimize_aegraph_dp_with_ranges(
     }
 }
 
-// Core per-block AeGraph ingest + saturate + dual GPR/Vec128 Sethi-Ullman DP + materialize + reorder.
+// Core per-block AeGraph ingest + saturate + multi-root dual GPR/Vec128 Sethi-Ullman DP + materialize + reorder.
 machine ae_opt_block_core(
     ir: @mutable |psi|::TerminalMachine,
     caps: |tp|::SelectTargetCaps,
@@ -867,9 +1094,211 @@ machine ae_opt_block_core(
     requires start_i <= |psi|::MAX_INSTS
 {
     ingest_block(ir, caps, g, start_i, end_excl);
-    sethi_ullman_solve(g, caps);
+    mutable roots_buf: [u16; 128];
+    let rn_raw: u64 = collect_block_roots(ir, g, start_i, end_excl, @mutable roots_buf);
+    let rn: u64 = match rn_raw <= 128u64 {
+        true -> rn_raw,
+        _ -> 128u64
+    };
+    _ = sethi_ullman_solve_roots(g, caps, @roots_buf[0u64..rn]);
     let acc1: AeDpResult = apply_extracted(ir, g, start_i, end_excl, acc);
     reorder_block_su(ir, g, start_i, end_excl, acc1)
+
+    // Collect 1-based root e-classes for multi-root DAG/forest extraction:
+    // an e-class is a root if its value is read by any non-ingested instruction
+    // (terminator, store, call, or instruction outside `[start_i .. end_excl)`)
+    // or if it is a sink e-class produced in this block with no ingested consumer.
+    machine collect_block_roots(
+        ir: @|psi|::TerminalMachine,
+        g: @AeGraph,
+        start_i: u64,
+        end_excl: u64,
+        roots_buf: @mutable [u16; 128]
+    ) -> u64 {
+        mutable is_root: [bool; 128];
+        mutable has_parent: [bool; 128];
+        init_flags(@mutable is_root, @mutable has_parent, 0u64);
+        mark_node_parents(g, @mutable has_parent, 1u64);
+        mark_external_uses(ir, g, start_i, end_excl, @mutable is_root, 1u64);
+        gather_roots(g, @is_root, @has_parent, roots_buf, 1u64, 0u64)
+    }
+
+    machine init_flags(
+        is_root: @mutable [bool; 128],
+        has_parent: @mutable [bool; 128],
+        i: u64
+    )
+        requires i <= 128u64
+        terminates by (128u64 - i)
+    {
+        transition i < 128u64 {
+            true -> {
+                is_root[i] = false;
+                has_parent[i] = false;
+                init_flags(is_root, has_parent, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_ec_flag(
+        g: @AeGraph,
+        flags: @mutable [bool; 128],
+        ec_id: u16
+    ) {
+        let ec: u64 = ec_id as u64;
+        transition ec > 0u64 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+            true -> {
+                flags[ec] = true;
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_val_root(
+        g: @AeGraph,
+        is_root: @mutable [bool; 128],
+        vid: u64
+    ) {
+        transition vid > 0u64 && vid < 1024u64 {
+            true -> {
+                mark_ec_flag(g, is_root, g.val_to_ec[vid]);
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_node_parents(
+        g: @AeGraph,
+        has_parent: @mutable [bool; 128],
+        nid: u64
+    )
+        requires nid <= |tp|::AE_MAX_NODES
+        terminates by (|tp|::AE_MAX_NODES - nid)
+    {
+        transition nid <= g.node_count && nid < |tp|::AE_MAX_NODES {
+            true -> {
+                let n: AeNode = g.nodes[nid];
+                let is_leaf: bool = n.kind == |tp|::AE_OPAQUE || n.kind == |tp|::AE_CONST || n.kind == |aec|::AE_VEC_OPAQUE || n.kind == |aec|::AE_VEC_ZERO;
+                match !is_leaf {
+                    true -> {
+                        mark_ec_flag(g, has_parent, n.lhs);
+                        mark_ec_flag(g, has_parent, n.rhs);
+                        mark_ec_flag(g, has_parent, n.aux);
+                    },
+                    _ -> {}
+                };
+                mark_node_parents(g, has_parent, nid + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_ops_vals(
+        g: @AeGraph,
+        is_root: @mutable [bool; 128],
+        ops: |intr|::InstOperands,
+        k: u8
+    )
+        requires k <= 4u8
+        terminates by (4u8 - k)
+    {
+        transition k < ops.val_count && k < 4u8 {
+            true -> {
+                mark_val_root(g, is_root, ops.vals[k as u64] as u64);
+                mark_ops_vals(g, is_root, ops, k + 1u8)
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_call_args_vals(
+        ir: @|psi|::TerminalMachine,
+        g: @AeGraph,
+        is_root: @mutable [bool; 128],
+        first: u64,
+        cnt: u64,
+        off: u64
+    )
+        requires first <= 65535u64, off <= |psi|::MAX_CALL_ARGS
+        terminates by (|psi|::MAX_CALL_ARGS - off)
+    {
+        transition off < cnt && off < |psi|::MAX_CALL_ARGS {
+            true -> {
+                let idx: u64 = first + off;
+                match idx > 0u64 && idx < |psi|::MAX_CALL_ARGS {
+                    true -> mark_val_root(g, is_root, ir.call_args[idx]),
+                    _ -> {}
+                };
+                mark_call_args_vals(ir, g, is_root, first, cnt, off + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_external_uses(
+        ir: @|psi|::TerminalMachine,
+        g: @AeGraph,
+        start_i: u64,
+        end_excl: u64,
+        is_root: @mutable [bool; 128],
+        i: u64
+    )
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                match !erased {
+                    true -> {
+                        let ins: |psi|::Inst = ir.insts[i];
+                        let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+                        let dst_ec: u64 = match ins.dst > 0 && ins.dst < 1024 {
+                            true -> g.val_to_ec[ins.dst] as u64,
+                            _ -> 0u64
+                        };
+                        let is_ingested: bool = ops.defines_val && i >= start_i && i < end_excl && dst_ec > 0u64 && dst_ec <= g.eclass_count && dst_ec < |tp|::AE_MAX_ECLASSES
+                            && (g.eclasses[dst_ec].orig_inst as u64) == i;
+                        match !is_ingested {
+                            true -> {
+                                mark_ops_vals(g, is_root, ops, 0u8);
+                                mark_call_args_vals(ir, g, is_root, ops.call_args_first as u64, ops.call_args_count as u64, 0u64);
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                mark_external_uses(ir, g, start_i, end_excl, is_root, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine gather_roots(
+        g: @AeGraph,
+        is_root: @[bool; 128],
+        has_parent: @[bool; 128],
+        roots_buf: @mutable [u16; 128],
+        ec: u64,
+        out_len: u64
+    ) -> u64
+        requires ec <= |tp|::AE_MAX_ECLASSES, out_len <= 128u64
+        terminates by (|tp|::AE_MAX_ECLASSES - ec)
+    {
+        transition ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES && out_len < 128u64 {
+            true ->
+                match is_root[ec] || (!has_parent[ec] && g.eclasses[ec].orig_inst > 0u16) {
+                    true -> {
+                        roots_buf[out_len] = ec as u16;
+                        gather_roots(g, is_root, has_parent, roots_buf, ec + 1u64, out_len + 1u64)
+                    },
+                    _ -> gather_roots(g, is_root, has_parent, roots_buf, ec + 1u64, out_len)
+                },
+            _ -> out_len
+        }
+    }
 
     // Ingest pure scalar, select, and 128-bit SIMD ops of one block into `AeGraph`.
     machine ingest_block(
