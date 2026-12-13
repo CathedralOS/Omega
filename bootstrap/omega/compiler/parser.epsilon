@@ -1868,14 +1868,29 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine const_root(is_public: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "const") {
-            1 -> begin_const(is_public)
+            1 -> reserve_constant(is_public, 0, 0)
             _ -> other_identifier_root(is_public)
         }
     }
-    machine begin_const(is_public: i32) {
-        transition (self.root_count < 4096) && (self.const_count < 4096) {
-            true -> begin_const_bounded(is_public)
+    // A const or mathematical let consumes one root in this file. Only
+    // Build lookup retains their declarations across root-list resets.
+    machine reserve_constant(is_public: i32, mathematical: i32, boundary_flag: i32) {
+        transition self.root_count < 4096 {
+            true -> constant_pool(is_public, mathematical, boundary_flag)
             _ -> roots_full()
+        }
+    }
+    machine constant_pool(is_public: i32, mathematical: i32, boundary_flag: i32) {
+        let limit: i32 = 4096 + (self.build_type_pool_active == 1) * 4096;
+        transition self.const_count < limit {
+            true -> constant_kind(is_public, mathematical, boundary_flag)
+            _ -> resource_failure(OmegaParserResource::Roots, limit, self.const_count + 1)
+        }
+    }
+    machine constant_kind(is_public: i32, mathematical: i32, boundary_flag: i32) {
+        transition mathematical {
+            0 -> begin_const_bounded(is_public)
+            _ -> begin_mathematical_let_bounded(is_public, boundary_flag)
         }
     }
     machine begin_const_bounded(is_public: i32) {
@@ -1967,10 +1982,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> begin_mathematical_let(0, 0) }
     }
     machine begin_mathematical_let(is_public: i32, is_boundary: i32) {
-        transition (self.root_count < 4096) && (self.const_count < 4096) {
-            true -> begin_mathematical_let_bounded(is_public, is_boundary)
-            _ -> roots_full()
-        }
+        transition true { true -> reserve_constant(is_public, 1, is_boundary) }
     }
     machine begin_mathematical_let_bounded(is_public: i32, is_boundary: i32) {
         self.consts[self.const_count].is_public = is_public;
