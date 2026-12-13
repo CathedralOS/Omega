@@ -1,0 +1,10 @@
+data Mode [copy] { case Build; case Host; }
+
+machine choose(mode: Mode) -> u8 {
+    match {
+        mode in Mode::Unknown -> 42,
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { choose(Mode::Host) }

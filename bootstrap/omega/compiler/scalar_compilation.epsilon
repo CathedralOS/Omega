@@ -50,6 +50,7 @@ data OmegaCheckedValueKind {
     case ExactSubtraction;
     case ExactSignedArithmetic;
     case NullarySumComparison;
+    case CaseMembership;
     case MatchExpr;
     case CaseMatch;
     case CaseArmBody;
@@ -1645,6 +1646,7 @@ machine OmegaScalarCompiler::expression_type(
         OmegaExpressionKind::CaseMatch -> match_type(row)
         OmegaExpressionKind::Match -> match_type(row)
         OmegaExpressionKind::MatchPatternTest -> return 1
+        OmegaExpressionKind::Membership -> return 1
         _ -> return -1
     }
     machine case_arm_type(row: OmegaExpressionSyntax) {
@@ -1966,8 +1968,43 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Match -> match_expr(row)
         OmegaExpressionKind::JoinedMatchValue -> joined_match_value(row)
         OmegaExpressionKind::MatchPatternTest -> match_pattern_test(row)
+        OmegaExpressionKind::Membership -> case_membership(row)
         _ -> constant()
     }
+    }
+    // Only a simple case on a payload-free copy sum is a runtime tag
+    // test here. A domain application needs its own predicate evidence.
+    machine case_membership(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 2) && (row.payload5 == 0) {
+            true -> membership_owner(row, self.qualified_case_type(source, row.payload1, row.payload2))
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine membership_owner(row: OmegaExpressionSyntax, kind: i32) {
+        transition (kind >= 100000) && (self.payload_free_sum(kind - 100000) == 1) &&
+            (self.type_copy(source, kind) == 1) {
+            true -> membership_subject(row, kind, self.expression_type(source, owner, state_index, before, row.payload0))
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine membership_subject(row: OmegaExpressionSyntax, kind: i32, subject: i32) {
+        transition (expected == 1) && (kind == subject) {
+            true -> membership_check(row, kind)
+            _ -> rejected(row.payload3)
+        }
+    }
+    machine membership_check(row: OmegaExpressionSyntax, kind: i32) {
+        transition self.check_value(source, owner, state_index, before, row.payload0, kind) {
+            1 -> membership_case(kind - 100000, self.parser.members[row.payload1 + 1])
+            _ -> return 0
+        }
+    }
+    machine membership_case(declaration: i32, name: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_case(source, declaration, name.start, name.end);
+        transition slot >= 0 {
+            true -> retain(OmegaCheckedValueKind::CaseMembership, slot - self.parser.data_items[declaration].first_case)
+            _ -> rejected(name.start)
+        }
     }
     machine match_pattern_test(row: OmegaExpressionSyntax) {
         transition expected == 1 {
@@ -3983,6 +4020,8 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
             self.value_payloads[expression], self.wide_literal_highs[expression])
         OmegaCheckedValueKind::NegativeI32Literal -> return self.tape.emit_imm(0, self.value_payloads[expression], -1)
         OmegaCheckedValueKind::NullaryCase -> return self.emit_case_value(expression)
+        OmegaCheckedValueKind::CaseMembership -> return self.emit_case_membership(
+            self.parser.expressions[expression].payload0, self.value_payloads[expression])
         OmegaCheckedValueKind::CaseLiteral -> return self.emit_record_literal(expression)
         OmegaCheckedValueKind::Call -> call(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::BooleanBinary -> return self.emit_boolean_binary(expression,
@@ -4165,6 +4204,14 @@ machine OmegaScalarCompiler::emit_nullary_sum_comparison(
             OmegaBinaryOperatorKind::NotEqual -> return self.emit_comparison_result(16, 0, 2, 0)
             _ -> return self.tape.fail_internal(expression)
         }
+    }
+}
+
+machine OmegaScalarCompiler::emit_case_membership(@mutable self, subject: i32, ordinal: i32) -> i32 {
+    transition (self.emit_value(subject) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) && (self.tape.emit_imm(2, ordinal, 0) == 1) {
+        true -> return self.emit_comparison_result(16, 0, 2, 1)
+        _ -> return 0
     }
 }
 
