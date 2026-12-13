@@ -137,8 +137,14 @@ public const OP_RET: u8 = 20;
 
 public const REG_FP: u8 = 254;
 public const REG_SP: u8 = 253;
-// The entry initializes this register once. Calls share it with their caller.
+// Alpha clears all registers on startup. Registers 0..4 are scratch.
+// Reserve 250 for zero and 251 for one. Register 252 holds the word size.
+// Each further word multiple through 128 has its own register of that
+// number. No code in the callee or its caller modifies these registers.
+const REG_ZERO: u8 = 250;
+const REG_ONE: u8 = 251;
 public const REG_WORD: u8 = 252;
+const LAST_OFFSET: u64 = 128;
 
 public data CompilerState {
     pkt: [u8; 262144];
@@ -240,6 +246,8 @@ public data CompilerState {
     last_record: u64;
     last_origin: u64;
     last_explicit: u8;
+    need_one: u8;
+    need_offset: [u8; 17];
 }
 
 // --- Error & buffer primitives ---
@@ -416,9 +424,92 @@ public machine emit_imm(
     reg: u8,
     val: u64
 ) {
+    transition {
+        val == 0 -> emit_rr(st, OP_MOV, reg, REG_ZERO),
+        val == 1 -> {
+            st.need_one = 1;
+            emit_rr(st, OP_MOV, reg, REG_ONE)
+        },
+        _ -> emit_literal(st, reg, val)
+    }
+}
+
+machine emit_literal(
+    st: @mutable CompilerState,
+    reg: u8,
+    val: u64
+) {
     emit_u8(st, OP_IMM);
     emit_u8(st, reg);
     emit_u64(st, val);
+}
+
+// Only aligned offsets name registers. Large frames and record fields
+// still use the full word, including offsets outside the register file.
+public machine emit_offset(
+    st: @mutable CompilerState,
+    operation: u8,
+    destination: u8,
+    offset: u64
+) {
+    transition {
+        offset == 0 -> {},
+        offset == 8 -> emit_rr(st, operation, destination, REG_WORD),
+        offset >= 16 && offset <= LAST_OFFSET && offset % 8 == 0 -> {
+            st.need_offset[offset / 8] = 1;
+            emit_rr(st, operation, destination, offset as u8)
+        },
+        _ -> {
+            emit_literal(st, 4, offset);
+            emit_rr(st, operation, destination, 4)
+        }
+    }
+}
+
+// The entry call can target this initialization block and jump on to
+// the chosen machine. Avoid the block entirely if nothing needs it.
+public machine patch_entry(
+    st: @mutable CompilerState,
+    position: u64,
+    entry: u64
+) {
+    let start: u64 = st.out_len;
+    match st.need_one == 1 {
+        true -> {
+            emit_literal(st, REG_ONE, 1);
+        },
+        _ -> {}
+    };
+    emit_offsets(st, 2);
+    transition start == st.out_len {
+        true -> patch_u64(st, position, entry),
+        _ -> {
+            patch_u64(st, position, start);
+            _ = emit_jmp(st, entry);
+        }
+    }
+}
+
+machine emit_offsets(
+    st: @mutable CompilerState,
+    words: u64
+)
+    requires words <= 17
+    terminates by 17 - words
+{
+    transition words < 17 {
+        true -> {
+            match st.need_offset[words] == 1 {
+                true -> {
+                    let offset: u64 = words * 8;
+                    emit_literal(st, offset as u8, offset);
+                },
+                _ -> {}
+            };
+            emit_offsets(st, words + 1)
+        },
+        _ -> {}
+    }
 }
 
 public machine emit_rr(
@@ -511,13 +602,7 @@ public machine emit_slot_addr(
     off: u64
 ) {
     emit_rr(st, OP_MOV, dst, REG_FP);
-    match off > 0 {
-        true -> {
-            emit_imm(st, 4, off);
-            emit_rr(st, OP_ADD, dst, 4);
-        },
-        _ -> {}
-    };
+    emit_offset(st, OP_ADD, dst, off);
 }
 
 public machine emit_struct_base(
@@ -2863,13 +2948,11 @@ machine emit_checked_call(
                 },
                 _ -> {
                     let fsz: u64 = st.frame_size;
-                    emit_imm(st, 4, fsz);
-                    emit_rr(st, OP_ADD, REG_FP, 4);
+                    emit_offset(st, OP_ADD, REG_FP, fsz);
                     emit_pop_args(st, argc);
                     let patch: u64 = emit_call(st, 0);
                     add_fixup(st, patch, fn_idx);
-                    emit_imm(st, 4, fsz);
-                    emit_rr(st, OP_SUB, REG_FP, 4);
+                    emit_offset(st, OP_SUB, REG_FP, fsz);
                     match is_tail == 1 {
                         true -> {
                             emit_u8(st, OP_RET);
