@@ -22,8 +22,8 @@ public data DenseIdTableTestBuffers {
     composite_entries: [|composite_table|::SortedCompositeEntry; 8];
     rebuilt_entries: [|composite_table|::SortedCompositeEntry; 8];
     tiny_composite_entries: [|composite_table|::SortedCompositeEntry; 1];
-    unique_values: [u64; 6];
-    tiny_unique_values: [u64; 1];
+    coordinate_slots: [|composite_table|::OpenCoordinateSlot; 8];
+    tiny_coordinate_slots: [|composite_table|::OpenCoordinateSlot; 1];
 }
 
 public data DenseIdTableTestFunction = machine(test_buffers: @mutable DenseIdTableTestBuffers) crashes? Trap;
@@ -48,8 +48,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -469,44 +468,45 @@ public machine test_sorted_composite_map_ordering_last_wins_and_unique_u64(
     require_true(removed.header.entry_count == 1u64);
     require_true(|composite_table|::sorted_composite_map_is_strictly_ascending(removed.header, @test_buffers.composite_entries[..]));
 
-    // Positive: `insert_unique_sorted_u64` monotonic fast path, middle binary insert, and duplicate rejection.
-    mutable unique_count: u64 = 0u64;
-    let first_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
-        @mutable test_buffers.unique_values[..],
-        unique_count,
-        10u64
+    // Positive: `open_coordinate_set_insert` out-of-order inserts, probe collisions, and duplicate rejection.
+    |composite_table|::open_coordinate_set_clear(@mutable test_buffers.coordinate_slots[..]);
+    mutable coordinate_count: u64 = 0u64;
+    let coord_a: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 10u64, secondary: 1u64 };
+    let coord_b: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 30u64, secondary: 2u64 };
+    let coord_c: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 20u64, secondary: 3u64 };
+    let first_coord: |composite_table|::OpenCoordinateInsertResult = |composite_table|::open_coordinate_set_insert(
+        @mutable test_buffers.coordinate_slots[..],
+        coordinate_count,
+        coord_a
     );
-    require_true(first_unique.status == |map_table|::TABLE_STATUS_SUCCESS && first_unique.was_absent);
-    unique_count = first_unique.entry_count;
+    require_true(first_coord.status == |map_table|::TABLE_STATUS_SUCCESS && first_coord.was_absent);
+    coordinate_count = first_coord.entry_count;
 
-    let tail_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
-        @mutable test_buffers.unique_values[..],
-        unique_count,
-        30u64
+    let second_coord: |composite_table|::OpenCoordinateInsertResult = |composite_table|::open_coordinate_set_insert(
+        @mutable test_buffers.coordinate_slots[..],
+        coordinate_count,
+        coord_b
     );
-    require_true(tail_unique.status == |map_table|::TABLE_STATUS_SUCCESS && tail_unique.was_absent);
-    unique_count = tail_unique.entry_count;
+    require_true(second_coord.status == |map_table|::TABLE_STATUS_SUCCESS && second_coord.was_absent);
+    coordinate_count = second_coord.entry_count;
 
-    let middle_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
-        @mutable test_buffers.unique_values[..],
-        unique_count,
-        20u64
+    let third_coord: |composite_table|::OpenCoordinateInsertResult = |composite_table|::open_coordinate_set_insert(
+        @mutable test_buffers.coordinate_slots[..],
+        coordinate_count,
+        coord_c
     );
-    require_true(middle_unique.status == |map_table|::TABLE_STATUS_SUCCESS && middle_unique.was_absent);
-    unique_count = middle_unique.entry_count;
+    require_true(third_coord.status == |map_table|::TABLE_STATUS_SUCCESS && third_coord.was_absent);
+    coordinate_count = third_coord.entry_count;
 
-    let duplicate_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
-        @mutable test_buffers.unique_values[..],
-        unique_count,
-        20u64
+    let duplicate_coord: |composite_table|::OpenCoordinateInsertResult = |composite_table|::open_coordinate_set_insert(
+        @mutable test_buffers.coordinate_slots[..],
+        coordinate_count,
+        coord_c
     );
-    require_true(duplicate_unique.status == |map_table|::TABLE_STATUS_SUCCESS && !duplicate_unique.was_absent);
-    require_true(duplicate_unique.entry_count == 3u64);
-    require_true(test_buffers.unique_values[0u64] == 10u64);
-    require_true(test_buffers.unique_values[1u64] == 20u64);
-    require_true(test_buffers.unique_values[2u64] == 30u64);
+    require_true(duplicate_coord.status == |map_table|::TABLE_STATUS_SUCCESS && !duplicate_coord.was_absent);
+    require_true(duplicate_coord.entry_count == 3u64);
 
-    // Negative twins: capacity exceeded on insert, from_unsorted, and insert_unique_sorted_u64.
+    // Negative twins: capacity exceeded on insert, from_unsorted, and open_coordinate_set_insert.
     let tiny_from_unsorted: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_from_unsorted(
         @unsorted_source[..],
         3u64,
@@ -514,18 +514,19 @@ public machine test_sorted_composite_map_ordering_last_wins_and_unique_u64(
     );
     require_true(tiny_from_unsorted.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
 
-    let tiny_unique_first: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
-        @mutable test_buffers.tiny_unique_values[..],
+    |composite_table|::open_coordinate_set_clear(@mutable test_buffers.tiny_coordinate_slots[..]);
+    let tiny_coord_first: |composite_table|::OpenCoordinateInsertResult = |composite_table|::open_coordinate_set_insert(
+        @mutable test_buffers.tiny_coordinate_slots[..],
         0u64,
-        5u64
+        coord_a
     );
-    require_true(tiny_unique_first.status == |map_table|::TABLE_STATUS_SUCCESS);
-    let tiny_unique_overflow: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
-        @mutable test_buffers.tiny_unique_values[..],
+    require_true(tiny_coord_first.status == |map_table|::TABLE_STATUS_SUCCESS && tiny_coord_first.was_absent);
+    let tiny_coord_overflow: |composite_table|::OpenCoordinateInsertResult = |composite_table|::open_coordinate_set_insert(
+        @mutable test_buffers.tiny_coordinate_slots[..],
         1u64,
-        9u64
+        coord_b
     );
-    require_true(tiny_unique_overflow.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+    require_true(tiny_coord_overflow.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
 
     // Negative twin: invalid header count > backing slice length fails closed.
     let invalid_header: |composite_table|::SortedCompositeMapHeader = |composite_table|::SortedCompositeMapHeader { entry_count: 99u64 };

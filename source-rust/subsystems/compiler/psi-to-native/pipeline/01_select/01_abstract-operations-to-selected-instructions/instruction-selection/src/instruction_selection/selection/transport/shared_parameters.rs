@@ -103,7 +103,7 @@ pub(crate) fn share(
     let mut dominators: Option<Dominators> = None;
 
     // 1. Promote function-invariant `Address` block parameters directly to registers.
-    let mut promote_groups: Vec<(InvariantSource, Vec<usize>)> = Vec::new();
+    let mut promote_pairs: Vec<(InvariantSource, usize)> = Vec::new();
     let mut promoted_slots = vec![false; analysis.slots.len()];
     for (slot_idx, slot) in analysis.slots.iter().enumerate() {
         if !slot.address_promotable {
@@ -112,14 +112,24 @@ pub(crate) fn share(
         let Lattice::Single(Root::Invariant(inv)) = roots[slot_idx] else {
             continue;
         };
-        match promote_groups.binary_search_by_key(&inv, |(key, _)| *key) {
-            Ok(group_index) => promote_groups[group_index].1.push(slot_idx),
-            Err(insert_index) => promote_groups.insert(insert_index, (inv, vec![slot_idx])),
-        }
+        promote_pairs.push((inv, slot_idx));
         promoted_slots[slot_idx] = true;
     }
 
-    if !promote_groups.is_empty() {
+    if !promote_pairs.is_empty() {
+        if promote_pairs.len() > 1 && !promote_pairs.is_sorted() {
+            promote_pairs.sort_unstable();
+        }
+        let mut promote_groups: Vec<(InvariantSource, Vec<usize>)> = Vec::new();
+        for (inv, slot_idx) in promote_pairs {
+            if let Some(group) = promote_groups.last_mut()
+                && group.0 == inv
+            {
+                group.1.push(slot_idx);
+            } else {
+                promote_groups.push((inv, vec![slot_idx]));
+            }
+        }
         apply_address_promotions(
             function_index,
             function,

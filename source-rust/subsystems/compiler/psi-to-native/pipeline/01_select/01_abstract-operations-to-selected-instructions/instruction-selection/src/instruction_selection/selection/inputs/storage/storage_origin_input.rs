@@ -78,23 +78,12 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
 #[derive(Default)]
 struct OriginInventory {
     coordinates: Vec<terminal_psi::StructuralArgument>,
-    dependencies: Vec<(usize, usize)>,
+    dependencies: Vec<(usize, usize, bool)>,
     active: Vec<usize>,
     origins: Vec<usize>,
     storage_origins: Vec<usize>,
     unknown_storage: Vec<usize>,
     scalar_widths: Vec<(usize, u32)>,
-    scalar_width_edges: Vec<usize>,
-}
-
-fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) {
-    if values.last().is_none_or(|last| *last < value) {
-        values.push(value);
-        return;
-    }
-    if let Err(index) = values.binary_search(&value) {
-        values.insert(index, value);
-    }
 }
 
 impl OriginInventory {
@@ -104,7 +93,7 @@ impl OriginInventory {
         });
         let index = previous.unwrap_or(self.coordinates.len());
         if let Some(parent) = self.active.last() {
-            self.dependencies.push((*parent, index));
+            self.dependencies.push((*parent, index, false));
         }
         if previous.is_some() {
             return false;
@@ -157,7 +146,7 @@ impl OriginInventory {
         if !self.dependencies.is_empty() && !worklist.is_empty() {
             // Reverse CSR (`child -> parents`) for O(V + E) backward reachability.
             let mut rev_counts = vec![0usize; node_count];
-            for &(_, child) in &self.dependencies {
+            for &(_, child, _) in &self.dependencies {
                 rev_counts[child] += 1;
             }
             let mut rev_offsets = Vec::with_capacity(node_count + 1);
@@ -170,7 +159,7 @@ impl OriginInventory {
                 rev_offsets.push(running);
             }
             let mut rev_parents = vec![0usize; self.dependencies.len()];
-            for &(parent, child) in &self.dependencies {
+            for &(parent, child, _) in &self.dependencies {
                 let write_pos = rev_cursors[child];
                 rev_parents[write_pos] = parent;
                 rev_cursors[child] = write_pos + 1;
@@ -226,13 +215,8 @@ pub(crate) fn scalar_storage_origins(
     }
 
     let mut fwd_counts = vec![0usize; node_count];
-    let mut width_edge_cursor = 0usize;
-    let width_edges = inventory.scalar_width_edges.as_slice();
-    for (edge_index, &(parent, _)) in inventory.dependencies.iter().enumerate() {
-        while width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] < edge_index {
-            width_edge_cursor += 1;
-        }
-        if width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] == edge_index {
+    for &(parent, _, is_scalar_width_edge) in &inventory.dependencies {
+        if is_scalar_width_edge {
             continue;
         }
         fwd_counts[parent] += 1;
@@ -247,12 +231,8 @@ pub(crate) fn scalar_storage_origins(
         fwd_offsets.push(running);
     }
     let mut fwd_children = vec![0usize; running];
-    width_edge_cursor = 0;
-    for (edge_index, &(parent, child)) in inventory.dependencies.iter().enumerate() {
-        while width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] < edge_index {
-            width_edge_cursor += 1;
-        }
-        if width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] == edge_index {
+    for &(parent, child, is_scalar_width_edge) in &inventory.dependencies {
+        if is_scalar_width_edge {
             continue;
         }
         let write_pos = fwd_cursors[parent];
@@ -323,6 +303,10 @@ pub(crate) fn resolve_memory_origins(
             collect_calls(&mut geometry, &coordinate, &mut visited, &mut producers)?;
         }
         visited.validate()?;
+        if producers.len() > 1 && !producers.windows(2).all(|pair| pair[0] < pair[1]) {
+            producers.sort_unstable();
+            producers.dedup();
+        }
         resolve_returned_views(access, index, &producers, &mut additional_reads);
     }
     insert_additional_reads(accesses, additional_reads);
@@ -707,7 +691,7 @@ fn collect_calls(
                                 &coordinate.path,
                             )?;
                         } else {
-                            insert_unique_sorted(calls, (producer, place));
+                            calls.push((producer, place));
                             if !coordinate.path.is_empty() {
                                 for origin in &call.descriptor_origins {
                                     if let legalized_operations::LegalizedDescriptorOrigin::Argument {
@@ -871,15 +855,14 @@ fn collect_calls(
                     )?;
                     collect_calls(geometry, &backing, visited, calls)?;
                     if let Some(width) = known_width {
-                        if visited
-                            .dependencies
-                            .get(backing_edge)
-                            .is_none_or(|(parent, _)| *parent != owner)
-                        {
+                        let Some(edge) = visited.dependencies.get_mut(backing_edge) else {
+                            return Err(SelectedInstructionError::custody());
+                        };
+                        if edge.0 != owner {
                             return Err(SelectedInstructionError::custody());
                         }
+                        edge.2 = true;
                         visited.scalar_widths.push((owner, width));
-                        insert_unique_sorted(&mut visited.scalar_width_edges, backing_edge);
                     }
                 }
                 I::EstablishRecord { fields, .. } => {
