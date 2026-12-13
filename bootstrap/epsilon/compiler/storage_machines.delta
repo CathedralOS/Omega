@@ -64,7 +64,7 @@
       (match atoms
         ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
           (match bind
-            ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+            ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
               (bytes_concat def_open (bytes_concat name (bytes_concat sp (bytes_concat lp
                 (bytes_concat signature (bytes_concat def_outcome (bytes_concat body rp_nl))))))))))))))
 
