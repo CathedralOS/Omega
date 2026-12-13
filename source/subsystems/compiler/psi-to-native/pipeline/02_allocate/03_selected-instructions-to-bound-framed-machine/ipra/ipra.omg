@@ -119,19 +119,16 @@ machine mark_graph_flags_loop(
                                 true -> {
                                     has_direct_caller[v] = true;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         }
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mark_graph_flags_loop(node_count, edges, idx + 1u64, has_self_loop, has_direct_caller)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -177,8 +174,7 @@ machine pop_scc_loop(
                 true -> {
                     on_stack[w64] = false;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match scc_len < scc_buf.length {
                 true -> {
@@ -195,47 +191,95 @@ machine pop_scc_loop(
     }
 }
 
-machine sort_u32_insert(
-    arr: @mutable [u32],
-    pos: u64
+machine sift_down_u32_slice(
+    values: @mutable [u32],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= values.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: u64 = pos - 1u64;
-            let a: u32 = arr[prev];
-            let b: u32 = arr[pos];
-            match a > b {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    arr[prev] = b;
-                    arr[pos] = a;
-                    sort_u32_insert(arr, prev)
-                },
-                _ -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u32 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved_root;
+                            sift_down_u32_slice(values, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
         }
     }
 }
 
-machine sort_u32_slice_loop(
-    arr: @mutable [u32],
-    len: u64,
-    idx: u64
+machine build_u32_slice_heap(
+    values: @mutable [u32],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    transition idx < len {
-        true -> {
-            sort_u32_insert(arr, idx);
-            sort_u32_slice_loop(arr, len, idx + 1u64)
-        },
-        _ -> {
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u32_slice(values, root_index, value_count, 64u64);
+            build_u32_slice_heap(values, root_index, value_count)
+        }
+    }
+}
+
+machine drain_u32_slice_heap(
+    values: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u32_slice(values, 0u64, last_index, 64u64);
+            drain_u32_slice_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u32_slice_heapsort(
+    values: @mutable [u32],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u32_slice_heap(values, value_count / 2u64, value_count);
+            drain_u32_slice_heap(values, value_count)
         }
     }
 }
@@ -358,12 +402,10 @@ machine tarjan_dfs_loop(
                                                 true -> {
                                                     lowlink[u64_idx] = iv;
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             }
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     tarjan_dfs_loop(
                                         node_count,
@@ -421,16 +463,13 @@ machine tarjan_dfs_loop(
                                         true -> {
                                             lowlink[parent] = lu;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match u64_idx < node_count && lowlink[u64_idx] == indices[u64_idx] {
                         true -> {
@@ -473,7 +512,7 @@ machine tarjan_dfs_loop(
                                 _ -> {
                                     match scc_count <= scc_buf.length {
                                         true -> {
-                                            sort_u32_slice_loop(scc_buf, scc_count, 0u64);
+                                            sort_u32_slice_heapsort(scc_buf, scc_count);
                                             let next_out_len: u64 = emit_cycle_scc_loop(scc_buf, scc_count, 0u64, out, out_len);
                                             tarjan_dfs_loop(
                                                 node_count,
@@ -643,8 +682,7 @@ machine init_bool_false(
             buf[idx] = false;
             init_bool_false(buf, len, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -661,8 +699,7 @@ machine init_u32_unvisited(
             buf[idx] = UNVISITED;
             init_u32_unvisited(buf, len, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1064,8 +1101,7 @@ public machine build_call_graph_csr(
         terminates by node_count - node_index
     {
         transition node_index < node_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 cursors[node_index] = 0u64;
                 zero_cursors(node_count, cursors, node_index + 1u64)
@@ -1096,8 +1132,7 @@ public machine build_call_graph_csr(
                             true -> {
                                 counts[caller_idx] = counts[caller_idx] + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         count_non_self_edges(node_count, edges, counts, edge_index + 1u64, total_edges + 1u64)
                     }
@@ -1144,15 +1179,13 @@ public machine build_call_graph_csr(
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let edge: CallEdge = edges[edge_index];
                 let caller_idx: u64 = edge.caller as u64;
                 let callee_idx: u64 = edge.callee as u64;
                 match caller_idx < node_count && callee_idx < node_count && caller_idx != callee_idx {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let write_slot: u64 = cursors[caller_idx];
                         match write_slot < adj_targets.length {
@@ -1160,8 +1193,7 @@ public machine build_call_graph_csr(
                                 adj_targets[write_slot] = edge.callee;
                                 cursors[caller_idx] = write_slot + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };

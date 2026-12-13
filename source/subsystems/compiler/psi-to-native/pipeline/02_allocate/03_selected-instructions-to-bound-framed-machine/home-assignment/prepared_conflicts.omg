@@ -184,47 +184,94 @@ public machine merge_neighbors(
 // Row sorting & duplicate-neighbor merging
 // =========================================================================
 
-machine insert_packed_step(
+machine sift_down_packed_range(
     row: @mutable [u32],
-    pos: u64,
-    key: u32
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < row.length
-    terminates by pos
+    requires heap_count <= row.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: u32 = row[pos - 1u64];
-            match prev > key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < row.length {
+                false -> {},
                 true -> {
-                    row[pos] = prev;
-                    insert_packed_step(row, pos - 1u64, key)
-                },
-                _ -> {
-                    row[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < row.length {
+                        true ->
+                            match row[left_child] < row[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match row[root_index] < row[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u32 = row[root_index];
+                            row[root_index] = row[best_child];
+                            row[best_child] = saved_root;
+                            sift_down_packed_range(row, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            row[0u64] = key;
         }
     }
 }
 
-machine sort_packed_range_loop(
+machine build_packed_range_heap(
     row: @mutable [u32],
-    idx: u64
+    remaining_roots: u64,
+    entry_count: u64
 )
-    requires idx <= row.length
-    terminates by row.length - idx
+    requires entry_count <= row.length && remaining_roots <= entry_count
+    terminates by remaining_roots
 {
-    transition idx < row.length {
-        true -> {
-            let key: u32 = row[idx];
-            insert_packed_step(row, idx, key);
-            sort_packed_range_loop(row, idx + 1u64)
-        },
-        _ -> {}
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_packed_range(row, root_index, entry_count, 64u64);
+            build_packed_range_heap(row, root_index, entry_count)
+        }
+    }
+}
+
+machine drain_packed_range_heap(
+    row: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= row.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_entry: u32 = row[0u64];
+            row[0u64] = row[last_index];
+            row[last_index] = top_entry;
+            sift_down_packed_range(row, 0u64, last_index, 64u64);
+            drain_packed_range_heap(row, last_index)
+        }
+    }
+}
+
+machine sort_packed_range_heapsort(
+    row: @mutable [u32]
+) {
+    let entry_count: u64 = row.length;
+    match entry_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_packed_range_heap(row, entry_count / 2u64, entry_count);
+            drain_packed_range_heap(row, entry_count)
+        }
     }
 }
 
@@ -276,7 +323,7 @@ public machine sort_and_merge_conflict_row(
     transition len > 1u64 {
         true -> {
             let sub: @mutable [u32] = @mutable entries[start..end];
-            sort_packed_range_loop(sub, 1u64);
+            sort_packed_range_heapsort(sub);
             dedup_merge_range_loop(sub, 1u64, 0u64)
         },
         _ -> len

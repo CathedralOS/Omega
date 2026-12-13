@@ -107,46 +107,95 @@ public data PreservationResult [copy] {
     usage: WorkUsage;
 }
 
-machine insert_u16_sorted_step(
-    buf: @mutable [u16],
-    pos: u64
+machine sift_down_u16(
+    values: @mutable [u16],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_count <= values.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-        },
-        false -> {
-            let prev: u16 = buf[pos - 1u64];
-            let cur: u16 = buf[pos];
-            match cur < prev {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    buf[pos - 1u64] = cur;
-                    buf[pos] = prev;
-                    insert_u16_sorted_step(buf, pos - 1u64)
-                },
-                false -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u16 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved_root;
+                            sift_down_u16(values, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u16_loop(
-    buf: @mutable [u16],
-    len: u64,
-    idx: u64
+machine build_u16_heap(
+    values: @mutable [u16],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    transition (idx < len) {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            insert_u16_sorted_step(buf, idx);
-            sort_u16_loop(buf, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u16(values, root_index, value_count, 64u64);
+            build_u16_heap(values, root_index, value_count)
+        }
+    }
+}
+
+machine drain_u16_heap(
+    values: @mutable [u16],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u16 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u16(values, 0u64, last_index, 64u64);
+            drain_u16_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u16_heapsort(
+    values: @mutable [u16],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u16_heap(values, value_count / 2u64, value_count);
+            drain_u16_heap(values, value_count)
         }
     }
 }
@@ -195,7 +244,7 @@ machine build_filter_loop(
         false -> {
             match high_len > 1u64 {
                 true -> {
-                    sort_u16_loop(high_out, high_len, 1u64);
+                    sort_u16_heapsort(high_out, high_len);
                     let dedup_len: u64 = dedup_u16_loop(high_out, high_len, 0u64, 0u64);
                     CalleeSavedFilter { low_mask: low_mask, high_count: dedup_len }
                 },
@@ -280,46 +329,95 @@ public machine is_callee_saved(
     }
 }
 
-machine insert_home_step(
+machine sift_down_homes(
     homes: @mutable [HomeRow],
-    pos: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < homes.length
-    terminates by pos
+    requires heap_count <= homes.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-        },
-        false -> {
-            let prev: HomeRow = homes[pos - 1u64];
-            let cur: HomeRow = homes[pos];
-            match cur.virtual_register < prev.virtual_register {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < homes.length {
+                false -> {},
                 true -> {
-                    homes[pos - 1u64] = cur;
-                    homes[pos] = prev;
-                    insert_home_step(homes, pos - 1u64)
-                },
-                false -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < homes.length {
+                        true ->
+                            match homes[left_child].virtual_register < homes[right_child].virtual_register {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match homes[root_index].virtual_register < homes[best_child].virtual_register {
+                        false -> {},
+                        true -> {
+                            let saved_root: HomeRow = homes[root_index];
+                            homes[root_index] = homes[best_child];
+                            homes[best_child] = saved_root;
+                            sift_down_homes(homes, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_homes_loop(
+machine build_homes_heap(
     homes: @mutable [HomeRow],
-    len: u64,
-    idx: u64
+    remaining_roots: u64,
+    home_count: u64
 )
-    requires len <= homes.length && idx <= len
-    terminates by len - idx
+    requires home_count <= homes.length && remaining_roots <= home_count
+    terminates by remaining_roots
 {
-    transition (idx < len) {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            insert_home_step(homes, idx);
-            sort_homes_loop(homes, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_homes(homes, root_index, home_count, 64u64);
+            build_homes_heap(homes, root_index, home_count)
+        }
+    }
+}
+
+machine drain_homes_heap(
+    homes: @mutable [HomeRow],
+    heap_count: u64
+)
+    requires heap_count <= homes.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_home: HomeRow = homes[0u64];
+            homes[0u64] = homes[last_index];
+            homes[last_index] = top_home;
+            sift_down_homes(homes, 0u64, last_index, 64u64);
+            drain_homes_heap(homes, last_index)
+        }
+    }
+}
+
+machine sort_homes_heapsort(
+    homes: @mutable [HomeRow],
+    home_count: u64
+)
+    requires home_count <= homes.length
+{
+    match home_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_homes_heap(homes, home_count / 2u64, home_count);
+            drain_homes_heap(homes, home_count)
         }
     }
 }
@@ -335,8 +433,7 @@ machine copy_homes_loop(
     terminates by count - idx
 {
     transition (idx < count) {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[start + idx];
             copy_homes_loop(src, start, count, idx + 1u64, dst)
@@ -1181,12 +1278,11 @@ machine walk_functions_loop(
                                         true -> {
                                             copy_homes_loop(homes, f.home_start, h_count, 0u64, home_scratch);
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let has_dup: bool = match h_count > 1u64 {
                                         true -> {
-                                            sort_homes_loop(home_scratch, h_count, 1u64);
+                                            sort_homes_heapsort(home_scratch, h_count);
                                             has_dup_home_loop(home_scratch, h_count, 0u64)
                                         },
                                         false -> false
@@ -1523,14 +1619,12 @@ public machine mark_used_preserved_views_csr(
     requires write_units.length <= 1048576u64
 {
     match selected_view < write_unit_offsets.length && write_unit_offsets.length > 0u64 && selected_view < write_unit_offsets.length - 1u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let selected_start: u64 = write_unit_offsets[selected_view];
             let selected_end: u64 = write_unit_offsets[selected_view + 1u64];
             match selected_start < selected_end && selected_end <= write_units.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     mark_preserved_loop(write_unit_offsets, write_units, preserved_views, selected_start, selected_end, 0u64, used_out);
                 }
@@ -1554,8 +1648,7 @@ public machine mark_used_preserved_views_csr(
         terminates by preserved_views.length - preserved_cursor
     {
         transition preserved_cursor < preserved_views.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let other_view: u64 = preserved_views[preserved_cursor];
                 match other_view < 1048576u64 && other_view < write_unit_offsets.length && other_view < used_out.length {
@@ -1571,20 +1664,16 @@ public machine mark_used_preserved_views_csr(
                                             true -> {
                                                 used_out[other_view] = true;
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 mark_preserved_loop(write_unit_offsets, write_units, preserved_views, selected_start, selected_end, preserved_cursor + 1u64, used_out)
             }

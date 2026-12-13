@@ -51,48 +51,95 @@ machine collect_endpoints_loop(
     }
 }
 
-machine insert_u32_step(
-    arr: @mutable [u32],
-    pos: u64,
-    key: u32
+machine sift_down_u32(
+    values: @mutable [u32],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= values.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: u32 = arr[pos - 1u64];
-            match prev > key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_u32_step(arr, pos - 1u64, key)
-                },
-                _ -> {
-                    arr[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u32 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved_root;
+                            sift_down_u32(values, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            arr[0u64] = key;
         }
     }
 }
 
-machine sort_u32_loop(
-    arr: @mutable [u32],
-    len: u64,
-    idx: u64
+machine build_u32_heap(
+    values: @mutable [u32],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires idx <= len && len <= arr.length
-    terminates by len - idx
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    transition idx < len {
-        true -> {
-            let key: u32 = arr[idx];
-            insert_u32_step(arr, idx, key);
-            sort_u32_loop(arr, len, idx + 1u64)
-        },
-        _ -> {
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u32(values, root_index, value_count, 64u64);
+            build_u32_heap(values, root_index, value_count)
+        }
+    }
+}
+
+machine drain_u32_heap(
+    values: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u32(values, 0u64, last_index, 64u64);
+            drain_u32_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u32_heapsort(
+    values: @mutable [u32],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u32_heap(values, value_count / 2u64, value_count);
+            drain_u32_heap(values, value_count)
         }
     }
 }
@@ -141,8 +188,7 @@ machine init_fill_u32_loop(
             arr[idx] = val;
             init_fill_u32_loop(arr, len, val, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -161,12 +207,10 @@ machine init_identity_parents_loop(
                     parents[idx] = idx as u32;
                     init_identity_parents_loop(parents, len, idx + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -190,8 +234,7 @@ machine populate_pos_by_id_loop(
                 _ -> populate_pos_by_id_loop(regs, reg_count, idx + 1u64, pos_by_id)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -263,8 +306,7 @@ machine union_relations_loop(
                 _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -281,8 +323,7 @@ machine maybe_write_root_by_id(
         true -> {
             root_by_id[rid] = r;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -297,8 +338,7 @@ machine maybe_inc_u32_slot(
         true -> {
             arr[slot] = cur + 1u32;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -327,8 +367,7 @@ machine flatten_roots_and_count_loop(
                 _ -> flatten_roots_and_count_loop(regs, reg_count, idx + 1u64, parents, root_by_id, member_offsets)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -344,8 +383,7 @@ machine maybe_add_u32_slot(
         true -> {
             offsets[idx] = cur + prev;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -363,8 +401,7 @@ machine prefix_sum_offsets_loop(
             maybe_add_u32_slot(offsets, idx + 1u64, prev);
             prefix_sum_offsets_loop(offsets, reg_count, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -383,8 +420,7 @@ machine maybe_scatter_member(
             member_targets[wpos64] = reg;
             offsets[r] = wpos + 1u32;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -410,8 +446,7 @@ machine scatter_members_loop(
                 _ -> scatter_members_loop(regs, parents, reg_count, idx + 1u64, offsets, member_targets)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -446,10 +481,9 @@ machine maybe_sort_u32(
 {
     transition len > 1u64 {
         true -> {
-            sort_u32_loop(arr, len, 1u64);
+            sort_u32_heapsort(arr, len);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

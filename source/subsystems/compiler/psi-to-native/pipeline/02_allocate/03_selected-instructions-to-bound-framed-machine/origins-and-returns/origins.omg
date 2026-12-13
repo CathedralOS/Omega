@@ -150,52 +150,96 @@ machine roster_row_less(
     }
 }
 
-machine insertion_sort_roster_shift(
+machine sift_down_roster(
     rows: @mutable [RosterRow],
-    insert_pos: u64,
-    key: RosterRow
-) -> u64
-    requires insert_pos < rows.length
-    terminates by insert_pos
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match insert_pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev_index: u64 = insert_pos - 1u64;
-            let prev: RosterRow = rows[prev_index];
-            match roster_row_less(key, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[insert_pos] = prev;
-                    insertion_sort_roster_shift(rows, prev_index, key)
-                },
-                false -> {
-                    rows[insert_pos] = key;
-                    insert_pos
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match roster_row_less(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match roster_row_less(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: RosterRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_roster(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine insertion_sort_roster_step(
+machine build_roster_heap(
     rows: @mutable [RosterRow],
-    count: u64,
-    row_index: u64
-) -> u64
-    requires count <= rows.length
-    requires row_index <= count
-    terminates by count - row_index
+    remaining_roots: u64,
+    row_count: u64
+)
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    match row_index < count {
-        true -> {
-            let key: RosterRow = rows[row_index];
-            let _pos: u64 = insertion_sort_roster_shift(rows, row_index, key);
-            insertion_sort_roster_step(rows, count, row_index + 1u64)
-        },
-        false -> row_index
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_roster(rows, root_index, row_count, 64u64);
+            build_roster_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_roster_heap(
+    rows: @mutable [RosterRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: RosterRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_roster(rows, 0u64, last_index, 64u64);
+            drain_roster_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_roster_heapsort(
+    rows: @mutable [RosterRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_roster_heap(rows, row_count / 2u64, row_count);
+            drain_roster_heap(rows, row_count)
+        }
     }
 }
 
@@ -353,10 +397,7 @@ public machine build_instruction_roster(
     ensures result.row_count <= rows.length
 {
     let count: u64 = fill_roster_blocks(blocks, block_count, 0u64, instructions, rows, 0u64);
-    let _sorted: u64 = match count > 1u64 {
-        true -> insertion_sort_roster_step(rows, count, 1u64),
-        false -> count
-    };
+    sort_roster_heapsort(rows, count);
     let _zeroed: u64 = zero_dense_index(dense, 0u64);
     let dense_ok: bool = populate_dense_index(rows, count, dense, 0u64);
     RosterBuildResult {
