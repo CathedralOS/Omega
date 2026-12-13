@@ -1018,6 +1018,28 @@ machine index_wide_parameters(
     }
 }
 
+machine index_stream_field_capacity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "public data Row { first: u8; last: u64; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    declarations.field_count = |arena|::MAX_STREAM_FIELDS - 2;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.field_count == |arena|::MAX_STREAM_FIELDS && declarations.overflow_count == 0);
+    require_true(declarations.entries[1].sub_count == 2 && declarations.fields[|arena|::MAX_STREAM_FIELDS - 1].byte_offset == 8);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    declarations.field_count = |arena|::MAX_STREAM_FIELDS - 1;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 0 && declarations.overflow_count == 1);
+}
+
 machine index_last_stream_parameter(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
