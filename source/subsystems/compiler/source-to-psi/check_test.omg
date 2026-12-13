@@ -6296,6 +6296,44 @@ machine check_joined_offset_bounds(
     require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_strict_relation_chains(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // A preheader still indexes the block array after a call that edits the record.
+    let hoist: @[u8] = "const MAX:u64 = 512; data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine change(r:@mutable R) { r.n = 3; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j, j < MAX { change(r); r.blocks[i].count }";
+    require_true(compile_and_check_mono(hoist, ts, prog, mono, ir, cs));
+    let inclusive: @[u8] = "const MAX:u64 = 512; data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine change(r:@mutable R) { r.n = 3; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j, j <= MAX {  r.blocks[i].count }";
+    require_true(compile_and_check_mono(inclusive, ts, prog, mono, ir, cs));
+    let chain: @[u8] = "data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j, j < k, k <= 513 { r.blocks[i].count }";
+    require_true(compile_and_check_mono(chain, ts, prog, mono, ir, cs));
+    let weak: @[u8] = "const MAX:u64 = 512; data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine change(r:@mutable R) { r.n = 3; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i <= j, j <= MAX {  r.blocks[i].count }";
+    require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let loose: @[u8] = "data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j, j < k, k <= 514 { r.blocks[i].count }";
+    require_true(!compile_and_check_mono(loose, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+
+    // Overwriting either operand or leaving the branch loses the proof.
+    let write_index: @[u8] = "data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j { mutable x:u64=i; transition x < j { true -> { x=512; transition j < 512 { true -> r.blocks[x].count, _ -> 0 } }, _ -> 0 } }";
+    require_true(!compile_and_check_mono(write_index, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let write_limit: @[u8] = "data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j { mutable x:u64=j; transition i < x { true -> { x=7; transition x < 512 { true -> r.blocks[i].count, _ -> 0 } }, _ -> 0 } }";
+    require_true(!compile_and_check_mono(write_limit, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let other_arm: @[u8] = "data Block [copy] { count:u64; } data R { blocks:[Block;512]; n:u64; } machine use_index(r:@mutable R, i:u64,j:u64,k:u64) -> u64 requires i < j { transition j < 512 { true -> r.blocks[i].count, _ -> r.blocks[i].count } }";
+    require_true(!compile_and_check_mono(other_arm, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+
+    // With a strict lower bound j can reach -1, so j - 127 still fits in i8.
+    let negative: @[u8] = "machine use_value(i:i8,j:i8,k:i8) -> i8 requires i < j, i >= -2 { j - 127 }";
+    require_true(compile_and_check_mono(negative, ts, prog, mono, ir, cs));
+    let underflow: @[u8] = "machine use_value(i:i8,j:i8,k:i8) -> i8 requires i <= j, i >= -2 { j - 127 }";
+    require_true(!compile_and_check_mono(underflow, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+}
+
 machine check_joined_lower_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
