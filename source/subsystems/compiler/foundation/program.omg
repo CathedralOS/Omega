@@ -2076,9 +2076,14 @@ public machine stream_decl_record_batch(
         requires k <= 64
         terminates by 2 * (64 - k) + 1
     {
-        transition k < vc && k < 64 && fv < |ptab|::MAX_VARIANTS && fv + k < |ptab|::MAX_VARIANTS && sidx.field_count < 16384 {
-            true -> step_v(src, prog, fv, vc, fgp, gpc, sidx, k, fv + k, acc),
-            _ -> acc
+        transition {
+            k >= vc -> acc,
+            k < 64 && fv < |ptab|::MAX_VARIANTS && fv + k < |ptab|::MAX_VARIANTS && sidx.field_count < |ptab|::MAX_STREAM_FIELDS ->
+                step_v(src, prog, fv, vc, fgp, gpc, sidx, k, fv + k, acc),
+            _ -> {
+                note_overflow(sidx);
+                0
+            }
         }
         machine step_v(
             src: @[u8],

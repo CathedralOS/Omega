@@ -1961,7 +1961,9 @@ machine stream_wide_record(
     |arena|::stream_decl_record_batch(earlier, prog, |arena|::PKG_ROOT, 1, true, @mutable declarations);
     |fix|::require_true(declarations.overflow_count == 0 && declarations.field_count == 257 && declarations.entries[1].sub_count == 257);
     let later: @[u8] = "machine get(r: @Row) -> u64 { r.last }";
-    |fix|::require_true(|index|::scan_file(later, ts, prog));
+    let id: u64 = |index|::begin_stream_file_batch(later, |arena|::PKG_ROOT, 0, 0, 0, 0, later.length, prog);
+    |fix|::require_true(id > 0 && later.length > 0 && |index|::scan_stream_item(later, 0, later.length, ts, prog));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(later, id, ts, prog, false, @declarations, true));
     |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, later, prog, @declarations, ts, |arena|::PKG_ROOT, 1, true);
     |fix|::require_true(prog.ok && prog.decl_count == 2 && prog.decls[2].member_count == 257);
     |fix|::require_true(prog.members[257].type_id == |psi|::TY_U64 && prog.members[257].byte_offset == 256);
