@@ -185,3 +185,91 @@ public machine test_intrusive_incoming_edges_list()
     let c2: u64 = |cr|::collect_incoming_edges_intrusive(2u64, n4, @head[..], @nodes[..], @mutable out[..]);
     require_true(c2 == 1u64 && out[0u64] == 20u32);
 }
+
+public machine test_dependency_worklist_selective_wakeup()
+    satisfies CallableReachableTests::run
+    crashes? Trap
+{
+    mutable site_head: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable site_tail: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable site_nodes: [|cr|::IncomingEdgeNode; 4] = [
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE }
+    ];
+    mutable input_head: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable input_tail: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable input_nodes: [|cr|::IncomingEdgeNode; 4] = [
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE }
+    ];
+
+    // Formal input 0 feeds dynamic sites 1 and 3, plus formal input 2.
+    // Formal input 1 feeds unrelated dynamic site 2.
+    let s1: u64 = |cr|::push_incoming_edge_intrusive(0u64, 1u32, 0u64, @mutable site_head[..], @mutable site_tail[..], @mutable site_nodes[..]);
+    let s2: u64 = |cr|::push_incoming_edge_intrusive(0u64, 3u32, s1, @mutable site_head[..], @mutable site_tail[..], @mutable site_nodes[..]);
+    let s3: u64 = |cr|::push_incoming_edge_intrusive(1u64, 2u32, s2, @mutable site_head[..], @mutable site_tail[..], @mutable site_nodes[..]);
+    require_true(s3 == 3u64);
+    let i1: u64 = |cr|::push_incoming_edge_intrusive(0u64, 2u32, 0u64, @mutable input_head[..], @mutable input_tail[..], @mutable input_nodes[..]);
+    require_true(i1 == 1u64);
+
+    mutable site_queue: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable site_in_queue: [bool; 4] = [false, false, false, false];
+    mutable input_queue: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable input_in_queue: [bool; 4] = [false, false, false, false];
+
+    let counts1: |cr|::DirtyQueueCounts = |cr|::notify_input_dependents_intrusive(
+        0u64,
+        4u64,
+        @site_head[..],
+        @site_nodes[..],
+        @input_head[..],
+        @input_nodes[..],
+        @mutable site_queue[..],
+        @mutable site_in_queue[..],
+        0u64,
+        @mutable input_queue[..],
+        @mutable input_in_queue[..],
+        0u64
+    );
+    require_true(counts1.site_queue_len == 2u64);
+    require_true(site_queue[0u64] == 1u32 && site_queue[1u64] == 3u32);
+    require_true(!site_in_queue[0u64] && site_in_queue[1u64] && !site_in_queue[2u64] && site_in_queue[3u64]);
+    require_true(counts1.input_queue_len == 1u64 && input_queue[0u64] == 2u32 && input_in_queue[2u64]);
+
+    // Second notification for formal input 0 must deduplicate without re-enqueuing.
+    let counts2: |cr|::DirtyQueueCounts = |cr|::notify_input_dependents_intrusive(
+        0u64,
+        4u64,
+        @site_head[..],
+        @site_nodes[..],
+        @input_head[..],
+        @input_nodes[..],
+        @mutable site_queue[..],
+        @mutable site_in_queue[..],
+        counts1.site_queue_len,
+        @mutable input_queue[..],
+        @mutable input_in_queue[..],
+        counts1.input_queue_len
+    );
+    require_true(counts2.site_queue_len == 2u64 && counts2.input_queue_len == 1u64);
+}

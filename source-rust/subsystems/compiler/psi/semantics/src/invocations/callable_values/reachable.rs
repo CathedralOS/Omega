@@ -9,6 +9,7 @@ use super::*;
 
 struct FlatQueryMap<K, V> {
     slots: Vec<Option<(K, V)>>,
+    occupied_slots: Vec<usize>,
     len: usize,
 }
 
@@ -16,13 +17,14 @@ impl<K: Eq + Hash, V> FlatQueryMap<K, V> {
     fn new() -> Self {
         Self {
             slots: Vec::new(),
+            occupied_slots: Vec::new(),
             len: 0,
         }
     }
 
     fn clear(&mut self) {
-        for slot in &mut self.slots {
-            *slot = None;
+        for slot_index in self.occupied_slots.drain(..) {
+            self.slots[slot_index] = None;
         }
         self.len = 0;
     }
@@ -36,12 +38,12 @@ impl<K: Eq + Hash, V> FlatQueryMap<K, V> {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[slot_index] {
             if existing == key {
                 return Some(value);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -51,15 +53,16 @@ impl<K: Eq + Hash, V> FlatQueryMap<K, V> {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[slot_index] {
             if existing == &key {
                 *existing_value = value;
                 return;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, value));
+        self.slots[slot_index] = Some((key, value));
+        self.occupied_slots.push(slot_index);
         self.len += 1;
     }
 
@@ -67,13 +70,15 @@ impl<K: Eq + Hash, V> FlatQueryMap<K, V> {
         let new_cap = (self.slots.len() * 2).max(16);
         let mut next: Vec<Option<(K, V)>> = Vec::with_capacity(new_cap);
         next.resize_with(new_cap, || None);
+        self.occupied_slots.clear();
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(&entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
+            self.occupied_slots.push(slot_index);
         }
         self.slots = next;
     }
@@ -137,6 +142,13 @@ impl CallableValueView<'_> {
 
 const NO_INCOMING_EDGE: u32 = u32::MAX;
 
+struct FormalInputEntry {
+    input: CallableFormalInput,
+    dependent_sites: Vec<usize>,
+    dependent_inputs: Vec<usize>,
+    in_dirty_queue: bool,
+}
+
 struct ReachedSolver<'a, 'program> {
     program: CallableValueView<'program>,
     dense_bodies: bool,
@@ -144,30 +156,39 @@ struct ReachedSolver<'a, 'program> {
     /// Reusable sorted `(site, invocation_index)` map for the single newly
     /// reached machine currently being scanned out of `machine_queue`.
     current_caller_sites: Vec<(CallableInvocationSite, usize)>,
-    dynamic_sites: Vec<usize>,
+    /// Dirty dynamic-site worklist and O(1) membership mask indexed by invocation index.
+    dirty_dynamic_sites: VecDeque<usize>,
+    site_in_dirty_queue: Vec<bool>,
     /// Flat intrusive singly-linked incoming-edge lists per callee machine,
     /// replacing `Vec<Vec<usize>>` across all program bodies.
     incoming_edge_head: Vec<u32>,
     incoming_edge_tail: Vec<u32>,
     incoming_edge_nodes: Vec<(usize, u32)>,
+    /// Flat intrusive singly-linked list of formal-input IDs owned by each callee machine.
+    machine_input_head: Vec<u32>,
+    machine_input_nodes: Vec<(usize, u32)>,
     reached_mask: Vec<bool>,
     roots_mask: Vec<bool>,
     machine_queue: VecDeque<MachineId>,
     inputs: Vec<(CallableFormalInput, CallableValuePossibilities)>,
-    queries: FlatQueryMap<CallableValueQuery, CallableValuePossibilities>,
+    /// Parallel stable dense `formal_input_id` for each sorted entry in `inputs`.
+    input_ids_by_sorted_pos: Vec<usize>,
+    input_entries: Vec<FormalInputEntry>,
+    dirty_inputs: VecDeque<usize>,
+    queries: FlatQueryMap<CallableValueQuery, (CallableValuePossibilities, Vec<usize>)>,
     bound_roots: &'a CallableInvocationRoots,
 }
 
 impl ReachedSolver<'_, '_> {
     fn machine_index(&self, machine: MachineId) -> CallableValueResult<usize> {
         if self.dense_bodies {
-            if let Some(index) = machine
+            if let Some(machine_slot) = machine
                 .get()
                 .checked_sub(1)
                 .and_then(|raw| usize::try_from(raw).ok())
-                && index < self.program.bodies.len()
+                && machine_slot < self.program.bodies.len()
             {
-                return Ok(index);
+                return Ok(machine_slot);
             }
             return Err("callable provenance has no exact machine body");
         }
@@ -177,82 +198,191 @@ impl ReachedSolver<'_, '_> {
             .map_err(|_| "callable provenance has no exact machine body")
     }
 
+    fn enqueue_dirty_site(&mut self, invocation_index: usize) {
+        if !self.site_in_dirty_queue[invocation_index] {
+            self.site_in_dirty_queue[invocation_index] = true;
+            self.dirty_dynamic_sites.push_back(invocation_index);
+        }
+    }
+
+    fn enqueue_dirty_input(&mut self, formal_input_id: usize) {
+        let entry = &mut self.input_entries[formal_input_id];
+        if !entry.in_dirty_queue {
+            entry.in_dirty_queue = true;
+            self.dirty_inputs.push_back(formal_input_id);
+        }
+    }
+
+    fn enqueue_machine_inputs(&mut self, callee_index: usize) {
+        let mut cursor = self.machine_input_head[callee_index];
+        while cursor != NO_INCOMING_EDGE {
+            let (formal_input_id, next_node) = self.machine_input_nodes[cursor as usize];
+            cursor = next_node;
+            self.enqueue_dirty_input(formal_input_id);
+        }
+    }
+
+    fn register_site_dependencies(&mut self, invocation_index: usize, dependency_ids: &[usize]) {
+        for &dependency_input_id in dependency_ids {
+            let dependents = &mut self.input_entries[dependency_input_id].dependent_sites;
+            if dependents.last() != Some(&invocation_index) {
+                insert_ordered(dependents, invocation_index);
+            }
+        }
+    }
+
+    fn register_input_dependencies(&mut self, target_input_id: usize, dependency_ids: &[usize]) {
+        for &dependency_input_id in dependency_ids {
+            let dependents = &mut self.input_entries[dependency_input_id].dependent_inputs;
+            if dependents.last() != Some(&target_input_id) {
+                insert_ordered(dependents, target_input_id);
+            }
+        }
+    }
+
+    fn notify_input_changed(&mut self, formal_input_id: usize) {
+        let site_count = self.input_entries[formal_input_id].dependent_sites.len();
+        for site_pos in 0..site_count {
+            let invocation_index = self.input_entries[formal_input_id].dependent_sites[site_pos];
+            self.enqueue_dirty_site(invocation_index);
+        }
+        let dep_input_count = self.input_entries[formal_input_id].dependent_inputs.len();
+        for dep_pos in 0..dep_input_count {
+            let dependent_input_id = self.input_entries[formal_input_id].dependent_inputs[dep_pos];
+            self.enqueue_dirty_input(dependent_input_id);
+        }
+    }
+
     fn mark_reached(&mut self, machine: MachineId) -> CallableValueResult<bool> {
-        let index = self.machine_index(machine)?;
-        if self.reached_mask[index] {
+        let machine_slot = self.machine_index(machine)?;
+        if self.reached_mask[machine_slot] {
             return Ok(false);
         }
-        self.reached_mask[index] = true;
+        self.reached_mask[machine_slot] = true;
         self.machine_queue.push_back(machine);
         Ok(true)
     }
 
     fn mark_root(&mut self, machine: MachineId) -> CallableValueResult<bool> {
-        let index = self.machine_index(machine)?;
-        if self.roots_mask[index] {
+        let machine_slot = self.machine_index(machine)?;
+        if self.roots_mask[machine_slot] {
             return Ok(false);
         }
-        self.roots_mask[index] = true;
+        self.roots_mask[machine_slot] = true;
+        self.enqueue_machine_inputs(machine_slot);
         Ok(true)
     }
 
     fn raw(
         &mut self,
         query: CallableValueQuery,
-    ) -> CallableValueResult<CallableValuePossibilities> {
-        if let Some(existing) = self.queries.get(&query) {
-            return Ok(existing.clone());
+        dependency_ids: &mut Vec<usize>,
+    ) -> CallableValueResult<(CallableValuePossibilities, bool)> {
+        if let Some((existing, recorded_dependencies)) = self.queries.get(&query) {
+            dependency_ids.extend_from_slice(recorded_dependencies);
+            return Ok((existing.clone(), false));
         }
-        let (mut value, inputs) = resolve_reached_value(self.program, query.clone(), &self.inputs)?;
-        for input in inputs {
-            let values = self.input(input.clone())?;
-            if input_position(&self.inputs, &input).is_err()
-                && !values.unresolved_ceilings.is_empty()
-            {
+        let (mut value, requested_inputs) =
+            resolve_reached_value(self.program, query.clone(), &self.inputs)?;
+        let mut query_dependencies = Vec::with_capacity(requested_inputs.len());
+        let mut saw_fresh_non_bottom = false;
+        for requested_input in requested_inputs {
+            let (input_value, maybe_input_id, inserted_non_bottom) =
+                self.ensure_input(requested_input.clone())?;
+            if let Some(formal_input_id) = maybe_input_id {
+                query_dependencies.push(formal_input_id);
+                saw_fresh_non_bottom |= inserted_non_bottom;
+            } else if !input_value.unresolved_ceilings.is_empty() {
                 value.join(CallableValuePossibilities::ceiling(query.contract()));
             }
         }
-        self.queries.insert(query, value.clone());
-        Ok(value)
+        dependency_ids.extend_from_slice(&query_dependencies);
+        if !saw_fresh_non_bottom {
+            self.queries
+                .insert(query, (value.clone(), query_dependencies));
+        }
+        Ok((value, saw_fresh_non_bottom))
     }
 
-    fn input(
+    fn ensure_input(
         &mut self,
         input: CallableFormalInput,
-    ) -> CallableValueResult<CallableValuePossibilities> {
-        let position = match input_position(&self.inputs, &input) {
-            Ok(position) => return Ok(self.inputs[position].1.clone()),
-            Err(position) => position,
+    ) -> CallableValueResult<(CallableValuePossibilities, Option<usize>, bool)> {
+        let insert_position = match input_position(&self.inputs, &input) {
+            Ok(sorted_position) => {
+                let formal_input_id = self.input_ids_by_sorted_pos[sorted_position];
+                return Ok((
+                    self.inputs[sorted_position].1.clone(),
+                    Some(formal_input_id),
+                    false,
+                ));
+            }
+            Err(sorted_position) => sorted_position,
         };
-        if let CallableParameter::Structural { position, path } = &input.parameter
-            && self.inputs.iter().any(|(previous, _)| {
-                matches!(&previous.parameter,
-                    CallableParameter::Structural { position: p, path: previous_path }
-                    if previous.machine == input.machine && previous.contract == input.contract
-                        && p == position && previous_path.len() < path.len()
-                        && path.ends_with(previous_path))
-            })
-        {
-            // An unbounded recursive projection does not create an eligible
-            // target roster. Its authored callable contract remains the ceiling.
-            return Ok(CallableValuePossibilities::ceiling(input.contract));
+        let machine_slot = self.machine_index(input.machine)?;
+        if let CallableParameter::Structural { position, path } = &input.parameter {
+            let mut cursor = self.machine_input_head[machine_slot];
+            while cursor != NO_INCOMING_EDGE {
+                let (existing_id, next_node) = self.machine_input_nodes[cursor as usize];
+                cursor = next_node;
+                let previous = &self.input_entries[existing_id].input;
+                if matches!(
+                    &previous.parameter,
+                    CallableParameter::Structural {
+                        position: existing_position,
+                        path: previous_path,
+                    }
+                    if previous.contract == input.contract
+                        && existing_position == position
+                        && previous_path.len() < path.len()
+                        && path.ends_with(previous_path)
+                ) {
+                    // An unbounded recursive projection does not create an eligible
+                    // target roster. Its authored callable contract remains the ceiling.
+                    return Ok((
+                        CallableValuePossibilities::ceiling(input.contract),
+                        None,
+                        false,
+                    ));
+                }
+            }
         }
         let mut value = CallableValuePossibilities::default();
-        let machine_idx = self.machine_index(input.machine)?;
-        if self.roots_mask[machine_idx] {
+        let inserted_non_bottom = self.roots_mask[machine_slot];
+        if inserted_non_bottom {
             insert_ordered(&mut value.inputs, input.clone());
         }
-        self.inputs.insert(position, (input, value.clone()));
-        Ok(value)
+        let formal_input_id = self.input_entries.len();
+        self.inputs
+            .insert(insert_position, (input.clone(), value.clone()));
+        self.input_ids_by_sorted_pos
+            .insert(insert_position, formal_input_id);
+        self.input_entries.push(FormalInputEntry {
+            input,
+            dependent_sites: Vec::new(),
+            dependent_inputs: Vec::new(),
+            in_dirty_queue: false,
+        });
+        let node_index = self.machine_input_nodes.len() as u32;
+        self.machine_input_nodes
+            .push((formal_input_id, self.machine_input_head[machine_slot]));
+        self.machine_input_head[machine_slot] = node_index;
+        self.enqueue_dirty_input(formal_input_id);
+        Ok((value, Some(formal_input_id), inserted_non_bottom))
     }
 
     fn expand(
         &mut self,
         mut values: CallableValuePossibilities,
+        dependency_ids: &mut Vec<usize>,
     ) -> CallableValueResult<CallableValuePossibilities> {
         let inputs = std::mem::take(&mut values.inputs);
         for input in inputs {
-            values.join(self.input(input)?);
+            let (input_value, maybe_input_id, _) = self.ensure_input(input)?;
+            if let Some(formal_input_id) = maybe_input_id {
+                dependency_ids.push(formal_input_id);
+            }
+            values.join(input_value);
         }
         Ok(values)
     }
@@ -349,18 +479,23 @@ impl ReachedSolver<'_, '_> {
         &mut self,
         caller: MachineId,
         invocation: &CallableInvocation,
-    ) -> CallableValueResult<ReachedCallableTarget> {
+        dependency_ids: &mut Vec<usize>,
+    ) -> CallableValueResult<(ReachedCallableTarget, bool)> {
         match invocation.target {
             CallableInvocationTarget::Machine(machine) => {
                 self.program.validate_actuals(caller, machine, invocation)?;
-                Ok(ReachedCallableTarget::Declaration(machine))
+                Ok((ReachedCallableTarget::Declaration(machine), false))
             }
             CallableInvocationTarget::Value(value, contract) => {
                 let query = self.program.scalar_query(caller, value, contract)?;
-                let values = self.raw(query)?;
-                Ok(ReachedCallableTarget::Callable(self.expand(values)?))
+                let (values, saw_fresh_non_bottom) = self.raw(query, dependency_ids)?;
+                let expanded = self.expand(values, dependency_ids)?;
+                Ok((
+                    ReachedCallableTarget::Callable(expanded),
+                    saw_fresh_non_bottom,
+                ))
             }
-            CallableInvocationTarget::Opaque => Ok(ReachedCallableTarget::Opaque),
+            CallableInvocationTarget::Opaque => Ok((ReachedCallableTarget::Opaque, false)),
         }
     }
 
@@ -418,6 +553,7 @@ impl ReachedSolver<'_, '_> {
             self.incoming_edge_nodes[prev_tail as usize].1 = node_index;
         }
         self.incoming_edge_tail[callee_index] = node_index;
+        self.enqueue_machine_inputs(callee_index);
     }
 
     fn retain_site(
@@ -467,6 +603,7 @@ impl ReachedSolver<'_, '_> {
                 target,
                 selected_machines: Vec::new(),
             });
+            self.site_in_dirty_queue.push(false);
             let sites = &mut self.current_caller_sites;
             if sites.last().is_none_or(|(last, _)| *last < site) {
                 sites.push((site, position));
@@ -501,32 +638,52 @@ impl ReachedSolver<'_, '_> {
         Ok((position, changed))
     }
 
-    fn update_input(&mut self, input: &CallableFormalInput) -> CallableValueResult<bool> {
+    fn update_input(
+        &mut self,
+        formal_input_id: usize,
+        dependency_ids: &mut Vec<usize>,
+    ) -> CallableValueResult<bool> {
+        let input = self.input_entries[formal_input_id].input.clone();
         let mut result = CallableValuePossibilities::default();
-        let callee_idx = self.machine_index(input.machine)?;
-        if self.roots_mask[callee_idx] {
+        let callee_index = self.machine_index(input.machine)?;
+        if self.roots_mask[callee_index] {
             insert_ordered(&mut result.inputs, input.clone());
         }
-        let mut edge_cursor = self.incoming_edge_head[callee_idx];
+        dependency_ids.clear();
+        let mut saw_fresh_non_bottom = false;
+        let mut edge_cursor = self.incoming_edge_head[callee_index];
         while edge_cursor != NO_INCOMING_EDGE {
-            let (inv_idx, next_edge) = self.incoming_edge_nodes[edge_cursor as usize];
+            let (invocation_index, next_edge) = self.incoming_edge_nodes[edge_cursor as usize];
             edge_cursor = next_edge;
-            let caller = self.invocations[inv_idx].caller;
-            let invocation = self.invocations[inv_idx].invocation.clone();
+            let caller = self.invocations[invocation_index].caller;
+            let invocation = self.invocations[invocation_index].invocation.clone();
             self.program
                 .validate_actuals(caller, input.machine, &invocation)?;
-            let actual = self.program.input_actual(input, caller, &invocation)?;
+            let actual = self.program.input_actual(&input, caller, &invocation)?;
             let values = match actual {
-                CallableActualValue::Value(query) => self.raw(query)?,
+                CallableActualValue::Value(query) => {
+                    let (resolved, fresh_non_bottom) = self.raw(query, dependency_ids)?;
+                    saw_fresh_non_bottom |= fresh_non_bottom;
+                    resolved
+                }
                 CallableActualValue::Ceiling(contract) => {
                     CallableValuePossibilities::ceiling(contract)
                 }
             };
-            result.join(self.expand(values)?);
+            result.join(self.expand(values, dependency_ids)?);
         }
-        let position = input_position(&self.inputs, input)
+        self.register_input_dependencies(formal_input_id, dependency_ids);
+        if saw_fresh_non_bottom {
+            self.enqueue_dirty_input(formal_input_id);
+        }
+        let sorted_position = input_position(&self.inputs, &input)
             .map_err(|_| "reached callable input lost its fixed-point row")?;
-        Ok(self.inputs[position].1.join(result))
+        let changed = self.inputs[sorted_position].1.join(result);
+        if changed {
+            self.queries.clear();
+            self.notify_input_changed(formal_input_id);
+        }
+        Ok(changed)
     }
 }
 
@@ -598,14 +755,20 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         dense_bodies,
         invocations: Vec::new(),
         current_caller_sites: Vec::new(),
-        dynamic_sites: Vec::new(),
+        dirty_dynamic_sites: VecDeque::new(),
+        site_in_dirty_queue: Vec::new(),
         incoming_edge_head: vec![NO_INCOMING_EDGE; body_count],
         incoming_edge_tail: vec![NO_INCOMING_EDGE; body_count],
         incoming_edge_nodes: Vec::new(),
+        machine_input_head: vec![NO_INCOMING_EDGE; body_count],
+        machine_input_nodes: Vec::new(),
         reached_mask: vec![false; body_count],
         roots_mask: vec![false; body_count],
         machine_queue: VecDeque::new(),
         inputs: Vec::new(),
+        input_ids_by_sorted_pos: Vec::new(),
+        input_entries: Vec::new(),
+        dirty_inputs: VecDeque::new(),
         queries: FlatQueryMap::new(),
         bound_roots,
     };
@@ -613,53 +776,62 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         solver.mark_root(root)?;
         solver.mark_reached(root)?;
     }
-    let mut pending_inputs = Vec::new();
+    let mut dependency_scratch = Vec::new();
     loop {
-        solver.queries.clear();
-        let input_count = solver.inputs.len();
-        let mut changed = false;
         while let Some(machine) = solver.machine_queue.pop_front() {
             solver.current_caller_sites.clear();
             for invocation in solver.call_sites(machine)? {
                 let is_dynamic = matches!(invocation.target, CallableInvocationTarget::Value(_, _));
-                let target = solver.evaluate_site(machine, &invocation)?;
-                let (inv_idx, site_changed) =
+                dependency_scratch.clear();
+                let (target, saw_fresh_non_bottom) =
+                    solver.evaluate_site(machine, &invocation, &mut dependency_scratch)?;
+                let (invocation_index, _) =
                     solver.retain_site(machine, None, invocation, target)?;
-                changed |= site_changed;
                 if is_dynamic {
-                    solver.dynamic_sites.push(inv_idx);
+                    solver.register_site_dependencies(invocation_index, &dependency_scratch);
+                    if saw_fresh_non_bottom {
+                        solver.enqueue_dirty_site(invocation_index);
+                    }
                 }
             }
         }
-        if !solver.dynamic_sites.is_empty() && !solver.inputs.is_empty() {
-            for idx in 0..solver.dynamic_sites.len() {
-                let inv_idx = solver.dynamic_sites[idx];
-                let caller = solver.invocations[inv_idx].caller;
-                let invocation = solver.invocations[inv_idx].invocation.clone();
-                let target = solver.evaluate_site(caller, &invocation)?;
-                let (_, site_changed) =
-                    solver.retain_site(caller, Some(inv_idx), invocation, target)?;
-                changed |= site_changed;
+        while let Some(invocation_index) = solver.dirty_dynamic_sites.pop_front() {
+            solver.site_in_dirty_queue[invocation_index] = false;
+            let caller = solver.invocations[invocation_index].caller;
+            let invocation = solver.invocations[invocation_index].invocation.clone();
+            dependency_scratch.clear();
+            let (target, saw_fresh_non_bottom) =
+                solver.evaluate_site(caller, &invocation, &mut dependency_scratch)?;
+            solver.retain_site(caller, Some(invocation_index), invocation, target)?;
+            solver.register_site_dependencies(invocation_index, &dependency_scratch);
+            if saw_fresh_non_bottom {
+                solver.enqueue_dirty_site(invocation_index);
             }
         }
-        if !solver.inputs.is_empty() {
-            pending_inputs.clear();
-            pending_inputs.extend(solver.inputs.iter().map(|(input, _)| input.clone()));
-            for input in pending_inputs.drain(..) {
-                changed |= solver.update_input(&input)?;
-            }
+        while let Some(formal_input_id) = solver.dirty_inputs.pop_front() {
+            solver.input_entries[formal_input_id].in_dirty_queue = false;
+            solver.update_input(formal_input_id, &mut dependency_scratch)?;
         }
-        if changed || input_count != solver.inputs.len() || !solver.machine_queue.is_empty() {
+        if !solver.machine_queue.is_empty()
+            || !solver.dirty_dynamic_sites.is_empty()
+            || !solver.dirty_inputs.is_empty()
+        {
             continue;
         }
         let mut promoted_bottom = false;
-        for (input, value) in &mut solver.inputs {
-            if value.is_bottom() {
-                value.join(CallableValuePossibilities::ceiling(input.contract));
+        for sorted_position in 0..solver.inputs.len() {
+            if solver.inputs[sorted_position].1.is_bottom() {
+                let contract = solver.inputs[sorted_position].0.contract;
+                solver.inputs[sorted_position]
+                    .1
+                    .join(CallableValuePossibilities::ceiling(contract));
+                let formal_input_id = solver.input_ids_by_sorted_pos[sorted_position];
+                solver.notify_input_changed(formal_input_id);
                 promoted_bottom = true;
             }
         }
         if promoted_bottom {
+            solver.queries.clear();
             continue;
         }
         break;
@@ -698,4 +870,29 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         invocations,
         inputs: solver.inputs,
     })
+}
+
+#[cfg(test)]
+mod worklist_tests {
+    use super::FlatQueryMap;
+
+    #[test]
+    fn flat_query_map_clears_only_occupied_slots_across_growth() {
+        let mut map: FlatQueryMap<u64, u64> = FlatQueryMap::new();
+        for key in 0u64..40u64 {
+            map.insert(key, key * 3);
+        }
+        assert_eq!(map.len, 40);
+        assert_eq!(map.occupied_slots.len(), 40);
+        for key in 0u64..40u64 {
+            assert_eq!(map.get(&key), Some(&(key * 3)));
+        }
+        map.clear();
+        assert_eq!(map.len, 0);
+        assert!(map.occupied_slots.is_empty());
+        assert!(map.slots.iter().all(Option::is_none));
+        map.insert(7, 77);
+        assert_eq!(map.get(&7), Some(&77));
+        assert_eq!(map.get(&8), None);
+    }
 }
