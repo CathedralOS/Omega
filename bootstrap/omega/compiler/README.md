@@ -325,6 +325,12 @@ call stack use the same indices, so a Build helper can follow a large Product.
 Owned machines retain their separate 4,096-row limit.
 [State storage controls](../../../tests/bootstrap/independent/build_state_rows.epsilon)
 
+Build lookup retains up to 8,192 constant declarations across files so
+the resolver can check names from earlier files. Constants and mathematical
+`let` declarations share these rows. Each still consumes one of the file's
+4,096 roots. Ordinary compilation keeps its 4,096 constant rows.
+[Constant storage controls](../../../tests/bootstrap/independent/build_constant_rows.epsilon)
+
 Build lookup retains up to 65,536 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type
 rows keep their original spans and indices, including references between

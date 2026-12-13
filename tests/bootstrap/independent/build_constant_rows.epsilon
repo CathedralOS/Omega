@@ -1,0 +1,74 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    parser: OmegaParser;
+}
+
+machine Main::main(@mutable self) {
+    let source: @[u8] = "public const A: u8 = 6;";
+    let math: @[u8] = "let f(x: u8): u8 = x;";
+    self.parser.sources.single(source.len);
+    self.parser.parse_build_designators(source);
+    self.complete();
+    // Seed retained prefixes without parsing thousands of unrelated files.
+    self.parser.const_count = 4096;
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.consts[0].name.start == 13;
+    assert self.parser.consts[4096].name.start == 13;
+    assert self.parser.roots[0].item_index == 4096;
+    assert self.parser.const_count == 4097;
+    self.parser.root_count = 0;
+    self.parser.const_count = 8191;
+    self.parser.append_unit(math, 0);
+    self.complete();
+    assert self.parser.consts[8191].is_mathematical_let == 1;
+    assert self.parser.const_count == 8192;
+    self.parser.append_unit(source, 0);
+    self.full(8192);
+    self.parser.append_unit(math, 0);
+    self.full(8192);
+
+    self.parser.reset_syntax();
+    self.parser.build_type_pool_active = 1;
+    self.parser.root_count = 4096;
+    self.parser.append_unit(source, 0);
+    self.full(4096);
+    self.parser.reset_syntax();
+    self.parser.const_count = 4096;
+    self.parser.append_unit(source, 0);
+    self.full(4096);
+    self.parser.append_unit(math, 0);
+    self.full(4096);
+    self.console.exit_process(42);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
+}
+
+machine Main::full(@mutable self, limit: i32) {
+    transition self.parser.status {
+        OmegaParserStatus::ResourceFailure -> check()
+        _ -> self.console.exit_process(11)
+    }
+    machine check() {
+        transition self.parser.resource {
+            OmegaParserResource::Roots -> extent()
+            _ -> self.console.exit_process(12)
+        }
+    }
+    machine extent() {
+        assert self.parser.resource_limit == limit;
+        assert self.parser.resource_requested == limit + 1;
+    }
+}

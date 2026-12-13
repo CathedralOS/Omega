@@ -1615,7 +1615,7 @@ data OmegaParser {
     // count. Failure/incomplete may leave unowned prefixes; reset invalidates
     // prior rows by zeroing counts rather than clearing arrays.
     roots: [OmegaRootSyntax; 4096];
-    consts: [OmegaConstSyntax; 4096];
+    consts: [OmegaConstSyntax; 8192];
     const_count: i32;
     parsing_const: i32;
     parsing_math_let: i32;
