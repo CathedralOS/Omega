@@ -1,0 +1,18 @@
+; The callee receives a tagged pair and a scalar in opposite slots on
+; successive tail calls. The suspended caller uses both original values
+; again after the return. A stale half-slot changes the result or traps.
+(def left ((p Int) (n Int)) Int
+  (let ((next Int (pair (second p) (first p)))
+        (remaining Int (- n 1)))
+    (if n (right remaining next) (first p))))
+
+(def right ((n Int) (p Int)) Int
+  (let ((next Int (pair (second p) (first p)))
+        (remaining Int (- n 1)))
+    (if n (left next remaining) (first p))))
+
+(def main () Int
+  (let ((p Int (pair 7 17))
+        (n Int 262145)
+        (result Int (left p n)))
+    (+ result (+ (first p) (+ (second p) (- n 262144))))))
