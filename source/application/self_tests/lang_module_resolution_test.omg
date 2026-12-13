@@ -1224,7 +1224,7 @@ machine stream_contract_bindings(
             true -> |fix|::require_true(|pl_stm|::scan_file_item(pool, n, base, mid, ts, prog, sidx)),
             _ -> {}
         };
-        |fix|::require_true(|pl_stm|::scan_file_item(pool, n, mid, base + n, ts, prog, sidx));
+        |fix|::require_true(mid < base + n && |pl_stm|::scan_file_item(pool, n, mid, base + n, ts, prog, sidx));
         |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..base + n], fid, ts, prog, false, sidx, false));
         |fix|::require_true(|pl_stm|::retain_stream_declarations(pool, prog, base + n, 1, 1));
         |arena|::stream_decl_record_batch(@pool.buf[0..base + n], prog, |arena|::PKG_ROOT, |arena|::fnv1a_span32(path, 0, path.length), true, sidx);
@@ -1253,7 +1253,7 @@ machine stream_contract_bindings(
         |fix|::require_true(write_pool_at(pool, @binding[..], base) && write_pool_at(pool, body, base + 20));
         let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, 0, 0, n, prog);
         |fix|::require_true(fid > 0 && |pl_stm|::scan_file_item(pool, n, base, base + 20, ts, prog, sidx));
-        |fix|::require_true(|pl_stm|::scan_file_item(pool, n, base + 20, base + n, ts, prog, sidx));
+        |fix|::require_true(base + 20 < base + n && |pl_stm|::scan_file_item(pool, n, base + 20, base + n, ts, prog, sidx));
         let src: @[u8] = @pool.buf[0..base + n];
         |fix|::require_true(|index|::finish_indexed_stream_file_batch(src, fid, ts, prog, false, sidx, true));
         |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, true);
