@@ -36,7 +36,9 @@ pub mod test_support;
 
 pub use artifacts::compile_timings::CompileTimings;
 pub use driver::prepare_typed_source::SourcePreparationFailure;
-pub use driver::resolve_and_type::{SourcePreparation, flush_pending_core_store_writes};
+pub use driver::resolve_and_type::{
+    SourceFrontends, SourcePreparation, flush_pending_core_store_writes,
+};
 pub use driver::rewrite_analysis::{
     RewriteSourceId, RewriteSpan, SourceRewriteAnalysis, SourceRewriteFinding,
     SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StagedSourceOverride,

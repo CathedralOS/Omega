@@ -27,6 +27,13 @@ pub struct CompilationSources {
 }
 
 impl CompilationSources {
+    /// Release all retained parsed units and admitted source catalogue entries
+    /// once project opening has finished assembling syntax for every target.
+    pub fn clear(&mut self) {
+        self.admission = Default::default();
+        self.parsed.clear();
+    }
+
     pub fn lookup_cached_parse(
         &self,
         file: &LoadedSource,

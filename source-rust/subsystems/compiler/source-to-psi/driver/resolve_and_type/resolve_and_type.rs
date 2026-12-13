@@ -1534,10 +1534,18 @@ pub struct SourcePreparation {
 }
 
 impl SourcePreparation {
-    /// Drop Build-stage typing snapshots while keeping reusable parses for
-    /// packages and targets that the invocation still has to prepare.
+    /// Release the invocation's retained parsed-unit table and source catalogue
+    /// once project opening has finished assembling syntax for every target.
+    pub fn release_catalogue(&self) {
+        if let Ok(mut catalogue) = self.catalogue.lock() {
+            catalogue.clear();
+        }
+    }
+
+    /// Drop Build-stage typing snapshots and retained parse/catalogue caches.
     pub fn release_retained_frontends(&self) {
         self.frontends.clear();
+        self.release_catalogue();
     }
 
     pub fn catalogue(

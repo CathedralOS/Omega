@@ -53,6 +53,13 @@ pub(super) struct ParsedUnitTable {
 }
 
 impl ParsedUnitTable {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.buckets.clear();
+        self.buckets.shrink_to_fit();
+    }
+
     pub(super) fn cached_parse(&self, file: &LoadedSource) -> Option<Arc<RetainedSourceParse>> {
         if self.entries.is_empty() {
             return None;

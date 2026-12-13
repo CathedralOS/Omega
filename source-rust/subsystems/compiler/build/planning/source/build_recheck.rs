@@ -6,7 +6,7 @@ use crate::build_execution::{BuildConstants, BuildSubjectValidation, CompileFail
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
-use source_compiler::SourcePreparation;
+use source_compiler::SourceFrontends;
 use source_compiler::compile_time_invocations::SourceCompletionAccounting;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -16,7 +16,7 @@ pub(super) struct BuildRecheck {
     stage: Result<package_compilation::source_assembly::BuildScopeStageInputs, Vec<Diagnostic>>,
     files: Arc<source_compiler::representations::source_inputs::SourceMap>,
     anonymous_owner: Option<package_compilation::AnonymousSourceCapture>,
-    preparation: SourcePreparation,
+    frontends: SourceFrontends,
     host: &'static str,
     inputs: Option<PackageCompilationInputs>,
     declaration: Option<source_admission::RetainedDeclaration>,
@@ -70,7 +70,7 @@ impl BuildRecheck {
             stage,
             files,
             anonymous_owner: product.source.anonymous_owner.clone(),
-            preparation: product.preparation.clone(),
+            frontends: product.preparation.frontends.clone(),
             host: product.build_profile.target_name(),
             inputs: product.package_inputs.clone(),
             declaration: evaluated
@@ -138,7 +138,7 @@ impl BuildRecheck {
         let checked = (|| {
             let stage = self.stage?.prepare(timings)?;
             let (typed, entry) = stage.rejoin_build_entry(
-                &self.preparation,
+                &self.frontends,
                 self.host,
                 authority,
                 subject,

@@ -214,7 +214,8 @@ impl BuildStageSource {
         check: BuildSourceCheck<'_>,
         timings: &mut CompileTimings,
     ) -> Result<TypedBuildInterval, Vec<Diagnostic>> {
-        let program = self.typed_source_scoped(preparation, host, authority, check, timings)?;
+        let program =
+            self.typed_source_scoped(&preparation.frontends, host, authority, check, timings)?;
         program
             .check_build_provider_declarations()
             .map_err(|error| vec![error])?;
@@ -225,7 +226,7 @@ impl BuildStageSource {
     /// Build evaluator can check the constants demanded by that entry.
     pub fn rejoin_build_entry(
         self,
-        preparation: &SourcePreparation,
+        frontends: &crate::SourceFrontends,
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
         subject: Option<PackageKeyIdentity>,
@@ -233,7 +234,7 @@ impl BuildStageSource {
         check: BuildSourceCheck<'_>,
         timings: &mut CompileTimings,
     ) -> Result<(Arc<TypedTrees>, SymbolHandle), Vec<Diagnostic>> {
-        let typed = self.typed_source_scoped(preparation, host, authority, check, timings)?;
+        let typed = self.typed_source_scoped(frontends, host, authority, check, timings)?;
         let entry = crate::source_state::source_subjects::rejoin_build_activation(
             &typed,
             subject,
@@ -260,21 +261,21 @@ impl BuildStageSource {
 
     fn typed_source_scoped(
         self,
-        preparation: &SourcePreparation,
+        frontends: &crate::SourceFrontends,
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
         check: BuildSourceCheck<'_>,
         timings: &mut CompileTimings,
     ) -> Result<Arc<TypedTrees>, Vec<Diagnostic>> {
         let checkpoint = self
-            .request(preparation, host, authority, check)?
+            .request(frontends, host, authority, check)?
             .prepare(timings)?;
         Ok(checkpoint.shared_typed())
     }
 
     fn request(
         self,
-        preparation: &SourcePreparation,
+        frontends: &crate::SourceFrontends,
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
         check: BuildSourceCheck<'_>,
@@ -326,7 +327,7 @@ impl BuildStageSource {
             source_provenance::DependencyScope::Build,
             self.entry.source_id,
         )?;
-        request.frontends = preparation.frontends.clone();
+        request.frontends = frontends.clone();
         request.core_scope = crate::driver::resolve_and_type::PrecheckedCoreScope {
             optimizations: Default::default(),
             target_profiles: vec![host.to_owned()],
