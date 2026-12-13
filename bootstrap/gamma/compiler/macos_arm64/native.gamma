@@ -1,6 +1,7 @@
 ; Direct macOS ARM64 Mach-O assembler for the Gamma compiler.
 ; x19 addresses the register file on the Mach-O stack, x20 owns a 128-GiB
-; private mapping and x24 holds the value stack top. Scratch registers never hold
+; private mapping, x24 holds the value stack top and x25 addresses the current
+; frame while a function body executes. Scratch registers never hold
 ; language values across instructions. Branch and call fields emit uniform
 ; 4-byte BL instructions (+-128 MiB reach); non-leaf helpers and user frames
 ; spill x30 onto the 8 MiB Mach-O stack (x28 distinguishes tail calls so tail
@@ -73,10 +74,14 @@
   (if (lt (if (lt value 0) (- -1 value) value) 4294967296)
     (i_call (n_load_imm_a s value) 56)
     (i_field (i_call s 72) 8 value)))
+; The first 32 slots have direct load and store labels. Larger
+; indices keep the full byte offset, including offsets wider than 16 bits.
 (def e_load_local ((s Int) (slot Int)) Int
-  (i_call (n_load_u32_a s (* slot 16)) 57))
+  (if (lt slot 32) (i_call s (- slot 64))
+    (i_call (n_load_u32_a s (* slot 16)) 57)))
 (def e_store_local ((s Int) (slot Int)) Int
-  (i_call (n_load_u32_a s (* slot 16)) 58))
+  (if (lt slot 32) (i_call s (- slot 32))
+    (i_call (n_load_u32_a s (* slot 16)) 58)))
 (def e_branch_if_zero ((s Int) (label Int)) Int
   (i_address (i_field (i_call s 59) 4 3036676169) label)) ; bl 59; cbnz x9, +8; bl label
 (def e_call_direct ((s Int) (id Int)) Int
@@ -253,10 +258,14 @@
 
 ; Local loads and stores pass a byte displacement in x9. Use x13 for the
 ; address of the complete frame slot throughout the leaf push or pop.
-; The frame protocol still uses labels 40 and 41 for register transfers.
 (def n_local_address ((s Int)) Int
-  (let offset Int (i_field (n_load_b s 247) 4 2332623177) ; add x9, x10, x9
-    (i_field offset 4 2332623501))) ; add x13, x20, x9
+  (i_field s 4 2332623661)) ; add x13, x25, x9
+
+; Register 247 remains the saved offset. Refresh its absolute address
+; after entering a frame or restoring its caller. A tail transfer goes
+; straight to frame entry before any further local access.
+(def n_frame_address ((s Int)) Int
+  (i_field (n_load_a s 247) 4 2332623513)) ; add x25, x20, x9
 
 ; x9 is the current parameter extent in bytes and x10 the new argument count.
 ; Restore the parent offset before overwriting its slot. The arguments are
@@ -284,7 +293,7 @@
   ; advance the return address before falling through to the checked push.
   (let ((wide Int (i_field (s_mark s 72) 4 4164978633)) ; ldr x9, [x30], #8
         (h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark wide 56)) 0) 1 0) 14))))
-        (h57 Int (n_stack_push (n_local_address (s_mark h56 57)) 13))
+        (h57 Int (n_stack_push (n_local_address (s_mark h56 57)) 13 0))
         (h58 Int (n_stack_pop (n_local_address (s_mark h57 58)) 13 0))
         (h59 Int (n_branch_slot (s_mark h58 59)))
         (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
@@ -292,23 +301,23 @@
         (p_head Int (n_push_lr (i_field (i_field (i_field (s_mark h61 62) 4 3036676188) 4 4162785275) 4 3531603996)))
         (p0 Int (n_store_b (n_store p_head 11) 14))
         (p1 Int (i_sub (i_mov (i_imm (i_mov p0 0 247) 1 0) 247 246) 247 11))
-        (h62 Int (i_ret (n_pop_lr (e_bound (i_add (e_push p1) 246 14) 246 134217728 2))))
+        (h62 Int (i_ret (n_pop_lr (e_bound (i_add (e_push (n_frame_address p1)) 246 14) 246 134217728 2))))
         (r0 Int (i_mov (i_mov (e_pop (n_store (s_mark h62 63) 11) 0) 6 0) 7 1))
         (r1 Int (i_mov (i_mov (i_call r0 40) 246 247) 247 0)))
-    (i_ret (n_pop_lr (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1)))))
+    (i_ret (n_pop_lr (e_add (i_mov (i_mov (n_frame_address r1) 0 6) 1 7) 243 -1)))))
 
 ; Labels 14..16 implement the shared value stack protocol. Each live slot
 ; is a 16-byte value/tag pair, including the roots scanned by n_trace_pairs.
 ; Register 246 is the next free byte offset. Check the exclusive end before
 ; writing either word, and publish the new top after both words are stored.
-(def n_stack_push ((s Int) (base Int)) Int
+(def n_stack_push ((s Int) (base Int) (value Int)) Int
   (let ((next Int (i_field s 4 2432713483)) ; add x11, x24, #16
         (end Int (i_field next 4 3533766668)) ; mov x12, #134217728
         (test Int (i_field end 4 3943432575)) ; cmp x11, x12
         (room Int (i_address (i_field test 4 1409286217) 2)) ; b.ls +8; bl stack overflow
         (slot Int (i_field room 4 2333606538)) ; add x10, x20, x24
-        (value Int (i_field slot 4 (+ 2839556105 (* base 32)))) ; ldp x9, x12, [base]
-        (stored Int (i_field value 4 2835362121))) ; stp x9, x12, [x10]
+        (loaded Int (i_field slot 4 (+ (+ 2839556105 (* base 32)) (* value 32768)))) ; ldp x9, x12, [base, #(value*8)]
+        (stored Int (i_field loaded 4 2835362121))) ; stp x9, x12, [x10]
     (i_ret (i_field stored 4 2852848632)))) ; mov x24, x11
 
 ; Pop into a local slot or virtual registers 0/1 or 2/3. Only emit a pop
@@ -319,13 +328,23 @@
         (loaded Int (i_field slot 4 2839555401))) ; ldp x9, x11, [x10]
     (i_ret (i_field loaded 4 (+ (+ 2835360777 (* base 32)) (* value 32768)))))) ; stp x9, x11, [base, #(value*8)]
 
+; Private labels -64..-1 cannot collide with nonnegative runtime or
+; function labels. A signed seven-bit word displacement reaches slots
+; 0..31, since each tagged value uses two words.
+(def n_local_slots ((s Int) (slot Int)) Int
+  (if (lt slot 32)
+    (let ((load Int (n_stack_push (s_mark s (- slot 64)) 25 (* slot 2)))
+          (store Int (n_stack_pop (s_mark load (- slot 32)) 25 (* slot 2))))
+      (n_local_slots store (+ slot 1)))
+    s))
+
 (def i_stack_runtime ((s Int)) Int
-  (let ((push Int (n_stack_push (s_mark s 14) 19))
+  (let ((push Int (n_stack_push (s_mark s 14) 19 0))
         (left Int (n_stack_pop (s_mark push 15) 19 0))
         (stack Int (n_stack_pop (s_mark left 16) 19 2))
         (primitives Int (n_primitive_helpers stack 7))
         (slots Int (n_slot_helper (n_slot_helper primitives 0) 1)))
-    (n_frame_helpers (n_pair_helpers slots))))
+    (n_local_slots (n_frame_helpers (n_pair_helpers slots)) 0)))
 
 ; ARM64 BL encodes a signed 26-bit instruction displacement from its own
 ; address (+-128 MiB reach, covering the full 128 MiB image limit).
