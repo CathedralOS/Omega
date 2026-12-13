@@ -3847,23 +3847,6 @@ public machine lower_one_simple_arg(
     ) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COMMA || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_RPAREN || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_AS);
     let is_cast_arg: bool = i < 4093 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_AS;
     let is_match_arg: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_MATCH;
-    let is_blk_call: bool = i < 4090 && (|lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCKS || |lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCK) && (|lcor|::tok_kind(
-        ts,
-        i + 1
-    ) == |lex|::TOK_QUESTION || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_PIPE);
-    let blk_q: bool = is_blk_call && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_QUESTION;
-    let blk_ci: u64 = match is_blk_call {
-        true ->
-            match blk_q {
-                true -> i + 2,
-                _ -> i + 1
-            },
-        _ -> 0
-    };
-    let blk_ack: u8 = match blk_q {
-        true -> |psi|::INST_ACK_BLOCK,
-        _ -> |psi|::INST_ACK_BLOCK | |psi|::INST_ACK_BLOCK_MUST
-    };
     let is_call_arg: bool = (i < 4092 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN) || (i < 4089
         && |lcor|::tok_kind(ts, i) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE
         && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN)
@@ -3918,10 +3901,16 @@ public machine lower_one_simple_arg(
             };
             |lcst|::borrow_call_temporary(src, prog, ts, value, pti.elem_type, |lcor|::tok_abs_start(ts, i, base), base, ir)
         },
-        is_blk_call && blk_ci < 4092 -> {
-            let bc: |lcor|::ExprResult = |lcac|::lower_acyclic_call(src, prog, mono, ts, blk_ci, base, pti.type_id, ir);
-            |lcor|::stamp_call_ack(ir, bc.val_id, blk_ack);
-            bc
+        |lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCKS -> {
+            let prefix: |lcor|::AckPrefixRes = |llfp|::parse_ack_prefix(ts, i, false, |lcor|::tok_abs_start(ts, i, base), ir);
+            match prefix.ok && prefix.next_tok < 4092 {
+                true -> {
+                    let call: |lcor|::ExprResult = |lcac|::lower_acyclic_call(src, prog, mono, ts, prefix.next_tok, base, pti.type_id, ir);
+                    |lcor|::stamp_call_ack(ir, call.val_id, prefix.ack_flags);
+                    call
+                },
+                _ -> |lcor|::ExprResult { .. }
+            }
         },
         member_call_argument && i < 4091 ->
             lower_rec_field_path_call(src, prog, mono, prov, ts, i, i + 2, i + 4, |lcor|::tok_abs_start(ts, i, base), base, pti.type_id, ir),

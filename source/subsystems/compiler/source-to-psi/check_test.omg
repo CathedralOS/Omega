@@ -1568,7 +1568,7 @@ machine test_check_m8_suspends_blocks_and_invokes(
     terminates?
 {
     // T5 + T6 + T7 Positive: `suspends? park_op()`, `suspends? blocks? wait_op()`, and `invokes Cb` propagation.
-    let g35_p: [u8; 331] = "trait H{machine on_tick()->u64;} M satisfies H{machine on_tick()->u64{7}} machine run<const Cb:H>()->u64 invokes Cb{Cb::on_tick()} machine park_op()->u64 suspends?{1} machine wait_op()->u64 suspends? blocks?{2} machine main()->u64 suspends? blocks? invokes Cb{let x:u64=suspends? park_op();suspends? blocks? wait_op();x^run::<M>()}";
+    let g35_p: [u8; 335] = "trait H{machine on_tick()->u64;} M satisfies H{machine on_tick()->u64{7}} machine run<const Cb:H>()->u64 invokes Cb{Cb::on_tick()} machine park_op()->u64 suspends?{1} machine wait_op()->u64 suspends? blocks?{2} machine main()->u64 suspends? blocks? invokes Cb{let x:u64=suspends? park_op();_ = suspends? blocks? wait_op();x^run::<M>()}";
     let ok_p: bool = compile_and_check_mono(@g35_p[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // T5 Negative 1: missing `suspends?` ack -> CHK_ACK_MISSING!
@@ -4343,6 +4343,37 @@ machine check_recursive_rank_forwarding(
     require_true(compile_and_check_mono(top, ts, prog, mono, ir, cs));
     let stuck: @[u8] = "machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= limit terminates by limit - i { transition i < limit { true -> step(limit, i), _ -> 42 } } machine step(limit: u64, i: u64) -> u8 requires i < limit { head(limit, i) } }";
     require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
+machine check_contextual_effect_names(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let store: @[u8] = "data Item [copy] { value: u64; } data Row { cells: [Item; 16]; } machine f(dest: @mutable Row, block: Item) { dest.cells[1] = block; }";
+    require_true(compile_and_check_mono(store, ts, prog, mono, ir, cs));
+    let local: @[u8] = "machine f(suspends: u64) -> u64 { let blocks: u64 = suspends; let suspend: u64 = blocks; 10 - (suspend & 1) }";
+    require_true(compile_and_check_mono(local, ts, prog, mono, ir, cs));
+    let view: @[u8] = "machine f(blocks: @[u8]) -> u8 { transition blocks.length > 0 { true -> blocks[0], _ -> 0 } }";
+    require_true(compile_and_check_mono(view, ts, prog, mono, ir, cs));
+    let named_call: @[u8] = "machine f() -> u64 { suspends() } machine suspends() -> u64 { 1 }";
+    require_true(compile_and_check_mono(named_call, ts, prog, mono, ir, cs));
+    let optional: @[u8] = "machine f() -> u64 { suspends? blocks? g() } machine g() -> u64 { 1 }";
+    require_true(compile_and_check_mono(optional, ts, prog, mono, ir, cs));
+    let blocking: @[u8] = "machine f() -> u64 { blocks g() } machine g() -> u64 { 1 }";
+    require_true(!compile_and_check_mono(blocking, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ACK_MISSING);
+    let suspending: @[u8] = "machine f() -> u64 { suspends g() } machine g() -> u64 { 1 }";
+    require_true(!compile_and_check_mono(suspending, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ACK_MISSING);
+    let retired: @[u8] = "machine f() -> u64 { block g() } machine g() -> u64 { 1 }";
+    require_true(!compile_and_check_mono(retired, ts, prog, mono, ir, cs));
+    let unknown: @[u8] = "machine f() -> u64 { suspend }";
+    require_true(!compile_and_check_mono(unknown, ts, prog, mono, ir, cs));
 }
 
 machine check_acknowledged_rank_forwarding(

@@ -63,7 +63,7 @@ machine head(
             let next: u16 = |lcor|::tok_kind(tokens, index + 1);
             transition {
                 kind == |lex|::TOK_LPAREN && groups < 4093 -> head(tokens, index + 1, base, groups + 1),
-                (kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS) && next != |lex|::TOK_LPAREN -> {
+                kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS -> {
                     let following: u64 = match next == |lex|::TOK_QUESTION {
                         true -> index + 2,
                         _ -> index + 1
@@ -83,7 +83,7 @@ machine head(
 machine name(
     kind: u16
 ) -> bool {
-    kind == |lex|::TOK_IDENT || kind == |lex|::TOK_WRITE || kind == |lex|::TOK_USE || kind == |lex|::TOK_BLOCK || kind == |lex|::TOK_BLOCKS
+    kind == |lex|::TOK_IDENT || kind == |lex|::TOK_WRITE || kind == |lex|::TOK_USE
 }
 
 // Follow postfixes on the callee only. An infix operator leaves a value

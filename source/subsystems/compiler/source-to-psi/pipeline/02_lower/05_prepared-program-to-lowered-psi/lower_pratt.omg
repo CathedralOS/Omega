@@ -5137,25 +5137,13 @@ machine resolve_atom(
                     true -> |llfp|::lower_crash_expr(src, ts, i, base, ir),
                     _ -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir)
                 },
-            33 ->
-                match k1 == |lex|::TOK_LPAREN {
-                    true -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir),
-                    _ -> reject_nested_suspend(ts, i, base, ir)
-                },
-            34 ->
-                match k1 == |lex|::TOK_QUESTION || k1 == |lex|::TOK_IDENT || k1 == |lex|::TOK_PIPE {
-                    true ->
-                        match i < 4094 {
-                            true -> lower_block_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
-                            _ -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir)
-                        },
-                    _ -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir)
-                },
-            36 -> reject_nested_suspend(ts, i, base, ir),
-            37 ->
-                match k1 == |lex|::TOK_LPAREN {
-                    true -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir),
-                    _ -> reject_nested_suspend(ts, i, base, ir)
+            |lex|::TOK_SUSPENDS -> reject_nested_suspend(ts, i, base, ir),
+            |lex|::TOK_SUSPEND -> reject_nested_suspend(ts, i, base, ir),
+            |lex|::TOK_BLOCK -> reject_nested_suspend(ts, i, base, ir),
+            |lex|::TOK_BLOCKS ->
+                match i < 4094 {
+                    true -> lower_block_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                    _ -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir)
                 },
             50 ->
                 match i < 4090 {
@@ -6333,8 +6321,7 @@ machine resolve_atom(
                                         && |lcor|::tok_kind(ts, next_i + 4) == |lex|::TOK_LT {
                                     true -> lower_path_tf_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
                                     _ ->
-                                        match (|lcor|::tok_kind(ts, next_i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_BLOCKS
-                                                || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_BLOCK || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_USE)
+                                        match (|lcor|::tok_kind(ts, next_i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_USE)
                                                 && next_i < 4094 && |lcor|::tok_kind(ts, next_i + 1) == |lex|::TOK_LPAREN {
                                             true -> lower_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
                                             _ -> |lcor|::err_expr_d(ir, 170, |lcor|::tok_abs_start(ts, next_i, base))

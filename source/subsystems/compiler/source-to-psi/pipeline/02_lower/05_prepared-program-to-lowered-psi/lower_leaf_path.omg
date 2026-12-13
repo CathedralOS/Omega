@@ -7031,15 +7031,11 @@ public machine parse_ack_prefix(
     terminates?
 {
     let k0: u16 = |lcor|::tok_kind(ts, i);
-    let k0_next: u16 = match i < |lex|::TOK_LAST {
-        true -> |lcor|::tok_kind(ts, i + 1),
-        _ -> |lex|::TOK_EOF
-    };
     transition {
-        k0 == |lex|::TOK_SUSPEND || (k0 == |lex|::TOK_BLOCK && k0_next != |lex|::TOK_LPAREN) -> fail_ack(ir, pos),
+        k0 == |lex|::TOK_SUSPEND || k0 == |lex|::TOK_BLOCK -> fail_ack(ir, pos),
         k0 == |lex|::TOK_SUSPENDS && !allow_suspend -> fail_ack(ir, pos),
         k0 == |lex|::TOK_SUSPENDS && i < 4094 -> parse_after_susp(ts, i + 1, pos, ir),
-        k0 == |lex|::TOK_BLOCKS && k0_next != |lex|::TOK_LPAREN && i < 4094 -> parse_blk_only(ts, i + 1, pos, ir),
+        k0 == |lex|::TOK_BLOCKS && i < 4094 -> parse_blk_only(ts, i + 1, pos, ir),
         _ -> |lcor|::AckPrefixRes { ok: true, ack_flags: 0, next_tok: i }
     }
     machine parse_after_susp(

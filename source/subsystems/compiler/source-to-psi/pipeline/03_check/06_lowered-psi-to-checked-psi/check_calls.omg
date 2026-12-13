@@ -2146,8 +2146,10 @@ public machine check_call_inst(
     ) -> bool
         requires callee_id < |arena|::MAX_DECLS, eff_cid < |arena|::MAX_DECLS
     {
-        let fast_skip: bool = prog.effects.dirty == 0 && callee_id == eff_cid && prog.effects.decl_reach_is_bound[eff_cid] == 0 && (idx >= 512
-            || ir.inst_invoke_bit[idx] == 0);
+        // A bare acknowledgement asserts a guarantee even in a program
+        // with no declared effects. Check it against the callee as usual.
+        let fast_skip: bool = prog.effects.dirty == 0 && callee_id == eff_cid && prog.effects.decl_reach_is_bound[eff_cid] == 0 && idx < |psi|::MAX_INSTS
+            && ir.inst_invoke_bit[idx] == 0 && (ir.inst_flags[idx] & (|psi|::INST_ACK_SUSPEND_MUST | |psi|::INST_ACK_BLOCK_MUST)) == 0;
         let ecode: u8 = match fast_skip {
             true -> |cst|::CHK_OK,
             _ -> check_call_effects(prog, ir, callee_id, eff_cid, first_a, argc, idx, cs)
