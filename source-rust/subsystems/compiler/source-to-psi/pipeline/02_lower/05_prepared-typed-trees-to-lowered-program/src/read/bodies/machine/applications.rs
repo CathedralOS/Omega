@@ -212,39 +212,22 @@ impl<'t> Program<'t> {
             self.open_qualification_params
                 .clone_from(&outer_open_qualification);
             let types = &self.typed.type_reference_table;
-            let mut changed = true;
-            while changed {
-                changed = false;
-                let mut current = Some(self.source_scope.as_ref());
-                while let Some(scope_frame) = current {
-                    for &(binder, mut reference) in &scope_frame.substitutions {
-                        if self.open_qualification_params.contains(&binder) {
-                            continue;
-                        }
-                        let target = loop {
-                            if !reference.is_valid() || !types.contains_type_reference(reference) {
-                                break None;
-                            }
-                            match types.type_reference(reference) {
-                                crate::source_state::types::TypeReferenceNode::Constrained {
-                                    base_type,
-                                    ..
-                                } => reference = *base_type,
-                                crate::source_state::types::TypeReferenceNode::Named {
-                                    symbol,
-                                    ..
-                                } => break Some(*symbol),
-                                _ => break None,
-                            }
-                        };
-                        if target.is_some_and(|sym| self.open_qualification_params.contains(&sym)) {
-                            self.open_qualification_params.push(binder);
-                            changed = true;
-                        }
+            let mut propagation_edges: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+            let mut current = Some(self.source_scope.as_ref());
+            while let Some(scope_frame) = current {
+                for &(binder, reference) in &scope_frame.substitutions {
+                    if let Some(target) = unwrap_constrained_named_symbol(types, reference)
+                        && target != binder
+                    {
+                        propagation_edges.push((target, binder));
                     }
-                    current = scope_frame.parent.as_deref();
                 }
+                current = scope_frame.parent.as_deref();
             }
+            close_open_qualification_params(
+                &mut self.open_qualification_params,
+                &propagation_edges,
+            );
         }
         // An elided lifetime in the signature is a fresh parameter of this
         // machine, which each call instantiates (`regions::Elision`). Reset
@@ -587,5 +570,130 @@ impl<'t> Program<'t> {
         };
         self.witness_conformance = outer;
         result
+    }
+}
+
+fn unwrap_constrained_named_symbol(
+    types: &crate::source_state::types::TypeReferenceTable,
+    mut reference: crate::source_state::types::TypeReferenceHandle,
+) -> Option<SymbolHandle> {
+    loop {
+        if !reference.is_valid() || !types.contains_type_reference(reference) {
+            return None;
+        }
+        match types.type_reference(reference) {
+            crate::source_state::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                reference = *base_type;
+            }
+            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
+                return Some(*symbol);
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn symbol_sort_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+fn close_open_qualification_params(
+    open_params: &mut Vec<SymbolHandle>,
+    propagation_edges: &[(SymbolHandle, SymbolHandle)],
+) {
+    if open_params.is_empty() || propagation_edges.is_empty() {
+        return;
+    }
+    let mut node_symbols: Vec<SymbolHandle> =
+        Vec::with_capacity(open_params.len() + propagation_edges.len().saturating_mul(2));
+    node_symbols.extend_from_slice(open_params);
+    for &(target_symbol, binder_symbol) in propagation_edges {
+        node_symbols.push(target_symbol);
+        node_symbols.push(binder_symbol);
+    }
+    node_symbols.sort_unstable_by_key(|&symbol| symbol_sort_key(symbol));
+    node_symbols.dedup();
+
+    let node_count = node_symbols.len();
+    let mut offsets = vec![0usize; node_count + 1];
+    for &(target_symbol, _) in propagation_edges {
+        if let Ok(target_node) = node_symbols
+            .binary_search_by_key(&symbol_sort_key(target_symbol), |&symbol| {
+                symbol_sort_key(symbol)
+            })
+        {
+            offsets[target_node + 1] += 1;
+        }
+    }
+    for node_index in 0..node_count {
+        offsets[node_index + 1] += offsets[node_index];
+    }
+    let mut adjacency = vec![0usize; offsets[node_count]];
+    let mut write_cursor = offsets[..node_count].to_vec();
+    for &(target_symbol, binder_symbol) in propagation_edges {
+        if let (Ok(target_node), Ok(binder_node)) = (
+            node_symbols.binary_search_by_key(&symbol_sort_key(target_symbol), |&symbol| {
+                symbol_sort_key(symbol)
+            }),
+            node_symbols.binary_search_by_key(&symbol_sort_key(binder_symbol), |&symbol| {
+                symbol_sort_key(symbol)
+            }),
+        ) {
+            let slot = write_cursor[target_node];
+            adjacency[slot] = binder_node;
+            write_cursor[target_node] = slot + 1;
+        }
+    }
+
+    let mut visited = vec![false; node_count];
+    let mut queue: Vec<usize> = Vec::with_capacity(node_count);
+    for &seed_symbol in open_params.iter() {
+        if let Ok(seed_node) = node_symbols
+            .binary_search_by_key(&symbol_sort_key(seed_symbol), |&symbol| {
+                symbol_sort_key(symbol)
+            })
+            && !visited[seed_node]
+        {
+            visited[seed_node] = true;
+            queue.push(seed_node);
+        }
+    }
+
+    let mut queue_head = 0usize;
+    while queue_head < queue.len() {
+        let active_node = queue[queue_head];
+        queue_head += 1;
+        for &binder_node in &adjacency[offsets[active_node]..offsets[active_node + 1]] {
+            if !visited[binder_node] {
+                visited[binder_node] = true;
+                queue.push(binder_node);
+                open_params.push(node_symbols[binder_node]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod qualification_closure_tests {
+    use super::*;
+
+    fn sym(raw: u32) -> SymbolHandle {
+        SymbolHandle::from_parts(raw, 1)
+    }
+
+    #[test]
+    fn closes_transitive_qualification_chain_and_ignores_unreachable_cycle() {
+        let mut open_params = vec![sym(10)];
+        let edges = vec![
+            (sym(10), sym(20)),
+            (sym(20), sym(30)),
+            (sym(30), sym(40)),
+            (sym(20), sym(30)), // duplicate edge
+            (sym(40), sym(10)), // back-edge to seed
+            (sym(90), sym(91)), // unreachable cycle
+            (sym(91), sym(90)),
+        ];
+        close_open_qualification_params(&mut open_params, &edges);
+        assert_eq!(open_params, vec![sym(10), sym(20), sym(30), sym(40)]);
     }
 }
