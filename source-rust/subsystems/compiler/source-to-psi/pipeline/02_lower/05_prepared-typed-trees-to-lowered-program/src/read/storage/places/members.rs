@@ -36,6 +36,30 @@ impl Program<'_> {
                 ));
             }
             let machine = self.machine(executable)?;
+            // Signatures are complete here, including consumers discovered
+            // while reading other carriers. Reject a bad authored signature
+            // before it becomes a trusted nominal cleanup in Terminal Psi.
+            if !self.row_is_read(machine) {
+                return Err(foreign(machine, "selected cleanup signature is incomplete"));
+            }
+            let signature = self.machine_signature(machine)?;
+            if !matches!(signature.parameters.as_slice(),
+                [ValueType::Record(owner, ..)] if *owner == record)
+                || !signature.borrowed.is_empty()
+                || !signature.erased.is_empty()
+                || signature.result.is_some()
+            {
+                return Err(crate::reject(
+                    machine,
+                    crate::SourceOrigin::of(
+                        self.typed
+                            .symbols
+                            .symbol_provenance_source_span(executable)
+                            .unwrap_or_default(),
+                    ),
+                    "a cleanup machine must take exactly one owned value of the selected type and return Unit",
+                ));
+            }
             let declaration = self
                 .records
                 .get_mut(record)

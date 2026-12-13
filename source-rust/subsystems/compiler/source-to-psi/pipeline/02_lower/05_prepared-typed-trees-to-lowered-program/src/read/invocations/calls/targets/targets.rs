@@ -247,24 +247,40 @@ impl<'t> Program<'t> {
         Ok(())
     }
 
-    /// Read the exact executable selected by an ordinary retained application.
-    /// Unspent static arguments stay subject to the ordinary call floor.
-    pub(in crate::read) fn ordinary_application_target(
+    /// Both generic checks and closed applications need the exact selected
+    /// consumer. Only a closed call must have spent all static arguments.
+    pub(in crate::read) fn cleanup_application_target(
         &self,
         id: MachineId,
-        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+        application: StaticMachineApplicationHandle,
     ) -> Checked<SymbolHandle> {
         let table = &self.typed.expression_table;
         if !table.static_machine_application_is_valid(application) {
-            return Err(identity(id, "selected ordinary application is absent"));
+            return Err(identity(id, "selected cleanup application is absent"));
         }
-        let registered = table
-            .static_machine_application(application)
-            .registration_operation;
-        let target = self
-            .entered_machine(registered)
-            .ok_or_else(|| identity(id, "selected ordinary application has no machine body"))?;
-        self.applies_nothing(id, registered, application, &[])?;
+        let selected = table.static_machine_application(application);
+        let registered = selected.registration_operation;
+        let target = self.entered_machine(registered).ok_or_else(|| {
+            let symbols = &self.typed.symbols;
+            if selected.target.as_str().is_empty()
+                || (registered.is_valid() && !symbols.symbols().nodes().is_valid(registered))
+                || (!registered.is_valid() && selected.binding_declaration.is_valid())
+            {
+                return identity(id, "selected cleanup lost its registration");
+            }
+            crate::reject(
+                id,
+                crate::SourceOrigin::of(
+                    symbols
+                        .symbol_provenance_source_span(selected.lexical_owner)
+                        .unwrap_or_default(),
+                ),
+                format!("cleanup `{}` must name a machine", selected.target),
+            )
+        })?;
+        if !self.is_generic_check_form() {
+            self.applies_nothing(id, registered, application, &[])?;
+        }
         Ok(target)
     }
 
@@ -951,8 +967,8 @@ mod tests {
         assert_eq!(no_selection.reason, RefusalReason::ForeignIdentity);
 
         let absent_app = program
-            .ordinary_application_target(id, StaticMachineApplicationHandle::from_parts(999, 1))
-            .expect_err("absent ordinary application must be ForeignIdentity");
+            .cleanup_application_target(id, StaticMachineApplicationHandle::from_parts(999, 1))
+            .expect_err("absent cleanup application must be ForeignIdentity");
         assert_eq!(absent_app.reason, RefusalReason::ForeignIdentity);
 
         let no_boundary_sig = program
