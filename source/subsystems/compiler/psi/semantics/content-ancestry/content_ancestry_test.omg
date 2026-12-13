@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -163,4 +162,60 @@ public machine test_producer_index_and_sorted_frontier_retention()
     let o5: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], o4.frontier_count, c20_conflict);
     assert_true(o5.status == |fp|::RETAIN_STATUS_AMBIGUOUS_STORAGE && o5.frontier_count == 3u64);
     assert_true(frontier[0u64].claim_id == 10u64 && frontier[1u64].claim_id == 20u64 && frontier[2u64].claim_id == 30u64);
+}
+
+machine fill_traversal_tables_loop(
+    completed: @mutable |ar|::TraversalTable,
+    entered: @mutable |ar|::TraversalTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let block_id: u64 = 48u64 - step;
+            assert_true(|ar|::traversal_table_insert_if_absent(completed, step + 1u64, (step + 1u64) * 2u64, (step + 1u64) * 10u64));
+            assert_true(!|ar|::traversal_table_insert_if_absent(completed, step + 1u64, (step + 1u64) * 2u64, (step + 1u64) * 100u64));
+            assert_true(|ar|::entered_frontier_record(entered, block_id, block_id * 7u64) == |ar|::ENTERED_NEW);
+            assert_true(|ar|::entered_frontier_record(entered, block_id, block_id * 7u64) == |ar|::ENTERED_MATCHING);
+            assert_true(|ar|::entered_frontier_record(entered, block_id, block_id * 7u64 + 1u64) == |ar|::ENTERED_AMBIGUOUS);
+            fill_traversal_tables_loop(completed, entered, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_traversal_tables_loop(
+    completed: @|ar|::TraversalTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let hit: |ar|::TraversalLookup = |ar|::traversal_table_get(completed, step + 1u64, (step + 1u64) * 2u64);
+            assert_true(hit.found && hit.value == (step + 1u64) * 10u64);
+            verify_traversal_tables_loop(completed, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_traversal_and_entered_frontier_tables_rehash()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+{
+    mutable completed: |ar|::TraversalTable = |ar|::traversal_table_empty();
+    mutable entered: |ar|::TraversalTable = |ar|::traversal_table_empty();
+    fill_traversal_tables_loop(@mutable completed, @mutable entered, 0u64, 30u64);
+    assert_true(completed.use_slots && completed.entry_count == 30u64);
+    assert_true(entered.use_slots && entered.entry_count == 30u64);
+    verify_traversal_tables_loop(@completed, 0u64, 30u64);
+    assert_true(!|ar|::traversal_table_get(@completed, 999u64, 999u64).found);
 }

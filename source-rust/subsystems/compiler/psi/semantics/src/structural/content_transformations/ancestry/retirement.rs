@@ -432,11 +432,8 @@ fn entry_claim_is_retired(
 ) -> Result<bool, &'static str> {
     traversal.visit()?;
     let key = (machine.id, input);
-    if let Ok(existing_index) = traversal
-        .retired
-        .binary_search_by_key(&key, |(candidate, _)| *candidate)
-    {
-        return Ok(traversal.retired[existing_index].1);
+    if let Some(&existing_retired) = traversal.retired.get(&key) {
+        return Ok(existing_retired);
     }
     if traversal.retirement_active.contains(&key) || traversal.retirement_active.len() >= 128 {
         return Err("nominal retirement call graph is circular or exceeds its receiving depth");
@@ -456,40 +453,21 @@ fn entry_claim_is_retired(
                 path: declaration.path.clone(),
             }],
         )];
-        let mut entered: Vec<(BlockId, Vec<ClaimLocation>)> = Vec::new();
+        let mut entered: super::TraversalTable<BlockId, Vec<ClaimLocation>> =
+            super::TraversalTable::default();
         let mut normal = false;
         while let Some((block, mut frontier)) = pending.pop() {
             traversal.visit()?;
             if frontier.len() > 1 && !frontier.is_sorted_by_key(|claim| claim.identity) {
                 frontier.sort_unstable_by_key(|claim| claim.identity);
             }
-            let insert_slot = if let Some((last_block, previous)) = entered.last() {
-                if block > *last_block {
-                    Some(entered.len())
-                } else if block == *last_block {
-                    if previous != &frontier {
-                        return Err("nominal retirement frontier differs across incoming paths");
-                    }
-                    continue;
-                } else {
-                    match entered.binary_search_by_key(&block, |(candidate, _)| *candidate) {
-                        Ok(existing_slot) => {
-                            if entered[existing_slot].1 != frontier {
-                                return Err(
-                                    "nominal retirement frontier differs across incoming paths",
-                                );
-                            }
-                            continue;
-                        }
-                        Err(slot) => Some(slot),
-                    }
+            if let Some(previous) = entered.get(&block) {
+                if previous != &frontier {
+                    return Err("nominal retirement frontier differs across incoming paths");
                 }
-            } else {
-                Some(0)
-            };
-            if let Some(slot) = insert_slot {
-                entered.insert(slot, (block, frontier.clone()));
+                continue;
             }
+            entered.insert_if_absent(block, frontier.clone());
             let body = machine
                 .block(&block)
                 .ok_or("nominal retirement control block is absent")?;
@@ -615,18 +593,7 @@ fn entry_claim_is_retired(
     })();
     traversal.retirement_active.pop();
     if let Ok(result) = result {
-        if traversal
-            .retired
-            .last()
-            .is_none_or(|(last_key, _)| *last_key < key)
-        {
-            traversal.retired.push((key, result));
-        } else if let Err(insert_index) = traversal
-            .retired
-            .binary_search_by_key(&key, |(candidate, _)| *candidate)
-        {
-            traversal.retired.insert(insert_index, (key, result));
-        }
+        traversal.retired.insert_if_absent(key, result);
     }
     result
 }

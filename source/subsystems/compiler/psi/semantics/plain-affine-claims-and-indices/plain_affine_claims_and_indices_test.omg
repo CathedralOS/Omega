@@ -563,3 +563,57 @@ public machine test_index_relations_value_and_atom_rep_tables()
     let rep19: |irt|::Atom = |irt|::atom_rep_map_representative(@reps, |irt|::Atom { is_literal: false, val: 19u64 });
     assert_true(rep19.is_literal && rep19.val == 0u64);
 }
+
+machine fill_released_claims_loop(
+    table: @mutable |cpt|::ClaimsPlanSiteRows,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 32u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let operation_id: u64 = 32u64 - step;
+            assert_true(|cpt|::released_claim_record(table, operation_id, operation_id * 10u64));
+            fill_released_claims_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_released_claims_loop(
+    table: @|cpt|::ClaimsPlanSiteRows,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 32u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let operation_id: u64 = step + 1u64;
+            let hit: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at(table, operation_id);
+            assert_true(hit.found && hit.claim_id == operation_id * 10u64);
+            verify_released_claims_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_claims_plan_released_claims_rehash()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    mutable released: |cpt|::ClaimsPlanSiteRows = zero_value::<|cpt|::ClaimsPlanSiteRows>();
+    |cpt|::site_rows_reset(@mutable released);
+    fill_released_claims_loop(@mutable released, 0u64, 24u64);
+    assert_true(released.using_open_slots && released.len == 24u64);
+    verify_released_claims_loop(@released, 8u64, 32u64);
+    assert_true(|cpt|::released_claim_record(@mutable released, 20u64, 777u64));
+    let overwritten: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at(@released, 20u64);
+    assert_true(overwritten.found && overwritten.claim_id == 777u64);
+    assert_true(!|cpt|::released_claim_at(@released, 999u64).found);
+}
