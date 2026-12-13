@@ -139,75 +139,144 @@ machine bit_at(
     }
 }
 
-machine invalidate_pass_step(
-    graph: SummaryGraph,
-    inv_mask: u64,
-    rank: u64
-) -> u64
-    requires graph.len <= 8u64
-    requires rank <= 8u64
-    terminates by 8u64 - rank
+data CallerBfsStep [copy] {
+    tail_index: u64;
+    inv_mask: u64;
+}
+
+machine add_reverse_caller_edges(
+    callee_mask: u64,
+    caller_bit: u64,
+    graph_len: u64,
+    callee_rank: u64,
+    caller_masks: @mutable [u64; 8]
+)
+    requires graph_len <= 8u64 && callee_rank <= graph_len
+    terminates by graph_len - callee_rank
 {
-    transition (rank >= graph.len || rank >= 8u64) {
-        true -> inv_mask,
-        false -> {
-            let bit: u64 = bit_at(rank);
-            let already: bool = (inv_mask & bit) != 0u64;
-            let published: bool = (graph.published_mask & bit) != 0u64;
-            let calls_inv: bool = (graph.callee_masks[rank] & inv_mask) != 0u64;
-            transition (!already && published && calls_inv) {
-                true -> invalidate_pass_step(graph, inv_mask | bit, rank + 1u64),
-                false -> invalidate_pass_step(graph, inv_mask, rank + 1u64)
-            }
+    transition callee_rank < graph_len {
+        false -> {},
+        true -> {
+            match (callee_mask & bit_at(callee_rank)) != 0u64 {
+                true -> {
+                    caller_masks[callee_rank] = caller_masks[callee_rank] | caller_bit;
+                },
+                false -> {}
+            };
+            add_reverse_caller_edges(callee_mask, caller_bit, graph_len, callee_rank + 1u64, caller_masks)
         }
     }
 }
 
-machine unset_bits_8(
-    mask: u64
+machine build_published_caller_masks(
+    graph: SummaryGraph,
+    mutated_mask: u64,
+    caller_rank: u64,
+    caller_masks: @mutable [u64; 8]
+)
+    requires graph.len <= 8u64 && caller_rank <= graph.len
+    terminates by graph.len - caller_rank
+{
+    transition caller_rank < graph.len {
+        false -> {},
+        true -> {
+            let caller_bit: u64 = bit_at(caller_rank);
+            match (mutated_mask & caller_bit) == 0u64 && (graph.published_mask & caller_bit) != 0u64 {
+                true -> {
+                    add_reverse_caller_edges(graph.callee_masks[caller_rank], caller_bit, graph.len, 0u64, caller_masks);
+                },
+                false -> {}
+            };
+            build_published_caller_masks(graph, mutated_mask, caller_rank + 1u64, caller_masks)
+        }
+    }
+}
+
+machine seed_mutated_worklist(
+    graph_len: u64,
+    mutated_mask: u64,
+    rank: u64,
+    worklist: @mutable [u64; 8],
+    seed_count: u64
 ) -> u64
+    requires graph_len <= 8u64 && rank <= graph_len && seed_count <= 8u64
     ensures result <= 8u64
+    terminates by graph_len - rank
 {
-    let m: u64 = mask & 255u64;
-    let b0: u64 = m & 1u64;
-    let b1: u64 = (m >> 1u64) & 1u64;
-    let b2: u64 = (m >> 2u64) & 1u64;
-    let b3: u64 = (m >> 3u64) & 1u64;
-    let b4: u64 = (m >> 4u64) & 1u64;
-    let b5: u64 = (m >> 5u64) & 1u64;
-    let b6: u64 = (m >> 6u64) & 1u64;
-    let b7: u64 = (m >> 7u64) & 1u64;
-    let sum: u64 = b0 +% b1 +% b2 +% b3 +% b4 +% b5 +% b6 +% b7;
-    match sum <= 8u64 {
-        true -> 8u64 - sum,
-        false -> 0u64
-    }
-}
-
-machine propagate_loop(
-    graph: SummaryGraph,
-    inv_mask: u64,
-    rem_unset: u64
-) -> u64
-    requires graph.len <= 8u64
-    requires rem_unset <= 8u64
-    terminates by rem_unset
-{
-    let next_mask: u64 = invalidate_pass_step(graph, inv_mask, 0u64);
-    transition (next_mask == inv_mask) {
-        true -> inv_mask,
-        false -> {
-            let next_unset: u64 = unset_bits_8(next_mask);
-            transition (next_unset < rem_unset) {
-                true -> propagate_loop(graph, next_mask, next_unset),
-                false -> next_mask
-            }
+    transition rank < graph_len {
+        false -> seed_count,
+        true -> {
+            let next_count: u64 = match (mutated_mask & bit_at(rank)) != 0u64 && seed_count < 8u64 {
+                true -> {
+                    worklist[seed_count] = rank;
+                    seed_count + 1u64
+                },
+                false -> seed_count
+            };
+            seed_mutated_worklist(graph_len, mutated_mask, rank + 1u64, worklist, next_count)
         }
     }
 }
 
-// Mirrors `ModuleSummaries::from_reusable`: returns surviving published summary bitmask
-// after clearing all mutated machines and every published summary transitively reaching them.
+machine enqueue_callers(
+    graph_len: u64,
+    callers_mask: u64,
+    caller_rank: u64,
+    worklist: @mutable [u64; 8],
+    tail_index: u64,
+    inv_mask: u64
+) -> CallerBfsStep
+    requires graph_len <= 8u64 && caller_rank <= graph_len && tail_index <= 8u64
+    ensures result.tail_index <= 8u64
+    terminates by graph_len - caller_rank
+{
+    transition caller_rank < graph_len {
+        false -> CallerBfsStep { tail_index: tail_index, inv_mask: inv_mask },
+        true -> {
+            let caller_bit: u64 = bit_at(caller_rank);
+            let step: CallerBfsStep = match (callers_mask & caller_bit) != 0u64 && (inv_mask & caller_bit) == 0u64 && tail_index < 8u64 {
+                true -> {
+                    worklist[tail_index] = caller_rank;
+                    CallerBfsStep {
+                        tail_index: tail_index + 1u64,
+                        inv_mask: inv_mask | caller_bit
+                    }
+                },
+                false -> CallerBfsStep { tail_index: tail_index, inv_mask: inv_mask }
+            };
+            enqueue_callers(graph_len, callers_mask, caller_rank + 1u64, worklist, step.tail_index, step.inv_mask)
+        }
+    }
+}
+
+machine bfs_invalidate_callers(
+    graph_len: u64,
+    caller_masks: @[u64; 8],
+    worklist: @mutable [u64; 8],
+    head_index: u64,
+    tail_index: u64,
+    inv_mask: u64,
+    remaining_steps: u64
+) -> u64
+    requires graph_len <= 8u64 && head_index <= 8u64 && tail_index <= 8u64
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && head_index < tail_index && head_index < 8u64 {
+        false -> inv_mask,
+        true -> {
+            let callee_rank: u64 = worklist[head_index];
+            let step: CallerBfsStep = match callee_rank < graph_len {
+                true -> enqueue_callers(graph_len, caller_masks[callee_rank], 0u64, worklist, tail_index, inv_mask),
+                false -> CallerBfsStep { tail_index: tail_index, inv_mask: inv_mask }
+            };
+            bfs_invalidate_callers(graph_len, caller_masks, worklist, head_index + 1u64, step.tail_index, step.inv_mask, remaining_steps - 1u64)
+        }
+    }
+}
+
+// Mirrors `ModuleSummaries::from_reusable` (`propagate_invalidated_callers_bfs`):
+// returns surviving published summary bitmask after clearing all mutated machines
+// and every published summary transitively reaching them via reverse-caller BFS.
 public machine surviving_summaries_after_mutation(
     graph: SummaryGraph,
     mutated_mask: u64
@@ -217,7 +286,11 @@ public machine surviving_summaries_after_mutation(
     transition (mutated_mask == 0u64) {
         true -> graph.published_mask,
         false -> {
-            let full_inv: u64 = propagate_loop(graph, mutated_mask, unset_bits_8(mutated_mask));
+            mutable caller_masks: [u64; 8];
+            build_published_caller_masks(graph, mutated_mask, 0u64, @mutable caller_masks);
+            mutable worklist: [u64; 8];
+            let seed_count: u64 = seed_mutated_worklist(graph.len, mutated_mask, 0u64, @mutable worklist, 0u64);
+            let full_inv: u64 = bfs_invalidate_callers(graph.len, @caller_masks, @mutable worklist, 0u64, seed_count, mutated_mask, graph.len);
             graph.published_mask & (255u64 ^ (full_inv & 255u64))
         }
     }
@@ -319,8 +392,7 @@ machine written_order_shift_right(
     terminates by cur - pos
 {
     match cur == pos {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = cur - 1u64;
             order[cur] = order[prev];
