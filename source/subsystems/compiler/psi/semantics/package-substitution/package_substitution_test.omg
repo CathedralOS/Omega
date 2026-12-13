@@ -569,3 +569,93 @@ public machine test_storage_and_callable_substitution()
         @mutable seen[..]
     ));
 }
+
+machine insert_seen_comparisons_loop(
+    seen: @mutable [|ps|::Comparison],
+    slots: @mutable [u16],
+    seen_len: u64,
+    promoted: bool,
+    step: u64,
+    limit: u64
+) -> |ps|::SeenInsertOutcome
+    requires step <= limit && limit <= 64u64 && seen_len <= seen.length && seen.length <= 1024u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> |ps|::SeenInsertOutcome {
+                inserted: true,
+                overflow: false,
+                seen_len: seen_len,
+                promoted: promoted
+            },
+        false -> {
+            let pair: |ps|::Comparison = match (step & 1u64) == 0u64 {
+                true -> |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: step, to_id: step + 100u64 },
+                false -> |ps|::Comparison {
+                        kind: |ps|::CMP_CALLABLE,
+                        from_id: step,
+                        to_id: step + 200u64
+                    }
+            };
+            let first: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(seen, seen_len, slots, promoted, pair);
+            require_true(first.inserted && !first.overflow);
+            match first.seen_len <= seen.length {
+                false -> {
+                    require_true(false);
+                    first
+                },
+                true -> {
+                    let dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(seen, first.seen_len, slots, first.promoted, pair);
+                    require_true(!dup.inserted && !dup.overflow && dup.seen_len == first.seen_len);
+                    insert_seen_comparisons_loop(seen, slots, first.seen_len, first.promoted, step + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine test_seen_comparison_set_promotes_past_inline_threshold()
+    satisfies PackageSubstitutionTests::run
+    crashes? Trap
+{
+    mutable seen: [|ps|::Comparison; 48] = zero_value::<[|ps|::Comparison; 48]>();
+    mutable slots: [u16; 2048] = zero_value::<[u16; 2048]>();
+    let phase1: |ps|::SeenInsertOutcome = insert_seen_comparisons_loop(@mutable seen[..], @mutable slots[..], 0u64, false, 0u64, 16u64);
+    require_true(!phase1.promoted && phase1.seen_len == 16u64);
+    match phase1.seen_len <= seen.length {
+        false -> require_true(false),
+        true -> {
+            let phase2: |ps|::SeenInsertOutcome = insert_seen_comparisons_loop(
+                @mutable seen[..],
+                @mutable slots[..],
+                phase1.seen_len,
+                phase1.promoted,
+                16u64,
+                32u64
+            );
+            require_true(phase2.promoted && phase2.seen_len == 32u64);
+            match phase2.seen_len <= seen.length {
+                false -> require_true(false),
+                true -> {
+                    let early_dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(
+                        @mutable seen[..],
+                        phase2.seen_len,
+                        @mutable slots[..],
+                        phase2.promoted,
+                        |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: 0u64, to_id: 100u64 }
+                    );
+                    require_true(!early_dup.inserted && !early_dup.overflow && early_dup.seen_len == 32u64);
+                    let fresh: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(
+                        @mutable seen[..],
+                        phase2.seen_len,
+                        @mutable slots[..],
+                        phase2.promoted,
+                        |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: 999u64, to_id: 1000u64 }
+                    );
+                    require_true(fresh.inserted && !fresh.overflow && fresh.seen_len == 33u64);
+                }
+            }
+        }
+    }
+}
