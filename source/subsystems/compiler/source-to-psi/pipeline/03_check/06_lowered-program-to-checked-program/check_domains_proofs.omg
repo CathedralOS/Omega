@@ -734,6 +734,15 @@ public machine check_make_slice_inst(
         match lid > 0 && lid < 32 {
             true -> {
                 cs.loan_high_field[lid as u64] = footprint.high_field;
+                // MAKE_SLICE views the entire array. The view and its
+                // suspended parent both participate in sibling conflicts.
+                match root > 0 && root == footprint.root && footprint.byte_hi > footprint.byte_lo {
+                    true -> {
+                        cs.loan_byte_lo[lid as u64] = footprint.byte_lo;
+                        cs.loan_byte_hi[lid as u64] = footprint.byte_hi;
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
         };
