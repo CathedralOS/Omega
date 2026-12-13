@@ -180,6 +180,99 @@ public machine test_rust_termination_opt_out()
     require_true(row.result.id == 2 && row.result.scalar_type.width == 32);
 }
 
+// Rust package spin_count(x: u32) -> u32 terminates? increments x,
+// jumps back while the result is below ten, and returns the result.
+// SHA-256 52d36d5ed30fba698bd1137fe354114ec2717f004b3fa1d90e03567a0e82dd44.
+// Join declaration 1791..1854 and machine 3297..4098 of its semantic section.
+public machine test_rust_folded_self_call()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable encoded: [u8; 864];
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x07\0\0\0\x08\0\0\0\x06\0\0\0\x01\0\0\0\x09\0\0\0\x0a\0\0\0\x09\0\0\0\x04\xb4\x8c\xc6\xf5\x08\x03\x41\x19\x3c\x55\xde\x4a\xfb\x6c\x49\x75\x58\x49\xf4\x76\x7c\x0a\xec\x57\x8b\x7a\x02\x73\x2f\x0c\xcb\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        63,
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 122, "\x01\0\0\0\0\0\0\0\x04\0\0\0").ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        134,
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        226,
+        "\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x05\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        320,
+        "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        414,
+        "\0\x01\x07\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0f\x07\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        508,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        602,
+        "\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x05\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\x07\0\0\0\x08\0\0\0\x06\0\0\0\x01\0\0\0\x09\0\0\0\x0a\0\0\0\x09\0\0\0\x04\xb4"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        696,
+        "\x8c\xc6\xf5\x08\x03\x41\x19\x3c\x55\xde\x4a\xfb\x6c\x49\x75\x58\x49\xf4\x76\x7c\x0a\xec\x57\x8b\x7a\x02\x73\x2f\x0c\xcb\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        790,
+        "\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let decoded: |body|::ScalarBodyResult = read_loop(@encoded[..]);
+    require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.block_count == 4 && decoded.tail_count == 1 && decoded.cyclic
+        && !decoded.termination_guaranteed);
+    encoded[102] = 1; // A different machine cannot reuse this frame.
+    require_true(!read_loop(@encoded[..]).ok);
+    encoded[102] = 2;
+    encoded[87] = 6; // Absent edge.
+    require_true(!read_loop(@encoded[..]).ok);
+    encoded[87] = 2; // Conditional arm.
+    require_true(!read_loop(@encoded[..]).ok);
+    encoded[87] = 1; // Initial jump to the head is not a back edge.
+    require_true(!read_loop(@encoded[..]).ok);
+    encoded[87] = 4;
+    encoded[86] = 0; // An operation is not a folded call site.
+    require_true(!read_loop(@encoded[..]).ok);
+    encoded[86] = 1;
+    encoded[97] = 1; // Blocking acknowledgement.
+    require_true(!read_loop(@encoded[..]).ok);
+
+    machine read_loop(
+        data: @[u8]
+    ) -> |body|::ScalarBodyResult {
+        mutable types: [u32; 1];
+        mutable params: [|body|::ScalarValue; 1];
+        mutable ops: [|body|::ScalarOperation; 4];
+        mutable sites: [|body|::DirectCallSite; 0];
+        mutable arguments: [u64; 2];
+        mutable table: |body|::ScalarBlocks;
+        |body|::reset_blocks(@mutable table);
+        |body|::read(data, 63, 2, 0, 63, @mutable types[..], @mutable params[..], @mutable ops[..], @sites[..], @mutable arguments[..], 0, @mutable table)
+    }
+}
+
 public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
