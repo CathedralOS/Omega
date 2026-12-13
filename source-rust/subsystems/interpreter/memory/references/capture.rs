@@ -86,6 +86,22 @@ fn capture_argument(
     })
 }
 
+fn resident_array_cell_matches(
+    backing: &TerminalStructuralValue,
+    index: u64,
+    cell: &StructuralRuntimePlace,
+    referent: &TerminalStructuralValue,
+) -> bool {
+    backing.opaque_identity == cell.opaque_identity
+        && cell.opaque_identity == referent.opaque_identity
+        && matches!(
+            cell.path.split_last(),
+            Some((StructuralPathSegment::FixedIndex(selected), parent))
+                if *selected == index && parent == backing.path
+        )
+        && cell.path == referent.path
+}
+
 impl TerminalExecution<'_> {
     pub(crate) fn reference_carrier_access(
         &self,
@@ -1299,14 +1315,10 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         let mut region = AggregateViewRegion::whole(&types, referent_type).ok_or(malformed())?;
         region.byte_offset = u64::try_from(offset).map_err(|_| malformed())?;
-        let mut selected = StructuralRuntimePlace::from(&backing);
-        selected
-            .path
-            .push(StructuralPathSegment::FixedIndex(*index));
         if !matches!(
             &byte_loan.storage.endpoint,
             crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(cell)
-                if *cell == selected && selected == StructuralRuntimePlace::from(&byte_loan.referent)
+                if resident_array_cell_matches(&backing, *index, cell, &byte_loan.referent)
         ) {
             return Err(TerminalInterpretError::ReferenceFormation {
                 stage: "capture resident array region",
@@ -1713,4 +1725,46 @@ fn capture_argument_preserves_the_source_when_adjusting_paths_and_access() {
     assert_eq!(ranged.path, [FixedIndex(4), window]);
     assert_eq!(source.path, [FixedIndex(4), Referent]);
     assert_eq!(source.access, StructuralAccess::MutableBorrow);
+}
+
+#[test]
+fn resident_array_cell_requires_the_exact_selected_byte_and_loan() {
+    use StructuralPathSegment::{FixedIndex, Referent};
+    let value = |opaque_identity, ty, path| TerminalStructuralValue {
+        opaque_identity,
+        structural_type: StructuralTypeId::new(ty).unwrap(),
+        path,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+    };
+    let backing = value(7, 1, vec![Referent]);
+    let referent = value(7, 2, vec![Referent, FixedIndex(4)]);
+    let cell = StructuralRuntimePlace::from(&referent);
+    assert!(resident_array_cell_matches(&backing, 4, &cell, &referent));
+    assert!(!resident_array_cell_matches(&backing, 3, &cell, &referent));
+    let other_parent = value(7, 1, vec![FixedIndex(0)]);
+    let other_array = value(8, 1, vec![Referent]);
+    let other_loan = value(8, 2, referent.path.clone());
+    let sibling = value(7, 2, vec![Referent, FixedIndex(5)]);
+    assert!(!resident_array_cell_matches(
+        &other_parent,
+        4,
+        &cell,
+        &referent
+    ));
+    assert!(!resident_array_cell_matches(
+        &other_array,
+        4,
+        &cell,
+        &referent
+    ));
+    assert!(!resident_array_cell_matches(
+        &backing,
+        4,
+        &cell,
+        &other_loan
+    ));
+    assert!(!resident_array_cell_matches(&backing, 4, &cell, &sibling));
+    let parent = StructuralRuntimePlace::from(&backing);
+    assert!(!resident_array_cell_matches(&backing, 4, &parent, &backing));
 }

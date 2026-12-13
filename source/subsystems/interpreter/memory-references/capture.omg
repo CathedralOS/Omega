@@ -122,6 +122,12 @@ public data AggregateStorageViewCheck [copy] {
     error_code: u8;
 }
 
+public data ResidentPlace [copy] {
+    opaque_identity: u64;
+    path: [PathSegmentEntry; 4];
+    path_length: u64;
+}
+
 public data ResidentArrayRegionCheck [copy] {
     ok: bool;
     effective_byte_offset: u64;
@@ -1003,6 +1009,39 @@ public machine validate_aggregate_storage_view(
             }
         }
     }
+}
+
+machine path_prefix_matches(
+    left: @[PathSegmentEntry; 4],
+    right: @[PathSegmentEntry; 4],
+    length: u64,
+    position: u64
+) -> bool
+    requires position <= length && length <= CAPTURE_MAX_PATH_SEGMENTS
+    terminates by length - position
+{
+    transition (position == length) {
+        true -> true,
+        false -> {
+            let same: bool = left[position].kind == right[position].kind && left[position].value == right[position].value && left[position].range_end == right[position].range_end;
+            transition (same) {
+                true -> path_prefix_matches(left, right, length, position + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine resident_array_cell_matches(
+    backing: @ResidentPlace,
+    element_index: u64,
+    cell: @ResidentPlace,
+    referent: @ResidentPlace
+) -> bool {
+    backing.opaque_identity == cell.opaque_identity && cell.opaque_identity == referent.opaque_identity && backing.path_length < CAPTURE_MAX_PATH_SEGMENTS
+        && cell.path_length == backing.path_length + 1u64 && cell.path_length == referent.path_length && cell.path[backing.path_length].kind == PATH_SEGMENT_FIXED_INDEX
+        && cell.path[backing.path_length].value == element_index && path_prefix_matches(@backing.path, @cell.path, backing.path_length, 0u64)
+        && path_prefix_matches(@cell.path, @referent.path, cell.path_length, 0u64)
 }
 
 // Mirrors `capture_resident_array_region` bounds and cell ownership checks.
