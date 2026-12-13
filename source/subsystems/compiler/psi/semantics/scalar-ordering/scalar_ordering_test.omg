@@ -220,3 +220,53 @@ public machine test_sorted_storage_merge_and_unique_constant_bounds()
     let empty_interval: |so|::KnownU64 = |so|::unique_known_constant_from_bounds(@candidates[..], 4u64, 10u64, 5u64);
     require_true(!empty_interval.known);
 }
+
+machine insert_visited_term_range(
+    term_set: @mutable |so|::VisitedTermSet,
+    open_slots: @mutable [|so|::VisitedTermSlot],
+    current_value: u64,
+    end_value: u64
+) -> bool
+    requires current_value <= end_value
+    terminates by end_value - current_value
+{
+    match current_value == end_value {
+        true -> true,
+        false -> {
+            let term: |so|::Term = match (current_value % 2u64) == 0u64 {
+                true -> |so|::term_value(current_value),
+                false -> |so|::term_unsigned(current_value)
+            };
+            match |so|::visited_term_set_insert(term_set, open_slots, term) {
+                false -> false,
+                true -> insert_visited_term_range(term_set, open_slots, current_value + 1u64, end_value)
+            }
+        }
+    }
+}
+
+public machine test_visited_term_set_inline_promotion_and_clear()
+    satisfies ScalarOrderingTests::run
+    crashes? Trap
+{
+    mutable term_set: |so|::VisitedTermSet = |so|::visited_term_set_new();
+    mutable open_slots: [|so|::VisitedTermSlot; 64];
+
+    // First 16 terms stay inline without spilling to open_slots.
+    require_true(insert_visited_term_range(@mutable term_set, @mutable open_slots[..], 1u64, 17u64));
+    require_true(!term_set.using_open_slots && term_set.inline_count == 16u64);
+    require_true(!|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(8u64)));
+
+    // Distinguishes Term::Value(8) vs Term::Unsigned(8) and promotes to open_slots on 17th entry.
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)));
+    require_true(term_set.using_open_slots);
+    require_true(insert_visited_term_range(@mutable term_set, @mutable open_slots[..], 17u64, 33u64));
+    require_true(!|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)));
+    require_true(!|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)));
+
+    // Clear resets for reverse-BFS reuse and allows re-inserting prior terms.
+    |so|::visited_term_set_clear(@mutable term_set, @mutable open_slots[..]);
+    require_true(!term_set.using_open_slots && term_set.inline_count == 0u64);
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)));
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)));
+}

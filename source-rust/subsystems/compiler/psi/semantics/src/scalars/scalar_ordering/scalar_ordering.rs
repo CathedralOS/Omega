@@ -77,6 +77,86 @@ impl Term {
     }
 }
 
+const VISITED_TERM_INLINE_LIMIT: usize = 16;
+
+#[derive(Default)]
+struct VisitedTermSet {
+    entries: Vec<Term>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedTermSet {
+    fn clear(&mut self) {
+        self.entries.clear();
+        if let Some(slots) = &mut self.slots {
+            slots.fill(None);
+        }
+    }
+
+    fn insert(&mut self, term: Term) -> bool {
+        if self.slots.is_none() {
+            if self.entries.contains(&term) {
+                return false;
+            }
+            if self.entries.len() < VISITED_TERM_INLINE_LIMIT {
+                self.entries.push(term);
+                return true;
+            }
+            self.rebuild_slots(64);
+        } else if (self.entries.len() + 1) * 4
+            >= self.slots.as_ref().map_or(0, |slots| slots.len()) * 3
+        {
+            let next_capacity = self.slots.as_ref().map_or(64, |slots| slots.len() * 2);
+            self.rebuild_slots(next_capacity);
+        }
+        let slots = self
+            .slots
+            .as_mut()
+            .expect("open-addressed visited term table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_term(term) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(term);
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+                Some(entry_index) if self.entries[entry_index] == term => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &entry_term) in self.entries.iter().enumerate() {
+            let mut slot_position = (mix_term(entry_term) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[inline]
+fn mix_term(term: Term) -> u64 {
+    let (tag, raw) = match term {
+        Term::Value(id) => (1u64, id.get()),
+        Term::Unsigned(value) => (2u64, value),
+    };
+    let mut state = raw.wrapping_mul(0x9e3779b97f4a7c15) ^ tag;
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58476d1ce4e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d049bb133111eb);
+    state ^ (state >> 31)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Relation {
     left: Term,
@@ -139,12 +219,11 @@ impl State {
         // reachable constant `min_upper` (`value <= c` iff `c >= min_upper`).
         let mut min_upper: Option<u64> = None;
         let mut forward_pending = vec![Term::Value(value)];
-        let mut forward_visited: Vec<Term> = Vec::new();
+        let mut visited_terms = VisitedTermSet::default();
         while let Some(term) = forward_pending.pop() {
-            let Err(insert_pos) = forward_visited.binary_search(&term) else {
+            if !visited_terms.insert(term) {
                 continue;
-            };
-            forward_visited.insert(insert_pos, term);
+            }
             match term {
                 Term::Unsigned(literal) => {
                     min_upper = Some(min_upper.map_or(literal, |cur| cur.min(literal)));
@@ -194,12 +273,11 @@ impl State {
         }
         let mut max_lower: Option<u64> = None;
         let mut reverse_pending = vec![Term::Value(value)];
-        let mut reverse_visited: Vec<Term> = Vec::new();
+        visited_terms.clear();
         while let Some(term) = reverse_pending.pop() {
-            let Err(insert_pos) = reverse_visited.binary_search(&term) else {
+            if !visited_terms.insert(term) {
                 continue;
-            };
-            reverse_visited.insert(insert_pos, term);
+            }
             match term {
                 Term::Unsigned(literal) => {
                     max_lower = Some(max_lower.map_or(literal, |cur| cur.max(literal)));
@@ -857,5 +935,25 @@ mod tests {
         assert_eq!(read_state.storage, vec![(place(1), Some(11))]);
         let after_read = read_state.after(&ordering.steps[2]);
         assert_eq!(after_read.known_unsigned(val(2)), Some(11));
+    }
+
+    #[test]
+    fn visited_term_set_promotes_clears_and_deduplicates() {
+        let mut set = VisitedTermSet::default();
+        for step in (1..=48u64).rev() {
+            let term = if step % 2 == 0 {
+                Term::Value(val(step))
+            } else {
+                Term::Unsigned(step * 7)
+            };
+            assert!(set.insert(term));
+        }
+        assert!(set.slots.is_some());
+        assert!(!set.insert(Term::Value(val(16))));
+        assert!(!set.insert(Term::Unsigned(35)));
+        set.clear();
+        assert!(set.entries.is_empty());
+        assert!(set.insert(Term::Value(val(16))));
+        assert!(set.insert(Term::Unsigned(35)));
     }
 }

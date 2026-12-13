@@ -24,108 +24,98 @@ fn find_declaration(
     declarations.iter().find(|row| row.id == id)
 }
 
-const SMALL_VISITED_CAP: usize = 16;
-
-struct SmallTypeVisited {
-    inline: [StructuralTypeId; SMALL_VISITED_CAP],
-    inline_len: usize,
-    overflow: Vec<StructuralTypeId>,
+#[derive(Default)]
+struct SmallU64Set {
+    inline_words: [u64; 4],
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
+    total_count: usize,
 }
 
-impl SmallTypeVisited {
-    fn new(seed: StructuralTypeId) -> Self {
-        Self {
-            inline: [seed; SMALL_VISITED_CAP],
-            inline_len: 0,
-            overflow: Vec::new(),
-        }
+impl SmallU64Set {
+    #[inline]
+    fn len(&self) -> usize {
+        self.total_count
     }
 
-    fn insert(&mut self, id: StructuralTypeId) -> bool {
-        if self.overflow.is_empty() {
-            if self.inline[..self.inline_len].contains(&id) {
+    #[inline]
+    fn clear(&mut self) {
+        self.inline_words = [0; 4];
+        if self.overflow_count > 0 {
+            if let Some(slots) = &mut self.overflow_slots {
+                slots.fill(None);
+            }
+            self.overflow_count = 0;
+        }
+        self.total_count = 0;
+    }
+
+    #[inline]
+    fn insert(&mut self, value: u64) -> bool {
+        if value < 256 {
+            let word_index = (value >> 6) as usize;
+            let bit_mask = 1u64 << (value & 63);
+            let word = &mut self.inline_words[word_index];
+            if (*word & bit_mask) != 0 {
                 return false;
             }
-            if self.inline_len < SMALL_VISITED_CAP {
-                self.inline[self.inline_len] = id;
-                self.inline_len += 1;
-                return true;
-            }
-            self.overflow.reserve(SMALL_VISITED_CAP + 1);
-            self.overflow
-                .extend_from_slice(&self.inline[..self.inline_len]);
-            self.overflow.sort_unstable();
+            *word |= bit_mask;
+            self.total_count += 1;
+            return true;
         }
-        if let Some(&last_id) = self.overflow.last() {
-            match last_id.cmp(&id) {
-                std::cmp::Ordering::Less => {
-                    self.overflow.push(id);
+        self.insert_overflow(value)
+    }
+
+    fn insert_overflow(&mut self, value: u64) -> bool {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow u64 set initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_u64(value) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(value);
+                    self.overflow_count += 1;
+                    self.total_count += 1;
                     return true;
                 }
-                std::cmp::Ordering::Equal => return false,
-                std::cmp::Ordering::Greater => {}
+                Some(existing) if existing == value => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
             }
-            let first_id = self.overflow[0];
-            match id.cmp(&first_id) {
-                std::cmp::Ordering::Less => {
-                    self.overflow.insert(0, id);
-                    return true;
-                }
-                std::cmp::Ordering::Equal => return false,
-                std::cmp::Ordering::Greater => {}
-            }
-            let last_index = self.overflow.len() - 1;
-            if last_index <= 1 {
-                self.overflow.insert(1, id);
-                return true;
-            }
-            match self.overflow[1..last_index].binary_search(&id) {
-                Ok(_) => false,
-                Err(pos) => {
-                    self.overflow.insert(1 + pos, id);
-                    true
-                }
-            }
-        } else {
-            self.overflow.push(id);
-            true
         }
+    }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_u64(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
     }
 }
 
-fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
-    let Some(last_value) = sorted.last() else {
-        sorted.push(value);
-        return true;
-    };
-    match last_value.cmp(&value) {
-        std::cmp::Ordering::Less => {
-            sorted.push(value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    match value.cmp(&sorted[0]) {
-        std::cmp::Ordering::Less => {
-            sorted.insert(0, value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = sorted.len() - 1;
-    if last_index <= 1 {
-        sorted.insert(1, value);
-        return true;
-    }
-    match sorted[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(pos) => {
-            sorted.insert(1 + pos, value);
-            true
-        }
-    }
+#[inline]
+fn mix_u64(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
 }
 
 fn contains_structural_type_id(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
@@ -255,9 +245,9 @@ pub(crate) fn access_field_leaf(
     mut accessor: StructuralTypeId,
 ) -> Result<(StructuralFieldType, StructuralTypeId), AccessViewPlanError> {
     let mut value = value.clone();
-    let mut visited = SmallTypeVisited::new(accessor);
+    let mut visited = SmallU64Set::default();
     loop {
-        if !visited.insert(accessor) {
+        if !visited.insert(accessor.get()) {
             return Err(AccessViewPlanError::AccessorMissing);
         }
         if value.scalar_type().is_some() {
@@ -307,8 +297,8 @@ fn collect_accessor_chain(
     mut root: StructuralTypeId,
     out: &mut Vec<StructuralTypeId>,
 ) {
-    let mut visited = SmallTypeVisited::new(root);
-    while visited.insert(root) {
+    let mut visited = SmallU64Set::default();
+    while visited.insert(root.get()) {
         out.push(root);
         match find_declaration(declarations, root).map(|row| &row.shape) {
             Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
@@ -321,8 +311,8 @@ pub(crate) fn is_access_projection_shape(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     mut root: StructuralTypeId,
 ) -> bool {
-    let mut visited = SmallTypeVisited::new(root);
-    while visited.insert(root) {
+    let mut visited = SmallU64Set::default();
+    while visited.insert(root.get()) {
         match find_declaration(declarations, root).map(|row| &row.shape) {
             Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
             Some(StructuralTypeShape::Record {
@@ -339,8 +329,8 @@ pub(crate) fn is_access_projection_shape_indexed(
     types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     mut root: StructuralTypeId,
 ) -> bool {
-    let mut visited = SmallTypeVisited::new(root);
-    while visited.insert(root) {
+    let mut visited = SmallU64Set::default();
+    while visited.insert(root.get()) {
         match types.find(root).map(|row| &row.shape) {
             Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
             Some(StructuralTypeShape::Record {
@@ -388,13 +378,13 @@ pub(crate) fn validate_access_view_catalog(
     if plans.is_empty() {
         return Ok(());
     }
-    let mut carriers = Vec::with_capacity(plans.len());
-    let mut seen_boundaries = Vec::new();
-    let mut accessors = Vec::new();
-    let mut operation_leaves = Vec::new();
-    let mut slots = Vec::new();
+    let mut carriers = SmallU64Set::default();
+    let mut seen_boundaries = SmallU64Set::default();
+    let mut accessors = SmallU64Set::default();
+    let mut operation_leaves = SmallU64Set::default();
+    let mut slots = SmallU64Set::default();
     for plan in plans {
-        if !insert_sorted_unique(&mut carriers, plan.carrier) {
+        if !carriers.insert(plan.carrier.get()) {
             return Err(AccessViewPlanError::DuplicateCarrier);
         }
         let view = find_declaration(declarations, plan.carrier)
@@ -438,10 +428,10 @@ pub(crate) fn validate_access_view_catalog(
         text(plan.policy_plan_machine_identity)?;
         slots.clear();
         for field in &plan.fields {
-            if !insert_sorted_unique(&mut accessors, field.accessor) {
+            if !accessors.insert(field.accessor.get()) {
                 return Err(AccessViewPlanError::DuplicateAccessor);
             }
-            if !insert_sorted_unique(&mut slots, field.access_slot) {
+            if !slots.insert(u64::from(field.access_slot)) {
                 return Err(AccessViewPlanError::FieldSlotMismatch);
             }
             let access = plan
@@ -485,7 +475,7 @@ pub(crate) fn validate_access_view_catalog(
             }
             let (value_leaf, accessor_leaf) =
                 access_field_leaf(declarations, &schema_field.field_type, field.accessor)?;
-            if !insert_sorted_unique(&mut operation_leaves, accessor_leaf) {
+            if !operation_leaves.insert(accessor_leaf.get()) {
                 return Err(AccessViewPlanError::DuplicateAccessor);
             }
             let accessor = find_declaration(declarations, accessor_leaf)
@@ -558,8 +548,7 @@ pub(crate) fn validate_access_view_catalog(
             let mut kind_mask: u8 = 0;
             for operation in &field.operations {
                 let kind_bit = accessor_kind_bit(operation.kind);
-                if !insert_sorted_unique(&mut seen_boundaries, operation.boundary)
-                    || (kind_mask & kind_bit) != 0
+                if !seen_boundaries.insert(operation.boundary.get()) || (kind_mask & kind_bit) != 0
                 {
                     return Err(AccessViewPlanError::DuplicateBoundary);
                 }
@@ -795,9 +784,9 @@ pub(crate) fn contains_access_carrier_in_catalog(
     root: StructuralTypeId,
 ) -> bool {
     let mut pending = vec![root];
-    let mut visited = SmallTypeVisited::new(root);
+    let mut visited = SmallU64Set::default();
     while let Some(identity) = pending.pop() {
-        if !visited.insert(identity) {
+        if !visited.insert(identity.get()) {
             continue;
         }
         if plans.iter().any(|plan| {
@@ -843,3 +832,29 @@ pub(crate) fn contains_access_carrier_in_catalog(
 
 #[cfg(test)]
 mod input_order_tests;
+
+#[cfg(test)]
+mod small_u64_set_tests {
+    use super::SmallU64Set;
+
+    #[test]
+    fn small_u64_set_handles_inline_overflow_and_clear() {
+        let mut set = SmallU64Set::default();
+        for id in [0u64, 1, 63, 64, 128, 255] {
+            assert!(set.insert(id));
+        }
+        assert!(set.overflow_slots.is_none());
+        assert_eq!(set.len(), 6);
+        assert!(!set.insert(128));
+        for step in (0..40u64).rev() {
+            assert!(set.insert(1_000 + step * 5));
+        }
+        assert!(set.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        assert_eq!(set.len(), 46);
+        assert!(!set.insert(1_000 + 20 * 5));
+        set.clear();
+        assert_eq!(set.len(), 0);
+        assert!(set.insert(128));
+        assert!(set.insert(1_000 + 20 * 5));
+    }
+}
