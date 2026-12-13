@@ -18,6 +18,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use driver/x64_test_fixture.omg as x64_fixture;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_threading.omg as threading;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_relaxation.omg as relaxation;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_plan.omg as xplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use driver/arm64_test_fixture.omg as arm64_fixture;
@@ -2043,8 +2044,16 @@ machine x86_fallthrough_selection(
     require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
     require_true(middle >= 5 && out.block_offsets[2] == middle - 5 && out.block_offsets[3] == out.block_offsets[2]);
     require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 0);
+    prog.x86_relax_branches = true;
+    |arena|::reset_program_keep_deps(prog);
+    require_true(prog.x86_relax_branches);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
+    require_true(middle >= 11 && middle <= 65530 && out.block_offsets[2] == middle - 9 && out.block_offsets[3] == out.block_offsets[2]
+        && out.bytes[middle - 11] == 117 && out.bytes[middle - 10] == 0);
     |arena|::reset_program(prog);
-    require_true(!prog.x86_elide_fallthrough && !prog.x86_thread_branches);
+    require_true(!prog.x86_elide_fallthrough && !prog.x86_thread_branches && !prog.x86_relax_branches);
 }
 
 machine x86_threading_fixups(
@@ -2084,6 +2093,73 @@ machine x86_threading_fixups(
     require_true(out.fixups[7].target_id == 2 && out.fixups[8].target_id == 7);
     out.fixups[8].target_id = 9;
     require_true(!|threading|::redirect_branches(out, first, 8));
+}
+
+machine x86_relaxation_fixups(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |obuf|::reset_output(out);
+    // Two Jccs to block 3. The first spans 128 bytes until the second
+    // shortens. Preserve a previous function, a call and a DLL import.
+    out.len = 154;
+    out.block_offsets[1] = 10;
+    out.block_offsets[2] = 16;
+    out.block_offsets[3] = 144;
+    out.bytes[10] = 15;
+    out.bytes[11] = 133;
+    out.bytes[16] = 232;
+    out.bytes[138] = 15;
+    out.bytes[139] = 132;
+    out.bytes[144] = 232;
+    out.bytes[149] = 233;
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_CALL, 1, 27));
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, 12, 3));
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_CALL, 17, 31));
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, 140, 3));
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_DLL_IMPORT, 144, 8));
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, 150, 1));
+    require_true(|relaxation|::relax_branches(out, 1, 3) && |xops|::patch_block_fixups(out, 1));
+    require_true(out.len == 146 && out.block_offsets[1] == 10 && out.block_offsets[2] == 12 && out.block_offsets[3] == 136);
+    require_true(out.bytes[10] == 117 && out.bytes[11] == 124 && out.bytes[134] == 116 && out.bytes[135] == 0);
+    require_true(out.fixup_count == 4 && out.fixups[0].patch_pos == 1 && out.fixups[0].target_id == 27);
+    require_true(out.bytes[12] == 232 && out.fixups[1].kind == |obuf|::FIXUP_CALL && out.fixups[1].patch_pos == 13 && out.fixups[1].target_id == 31);
+    require_true(out.bytes[136] == 232 && out.fixups[2].kind == |obuf|::FIXUP_DLL_IMPORT && out.fixups[2].patch_pos == 136 && out.fixups[2].target_id == 8);
+    require_true(out.bytes[141] == 233 && out.fixups[3].patch_pos == 142 && |lp|::read_u32_le(@out.bytes[..], 142) == 4294967160);
+
+    // Forward distances 128 and 127 from the end of the candidate.
+    |obuf|::reset_output(out);
+    out.len = 135;
+    out.block_offsets[1] = 0;
+    out.block_offsets[2] = 6;
+    out.block_offsets[3] = 134;
+    out.bytes[0] = 15;
+    out.bytes[1] = 143;
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, 2, 4));
+    require_true(!|relaxation|::relax_branches(out, 0, 3));
+    out.fixups[0].target_id = 3;
+    require_true(|relaxation|::relax_branches(out, 0, 3) && |xops|::patch_block_fixups(out, 0));
+    require_true(out.len == 135 && out.fixup_count == 1 && |lp|::read_u32_le(@out.bytes[..], 2) == 128);
+    out.block_offsets[3] = 133;
+    require_true(|relaxation|::relax_branches(out, 0, 3));
+    require_true(out.len == 131 && out.fixup_count == 0 && out.bytes[0] == 127 && out.bytes[1] == 127);
+
+    // Backward distances -129 and -128.
+    |obuf|::reset_output(out);
+    out.len = 133;
+    out.block_offsets[1] = 0;
+    out.bytes[127] = 15;
+    out.bytes[128] = 128;
+    require_true(|xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, 129, 1));
+    require_true(|relaxation|::relax_branches(out, 0, 1) && out.len == 133 && out.fixup_count == 1);
+    out.block_offsets[1] = 1;
+    require_true(|relaxation|::relax_branches(out, 0, 1));
+    require_true(out.len == 129 && out.fixup_count == 0 && out.bytes[127] == 112 && out.bytes[128] == 128);
 }
 
 machine high_block_targets(

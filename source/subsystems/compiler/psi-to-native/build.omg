@@ -16,6 +16,7 @@ machine build(
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/selected-instructions/operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/encoding-admission/jump_threading" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" }));
     _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|tail_test|::TailCallTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|array_test|::ArrayFieldWriteTests::run, |ls_test|::with_layout_emit_arenas>();

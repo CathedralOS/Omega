@@ -44,6 +44,14 @@ public machine thread_direct_branches(
     |selections|::opt_selections_contains(selected, |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES)
 }
 
+public machine relax_conditional_branches(
+    authored: u64,
+    disabled: u64
+) -> bool {
+    let selected: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: authored & ~disabled };
+    |selections|::opt_selections_contains(selected, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8)
+}
+
 public machine elide_fallthrough_jumps(
     authored: u64,
     disabled: u64
@@ -65,6 +73,7 @@ public machine unsupported_arm64_rule(
         (target_mask & (arm64 as u64)) == 0 -> |catalog|::OPT_NONE,
         (selected & |catalog|::opt_bit(|catalog|::OPT_X86_SCALED_INDEXED_LOAD)) != 0 -> |catalog|::OPT_X86_SCALED_INDEXED_LOAD,
         (selected & |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES)) != 0 -> |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES,
+        (selected & |catalog|::opt_bit(|catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8)) != 0 -> |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
         (selected & |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)) != 0 -> |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS,
         _ -> |catalog|::OPT_NONE
     }
@@ -75,7 +84,7 @@ public machine unsupported_arm64_rule(
 public machine supported(
     bit: u64
 ) -> bool {
-    let native: u64 = |catalog|::OPT_PHASE_MASK_PRE_ALLOCATION | |catalog|::OPT_PHASE_MASK_TARGET_OPERATIONS | |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) | |catalog|::opt_bit(|catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION) | |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES) | |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
+    let native: u64 = |catalog|::OPT_PHASE_MASK_PRE_ALLOCATION | |catalog|::OPT_PHASE_MASK_TARGET_OPERATIONS | |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) | |catalog|::opt_bit(|catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION) | |catalog|::OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT;
     (bit & native) != 0 || (bit >= |catalog|::opt_bit(|catalog|::OPT_CONTROL_FLOW_CLEANUP) && bit <= |catalog|::opt_bit(|catalog|::OPT_PROOF_CHECK_ELISION))
         || bit == |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION)
 }

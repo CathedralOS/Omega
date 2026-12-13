@@ -530,6 +530,7 @@ machine reset_program_ex(
             prog.remainder_mask = false;
             prog.x86_elide_fallthrough = false;
             prog.x86_thread_branches = false;
+            prog.x86_relax_branches = false;
         },
         _ -> {}
     };
