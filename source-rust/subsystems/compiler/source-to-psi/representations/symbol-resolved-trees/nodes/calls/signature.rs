@@ -30,13 +30,13 @@ impl InvocationReference {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct AuthoredServiceReachTarget {
     pub service: semantic_vocabulary::ServiceReachId,
     pub source_span: source_text::SourceSpan,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct AuthoredServiceReachRow {
     pub owner: SymbolHandle,
     pub keyword_source_spans: Vec<source_text::SourceSpan>,

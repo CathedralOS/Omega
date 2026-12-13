@@ -2,6 +2,9 @@
 //! insertion on `SymbolTable`.
 
 use super::*;
+use std::hash::BuildHasher;
+
+const INLINE_SOURCE_BINDING_DEDUP_LIMIT: usize = 16;
 
 impl SymbolTable {
     pub fn new() -> Self {
@@ -275,9 +278,54 @@ impl SymbolTable {
         // A resolution pass that re-supplies its loader roster after an
         // earlier pass already bound it must not add a second copy: two equal
         // file-alias rows make every `|alias|::Name` lookup ambiguous.
-        for binding in additional_source_scoped_top_level_bindings {
-            if !self.source_scoped_top_level_bindings.contains(&binding) {
-                Arc::make_mut(&mut self.source_scoped_top_level_bindings).push(binding);
+        if !additional_source_scoped_top_level_bindings.is_empty() {
+            let total_possible = self.source_scoped_top_level_bindings.len()
+                + additional_source_scoped_top_level_bindings.len();
+            if total_possible <= INLINE_SOURCE_BINDING_DEDUP_LIMIT {
+                for binding in additional_source_scoped_top_level_bindings {
+                    if !self.source_scoped_top_level_bindings.contains(&binding) {
+                        Arc::make_mut(&mut self.source_scoped_top_level_bindings).push(binding);
+                    }
+                }
+            } else {
+                let slot_count = total_possible.saturating_mul(2).next_power_of_two().max(64);
+                let mut slots: Vec<Option<usize>> = vec![None; slot_count];
+                let mask = slot_count - 1;
+                for (binding_index, existing) in
+                    self.source_scoped_top_level_bindings.iter().enumerate()
+                {
+                    let mut slot_index =
+                        (arena::BuildIndexHasher.hash_one(existing) as usize) & mask;
+                    let mut already_indexed = false;
+                    while let Some(existing_index) = slots[slot_index] {
+                        if self.source_scoped_top_level_bindings[existing_index] == *existing {
+                            already_indexed = true;
+                            break;
+                        }
+                        slot_index = (slot_index + 1) & mask;
+                    }
+                    if !already_indexed {
+                        slots[slot_index] = Some(binding_index);
+                    }
+                }
+                for binding in additional_source_scoped_top_level_bindings {
+                    let mut slot_index =
+                        (arena::BuildIndexHasher.hash_one(&binding) as usize) & mask;
+                    let mut duplicate = false;
+                    while let Some(existing_index) = slots[slot_index] {
+                        if self.source_scoped_top_level_bindings[existing_index] == binding {
+                            duplicate = true;
+                            break;
+                        }
+                        slot_index = (slot_index + 1) & mask;
+                    }
+                    if !duplicate {
+                        let bindings = Arc::make_mut(&mut self.source_scoped_top_level_bindings);
+                        let inserted_index = bindings.len();
+                        bindings.push(binding);
+                        slots[slot_index] = Some(inserted_index);
+                    }
+                }
             }
         }
         SymbolTableExtension { table: self }
@@ -461,5 +509,52 @@ impl SymbolTable {
     #[inline]
     pub fn root(&self) -> SymbolHandle {
         self.root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn begin_extension_deduplicates_large_binding_rosters_preserving_order() {
+        let existing = (0usize..20)
+            .map(|binding_index| {
+                SourceScopedTopLevelBinding::file_import(
+                    SourceId(0),
+                    SourceId(binding_index + 1),
+                    format!("alias_{binding_index}"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let builder = SymbolTableBuilder::with_sources_and_top_level_bindings(None, existing);
+        let table = builder.finish();
+
+        let mut incoming = Vec::new();
+        for binding_index in 0usize..25 {
+            let binding = SourceScopedTopLevelBinding::file_import(
+                SourceId(0),
+                SourceId(binding_index + 1),
+                format!("alias_{binding_index}"),
+            );
+            incoming.push(binding.clone());
+            // Repeat incoming entries to ensure intra-batch duplicates are also dropped.
+            if binding_index >= 18 {
+                incoming.push(binding);
+            }
+        }
+
+        let extended = table.begin_extension(None, incoming).finish();
+        assert_eq!(extended.source_scoped_top_level_bindings.len(), 25);
+        for binding_index in 0usize..25 {
+            assert_eq!(
+                extended.source_scoped_top_level_bindings[binding_index],
+                SourceScopedTopLevelBinding::file_import(
+                    SourceId(0),
+                    SourceId(binding_index + 1),
+                    format!("alias_{binding_index}"),
+                )
+            );
+        }
     }
 }

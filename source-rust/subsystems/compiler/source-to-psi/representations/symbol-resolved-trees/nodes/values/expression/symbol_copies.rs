@@ -9,6 +9,7 @@ use crate::source_resolved::types::{
     FixedArrayLength, GenericApplicationOrigin, OperandLifetimeOwner, TypeConstraint, TypeReference,
 };
 use arena::{Handle, HandleSpan};
+use std::hash::BuildHasher;
 use symbols::SymbolHandle;
 
 impl SymbolResolvedTrees {
@@ -313,15 +314,141 @@ fn insert_handle_slot_if_absent<T>(
     }
 }
 
+enum SmallHandleSet<T> {
+    Inline {
+        entries: [Handle<T>; INLINE_HANDLE_MAP_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<Option<Handle<T>>>,
+        occupied_count: usize,
+    },
+}
+
+impl<T> SmallHandleSet<T> {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [Handle::invalid(); INLINE_HANDLE_MAP_LIMIT],
+            count: 0,
+        }
+    }
+
+    fn insert(&mut self, handle: Handle<T>) -> bool {
+        match self {
+            Self::Inline { entries, count } => {
+                for &existing in &entries[..*count] {
+                    if existing == handle {
+                        return false;
+                    }
+                }
+                if *count < INLINE_HANDLE_MAP_LIMIT {
+                    entries[*count] = handle;
+                    *count += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for &existing in &entries[..*count] {
+                    insert_handle_set_slot(&mut slots, existing);
+                }
+                let inserted = insert_handle_set_slot(&mut slots, handle);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().copied().flatten() {
+                        insert_handle_set_slot(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                if insert_handle_set_slot(slots, handle) {
+                    *occupied_count += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+fn insert_handle_set_slot<T>(slots: &mut [Option<Handle<T>>], handle: Handle<T>) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = handle_hash(handle) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some(handle);
+                return true;
+            }
+            Some(existing) if existing == handle => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
+}
+
+fn build_substitution_slots(
+    substitutions: &[(SymbolHandle, SymbolHandle)],
+) -> Option<Box<[Option<(SymbolHandle, SymbolHandle)>]>> {
+    if substitutions.len() <= INLINE_HANDLE_MAP_LIMIT {
+        return None;
+    }
+    let slot_count = (substitutions.len().saturating_mul(2))
+        .next_power_of_two()
+        .max(64);
+    let mut slots = vec![None; slot_count];
+    for &(original, replacement) in substitutions {
+        insert_handle_slot_if_absent(&mut slots, original, replacement);
+    }
+    Some(slots.into_boxed_slice())
+}
+
+fn build_type_argument_slots(
+    type_arguments: &[(SymbolHandle, TypeReference)],
+) -> Option<Box<[Option<(SymbolHandle, usize)>]>> {
+    if type_arguments.len() <= INLINE_HANDLE_MAP_LIMIT {
+        return None;
+    }
+    let slot_count = (type_arguments.len().saturating_mul(2))
+        .next_power_of_two()
+        .max(64);
+    let mut slots = vec![None; slot_count];
+    let mask = slot_count - 1;
+    for (argument_index, &(formal, _)) in type_arguments.iter().enumerate() {
+        let mut slot_index = handle_hash(formal) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some((formal, argument_index));
+                    break;
+                }
+                Some((existing, _)) if existing == formal => break,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+    Some(slots.into_boxed_slice())
+}
+
 struct SymbolCopy<'program, 'substitutions> {
     program: &'program mut SymbolResolvedTrees,
     substitutions: &'substitutions [(SymbolHandle, SymbolHandle)],
+    substitution_slots: Option<Box<[Option<(SymbolHandle, SymbolHandle)>]>>,
     type_arguments: &'substitutions [(SymbolHandle, TypeReference)],
+    type_argument_slots: Option<Box<[Option<(SymbolHandle, usize)>]>>,
     types: SmallHandleMap<TypeReference>,
     callables: SmallHandleMap<crate::source_resolved::callable_values::RuntimeCallableContract>,
     lifetime_owners: SmallHandleMap<OperandLifetimeOwner>,
     generic_origins: Option<Vec<((u32, u32), Handle<TypeReference>)>>,
-    visited_payloads: Vec<ExpressionHandle>,
+    visited_payloads: SmallHandleSet<ExpressionNode>,
 }
 
 impl<'program, 'substitutions> SymbolCopy<'program, 'substitutions> {
@@ -333,12 +460,14 @@ impl<'program, 'substitutions> SymbolCopy<'program, 'substitutions> {
         Self {
             program,
             substitutions,
+            substitution_slots: build_substitution_slots(substitutions),
             type_arguments,
+            type_argument_slots: build_type_argument_slots(type_arguments),
             types: SmallHandleMap::new(),
             callables: SmallHandleMap::new(),
             lifetime_owners: SmallHandleMap::new(),
             generic_origins: None,
-            visited_payloads: Vec::new(),
+            visited_payloads: SmallHandleSet::new(),
         }
     }
 }
@@ -412,28 +541,70 @@ impl SymbolCopy<'_, '_> {
                 .signature_contracts
                 .insert_many(contracts);
         }
-        // One pass reads the source's rows and the rows the copy already
-        // owns; only a row with the copy's owner can equal a rewritten one,
-        // so the duplicate check never rescans the whole table.
+        // Query only the source's and copy's owner-sorted ranges so signatures
+        // without authored service reach rows pay O(log N) and zero allocations.
         if !self.program.authored_service_reach_rows.is_empty() && copied.symbol != source.symbol {
-            let mut rows = Vec::new();
-            let mut copied_rows = Vec::new();
-            for row in self.program.authored_service_reach_rows.iter() {
-                if row.owner == source.symbol {
-                    rows.push(row.clone());
-                }
-                if row.owner == copied.symbol {
-                    copied_rows.push(row.clone());
-                }
-            }
-            for mut row in rows {
-                row.owner = copied.symbol;
-                // Runtime rows can share their formal namespace while their
-                // supplying scope changes. Preserve each distinct authored
-                // row without duplicating an unchanged declaration record.
-                if !copied_rows.contains(&row) {
-                    copied_rows.push(row.clone());
-                    self.program.authored_service_reach_rows.push(row);
+            let source_positions = self
+                .program
+                .authored_service_reach_rows
+                .positions_owned_by(source.symbol);
+            if !source_positions.is_empty() {
+                let rows = source_positions
+                    .map(|row_position| {
+                        let mut row =
+                            self.program.authored_service_reach_rows[row_position].clone();
+                        row.owner = copied.symbol;
+                        row
+                    })
+                    .collect::<Vec<_>>();
+                let mut copied_rows = self
+                    .program
+                    .authored_service_reach_rows
+                    .owned_by(copied.symbol)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if copied_rows.len() + rows.len() <= INLINE_HANDLE_MAP_LIMIT {
+                    for row in rows {
+                        // Runtime rows can share their formal namespace while their
+                        // supplying scope changes. Preserve each distinct authored
+                        // row without duplicating an unchanged declaration record.
+                        if !copied_rows.contains(&row) {
+                            copied_rows.push(row.clone());
+                            self.program.authored_service_reach_rows.push(row);
+                        }
+                    }
+                } else {
+                    let slot_count = (copied_rows.len() + rows.len())
+                        .saturating_mul(2)
+                        .next_power_of_two()
+                        .max(64);
+                    let mut slots: Vec<Option<usize>> = vec![None; slot_count];
+                    let mask = slot_count - 1;
+                    for (existing_index, existing) in copied_rows.iter().enumerate() {
+                        let mut slot_index =
+                            (arena::BuildIndexHasher.hash_one(existing) as usize) & mask;
+                        while slots[slot_index].is_some() {
+                            slot_index = (slot_index + 1) & mask;
+                        }
+                        slots[slot_index] = Some(existing_index);
+                    }
+                    for row in rows {
+                        let mut slot_index =
+                            (arena::BuildIndexHasher.hash_one(&row) as usize) & mask;
+                        let mut duplicate = false;
+                        while let Some(existing_index) = slots[slot_index] {
+                            if copied_rows[existing_index] == row {
+                                duplicate = true;
+                                break;
+                            }
+                            slot_index = (slot_index + 1) & mask;
+                        }
+                        if !duplicate {
+                            slots[slot_index] = Some(copied_rows.len());
+                            copied_rows.push(row.clone());
+                            self.program.authored_service_reach_rows.push(row);
+                        }
+                    }
                 }
             }
         }
@@ -557,6 +728,17 @@ impl SymbolCopy<'_, '_> {
         if !source.is_valid() || self.substitutions.is_empty() {
             return source;
         }
+        if let Some(slots) = self.substitution_slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_index = handle_hash(source) & mask;
+            loop {
+                match slots[slot_index] {
+                    None => return source,
+                    Some((original, replacement)) if original == source => return replacement,
+                    Some(_) => slot_index = (slot_index + 1) & mask,
+                }
+            }
+        }
         self.substitutions
             .iter()
             .find(|(original, _)| *original == source)
@@ -573,18 +755,9 @@ impl SymbolCopy<'_, '_> {
     }
 
     fn expression_payloads(&mut self, copied: ExpressionHandle) {
-        if !copied.is_valid() {
+        if !copied.is_valid() || !self.visited_payloads.insert(copied) {
             return;
         }
-        let position = copied.arena_index() as usize;
-        if self.visited_payloads.get(position) == Some(&copied) {
-            return;
-        }
-        if self.visited_payloads.len() <= position {
-            self.visited_payloads
-                .resize(position + 1, Handle::invalid());
-        }
-        self.visited_payloads[position] = copied;
         let authored = self
             .program
             .expression_table()
@@ -1148,12 +1321,32 @@ impl SymbolCopy<'_, '_> {
         copied
     }
 
+    fn type_argument(&self, formal: SymbolHandle) -> Option<&TypeReference> {
+        if self.type_arguments.is_empty() {
+            return None;
+        }
+        if let Some(slots) = self.type_argument_slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_index = handle_hash(formal) & mask;
+            loop {
+                match slots[slot_index] {
+                    None => return None,
+                    Some((entry_formal, argument_index)) if entry_formal == formal => {
+                        return Some(&self.type_arguments[argument_index].1);
+                    }
+                    Some(_) => slot_index = (slot_index + 1) & mask,
+                }
+            }
+        }
+        self.type_arguments
+            .iter()
+            .find(|(entry_formal, _)| *entry_formal == formal)
+            .map(|(_, actual)| actual)
+    }
+
     fn type_payload(&mut self, mut reference: TypeReference) -> TypeReference {
         if let TypeReference::Named { symbol, .. } = &reference
-            && let Some((_, actual)) = self
-                .type_arguments
-                .iter()
-                .find(|(formal, _)| formal == symbol)
+            && let Some(actual) = self.type_argument(*symbol)
         {
             return actual.clone();
         }
@@ -1688,5 +1881,123 @@ mod tests {
                 Some(Handle::from_parts(arena_index + 1000, 1))
             );
         }
+    }
+
+    #[test]
+    fn small_handle_set_tracks_distinct_handles_across_spill_and_growth() {
+        let mut handle_set: SmallHandleSet<ExpressionNode> = SmallHandleSet::new();
+        for arena_index in (0u32..80).rev() {
+            let handle = Handle::from_parts(arena_index, 1);
+            assert!(handle_set.insert(handle));
+            assert!(!handle_set.insert(handle));
+        }
+        for arena_index in 0u32..80 {
+            let handle_gen1 = Handle::from_parts(arena_index, 1);
+            let handle_gen2 = Handle::from_parts(arena_index, 2);
+            assert!(!handle_set.insert(handle_gen1));
+            assert!(handle_set.insert(handle_gen2));
+            assert!(!handle_set.insert(handle_gen2));
+        }
+    }
+
+    #[test]
+    fn large_substitution_and_type_argument_tables_preserve_first_entry() {
+        let mut program = SymbolResolvedTrees::default();
+        let mut substitutions = Vec::new();
+        let mut type_arguments = Vec::new();
+        for entry_index in 0u32..32 {
+            let formal = Handle::from_parts(entry_index + 1, 1);
+            let first_replacement = Handle::from_parts(entry_index + 100, 1);
+            let duplicate_replacement = Handle::from_parts(entry_index + 500, 1);
+            substitutions.push((formal, first_replacement));
+            substitutions.push((formal, duplicate_replacement));
+            type_arguments.push((
+                formal,
+                TypeReference::Named {
+                    name: crate::source_resolved::name::DiagnosticName::generated_static("first"),
+                    symbol: first_replacement,
+                    supplied_operand_owner: Handle::invalid(),
+                },
+            ));
+            type_arguments.push((
+                formal,
+                TypeReference::Named {
+                    name: crate::source_resolved::name::DiagnosticName::generated_static(
+                        "duplicate",
+                    ),
+                    symbol: duplicate_replacement,
+                    supplied_operand_owner: Handle::invalid(),
+                },
+            ));
+        }
+        let copy = SymbolCopy::new(&mut program, &substitutions, &type_arguments);
+        for entry_index in 0u32..32 {
+            let formal = Handle::from_parts(entry_index + 1, 1);
+            let expected = Handle::from_parts(entry_index + 100, 1);
+            assert_eq!(copy.symbol(formal), expected);
+            match copy.type_argument(formal) {
+                Some(TypeReference::Named { symbol, .. }) => assert_eq!(*symbol, expected),
+                other => panic!("expected first named type argument, got {other:?}"),
+            }
+        }
+        let missing = Handle::from_parts(999, 1);
+        assert_eq!(copy.symbol(missing), missing);
+        assert!(copy.type_argument(missing).is_none());
+    }
+
+    #[test]
+    fn signature_copy_deduplicates_authored_service_reach_rows_across_spill() {
+        let mut program = SymbolResolvedTrees::default();
+        let source_symbol = Handle::from_parts(10, 1);
+        let copied_symbol = Handle::from_parts(20, 1);
+        let unrelated_symbol = Handle::from_parts(30, 1);
+        for row_index in 0u32..24 {
+            let row = crate::source_resolved::signature::AuthoredServiceReachRow {
+                owner: source_symbol,
+                keyword_source_spans: vec![source_text::SourceSpan::new(
+                    source_text::SourceId(0),
+                    source_text::Span::new(row_index as usize, row_index as usize + 1),
+                )],
+                targets: Vec::new(),
+                installation_bound: row_index % 2 == 0,
+            };
+            program.authored_service_reach_rows.push(row.clone());
+            // Duplicate every third row in the source owner and pre-seed the first four on destination.
+            if row_index % 3 == 0 {
+                program.authored_service_reach_rows.push(row.clone());
+            }
+            if row_index < 4 {
+                let mut pre_existing = row;
+                pre_existing.owner = copied_symbol;
+                program.authored_service_reach_rows.push(pre_existing);
+            }
+        }
+        program.authored_service_reach_rows.push(
+            crate::source_resolved::signature::AuthoredServiceReachRow {
+                owner: unrelated_symbol,
+                keyword_source_spans: Vec::new(),
+                targets: Vec::new(),
+                installation_bound: false,
+            },
+        );
+        let signature = crate::source_resolved::signature::StateSignature {
+            symbol: source_symbol,
+            ..Default::default()
+        };
+        let substitutions = [(source_symbol, copied_symbol)];
+        let copied = SymbolCopy::new(&mut program, &substitutions, &[]).signature(&signature);
+        assert_eq!(copied.symbol, copied_symbol);
+        assert_eq!(
+            program
+                .authored_service_reach_rows_for(copied_symbol)
+                .count(),
+            24
+        );
+        assert_eq!(
+            program
+                .authored_service_reach_rows_for(unrelated_symbol)
+                .count(),
+            1
+        );
     }
 }
