@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -213,4 +212,55 @@ public machine test_slot_matching_and_candidate_receiver_conflict_detection()
         1u64
     );
     require_true(allowed_with_policy.status == |choices_mod|::CHOICE_OK && allowed_with_policy.candidate_index == 2u64);
+}
+
+machine insert_targets_loop(
+    seen: @mutable |choices_mod|::SeenTargetSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let target_id: u64 = 100u64 - step;
+            require_true(|choices_mod|::seen_target_set_insert(seen, target_id));
+            require_true(!|choices_mod|::seen_target_set_insert(seen, target_id));
+            insert_targets_loop(seen, step + 1u64, limit)
+        }
+    }
+}
+
+machine recheck_targets_loop(
+    seen: @mutable |choices_mod|::SeenTargetSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let target_id: u64 = 100u64 - step;
+            require_true(!|choices_mod|::seen_target_set_insert(seen, target_id));
+            recheck_targets_loop(seen, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_seen_target_set_rehash_and_dedup()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap
+{
+    mutable seen: |choices_mod|::SeenTargetSet = |choices_mod|::seen_target_set_empty();
+    insert_targets_loop(@mutable seen, 0u64, 30u64);
+    require_true(seen.use_slots && seen.entry_count == 30u64);
+    recheck_targets_loop(@mutable seen, 0u64, 30u64);
+    require_true(|choices_mod|::seen_target_set_insert(@mutable seen, 999u64));
+    require_true(!|choices_mod|::seen_target_set_insert(@mutable seen, 999u64));
 }
