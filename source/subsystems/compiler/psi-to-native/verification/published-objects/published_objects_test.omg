@@ -132,12 +132,17 @@ public machine test_allocation_and_source_sites()
     require_true(|al|::validate_preservation_replay(good_roots, |al|::POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1, true, true, false, true) == |al|::ALLOC_NON_CANONICAL_REQUIREMENTS);
 
     let homes: [u32; 3] = [1u32, 4u32, 9u32];
+    let dense_homes: [u32; 3] = [0u32, 1u32, 2u32];
     let dup_homes: [u32; 2] = [4u32, 4u32];
     require_true(|al|::validate_keyed_homes_roster(@homes[..], 3) == |al|::ALLOC_OK);
     require_true(|al|::validate_keyed_homes_roster(@homes[..], 2) == |al|::ALLOC_ROSTER_MISMATCH);
     require_true(|al|::validate_keyed_homes_roster(@dup_homes[..], 2) == |al|::ALLOC_ROSTER_MISMATCH);
     let hl: |al|::HomeLookupResult = |al|::lookup_keyed_home(@homes[..], 4u32);
     require_true(hl.found && hl.index == 1);
+    let hl_miss: |al|::HomeLookupResult = |al|::lookup_keyed_home(@homes[..], 5u32);
+    require_true(!hl_miss.found);
+    let hl_direct: |al|::HomeLookupResult = |al|::lookup_keyed_home(@dense_homes[..], 2u32);
+    require_true(hl_direct.found && hl_direct.index == 2);
 
     let s1: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
         caller_machine: 1u32,
@@ -172,7 +177,7 @@ public machine test_backing_geometry_and_cleanup_sites()
     satisfies PublishedObjectsTests::run
     crashes? Trap
 {
-    // 1. Source operation positions reject missing and duplicate identities.
+    // 1. Source operation positions reject missing and duplicate identities (linear and sorted).
     let ops_ok: [|bg|::SourceOpRow; 3] = [
         |bg|::SourceOpRow {
             block_id: 10u32,
@@ -195,9 +200,16 @@ public machine test_backing_geometry_and_cleanup_sites()
     ];
     let p3: |bg|::SourceOpPositionResult = |bg|::source_operation_position(@ops_ok[..], 3u64);
     require_true(p3.status == |bg|::POS_OK && p3.block_id == 20u32 && p3.ordinal == 1u32);
+    let p3_sorted: |bg|::SourceOpPositionResult = |bg|::source_operation_position_sorted(@ops_ok[..], 3u64);
+    require_true(p3_sorted.status == p3.status && p3_sorted.block_id == p3.block_id && p3_sorted.ordinal == p3.ordinal);
+    let p1_sorted: |bg|::SourceOpPositionResult = |bg|::source_operation_position_sorted(@ops_ok[..], 1u64);
+    require_true(p1_sorted.status == |bg|::POS_OK && p1_sorted.block_id == 10u32 && p1_sorted.ordinal == 0u32);
     require_true(|bg|::source_operation_position(@ops_ok[..], 9u64).status == |bg|::POS_MISSING);
+    require_true(|bg|::source_operation_position_sorted(@ops_ok[..], 9u64).status == |bg|::POS_MISSING);
+    require_true(|bg|::source_operation_position_sorted(@ops_ok[..], 0u64).status == |bg|::POS_MISSING);
     let ops_dup: [|bg|::SourceOpRow; 2] = [ops_ok[0u64], ops_ok[0u64]];
     require_true(|bg|::source_operation_position(@ops_dup[..], 1u64).status == |bg|::POS_DUPLICATE);
+    require_true(|bg|::source_operation_position_sorted(@ops_dup[..], 1u64).status == |bg|::POS_DUPLICATE);
 
     // 2. Cleanup source matching rejects changed place, callee, claims, or obligations.
     let site: |bg|::CleanupSiteExpectation = |bg|::CleanupSiteExpectation {
@@ -230,11 +242,28 @@ public machine test_backing_geometry_and_cleanup_sites()
     bad_call.obligations_hash = 99u64;
     require_true(!|bg|::cleanup_source_matches(site, bad_call));
 
-    // 3. Resident backing uniqueness and commitment check.
-    let res_plans: [|bg|::ResidentPlanRow; 1] = [|bg|::ResidentPlanRow { carrier: 4u32, schema_id: 10u32, placement_commitment: 888u64 }];
+    // 3. Resident backing uniqueness and commitment check (linear and sorted).
+    let res_plans: [|bg|::ResidentPlanRow; 3] = [
+        |bg|::ResidentPlanRow { carrier: 2u32, schema_id: 9u32, placement_commitment: 777u64 },
+        |bg|::ResidentPlanRow {
+            carrier: 4u32,
+            schema_id: 10u32,
+            placement_commitment: 888u64
+        },
+        |bg|::ResidentPlanRow {
+            carrier: 8u32,
+            schema_id: 11u32,
+            placement_commitment: 999u64
+        }
+    ];
     require_true(|bg|::verify_resident_backing(@res_plans[..], 4u32, 10u32, 888u64) == |bg|::BG_OK);
+    require_true(|bg|::verify_resident_backing_sorted(@res_plans[..], 4u32, 10u32, 888u64) == |bg|::BG_OK);
     require_true(|bg|::verify_resident_backing(@res_plans[..], 4u32, 10u32, 889u64) == |bg|::BG_ERR_RESIDENT_MISMATCH);
+    require_true(|bg|::verify_resident_backing_sorted(@res_plans[..], 4u32, 10u32, 889u64) == |bg|::BG_ERR_RESIDENT_MISMATCH);
     require_true(|bg|::verify_resident_backing(@res_plans[..], 5u32, 10u32, 888u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
+    require_true(|bg|::verify_resident_backing_sorted(@res_plans[..], 5u32, 10u32, 888u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
+    let res_dup: [|bg|::ResidentPlanRow; 2] = [res_plans[1u64], res_plans[1u64]];
+    require_true(|bg|::verify_resident_backing_sorted(@res_dup[..], 4u32, 10u32, 888u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
 
     // 4. Ordinary RAM backing geometry: alignment modulus, offset residue, and byte bounds.
     let slots: [|bg|::LocalAllocationSlot; 1] = [|bg|::LocalAllocationSlot { has_structural_place: true, structural_place: 5u32, alignment: 16u32, byte_size: 64u32 }];
@@ -257,7 +286,7 @@ public machine test_backing_geometry_and_cleanup_sites()
     geom_bad.region_byte_offset = 56u64;
     require_true(|bg|::verify_ram_backing_geometry(geom_bad, @slots[..]) == |bg|::BG_ERR_GEOMETRY_MISMATCH);
 
-    // 5. Incoming-call closure: valid chain resolves to local backing, cycle is rejected.
+    // 5. Incoming-call closure: entry fast-path, valid chain, and cycle rejection.
     let edges_ok: [|bg|::IncomingOriginEdge; 2] = [
         |bg|::IncomingOriginEdge {
             callee: 3u32,
@@ -274,6 +303,7 @@ public machine test_backing_geometry_and_cleanup_sites()
             caller_is_backing_local: true
         }
     ];
+    require_true(|bg|::verify_incoming_origin_closure(1u32, 1u32, 1u32, @edges_ok[..]) == |bg|::BG_ERR_ENTRY_UNCLOSED);
     require_true(|bg|::verify_incoming_origin_closure(1u32, 3u32, 1u32, @edges_ok[..]) == |bg|::BG_OK);
     let edges_cyc: [|bg|::IncomingOriginEdge; 2] = [
         |bg|::IncomingOriginEdge {
@@ -317,10 +347,84 @@ public machine test_verify_published_objects_abis_and_gates()
     join_bad.alloc_budget_per_pass = 400u64;
     require_true(|vpo|::check_retained_target_join(join_bad) == |vpo|::AUDIT_ERR_TARGET_JOIN_MISMATCH);
 
-    // 2. Function ABI correspondence.
+    // 2. Function ABI correspondence across direct-slot, sparse sorted, unsorted, missing, and duplicate inputs.
+    let emitted_dense: [|vpo|::EmittedFunctionAbi; 2] = [
+        |vpo|::EmittedFunctionAbi {
+            machine: 0u32,
+            has_scalar_abi: true,
+            scalar_abi_hash: 11u64,
+            has_mixed_abi: false,
+            mixed_abi_hash: 0u64,
+            has_parameter_abi: true,
+            call_plan_hash: 21u64,
+            scalar_params_hash: 31u64
+        },
+        |vpo|::EmittedFunctionAbi {
+            machine: 1u32,
+            has_scalar_abi: true,
+            scalar_abi_hash: 12u64,
+            has_mixed_abi: false,
+            mixed_abi_hash: 0u64,
+            has_parameter_abi: true,
+            call_plan_hash: 22u64,
+            scalar_params_hash: 32u64
+        }
+    ];
+    let lowered_dense: [|vpo|::LoweredFunctionAbi; 2] = [
+        |vpo|::LoweredFunctionAbi {
+            machine: 0u32,
+            has_scalar_abi: true,
+            scalar_abi_hash: 11u64,
+            has_mixed_abi: false,
+            mixed_abi_hash: 0u64,
+            publishes_parameter_abi: true,
+            call_plan_hash: 21u64,
+            scalar_params_hash: 31u64
+        },
+        |vpo|::LoweredFunctionAbi {
+            machine: 1u32,
+            has_scalar_abi: true,
+            scalar_abi_hash: 12u64,
+            has_mixed_abi: false,
+            mixed_abi_hash: 0u64,
+            publishes_parameter_abi: true,
+            call_plan_hash: 22u64,
+            scalar_params_hash: 32u64
+        }
+    ];
+    require_true(|vpo|::verify_function_abis(@emitted_dense[..], @lowered_dense[..]) == |vpo|::AUDIT_OK);
+
+    let lowered_unsorted: [|vpo|::LoweredFunctionAbi; 2] = [lowered_dense[1u64], lowered_dense[0u64]];
+    require_true(|vpo|::verify_function_abis(@emitted_dense[..], @lowered_unsorted[..]) == |vpo|::AUDIT_OK);
+
     let emitted: [|vpo|::EmittedFunctionAbi; 1] = [|vpo|::EmittedFunctionAbi { machine: 7u32, has_scalar_abi: true, scalar_abi_hash: 123u64, has_mixed_abi: false, mixed_abi_hash: 0u64, has_parameter_abi: true, call_plan_hash: 456u64, scalar_params_hash: 789u64 }];
     let lowered_ok: [|vpo|::LoweredFunctionAbi; 1] = [|vpo|::LoweredFunctionAbi { machine: 7u32, has_scalar_abi: true, scalar_abi_hash: 123u64, has_mixed_abi: false, mixed_abi_hash: 0u64, publishes_parameter_abi: true, call_plan_hash: 456u64, scalar_params_hash: 789u64 }];
-    require_true(|vpo|::verify_function_abis(@emitted[..], @lowered_ok[..]) == |vpo|::AUDIT_OK);
+    let lowered_sparse: [|vpo|::LoweredFunctionAbi; 3] = [
+        |vpo|::LoweredFunctionAbi {
+            machine: 2u32,
+            has_scalar_abi: false,
+            scalar_abi_hash: 0u64,
+            has_mixed_abi: false,
+            mixed_abi_hash: 0u64,
+            publishes_parameter_abi: false,
+            call_plan_hash: 0u64,
+            scalar_params_hash: 0u64
+        },
+        lowered_ok[0u64],
+        |vpo|::LoweredFunctionAbi {
+            machine: 19u32,
+            has_scalar_abi: false,
+            scalar_abi_hash: 0u64,
+            has_mixed_abi: false,
+            mixed_abi_hash: 0u64,
+            publishes_parameter_abi: false,
+            call_plan_hash: 0u64,
+            scalar_params_hash: 0u64
+        }
+    ];
+    require_true(|vpo|::verify_function_abis(@emitted[..], @lowered_sparse[..]) == |vpo|::AUDIT_OK);
+    let emitted_missing: [|vpo|::EmittedFunctionAbi; 1] = [|vpo|::EmittedFunctionAbi { machine: 9u32, has_scalar_abi: false, scalar_abi_hash: 0u64, has_mixed_abi: false, mixed_abi_hash: 0u64, has_parameter_abi: false, call_plan_hash: 0u64, scalar_params_hash: 0u64 }];
+    require_true(|vpo|::verify_function_abis(@emitted_missing[..], @lowered_sparse[..]) == |vpo|::AUDIT_ERR_FUNCTION_NOT_UNIQUE);
     let lowered_dup: [|vpo|::LoweredFunctionAbi; 2] = [lowered_ok[0u64], lowered_ok[0u64]];
     require_true(|vpo|::verify_function_abis(@emitted[..], @lowered_dup[..]) == |vpo|::AUDIT_ERR_FUNCTION_NOT_UNIQUE);
 

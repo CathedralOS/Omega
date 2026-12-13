@@ -122,24 +122,24 @@ public machine source_operation_position(
     machine scan(
         rows: @[SourceOpRow],
         operation: u64,
-        i: u64,
+        row_index: u64,
         found: bool,
         found_block: u32,
         found_ord: u32
     ) -> SourceOpPositionResult
-        requires i <= rows.length
-        terminates by rows.length - i
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition i < rows.length {
+        transition row_index < rows.length {
             true -> {
-                let r: SourceOpRow = rows[i];
+                let r: SourceOpRow = rows[row_index];
                 match r.has_psi_operation && r.psi_operation == operation {
                     true ->
                         match found {
                             true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
-                            _ -> scan(rows, operation, i + 1u64, true, r.block_id, r.ordinal)
+                            _ -> scan(rows, operation, row_index + 1u64, true, r.block_id, r.ordinal)
                         },
-                    _ -> scan(rows, operation, i + 1u64, found, found_block, found_ord)
+                    _ -> scan(rows, operation, row_index + 1u64, found, found_block, found_ord)
                 }
             },
             _ ->
@@ -147,6 +147,52 @@ public machine source_operation_position(
                     true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
                     _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
                 }
+        }
+    }
+}
+
+// Mirrors `backing_geometry.rs::SourceOperationIndex::lookup` over `rows` sorted
+// non-decreasingly by `psi_operation` (with `has_psi_operation == true`).
+public machine source_operation_position_sorted(
+    sorted_rows: @[SourceOpRow],
+    operation: u64
+) -> SourceOpPositionResult {
+    let start: u64 = lower_bound(sorted_rows, operation, 0u64, sorted_rows.length, sorted_rows.length);
+    transition start < sorted_rows.length && sorted_rows[start].has_psi_operation && sorted_rows[start].psi_operation == operation {
+        true -> {
+            let next_index: u64 = start + 1u64;
+            transition next_index < sorted_rows.length && sorted_rows[next_index].has_psi_operation && sorted_rows[next_index].psi_operation == operation {
+                true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
+                _ -> SourceOpPositionResult {
+                        status: POS_OK,
+                        block_id: sorted_rows[start].block_id,
+                        ordinal: sorted_rows[start].ordinal
+                    }
+            }
+        },
+        _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
+    }
+
+    machine lower_bound(
+        rows: @[SourceOpRow],
+        target_op: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        ensures result <= rows.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match rows[mid].psi_operation < target_op {
+                    true -> lower_bound(rows, target_op, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(rows, target_op, lo, mid, remaining - 1u64)
+                }
+            },
+            _ -> lo
         }
     }
 }
@@ -193,34 +239,83 @@ public machine verify_resident_backing(
         carrier: u32,
         schema: u32,
         commitment: u64,
-        i: u64,
+        plan_index: u64,
         seen: bool,
-        found_idx: u64
+        found_index: u64
     ) -> u8
-        requires i <= plans.length && (!seen || found_idx < plans.length)
-        terminates by plans.length - i
+        requires plan_index <= plans.length && (!seen || found_index < plans.length)
+        terminates by plans.length - plan_index
     {
-        transition i < plans.length {
+        transition plan_index < plans.length {
             true ->
-                match plans[i].carrier == carrier {
+                match plans[plan_index].carrier == carrier {
                     true ->
                         match seen {
                             true -> BG_ERR_RESIDENT_NOT_UNIQUE,
-                            _ -> scan(plans, carrier, schema, commitment, i + 1u64, true, i)
+                            _ -> scan(plans, carrier, schema, commitment, plan_index + 1u64, true, plan_index)
                         },
-                    _ -> scan(plans, carrier, schema, commitment, i + 1u64, seen, found_idx)
+                    _ -> scan(plans, carrier, schema, commitment, plan_index + 1u64, seen, found_index)
                 },
             _ ->
                 match !seen {
                     true -> BG_ERR_RESIDENT_NOT_UNIQUE,
                     _ -> {
-                        let p: ResidentPlanRow = plans[found_idx];
+                        let p: ResidentPlanRow = plans[found_index];
                         match p.schema_id == schema && p.placement_commitment == commitment {
                             true -> BG_OK,
                             _ -> BG_ERR_RESIDENT_MISMATCH
                         }
                     }
                 }
+        }
+    }
+}
+
+// Mirrors sorted `BackingGeometry` resident lookup (`O(log N)` lower-bound with duplicate check).
+public machine verify_resident_backing_sorted(
+    sorted_plans: @[ResidentPlanRow],
+    resident_carrier: u32,
+    resident_schema: u32,
+    resident_commitment: u64
+) -> u8 {
+    let start: u64 = lower_bound(sorted_plans, resident_carrier, 0u64, sorted_plans.length, sorted_plans.length);
+    transition start < sorted_plans.length && sorted_plans[start].carrier == resident_carrier {
+        true -> {
+            let next_index: u64 = start + 1u64;
+            transition next_index < sorted_plans.length && sorted_plans[next_index].carrier == resident_carrier {
+                true -> BG_ERR_RESIDENT_NOT_UNIQUE,
+                _ -> {
+                    let plan: ResidentPlanRow = sorted_plans[start];
+                    match plan.schema_id == resident_schema && plan.placement_commitment == resident_commitment {
+                        true -> BG_OK,
+                        _ -> BG_ERR_RESIDENT_MISMATCH
+                    }
+                }
+            }
+        },
+        _ -> BG_ERR_RESIDENT_NOT_UNIQUE
+    }
+
+    machine lower_bound(
+        plans: @[ResidentPlanRow],
+        target_carrier: u32,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi && hi <= plans.length
+        ensures result <= plans.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match plans[mid].carrier < target_carrier {
+                    true -> lower_bound(plans, target_carrier, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(plans, target_carrier, lo, mid, remaining - 1u64)
+                }
+            },
+            _ -> lo
         }
     }
 }
@@ -238,30 +333,30 @@ public machine verify_ram_backing_geometry(
     machine find_and_check(
         check: RamGeometryCheck,
         slots: @[LocalAllocationSlot],
-        i: u64,
+        slot_index: u64,
         seen: bool,
-        found_idx: u64
+        found_index: u64
     ) -> u8
-        requires i <= slots.length && (!seen || found_idx < slots.length)
-        terminates by slots.length - i
+        requires slot_index <= slots.length && (!seen || found_index < slots.length)
+        terminates by slots.length - slot_index
     {
-        transition i < slots.length {
+        transition slot_index < slots.length {
             true -> {
-                let s: LocalAllocationSlot = slots[i];
+                let s: LocalAllocationSlot = slots[slot_index];
                 match s.has_structural_place && s.structural_place == check.source_place {
                     true ->
                         match seen {
                             true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
-                            _ -> find_and_check(check, slots, i + 1u64, true, i)
+                            _ -> find_and_check(check, slots, slot_index + 1u64, true, slot_index)
                         },
-                    _ -> find_and_check(check, slots, i + 1u64, seen, found_idx)
+                    _ -> find_and_check(check, slots, slot_index + 1u64, seen, found_index)
                 }
             },
             _ ->
                 match !seen {
                     true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
                     _ -> {
-                        let alloc: LocalAllocationSlot = slots[found_idx];
+                        let alloc: LocalAllocationSlot = slots[found_index];
                         let modulus: u64 = check.required_base_modulus;
                         let align_u64: u64 = alloc.alignment as u64;
                         let size_u64: u64 = alloc.byte_size as u64;
@@ -291,15 +386,27 @@ public machine verify_incoming_origin_closure(
     start_origin_id: u32,
     edges: @[IncomingOriginEdge]
 ) -> u8 {
-    mutable stack_m: [u32; 32];
-    mutable stack_o: [u32; 32];
-    mutable stack_edge: [u64; 32];
-    mutable stack_had_in: [bool; 32];
-    stack_m[0u64] = start_machine;
-    stack_o[0u64] = start_origin_id;
-    stack_edge[0u64] = 0u64;
-    stack_had_in[0u64] = false;
-    dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
+    match start_machine == entry_machine {
+        true -> BG_ERR_ENTRY_UNCLOSED,
+        _ -> run_dfs(entry_machine, start_machine, start_origin_id, edges)
+    }
+
+    machine run_dfs(
+        entry_machine: u32,
+        start_machine: u32,
+        start_origin_id: u32,
+        edges: @[IncomingOriginEdge]
+    ) -> u8 {
+        mutable stack_m: [u32; 32];
+        mutable stack_o: [u32; 32];
+        mutable stack_edge: [u64; 32];
+        mutable stack_had_in: [bool; 32];
+        stack_m[0u64] = start_machine;
+        stack_o[0u64] = start_origin_id;
+        stack_edge[0u64] = 0u64;
+        stack_had_in[0u64] = false;
+        dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
+    }
 
     machine on_stack(
         stack_m: @[u32],
@@ -307,16 +414,16 @@ public machine verify_incoming_origin_closure(
         top: u64,
         m: u32,
         o: u32,
-        i: u64
+        frame_index: u64
     ) -> bool
-        requires top <= stack_m.length && top <= stack_o.length && i <= top
-        terminates by top - i
+        requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
+        terminates by top - frame_index
     {
-        transition i < top {
+        transition frame_index < top {
             true ->
-                match stack_m[i] == m && stack_o[i] == o {
+                match stack_m[frame_index] == m && stack_o[frame_index] == o {
                     true -> true,
-                    _ -> on_stack(stack_m, stack_o, top, m, o, i + 1u64)
+                    _ -> on_stack(stack_m, stack_o, top, m, o, frame_index + 1u64)
                 },
             _ -> false
         }

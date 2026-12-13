@@ -77,16 +77,16 @@ public machine validate_keyed_homes_roster(
 
     machine scan(
         ms: @[u32],
-        i: u64
+        machine_index: u64
     ) -> u8
-        requires i >= 1u64 && i <= ms.length
-        terminates by ms.length - i
+        requires machine_index >= 1u64 && machine_index <= ms.length
+        terminates by ms.length - machine_index
     {
-        transition i < ms.length {
+        transition machine_index < ms.length {
             true ->
-                match ms[i - 1] >= ms[i] {
+                match ms[machine_index - 1u64] >= ms[machine_index] {
                     true -> ALLOC_ROSTER_MISMATCH,
-                    _ -> scan(ms, i + 1)
+                    _ -> scan(ms, machine_index + 1u64)
                 },
             _ -> ALLOC_OK
         }
@@ -97,7 +97,11 @@ public machine lookup_keyed_home(
     sorted_home_machines: @[u32],
     machine_id: u32
 ) -> HomeLookupResult {
-    bsearch(sorted_home_machines, machine_id, 0u64, sorted_home_machines.length, sorted_home_machines.length)
+    let direct_index: u64 = machine_id as u64;
+    transition direct_index < sorted_home_machines.length && sorted_home_machines[direct_index] == machine_id {
+        true -> HomeLookupResult { found: true, index: direct_index },
+        _ -> bsearch(sorted_home_machines, machine_id, 0u64, sorted_home_machines.length, sorted_home_machines.length)
+    }
 
     machine bsearch(
         ms: @[u32],
@@ -112,7 +116,7 @@ public machine lookup_keyed_home(
     {
         transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid: u64 = lo + ((hi - lo) / 2u64);
                 let cur: u32 = ms[mid];
                 match cur == target {
                     true -> HomeLookupResult { found: true, index: mid },
