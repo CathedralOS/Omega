@@ -3738,30 +3738,61 @@ mod tests {
 
     #[test]
     fn negative_twin_call_inside_loop_refuses_fusion() {
-        let mut func = build_two_loop_function(false, false, false, false);
-        // Inject a Call inside B1.
-        let b1_idx = func
-            .blocks
-            .binary_search_by_key(&blk(3), |b| b.block)
-            .unwrap();
-        func.blocks[b1_idx].operations.insert(
-            0,
-            AbstractOperation::Call {
-                psi_operation: op_id(99),
-                suspension_crossing: None,
-                result: val(99),
-                scalar_type: u64_ty(),
-                callee: MachineId::new(2).unwrap(),
-                arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let original = func.clone();
+        for body in [blk(3), blk(6)] {
+            let mut function = build_two_loop_function(false, false, false, false);
+            let body_index = function
+                .blocks
+                .binary_search_by_key(&body, |block| block.block)
+                .unwrap();
+            function.blocks[body_index].operations.insert(
+                0,
+                AbstractOperation::Call {
+                    psi_operation: op_id(99),
+                    suspension_crossing: None,
+                    result: val(99),
+                    scalar_type: u64_ty(),
+                    callee: MachineId::new(2).unwrap(),
+                    arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            );
+            let original = function.clone();
+            assert_eq!(fuse_adjacent_counted_loops(&mut function), 0);
+            assert_eq!(function, original);
+        }
+    }
 
-        let fused = fuse_adjacent_counted_loops(&mut func);
-        assert_eq!(fused, 0, "loop containing a Call must NOT fuse");
-        assert_eq!(func, original);
+    #[test]
+    fn negative_twin_trapping_sum_refuses_fusion() {
+        let mut function = build_two_loop_function(false, false, false, false);
+        let sum = function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.operations)
+            .find(|operation| operation.psi_operation() == Some(op_id(6)))
+            .expect("producer sum");
+        let AbstractOperation::IntegerArithmetic {
+            psi_operation,
+            result,
+            scalar_type,
+            left,
+            right,
+            ..
+        } = *sum
+        else {
+            panic!("expected producer addition")
+        };
+        *sum = AbstractOperation::TrappingInteger {
+            psi_operation,
+            result,
+            scalar_type,
+            operand_type: scalar_type,
+            operation: terminal_psi::TrappingIntegerOperation::Add { left, right },
+        };
+        let original = function.clone();
+        assert_eq!(fuse_adjacent_counted_loops(&mut function), 0);
+        assert_eq!(function, original);
     }
 
     fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
