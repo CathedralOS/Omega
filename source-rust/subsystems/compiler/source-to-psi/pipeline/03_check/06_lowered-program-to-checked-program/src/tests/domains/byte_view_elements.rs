@@ -555,18 +555,38 @@ fn a_subslice_of_a_returned_window_keeps_the_indexed_inline_field() {
     assert_eq!(verdict(source), "accepted");
     assert_eq!(verdict(&source.replace("u8", "u16")), "accepted");
 
-    // The row has four bytes, but its returned prefix can be shorter.
-    let past_end = source.replace("1..bytes.length", "1..4");
-    assert!(verdict(&past_end).starts_with("rejected"));
+    // Moving the selector into a helper erases its coordinate at
+    // the call boundary, but the inline field still backs the window.
+    let returned = source
+        .replace("prefix(@table.rows[index])", "selected(table, index)")
+        .replace(
+            "machine consume",
+            "machine selected(table: @Table, index: u64) -> @[u8] requires index < 2 {
+                prefix(@table.rows[index])
+            }
+            machine consume",
+        );
+    assert_eq!(verdict(&returned), "accepted");
+    assert_eq!(verdict(&returned.replace("u8", "u16")), "accepted");
 
-    let upgrade = source
-        .replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])")
-        .replace("consume(@bytes", "consume(@mutable bytes");
-    let refusal = verdict(&upgrade);
-    assert!(
-        refusal.contains("a subslice without authenticated backing and access"),
-        "{refusal}"
-    );
+    // The row has four bytes, but its returned prefix can be shorter.
+    for program in [source, returned.as_str()] {
+        let past_end = program.replace("1..bytes.length", "1..4");
+        let refusal = verdict(&past_end);
+        assert!(
+            refusal.starts_with("rejected") && !refusal.contains("without authenticated backing"),
+            "{refusal}"
+        );
+
+        let upgrade = program
+            .replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])")
+            .replace("consume(@bytes", "consume(@mutable bytes");
+        let refusal = verdict(&upgrade);
+        assert!(
+            refusal.contains("a subslice without authenticated backing and access"),
+            "{refusal}"
+        );
+    }
 }
 
 #[test]

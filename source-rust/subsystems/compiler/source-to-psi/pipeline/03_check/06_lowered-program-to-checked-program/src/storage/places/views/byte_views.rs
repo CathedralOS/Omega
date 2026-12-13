@@ -1119,20 +1119,6 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
-    /// A dynamic selector can end the static alias prefix before the
-    /// field that actually holds the window. Recover that inline field
-    /// for both loan ancestry and subslice access checks.
-    pub(in crate::storage::places) fn indexed_window_backing(
-        &self,
-        projection: &terminal_semantics::borrowed_storage::Projection,
-    ) -> Option<terminal_semantics::borrowed_storage::Projection> {
-        projection.captured_indexed_window_backing(|(block, position)| {
-            // Calls can capture an argument at the block terminator.
-            self.block(block)
-                .is_ok_and(|body| (position as usize) <= body.operations.len())
-        })
-    }
-
     /// Verifies every arrival of `source` comes from backing usable with `access`:
     /// a view parameter, a measured fixed array or bounded view, a checked
     /// provider/access view, or (for shared bytes) a literal.
@@ -1178,6 +1164,24 @@ impl<'a> Storage<'a> {
                     _ => false,
                 })
         };
+        let array_matches = |backing_element: semantic_vocabulary::StructuralTypeId,
+                             length: &ArrayExtent|
+         -> Checked<bool> {
+            // The view measured this array; const extents must belong here.
+            let local_extent = match length {
+                ArrayExtent::Literal(length) => *length != 0,
+                ArrayExtent::Parameter { owner, .. } => *owner == self.machine,
+                ArrayExtent::Application(_) => true,
+            };
+            let matching_element = match element {
+                Some(element) => {
+                    backing_element == element
+                        || self.view_arrives_with_element(source, backing_element, concerns)?
+                }
+                None => is_plain_byte_element(self.declaration(backing_element, concerns)?),
+            };
+            Ok(local_extent && matching_element)
+        };
         let authenticate_backing_path = |backing: PlaceId,
                                          raw_path: &[StructuralPathSegment]|
          -> Checked<bool> {
@@ -1207,27 +1211,7 @@ impl<'a> Storage<'a> {
                         element: backing_element,
                         length,
                     }) => {
-                        // The view measured this array; const extents must belong here.
-                        let local_extent = match length {
-                            ArrayExtent::Literal(length) => *length != 0,
-                            ArrayExtent::Parameter { owner, .. } => *owner == self.machine,
-                            ArrayExtent::Application(_) => true,
-                        };
-                        let matching_element = match element {
-                            Some(element) => {
-                                *backing_element == element
-                                    || self.view_arrives_with_element(
-                                        source,
-                                        *backing_element,
-                                        concerns,
-                                    )?
-                            }
-                            None => {
-                                is_plain_byte_element(self.declaration(*backing_element, concerns)?)
-                            }
-                        };
-                        return Ok(local_extent
-                            && matching_element
+                        return Ok(array_matches(*backing_element, length)?
                             && self.storage_access(backing, &path, concerns, access)?);
                     }
                     Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
@@ -1282,14 +1266,29 @@ impl<'a> Storage<'a> {
                                 continue;
                             }
                         }
-                        // The alias prefix ends at the runtime index. Only
-                        // the captured address also names the field after it.
-                        let path = self
-                            .indexed_window_backing(projection)
-                            .and_then(|field| field.captured_storage_path())
-                            .or_else(|| projection.enclosing_storage().map(|outer| outer.path))
-                            .unwrap_or_else(|| super::static_storage_prefix(projection));
-                        authenticate_backing_path(*backing, &path)?
+                        // A helper can return a slice of an inline field
+                        // after erasing the row index. Every step to that
+                        // field must stay within the lender's own storage.
+                        if let Some((backing_element, length)) = projection
+                            .indexed_inline_window_array(
+                                self.type_index,
+                                self.root_type(*backing, concerns)?,
+                                |(block, position)| {
+                                    self.block(block).is_ok_and(|body| {
+                                        (position as usize) <= body.operations.len()
+                                    })
+                                },
+                            )
+                        {
+                            array_matches(backing_element, length)?
+                                && self.storage_access(*backing, &[], concerns, access)?
+                        } else {
+                            let enclosing_path = projection
+                                .enclosing_storage()
+                                .map(|enclosing| enclosing.path)
+                                .unwrap_or_else(|| super::static_storage_prefix(projection));
+                            authenticate_backing_path(*backing, &enclosing_path)?
+                        }
                     }
                     DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                         machine,

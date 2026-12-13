@@ -1542,6 +1542,65 @@ impl Projection {
         has_trailing_window.then_some(path)
     }
 
+    /// The type of the backing array when a window selects an inline
+    /// field of an indexed element. A call can erase the index while
+    /// retaining the element and field types. This is not an address or
+    /// evidence that two calls selected the same element.
+    pub fn indexed_inline_window_array<'types>(
+        &self,
+        types: impl crate::StructuralDeclarations<'types>,
+        root: semantic_vocabulary::StructuralTypeId,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<(
+        semantic_vocabulary::StructuralTypeId,
+        &'types terminal_psi::ArrayExtent,
+    )> {
+        use terminal_psi::{ReferenceOriginProjection, StructuralTypeShape};
+
+        // Ordinary windows without an index already have a static backing.
+        if !self.address.as_ref()?.iter().any(|step| match step {
+            AddressStep::ErasedElement { .. } => true,
+            AddressStep::Path(path, _) => path.iter().any(|part| part.runtime_index().is_some()),
+            _ => false,
+        }) {
+            return None;
+        }
+        let path = self.captured_window_element_bound_path(position_exists)?;
+        let mut selected = root;
+        let mut fields = Vec::new();
+        for step in path {
+            match step {
+                ReferenceOriginProjection::Exact(
+                    segment @ (StructuralPathSegment::Field(_) | StructuralPathSegment::Case(_)),
+                ) => fields.push(segment),
+                ReferenceOriginProjection::Element
+                | ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(_)) => {
+                    let collection =
+                        crate::runtime_structural_path_tip(types.clone(), selected, &fields)?;
+                    let StructuralTypeShape::FixedArray { element, length } = &collection.shape
+                    else {
+                        return None;
+                    };
+                    if let ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(
+                        index,
+                    )) = step
+                        && length.literal().is_some_and(|extent| index >= extent)
+                    {
+                        return None;
+                    }
+                    selected = *element;
+                    fields.clear();
+                }
+                _ => return None,
+            }
+        }
+        let array = crate::runtime_structural_path_tip(types, selected, &fields)?;
+        match &array.shape {
+            StructuralTypeShape::FixedArray { element, length } => Some((*element, length)),
+            _ => None,
+        }
+    }
+
     /// A checked fixed array supplies its declared length. Each subsequent
     /// captured slice supplies its own length within the preceding window.
     pub(crate) fn fixed_byte_view_extent(

@@ -438,7 +438,14 @@ impl<'a> super::super::Storage<'a> {
                             // The alias bound may end before the selected row.
                             // Replay the captured inline field to check ancestry,
                             // keeping the original window for overlap checks.
-                            if let Some(backing) = self.indexed_window_backing(projection)
+                            if let Some(backing) =
+                                projection.captured_indexed_window_backing(|(block, position)| {
+                                    self.block(block).is_ok_and(|body| {
+                                        // A call can capture its argument at the
+                                        // terminator, just after the last operation.
+                                        (position as usize) <= body.operations.len()
+                                    })
+                                })
                                 && !self.is_borrowed_arrival(*source, concerns)?
                             {
                                 let address = DescriptorCallOrigin::Argument {
