@@ -191,63 +191,127 @@ machine is_non_decreasing(
     }
 }
 
-machine sift_path_left(
+machine path_span_greater(
     pool: @[u8],
-    roster: @mutable [|nmt|::PathSpan],
-    cursor: u64
-)
+    left_span: |nmt|::PathSpan,
+    right_span: |nmt|::PathSpan
+) -> bool
     reaches none
-    requires cursor < roster.length
-    terminates by cursor
 {
-    match cursor > 0u64 {
-        true -> {
-            let prev: u64 = cursor - 1u64;
-            let a_s: u64 = roster[prev].start;
-            let a_l: u64 = roster[prev].len;
-            let b_s: u64 = roster[cursor].start;
-            let b_l: u64 = roster[cursor].len;
-            match a_s <= pool.length && a_l <= pool.length - a_s && b_s <= pool.length && b_l <= pool.length - b_s {
-                true ->
-                    match compare_paths_at(pool, a_s, a_l, b_s, b_l, 0u64) > 0i8 {
-                        true -> {
-                            let tmp: |nmt|::PathSpan = roster[prev];
-                            roster[prev] = roster[cursor];
-                            roster[cursor] = tmp;
-                            sift_path_left(pool, roster, prev)
-                        },
-                        false -> done()
-                    },
-                false -> done()
-            }
-        },
-        false -> done()
-    }
-
-    machine done() {
+    let a_s: u64 = left_span.start;
+    let a_l: u64 = left_span.len;
+    let b_s: u64 = right_span.start;
+    let b_l: u64 = right_span.len;
+    match a_s <= pool.length && a_l <= pool.length - a_s && b_s <= pool.length && b_l <= pool.length - b_s {
+        true -> compare_paths_at(pool, a_s, a_l, b_s, b_l, 0u64) > 0i8,
+        false -> false
     }
 }
 
-machine sort_roster_from(
+machine sift_down_roster(
     pool: @[u8],
     roster: @mutable [|nmt|::PathSpan],
-    len: u64,
-    idx: u64
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
     reaches none
-    requires len <= roster.length
-    requires idx <= len
-    terminates by len - idx
+    requires heap_count <= roster.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match idx < len {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            sift_path_left(pool, roster, idx);
-            sort_roster_from(pool, roster, len, idx + 1u64)
-        },
-        false -> done()
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < roster.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match path_span_greater(pool, roster[left_child], roster[root_index]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < roster.length {
+                        true ->
+                            match path_span_greater(pool, roster[right_child], roster[largest_with_left]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: |nmt|::PathSpan = roster[root_index];
+                            roster[root_index] = roster[largest_index];
+                            roster[largest_index] = saved_root;
+                            sift_down_roster(pool, roster, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
+}
 
-    machine done() {
+machine build_roster_heap(
+    pool: @[u8],
+    roster: @mutable [|nmt|::PathSpan],
+    heap_count: u64,
+    next_root: u64
+)
+    reaches none
+    requires heap_count <= roster.length
+    requires next_root <= heap_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_roster(pool, roster, heap_count, root_index, 64u64);
+            build_roster_heap(pool, roster, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_roster_heap(
+    pool: @[u8],
+    roster: @mutable [|nmt|::PathSpan],
+    heap_count: u64
+)
+    reaches none
+    requires heap_count <= roster.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_span: |nmt|::PathSpan = roster[0u64];
+            roster[0u64] = roster[last_index];
+            roster[last_index] = top_span;
+            sift_down_roster(pool, roster, last_index, 0u64, 64u64);
+            extract_roster_heap(pool, roster, last_index)
+        }
+    }
+}
+
+machine sort_roster_heapsort(
+    pool: @[u8],
+    roster: @mutable [|nmt|::PathSpan],
+    path_count: u64
+)
+    reaches none
+    requires path_count <= roster.length
+{
+    match path_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_roster_heap(pool, roster, path_count, path_count / 2u64);
+            extract_roster_heap(pool, roster, path_count);
+        }
     }
 }
 
@@ -398,9 +462,8 @@ public machine canonicalize_required_outputs(
                             },
                         false -> {
                             match !is_non_decreasing(pool, roster, len, 0u64) {
-                                true -> sort_roster_from(pool, roster, len, 1u64),
-                                false -> {
-                                }
+                                true -> sort_roster_heapsort(pool, roster, len),
+                                false -> {}
                             };
                             scan_sorted_collisions(pool, roster, len, ancestor_stack, 0u64, 0u64)
                         }

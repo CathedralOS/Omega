@@ -223,64 +223,127 @@ public machine rows_strictly_sorted(
     }
 }
 
-// Shift element at `cursor` left while greater than previous (insertion sort step).
-machine sift_row_left(
+machine row_path_greater(
     pool: @[u8],
-    rows: @mutable [SnapshotMetadataRow],
-    cursor: u64
-)
+    left_row: SnapshotMetadataRow,
+    right_row: SnapshotMetadataRow
+) -> bool
     reaches none
-    requires cursor < rows.length
-    terminates by cursor
 {
-    match cursor > 0u64 {
-        true -> {
-            let prev: u64 = cursor - 1u64;
-            let a_start: u64 = rows[prev].path.start;
-            let a_len: u64 = rows[prev].path.len;
-            let b_start: u64 = rows[cursor].path.start;
-            let b_len: u64 = rows[cursor].path.len;
-            match a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
-                true ->
-                    match compare_row_paths_at(pool, a_start, a_len, b_start, b_len, 0u64) > 0i8 {
-                        true -> {
-                            let tmp: SnapshotMetadataRow = rows[prev];
-                            rows[prev] = rows[cursor];
-                            rows[cursor] = tmp;
-                            sift_row_left(pool, rows, prev)
-                        },
-                        false -> done()
-                    },
-                false -> done()
-            }
-        },
-        false -> done()
-    }
-
-    machine done() {
+    let a_start: u64 = left_row.path.start;
+    let a_len: u64 = left_row.path.len;
+    let b_start: u64 = right_row.path.start;
+    let b_len: u64 = right_row.path.len;
+    match a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
+        true -> compare_row_paths_at(pool, a_start, a_len, b_start, b_len, 0u64) > 0i8,
+        false -> false
     }
 }
 
-machine sort_rows_from(
+machine sift_down_rows(
     pool: @[u8],
     rows: @mutable [SnapshotMetadataRow],
-    len: u64,
-    idx: u64
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
     reaches none
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx
+    requires heap_count <= rows.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match idx < len {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            sift_row_left(pool, rows, idx);
-            sort_rows_from(pool, rows, len, idx + 1u64)
-        },
-        false -> done()
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match row_path_greater(pool, rows[left_child], rows[root_index]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match row_path_greater(pool, rows[right_child], rows[largest_with_left]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SnapshotMetadataRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_rows(pool, rows, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
+}
 
-    machine done() {
+machine build_rows_heap(
+    pool: @[u8],
+    rows: @mutable [SnapshotMetadataRow],
+    heap_count: u64,
+    next_root: u64
+)
+    reaches none
+    requires heap_count <= rows.length
+    requires next_root <= heap_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_rows(pool, rows, heap_count, root_index, 64u64);
+            build_rows_heap(pool, rows, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_rows_heap(
+    pool: @[u8],
+    rows: @mutable [SnapshotMetadataRow],
+    heap_count: u64
+)
+    reaches none
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: SnapshotMetadataRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_rows(pool, rows, last_index, 0u64, 64u64);
+            extract_rows_heap(pool, rows, last_index)
+        }
+    }
+}
+
+machine sort_rows_heapsort(
+    pool: @[u8],
+    rows: @mutable [SnapshotMetadataRow],
+    row_count: u64
+)
+    reaches none
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_rows_heap(pool, rows, row_count, row_count / 2u64);
+            extract_rows_heap(pool, rows, row_count);
+        }
     }
 }
 
@@ -331,7 +394,7 @@ public machine canonicalize_capture_rows(
             match rows_strictly_sorted(pool, rows, len) {
                 true -> CanonicalizeRowsResult { status: CANON_OK, fast_path: true, duplicate_index: len },
                 false -> {
-                    sort_rows_from(pool, rows, len, 1u64);
+                    sort_rows_heapsort(pool, rows, len);
                     let dup: u64 = find_first_duplicate(pool, rows, len, 0u64);
                     match dup < len {
                         true -> CanonicalizeRowsResult {

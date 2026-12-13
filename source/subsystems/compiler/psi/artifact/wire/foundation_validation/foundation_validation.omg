@@ -58,35 +58,107 @@ public data ProviderInstanceSpec [copy] {
     all_regions_nonempty: bool;
 }
 
-machine insert_sorted_u64(
-    buf: @mutable [u64],
-    pos: u64,
-    val: u64
+machine sift_down_u64(
+    values: @mutable [u64],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_count <= values.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = buf[pos - 1u64];
-            match prev <= val {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    buf[pos] = val;
-                },
-                false -> {
-                    buf[pos] = prev;
-                    insert_sorted_u64(buf, pos - 1u64, val)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match values[left_child] > values[root_index] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[right_child] > values[largest_with_left] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[largest_index];
+                            values[largest_index] = saved_root;
+                            sift_down_u64(values, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+machine build_u64_heap(
+    values: @mutable [u64],
+    heap_count: u64,
+    next_root: u64
+)
+    requires heap_count <= values.length
+    requires next_root <= heap_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64(values, heap_count, root_index, 64u64);
+            build_u64_heap(values, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_u64_heap(
+    values: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, last_index, 0u64, 64u64);
+            extract_u64_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(values, value_count, value_count / 2u64);
+            extract_u64_heap(values, value_count);
+        }
+    }
+}
+
 // 1:1 with `require_unique_nonempty_identities`:
-// zero-sort fast path when strictly increasing, insertion-sort fallback otherwise.
+// zero-sort fast path when strictly increasing, O(N log N) heapsort fallback otherwise.
 public machine require_unique_nonempty_identities(
     identities: @[u64],
     scratch: @mutable [u64]
@@ -152,14 +224,17 @@ public machine require_unique_nonempty_identities(
             true ->
                 match identities.length < 2u64 {
                     true -> ERR_OK,
-                    false -> check_adj(scratch, identities.length, 1u64)
+                    false -> {
+                        sort_u64_heapsort(scratch, identities.length);
+                        check_adj(scratch, identities.length, 1u64)
+                    }
                 },
             false -> {
                 let cur: u64 = identities[idx];
                 match cur == 0u64 {
                     true -> ERR_IDENTITY_ABSENT,
                     false -> {
-                        insert_sorted_u64(scratch, idx, cur);
+                        scratch[idx] = cur;
                         sort_and_check(identities, scratch, idx + 1u64)
                     }
                 }
