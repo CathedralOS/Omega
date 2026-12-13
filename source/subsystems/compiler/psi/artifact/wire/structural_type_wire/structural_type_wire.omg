@@ -604,3 +604,213 @@ machine read_fragments(
         }
     }
 }
+
+// Encodes the canonical structural type declaration header (up through the
+// nominal cleanup link; the shape tag and payload follow immediately).
+public machine encode_declaration_header(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    header: @DeclarationHeader
+) -> u8 {
+    transition {
+        header.type_id == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        validate_multiplicity_tag(header.multiplicity) != OK -> |codec|::CODEC_ERR_INVALID_TAG,
+        header.owns_linear_claim && header.multiplicity != 3u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let s0: u8 = match header.quotient_carrier == 0u64 {
+                true -> |wire|::write_u8(writer, bytes, 0u8),
+                false -> {
+                    let q0: u8 = |wire|::write_u8(writer, bytes, 1u8);
+                    match q0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(writer, bytes, header.quotient_carrier),
+                        false -> q0
+                    }
+                }
+            };
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(writer, bytes, header.type_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, header.identity),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, header.declaration_identity),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, header.owns_linear_claim),
+                false -> s3
+            };
+            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, header.no_code_affine_cleanup),
+                false -> s4
+            };
+            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, header.descriptor_cleanup),
+                false -> s5
+            };
+            let s7: u8 = match s6 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, header.has_erased_lifetimes),
+                false -> s6
+            };
+            let s8: u8 = match s7 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(writer, bytes, header.multiplicity),
+                false -> s7
+            };
+            match s8 == |codec|::CODEC_OK {
+                false -> s8,
+                true ->
+                    match header.cleanup_machine == 0u64 {
+                        true -> |wire|::write_u8(writer, bytes, 0u8),
+                        false -> {
+                            let c0: u8 = |wire|::write_u8(writer, bytes, 1u8);
+                            let c1: u8 = match c0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u32(writer, bytes, header.cleanup_declaration),
+                                false -> c0
+                            };
+                            match c1 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(writer, bytes, header.cleanup_machine),
+                                false -> c1
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Encodes a sum-case declaration header (`declaration_identity`, `case_id`,
+// `identity`, `field_count`); the case's `FieldDeclaration`s follow immediately.
+public machine encode_case_header(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    declaration_identity: u32,
+    case_id: u64,
+    identity: u32,
+    field_count: u64
+) -> u8 {
+    transition {
+        case_id == 0u64 || identity == 0u32 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        _ -> {
+            let s0: u8 = |wire|::write_u32(writer, bytes, declaration_identity);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(writer, bytes, case_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, identity),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_len(writer, bytes, field_count),
+                false -> s2
+            }
+        }
+    }
+}
+
+// Encodes `TAG_FIXED_ARRAY` (`2`) + element type ID + literal extent (`0` + u64).
+public machine encode_fixed_array_literal_shape(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    element_type_id: u64,
+    literal_length: u64
+) -> u8 {
+    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIXED_ARRAY);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> |wire|::write_id(writer, bytes, element_type_id),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |wire|::write_u8(writer, bytes, EXTENT_LITERAL),
+        false -> s1
+    };
+    match s2 == |codec|::CODEC_OK {
+        true -> |wire|::write_u64(writer, bytes, literal_length),
+        false -> s2
+    }
+}
+
+// Encodes `TAG_PRIMITIVE_SCALAR` (`6`) + `ScalarTypeWire`.
+public machine encode_primitive_scalar_shape(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    scalar: |places|::ScalarTypeWire
+) -> u8 {
+    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_PRIMITIVE_SCALAR);
+    match s0 == |codec|::CODEC_OK {
+        true -> |places|::encode_scalar_type_wire(writer, bytes, scalar),
+        false -> s0
+    }
+}
+
+// Encodes `TAG_REFERENCE` (`7`) + referent ID + borrow access tag (`2..=4`).
+public machine encode_reference_shape(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    referent_type_id: u64,
+    access_tag: u8
+) -> u8 {
+    transition {
+        access_tag < 2u8 || access_tag > 4u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_REFERENCE);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(writer, bytes, referent_type_id),
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(writer, bytes, access_tag),
+                false -> s1
+            }
+        }
+    }
+}
+
+// Encodes `TAG_ELEMENT_VIEW` (`8`) + element ID + optional borrow access (`2..=4`).
+public machine encode_element_view_shape(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    element_type_id: u64,
+    has_access: bool,
+    access_tag: u8
+) -> u8 {
+    transition {
+        has_access && (access_tag < 2u8 || access_tag > 4u8) -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_ELEMENT_VIEW);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(writer, bytes, element_type_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, has_access),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK && has_access {
+                true -> |wire|::write_u8(writer, bytes, access_tag),
+                false -> s2
+            }
+        }
+    }
+}
+
+// Encodes `TAG_BORROWING_OPAQUE` (`21`) + nonzero lifetime count.
+public machine encode_borrowing_opaque_shape(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    lifetime_count: u32
+) -> u8 {
+    transition {
+        lifetime_count == 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_BORROWING_OPAQUE);
+            match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, lifetime_count),
+                false -> s0
+            }
+        }
+    }
+}

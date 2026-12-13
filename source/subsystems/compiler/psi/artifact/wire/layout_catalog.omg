@@ -1239,3 +1239,70 @@ machine skip_strings(
         }
     }
 }
+
+public data NativeNominalField [copy] {
+    field_id: u64;
+    declaration_identity: u32;
+}
+
+// Encodes a natural-layout `NativeLayoutRecord` row (`policy_identity = 0`,
+// `semantic_identity = 0`, `realizations = []`) matching `native_layout_wire.rs`.
+public machine encode_natural_native_layout_record(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    record_id: u64,
+    data_identity: u32,
+    fields: @[NativeNominalField]
+) -> u8 {
+    let s0: u8 = |wire|::write_id(writer, bytes, record_id);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, bytes, data_identity),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, bytes, 0u32),
+        false -> s1
+    };
+    let s3: u8 = match s2 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, bytes, 0u32),
+        false -> s2
+    };
+    let s4: u8 = match s3 == |codec|::CODEC_OK {
+        true -> |wire|::write_len(writer, bytes, fields.length),
+        false -> s3
+    };
+    let s5: u8 = match s4 == |codec|::CODEC_OK {
+        true -> write_fields(writer, bytes, fields, 0u64),
+        false -> s4
+    };
+    match s5 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, bytes, 0u32),
+        false -> s5
+    }
+
+    machine write_fields(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        fields: @[NativeNominalField],
+        index: u64
+    ) -> u8
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition index == fields.length {
+            true -> |codec|::CODEC_OK,
+            _ -> {
+                let f: NativeNominalField = fields[index];
+                let w0: u8 = |wire|::write_id(writer, bytes, f.field_id);
+                let w1: u8 = match w0 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u32(writer, bytes, f.declaration_identity),
+                    false -> w0
+                };
+                match w1 == |codec|::CODEC_OK {
+                    true -> write_fields(writer, bytes, fields, index + 1u64),
+                    false -> w1
+                }
+            }
+        }
+    }
+}

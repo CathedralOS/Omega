@@ -1005,3 +1005,33 @@ public machine test_native_layout_negative_rejections()
 
     assert_native_status(@buffer[0..total_length], |codec|::CODEC_OK);
 }
+
+public machine test_encode_natural_native_layout_record_round_trip()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    let fields: [|layouts|::NativeNominalField; 2] = [
+        |layouts|::NativeNominalField { field_id: 1u64, declaration_identity: 10u32 },
+        |layouts|::NativeNominalField { field_id: 2u64, declaration_identity: 11u32 }
+    ];
+    require_true(|layouts|::encode_natural_native_layout_record(@mutable writer, @mutable buffer[..], 2u64, 5u32, @fields[..]) == |codec|::CODEC_OK);
+
+    let written: u64 = writer.offset;
+    match written <= 128u64 {
+        true -> {
+            mutable rows: [|layouts|::NativeLayoutRecordRow; 2];
+            let decoded: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(@buffer[0..written], 0u64, @mutable rows[..]);
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.record_count == 1u64 && decoded.next == written);
+            require_true(rows[0].record_id == 2u64 && rows[0].data_identity == 5u32 && rows[0].policy_identity == 0u32 && rows[0].semantic_identity == 0u32
+                && rows[0].field_count == 2u64 && rows[0].realization_count == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Negative twin: zero record_id refuses with CODEC_ERR_ZERO_IDENTITY.
+    writer.offset = 0u64;
+    require_true(|layouts|::encode_natural_native_layout_record(@mutable writer, @mutable buffer[..], 0u64, 5u32, @fields[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+}
