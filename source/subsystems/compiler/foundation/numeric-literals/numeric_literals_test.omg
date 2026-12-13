@@ -144,6 +144,28 @@ public machine test_integer_literals_and_landed_types(
     let nzs: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(nz, @mutable bufs.spell_buf[..]);
     let exp_nz: [u8; 4] = "-0x0";
     require_true(nzs.ok && nzs.next_pos == 4u64 && bytes_eq(@bufs.spell_buf[..4u64], @exp_nz[..]));
+
+    // Binary and octal canonical spelling via power-of-two shift/mask fast paths.
+    let bin_src: [u8; 6] = "101_10";
+    let pbin: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_BINARY, @bin_src[..], @mutable bufs.large_buf[..]);
+    require_true(pbin.ok && !pbin.literal.is_large && pbin.literal.magnitude == 22u64);
+    let sp_bin: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(pbin.literal, @mutable bufs.spell_buf[..]);
+    let exp_bin: [u8; 7] = "0b10110";
+    require_true(sp_bin.ok && sp_bin.next_pos == 7u64 && bytes_eq(@bufs.spell_buf[..7u64], @exp_bin[..]));
+
+    let oct_src: [u8; 4] = "0_75";
+    let poct: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_OCTAL, @oct_src[..], @mutable bufs.large_buf[..]);
+    require_true(poct.ok && !poct.literal.is_large && poct.literal.negative && poct.literal.magnitude == 61u64);
+    let sp_oct: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(poct.literal, @mutable bufs.spell_buf[..]);
+    let exp_oct: [u8; 5] = "-0o75";
+    require_true(sp_oct.ok && sp_oct.next_pos == 5u64 && bytes_eq(@bufs.spell_buf[..5u64], @exp_oct[..]));
+
+    // Large hex literal with leading zeros and underscores strips prefix zeros cleanly.
+    let large_hex: [u8; 25] = "00_01_0000_0000_0000_000A";
+    let plh: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @large_hex[..], @mutable bufs.large_buf[..]);
+    let exp_lh: [u8; 20] = "-0x1000000000000000a";
+    require_true(plh.ok && plh.literal.is_large && plh.large_len == 20u64);
+    require_true(bytes_eq(@bufs.large_buf[..20u64], @exp_lh[..]));
 }
 
 public machine test_float_literals_and_evaluated_constants(
@@ -164,7 +186,7 @@ public machine test_float_literals_and_evaluated_constants(
     let exp_neg: [u8; 8] = "-12.5e-1";
     require_true(nr1.ok && nr1.next_pos == 8u64 && bytes_eq(@bufs.neg_buf[..8u64], @exp_neg[..]));
 
-    // Specials ("inf", "-inf", "NaNf32") accepted; invalid ("wrong", "1e+") rejected.
+    // Specials ("inf", "-inf", "NaNf32", "+NaN", "-infinity") and leading-dot decimals accepted; invalid rejected.
     let f_inf: [u8; 4] = "-inf";
     let r_inf: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f_inf[..], @mutable bufs.float_buf[..]);
     require_true(r_inf.ok && r_inf.landing == |nl|::FLOAT_FMT_NONE && r_inf.text_len == 4u64);
@@ -172,6 +194,15 @@ public machine test_float_literals_and_evaluated_constants(
     let f_nan: [u8; 6] = "NaNf32";
     let r_nan: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f_nan[..], @mutable bufs.float_buf[..]);
     require_true(r_nan.ok && r_nan.landing == |nl|::FLOAT_FMT_F32 && r_nan.text_len == 3u64);
+
+    let f_pnan: [u8; 4] = "+NaN";
+    require_true(|nl|::float_accepts_decimal_str(@f_pnan[..]));
+    let f_ninf: [u8; 9] = "-infinity";
+    require_true(|nl|::float_accepts_decimal_str(@f_ninf[..]));
+    let f_dot: [u8; 2] = ".5";
+    require_true(|nl|::float_accepts_decimal_str(@f_dot[..]));
+    let f_sign_only: [u8; 1] = "-";
+    require_true(!|nl|::float_accepts_decimal_str(@f_sign_only[..]));
 
     let f_bad1: [u8; 5] = "wrong";
     let f_bad2: [u8; 6] = "1e+f32";
