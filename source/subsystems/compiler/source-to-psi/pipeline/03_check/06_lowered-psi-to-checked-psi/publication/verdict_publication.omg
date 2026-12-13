@@ -865,3 +865,430 @@ public machine solve_loop_param_sources_worklist(
         false -> 0u64
     }
 }
+
+// 1:1 mirror of Stage 06 `publication/publication.rs::ReportedDiagnosticsSet`
+// (inline-16-to-open-addressed first-occurrence deduplication) and
+// `publication/optimization.rs::ValueState::readers` (dense 64-bit block bitset).
+
+public const REPORTED_DIAG_INLINE_LIMIT: u64 = 16u64;
+public const REPORTED_DIAG_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data ReportedDiagnosticItem [copy] {
+    has_span: bool;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    message_id: u64;
+}
+
+public data ReportedDiagnosticEntry [copy] {
+    key_hash: u64;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    message_id: u64;
+}
+
+public data ReportedDiagnosticsState [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_reported_diagnostics_state(
+) -> ReportedDiagnosticsState {
+    ReportedDiagnosticsState { entry_count: 0u64, using_open_slots: false }
+}
+
+machine mix_pub_u64(
+    raw_value: u64
+) -> u64 {
+    let step_one: u64 = raw_value ^ (raw_value >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine hash_reported_diagnostic_key(
+    source_id: u64,
+    span_start: u64,
+    span_end: u64,
+    message_id: u64
+) -> u64 {
+    let part_a: u64 = mix_pub_u64(source_id) ^ mix_pub_u64(span_start ^ 11400714819323198485u64);
+    let part_b: u64 = mix_pub_u64(span_end) ^ mix_pub_u64(message_id ^ 14029467366897019727u64);
+    mix_pub_u64(part_a ^ part_b)
+}
+
+machine clear_reported_diag_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = REPORTED_DIAG_EMPTY_SLOT;
+            clear_reported_diag_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_reported_diag_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == REPORTED_DIAG_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_reported_diag_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_reported_diag_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[ReportedDiagnosticEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = entries[entry_index].key_hash % slot_count;
+            _ = place_reported_diag_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_reported_diag_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine contains_reported_diag_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[ReportedDiagnosticEntry],
+    key_hash: u64,
+    source_id: u64,
+    span_start: u64,
+    span_end: u64,
+    message_id: u64
+) -> bool
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> false,
+        false -> {
+            let entry: ReportedDiagnosticEntry = entries[entry_index];
+            match entry.key_hash == key_hash && entry.source_id == source_id && entry.span_start == span_start && entry.span_end == span_end && entry.message_id == message_id {
+                true -> true,
+                false -> contains_reported_diag_inline_step(entry_index + 1u64, entry_limit, entries, key_hash, source_id, span_start, span_end, message_id)
+            }
+        }
+    }
+}
+
+machine contains_reported_diag_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[ReportedDiagnosticEntry],
+    slots: @[u64],
+    key_hash: u64,
+    source_id: u64,
+    span_start: u64,
+    span_end: u64,
+    message_id: u64
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == REPORTED_DIAG_EMPTY_SLOT {
+                true -> false,
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        false -> false,
+                        true -> {
+                            let entry: ReportedDiagnosticEntry = entries[stored_entry_index];
+                            match entry.key_hash == key_hash && entry.source_id == source_id && entry.span_start == span_start && entry.span_end == span_end
+                                    && entry.message_id == message_id {
+                                true -> true,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    contains_reported_diag_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        entry_limit,
+                                        entries,
+                                        slots,
+                                        key_hash,
+                                        source_id,
+                                        span_start,
+                                        span_end,
+                                        message_id
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine insert_reported_diagnostic_key(
+    state: @mutable ReportedDiagnosticsState,
+    entries: @mutable [ReportedDiagnosticEntry],
+    slots: @mutable [u64],
+    source_id: u64,
+    span_start: u64,
+    span_end: u64,
+    message_id: u64
+) -> bool {
+    let key_hash: u64 = hash_reported_diagnostic_key(source_id, span_start, span_end, message_id);
+    let entry_limit: u64 = match
+    state.entry_count <= entries.length {
+        true -> state.entry_count, false -> entries.length
+    }
+    ;
+    let already_present: bool = match
+    state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = key_hash % slots.length;
+            contains_reported_diag_open_step(
+                0u64,
+                start_slot,
+                slots.length,
+                entry_limit,
+                @entries[..],
+                @slots[..],
+                key_hash,
+                source_id,
+                span_start,
+                span_end,
+                message_id
+            )
+        }, false -> contains_reported_diag_inline_step(0u64, entry_limit, @entries[..], key_hash, source_id, span_start, span_end, message_id)
+    }
+    ;
+    match already_present {
+        true -> false,
+        false -> {
+            let entry_index: u64 = state.entry_count;
+            match entry_index < entries.length {
+                false -> false,
+                true -> {
+                    entries[entry_index] = ReportedDiagnosticEntry {
+                        key_hash: key_hash,
+                        source_id: source_id,
+                        span_start: span_start,
+                        span_end: span_end,
+                        message_id: message_id
+                    };
+                    let next_count: u64 = entry_index + 1u64;
+                    state.entry_count = next_count;
+                    match next_count > REPORTED_DIAG_INLINE_LIMIT && slots.length > 0u64 {
+                        false -> true,
+                        true ->
+                            match state.using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = key_hash % slots.length;
+                                    place_reported_diag_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                                },
+                                false -> {
+                                    _ = clear_reported_diag_slots_step(0u64, slots.length, slots);
+                                    _ = rebuild_reported_diag_slots_step(0u64, next_count, slots.length, @entries[..], slots);
+                                    state.using_open_slots = true;
+                                    true
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine deduplicate_reported_step(
+    cursor: u64,
+    input_count: u64,
+    items: @[ReportedDiagnosticItem],
+    state: @mutable ReportedDiagnosticsState,
+    entries: @mutable [ReportedDiagnosticEntry],
+    slots: @mutable [u64],
+    keep_flags: @mutable [bool],
+    kept_count: u64
+) -> u64
+    requires input_count <= items.length
+    requires input_count <= keep_flags.length
+    requires cursor <= input_count
+    requires kept_count <= cursor
+    ensures result <= input_count
+    terminates by input_count - cursor
+{
+    transition cursor == input_count {
+        true -> kept_count,
+        false -> {
+            let item: ReportedDiagnosticItem = items[cursor];
+            let keep: bool = match item.has_span {
+                false -> true,
+                true -> insert_reported_diagnostic_key(state, entries, slots, item.source_id, item.span_start, item.span_end, item.message_id)
+            };
+            keep_flags[cursor] = keep;
+            let next_kept: u64 = match keep && kept_count < input_count {
+                true -> kept_count + 1u64,
+                false -> kept_count
+            };
+            deduplicate_reported_step(cursor + 1u64, input_count, items, state, entries, slots, keep_flags, next_kept)
+        }
+    }
+}
+
+public machine deduplicate_reported_diagnostics_open(
+    items: @[ReportedDiagnosticItem],
+    input_count: u64,
+    state: @mutable ReportedDiagnosticsState,
+    entries: @mutable [ReportedDiagnosticEntry],
+    slots: @mutable [u64],
+    keep_flags: @mutable [bool]
+) -> u64
+    requires input_count <= items.length
+    requires input_count <= keep_flags.length
+    ensures result <= input_count
+{
+    deduplicate_reported_step(0u64, input_count, items, state, entries, slots, keep_flags, 0u64)
+}
+
+public machine mark_sccp_reader_block(
+    words: @mutable [u64],
+    block_id: u64
+) -> bool {
+    match block_id == 0u64 {
+        true -> false,
+        false -> {
+            let bit_position: u64 = block_id - 1u64;
+            let word_index: u64 = bit_position / 64u64;
+            let bit_offset: u64 = bit_position % 64u64;
+            match word_index < words.length {
+                false -> false,
+                true -> {
+                    let mask: u64 = 1u64 << bit_offset;
+                    let existing: u64 = words[word_index];
+                    match (existing & mask) != 0u64 {
+                        true -> false,
+                        false -> {
+                            words[word_index] = existing | mask;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_sccp_word_bits_step(
+    word_bits: u64,
+    base_block_id: u64,
+    bit_offset: u64,
+    out_blocks: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires base_block_id <= 18446744073709551551u64
+    requires bit_offset <= 64u64
+    requires out_len <= out_blocks.length
+    ensures result <= out_blocks.length
+    terminates by 64u64 - bit_offset
+{
+    transition bit_offset == 64u64 {
+        true -> out_len,
+        false -> {
+            let mask: u64 = 1u64 << bit_offset;
+            match (word_bits & mask) != 0u64 && out_len < out_blocks.length {
+                true -> {
+                    out_blocks[out_len] = base_block_id + bit_offset;
+                    collect_sccp_word_bits_step(word_bits, base_block_id, bit_offset + 1u64, out_blocks, out_len + 1u64)
+                },
+                false -> collect_sccp_word_bits_step(word_bits, base_block_id, bit_offset + 1u64, out_blocks, out_len)
+            }
+        }
+    }
+}
+
+machine collect_sccp_words_step(
+    words: @[u64],
+    word_index: u64,
+    out_blocks: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires word_index <= words.length
+    requires out_len <= out_blocks.length
+    ensures result <= out_blocks.length
+    terminates by words.length - word_index
+{
+    transition word_index == words.length {
+        true -> out_len,
+        false -> {
+            let current_word: u64 = words[word_index];
+            match current_word == 0u64 || word_index > 288230376151711742u64 {
+                true -> collect_sccp_words_step(words, word_index + 1u64, out_blocks, out_len),
+                false -> {
+                    let base_block_id: u64 = word_index * 64u64 + 1u64;
+                    let next_len: u64 = collect_sccp_word_bits_step(current_word, base_block_id, 0u64, out_blocks, out_len);
+                    collect_sccp_words_step(words, word_index + 1u64, out_blocks, next_len)
+                }
+            }
+        }
+    }
+}
+
+public machine collect_sccp_reader_blocks_ascending(
+    words: @[u64],
+    out_blocks: @mutable [u64]
+) -> u64
+    ensures result <= out_blocks.length
+{
+    collect_sccp_words_step(words, 0u64, out_blocks, 0u64)
+}
