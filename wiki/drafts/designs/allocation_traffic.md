@@ -2,6 +2,8 @@
 
 An allocation failure may lead to several rewrites before a function receives legal homes. Counting attempted spills as generated memory traffic would overstate the cost. The `allocation-research` feature observes the final selected program immediately after allocation admission, before frame lowering, encoding and the later redundant reload pass.
 
+The [spill and scheduling study](spill_scheduling.md) follows each admitted transfer into machine code and tests what changes when the allocator chooses different victims or the program consumes results earlier.
+
 ## Reading the evidence
 
 Use a fresh `OMEGA_ALLOCATION_DIR` per build. Within an output body, `machine` is the numeric machine identity. A compilation can admit more than one body, so use aggregate counts across repeated identities unless the build isolates a body.
