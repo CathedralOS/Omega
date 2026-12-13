@@ -4,6 +4,7 @@ Focused positive and negative unit tests for stage 02_allocate/03 closed-world I
 q8..q15 soundness, FFI/indirect/recursive fallback) and cold-call loop-depth discounting.
 */
 
+use {allocate_ipra}/ipra.omg as canonical_ipra;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
@@ -35,77 +36,6 @@ machine require_true(
     }
 }
 
-machine find_order_pos(
-    ord: @|ipra|::CallGraphOrder,
-    node: u16
-) -> u64 {
-    walk(ord, node, 0)
-    machine walk(
-        ord: @|ipra|::CallGraphOrder,
-        node: u16,
-        order_index: u64
-    ) -> u64
-        requires order_index <= |ipra|::MAX_CG_NODES
-        terminates by 2 * (|ipra|::MAX_CG_NODES - order_index) + 1
-    {
-        transition order_index < (ord.count as u64) && order_index < |ipra|::MAX_CG_NODES {
-            true -> step(ord, node, order_index),
-            _ -> 999
-        }
-    }
-    machine step(
-        ord: @|ipra|::CallGraphOrder,
-        node: u16,
-        order_index: u64
-    ) -> u64
-        requires order_index < |ipra|::MAX_CG_NODES
-        terminates by 2 * (|ipra|::MAX_CG_NODES - order_index)
-    {
-        transition ord.node_idx[order_index] == node {
-            true -> order_index,
-            _ -> walk(ord, node, order_index + 1)
-        }
-    }
-}
-
-machine find_order_elig(
-    ord: @|ipra|::CallGraphOrder,
-    node: u16
-) -> u8 {
-    let p: u64 = find_order_pos(ord, node);
-    transition p < |ipra|::MAX_CG_NODES {
-        true -> rd(ord, p),
-        _ -> 255
-    }
-    machine rd(
-        ord: @|ipra|::CallGraphOrder,
-        p: u64
-    ) -> u8
-        requires p < |ipra|::MAX_CG_NODES
-    {
-        ord.ipra_eligible[p]
-    }
-}
-
-machine find_order_preserve(
-    ord: @|ipra|::CallGraphOrder,
-    node: u16
-) -> u8 {
-    let p: u64 = find_order_pos(ord, node);
-    transition p < |ipra|::MAX_CG_NODES {
-        true -> rd(ord, p),
-        _ -> 255
-    }
-    machine rd(
-        ord: @|ipra|::CallGraphOrder,
-        p: u64
-    ) -> u8
-        requires p < |ipra|::MAX_CG_NODES
-    {
-        ord.preserve_arg_regs[p]
-    }
-}
-
 // 1. Positive + negative twin for iterative Tarjan's SCC call-graph order:
 //    - DAG: main(0) -> mid(1) -> leaf(2) allocates leaf before mid before main, all eligible.
 //    - Self-recursion (3 -> 3), mutual recursion (4 <-> 5), and hardware entry (6) are ineligible.
@@ -113,40 +43,48 @@ machine g1_tarjan_scc_bottom_up_order()
     satisfies AllocateIpraTests::run
     crashes? Trap
 {
-    mutable cg: |ipra|::CallGraph;
-    |ipra|::call_graph_init(@mutable cg, 7);
-    |ipra|::call_graph_set_decl(@mutable cg, 0, 100, 16);
-    |ipra|::call_graph_set_decl(@mutable cg, 1, 101, 16);
-    |ipra|::call_graph_set_decl(@mutable cg, 2, 102, 16);
-    |ipra|::call_graph_set_decl(@mutable cg, 3, 103, 16);
-    |ipra|::call_graph_set_decl(@mutable cg, 4, 104, 16);
-    |ipra|::call_graph_set_decl(@mutable cg, 5, 105, 16);
-    |ipra|::call_graph_set_decl(@mutable cg, 6, 106, 16);
+    let edges: [|canonical_ipra|::CallEdge; 5] = [
+        |canonical_ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: false }, // main -> mid
+        |canonical_ipra|::CallEdge { caller: 1u32, callee: 2u32, is_tail: false }, // mid -> leaf
+        |canonical_ipra|::CallEdge { caller: 3u32, callee: 3u32, is_tail: false }, // self-recursive
+        |canonical_ipra|::CallEdge { caller: 4u32, callee: 5u32, is_tail: false }, // mutual cycle
+        |canonical_ipra|::CallEdge { caller: 5u32, callee: 4u32, is_tail: false } // mutual cycle
+    ];
+    let caller_facts: |canonical_ipra|::FunctionCallFacts = |canonical_ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: true,
+        virtual_register_count: 16u64
+    };
+    let leaf_facts: |canonical_ipra|::FunctionCallFacts = |canonical_ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: false,
+        virtual_register_count: 16u64
+    };
+    let hw_facts: |canonical_ipra|::FunctionCallFacts = |canonical_ipra|::FunctionCallFacts {
+        is_hw_entry: true,
+        has_any_call: false,
+        virtual_register_count: 16u64
+    };
+    let functions: [|canonical_ipra|::FunctionCallFacts; 7] = [
+        caller_facts,
+        caller_facts,
+        leaf_facts,
+        caller_facts,
+        caller_facts,
+        caller_facts,
+        hw_facts
+    ];
+    mutable out: [|canonical_ipra|::CallGraphOrderEntry; 7];
+    let count: u64 = |canonical_ipra|::compute_call_graph_order(7u64, @edges[..], @functions[..], @mutable out[..]);
 
-    let e0: bool = |ipra|::call_graph_add_edge(@mutable cg, 0, 1); // main -> mid
-    let e1: bool = |ipra|::call_graph_add_edge(@mutable cg, 1, 2); // mid -> leaf
-    let e2: bool = |ipra|::call_graph_add_edge(@mutable cg, 3, 3); // self-recursive
-    let e3: bool = |ipra|::call_graph_add_edge(@mutable cg, 4, 5); // mutual cycle
-    let e4: bool = |ipra|::call_graph_add_edge(@mutable cg, 5, 4); // mutual cycle
-    |ipra|::call_graph_mark_hw_entry(@mutable cg, 6);
+    let dag_ok: bool = count == 7u64 && out[0u64].index == 2u32 && out[1u64].index == 1u32 && out[2u64].index == 0u32 && out[0u64].ipra_eligible
+        && out[0u64].preserve_arg_regs && out[1u64].ipra_eligible && !out[1u64].preserve_arg_regs && out[2u64].ipra_eligible && !out[2u64].preserve_arg_regs;
 
-    mutable ord: |ipra|::CallGraphOrder;
-    |ipra|::compute_call_graph_order(@cg, @mutable ord);
+    let neg_ok: bool = out[3u64].index == 3u32 && !out[3u64].ipra_eligible && !out[3u64].preserve_arg_regs && out[4u64].index == 4u32 && !out[4u64].ipra_eligible
+        && !out[4u64].preserve_arg_regs && out[5u64].index == 5u32 && !out[5u64].ipra_eligible && !out[5u64].preserve_arg_regs && out[6u64].index == 6u32
+        && !out[6u64].ipra_eligible && !out[6u64].preserve_arg_regs;
 
-    let pos_main: u64 = find_order_pos(@ord, 0);
-    let pos_mid: u64 = find_order_pos(@ord, 1);
-    let pos_leaf: u64 = find_order_pos(@ord, 2);
-    let pos_ping: u64 = find_order_pos(@ord, 4);
-    let pos_pong: u64 = find_order_pos(@ord, 5);
-
-    let dag_ok: bool = ord.count == 7 && pos_leaf < pos_mid && pos_mid < pos_main && find_order_elig(@ord, 0) == 1 && find_order_elig(@ord, 1) == 1
-        && find_order_elig(@ord, 2) == 1 && find_order_preserve(@ord, 0) == 0 && find_order_preserve(@ord, 1) == 0 && find_order_preserve(@ord, 2) == 1;
-
-    let neg_ok: bool = find_order_elig(@ord, 3) == 0 && find_order_elig(@ord, 4) == 0 && find_order_elig(@ord, 5) == 0 && find_order_elig(@ord, 6) == 0
-        && find_order_preserve(@ord, 3) == 0 && find_order_preserve(@ord, 4) == 0 && find_order_preserve(@ord, 5) == 0 && find_order_preserve(@ord, 6) == 0
-        && pos_ping < pos_pong; // sorted cycle emission
-
-    require_true(e0 && e1 && e2 && e3 && e4 && dag_ok && neg_ok);
+    require_true(dag_ok && neg_ok);
 }
 
 // Helper: build a tiny 2-arg leaf machine `leaf(a: u64, b: u64) -> u64 { a + b }` (decl_id = 10).
