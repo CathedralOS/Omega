@@ -1166,14 +1166,13 @@ machine lower_one_guard_arm(
     mono: @mutable |mcor|::MonoTable,
     prov: @|ptab|::ProviderTable,
     ts: @|lex|::TokenStream,
-    cur: u64,
+    cond: |lcor|::ExprResult,
     pos: u64,
     base: u64,
     ir: @mutable |psi|::TerminalMachine
 ) -> u64
     terminates?
 {
-    let cond: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, |psi|::TY_BOOL, ir);
     transition cond.val_id > 0 && cond.next_tok < 4093 && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_ARROW {
         true -> emit_br(src, prog, mono, prov, ts, cond.val_id, cond.next_tok + 1, pos, base, ir),
         _ -> 0
@@ -1371,6 +1370,71 @@ machine lower_one_guard_arm(
     }
 }
 
+// A zero destination means the guard needs ordinary runtime lowering.
+// Consume exactly the fresh Psi instructions in operand order. Reads,
+// calls and values from outside the expression require a runtime branch.
+data GuardOperand [copy] {
+    destination: u16;
+    value: bool;
+}
+
+machine closed_guard(
+    body: @|psi|::TerminalMachine,
+    first: u64,
+    last: u64
+) -> GuardOperand {
+    mutable stack: [GuardOperand; 1024];
+    transition first > 0 && first <= last && last < |psi|::MAX_INSTS {
+        true -> evaluate(body, first, last, @mutable stack, 0),
+        _ -> GuardOperand { .. }
+    }
+
+    machine evaluate(
+        body: @|psi|::TerminalMachine,
+        cursor: u64,
+        last: u64,
+        stack: @mutable [GuardOperand; 1024],
+        depth: u64
+    ) -> GuardOperand
+        requires cursor <= |psi|::MAX_INSTS, last < |psi|::MAX_INSTS, depth <= 1024
+        terminates by |psi|::MAX_INSTS - cursor
+    {
+        transition {
+            cursor > last && depth == 1 -> stack[0],
+            cursor <= last && cursor < |psi|::MAX_INSTS -> {
+                let instruction: |psi|::Inst = body.insts[cursor];
+                transition {
+                    instruction.type_id != |psi|::TY_BOOL || instruction.dst == 0 || instruction.dst >= |psi|::MAX_VALS -> GuardOperand { .. },
+                    instruction.op == |psi|::OP_CONST_INT && instruction.imm <= 1 && depth < 1024 && instruction.dst < |psi|::MAX_VALS -> {
+                        stack[depth] = GuardOperand {
+                            destination: instruction.dst as u16,
+                            value: instruction.imm == 1
+                        };
+                        evaluate(body, cursor + 1, last, stack, depth + 1)
+                    },
+                    (instruction.op == |psi|::OP_LOG_OR || instruction.op == |psi|::OP_LOG_AND) && depth >= 2 && depth <= 1024 && instruction.dst < |psi|::MAX_VALS -> {
+                        let left: GuardOperand = stack[depth - 2];
+                        let right: GuardOperand = stack[depth - 1];
+                        transition left.destination as u64 == instruction.arg0 && right.destination as u64 == instruction.arg1 {
+                            true -> {
+                                let value: bool = match instruction.op == |psi|::OP_LOG_OR {
+                                    true -> left.value || right.value,
+                                    _ -> left.value && right.value
+                                };
+                                stack[depth - 2] = GuardOperand { destination: instruction.dst as u16, value: value };
+                                evaluate(body, cursor + 1, last, stack, depth - 1)
+                            },
+                            _ -> GuardOperand { .. }
+                        }
+                    },
+                    _ -> GuardOperand { .. }
+                }
+            },
+            _ -> GuardOperand { .. }
+        }
+    }
+}
+
 // Lower subjectless multi-arm `transition { g1 -> e1, g2 -> e2, ..., _ -> eN }`.
 machine lower_multi_transition(
     src: @[u8],
@@ -1430,60 +1494,95 @@ machine lower_multi_transition(
         let name: u64 = |lcor|::tok_abs_start(ts, cur, base);
         let length: u64 = |lcor|::tok_len(ts, cur);
         let template: u64 = mono.cur_subst.template_decl;
+        let previous: u64 = ir.inst_count;
+        let guard: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, |psi|::TY_BOOL, ir);
+        let instruction: u64 = ir.inst_count;
         let equation: bool = template > 0 && cur < 4091 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_EQ2
-            && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_ARROW && |lcor|::lookup_place(src, ir, name, length) == 0 && |mono|::find_non_lt_gparam(
-            src,
-            prog,
-            template,
-            |arena|::GPARAM_TYPE,
-            name,
-            length
-        ) > 0;
-        transition equation && cur < 4091 {
-            true -> {
-                let guard: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, |psi|::TY_BOOL, ir);
-                let instruction: u64 = ir.inst_count;
-                transition guard.val_id > 0 && guard.next_tok == cur + 3 && instruction > 0 && instruction < |psi|::MAX_INSTS && ir.insts[instruction].op == |psi|::OP_CONST_INT
-                        && ir.insts[instruction].dst == guard.val_id && ir.insts[instruction].type_id == |psi|::TY_BOOL {
-                    true -> {
-                        let end: u64 = arm_end(ts, cur + 4, 0);
-                        transition {
-                            end <= cur + 4 || end >= 4094 -> |lcor|::fail_ir_keep(ir, pos),
-                            ir.insts[instruction].imm == 1 -> finish_selected(src, prog, mono, prov, ts, cur + 4, end, pos, base, ir),
-                            ir.insts[instruction].imm == 0 && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA ->
-                                walk_arms(src, prog, mono, prov, ts, end + 1, pos, base, ir),
-                            _ -> |lcor|::fail_ir_keep(ir, pos)
-                        }
-                    },
+            && |lcor|::lookup_place(src, ir, name, length) == 0 && |mono|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_TYPE, name, length) > 0;
+        let decision: GuardOperand = match equation && previous < |psi|::MAX_INSTS && previous + 1 < |psi|::MAX_INSTS && previous < instruction
+                && ir.insts[previous + 1].src_tok == name {
+            true -> closed_guard(ir, previous + 1, instruction),
+            _ -> GuardOperand { .. }
+        };
+        let closed: bool = decision.destination > 0 && decision.destination as u64 == guard.val_id;
+
+        let arrow: u64 = guard.next_tok;
+        transition {
+            guard.val_id == 0 || arrow <= cur || arrow >= 4093 || |lcor|::tok_kind(ts, arrow) != |lex|::TOK_ARROW -> |lcor|::fail_ir_keep(ir, pos),
+            closed && arrow < 4093 -> {
+                let start: u64 = arrow + 1;
+                let end: u64 = arm_end(ts, start);
+                transition {
+                    end <= start || end >= 4094 -> |lcor|::fail_ir_keep(ir, pos),
+                    decision.value -> finish_selected(src, prog, mono, prov, ts, start, end, pos, base, ir),
+                    |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA -> walk_arms(src, prog, mono, prov, ts, end + 1, pos, base, ir),
                     _ -> |lcor|::fail_ir_keep(ir, pos)
                 }
             },
-            _ -> runtime_guard(src, prog, mono, prov, ts, cur, pos, base, ir)
+            _ -> {
+                let next_cur: u64 = lower_one_guard_arm(src, prog, mono, prov, ts, guard, pos, base, ir);
+                transition next_cur > cur {
+                    true -> walk_arms(src, prog, mono, prov, ts, next_cur, pos, base, ir),
+                    _ -> |lcor|::fail_ir_keep(ir, pos)
+                }
+            }
         }
     }
 
     machine arm_end(
         ts: @|lex|::TokenStream,
-        cursor: u64,
-        depth: u64
+        cursor: u64
     ) -> u64
         terminates?
     {
+        // A skipped arm is still source. Match each closing delimiter against
+        // its opener, including explicit generic arguments on calls.
+        mutable closers: [u16; 4096];
+        scan_arm(ts, cursor, @mutable closers, 0)
+    }
+
+    machine scan_arm(
+        ts: @|lex|::TokenStream,
+        cursor: u64,
+        closers: @mutable [u16; 4096],
+        depth: u64
+    ) -> u64
+        requires depth <= 4096
+        terminates?
+    {
         let token: u16 = |lcor|::tok_kind(ts, cursor);
+        let expected: u16 = match depth > 0 && depth <= 4096 {
+            true -> closers[depth - 1],
+            _ -> 0
+        };
+        let open: u16 = match {
+            token == |lex|::TOK_LPAREN -> |lex|::TOK_RPAREN,
+            token == |lex|::TOK_LBRACKET -> |lex|::TOK_RBRACKET,
+            token == |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE,
+            token == |lex|::TOK_LT && (expected == |lex|::TOK_GT || (cursor > 0 && |lcor|::tok_kind(ts, cursor - 1) == |lex|::TOK_COLON2)) -> |lex|::TOK_GT,
+            _ -> 0
+        };
         transition {
             cursor >= 4094 || cursor > ts.count || token == |lex|::TOK_EOF -> 0,
             depth == 0 && (token == |lex|::TOK_COMMA || token == |lex|::TOK_RBRACE) -> cursor,
-            token == |lex|::TOK_LPAREN || token == |lex|::TOK_LBRACKET || token == |lex|::TOK_LBRACE ->
-                match depth < 4094 {
-                    true -> arm_end(ts, cursor + 1, depth + 1),
+            open != 0 && depth < 4096 && cursor < 4094 -> {
+                closers[depth] = open;
+                scan_arm(ts, cursor + 1, closers, depth + 1)
+            },
+            open != 0 -> 0,
+            expected == |lex|::TOK_GT && token == |lex|::TOK_ARROW -> 0,
+            expected == |lex|::TOK_GT && token == |lex|::TOK_SHR ->
+                match depth >= 2 && depth <= 4096 && closers[depth - 2] == |lex|::TOK_GT && cursor < 4094 {
+                    true -> scan_arm(ts, cursor + 1, closers, depth - 2),
                     _ -> 0
                 },
-            token == |lex|::TOK_RPAREN || token == |lex|::TOK_RBRACKET || token == |lex|::TOK_RBRACE ->
-                match depth > 0 {
-                    true -> arm_end(ts, cursor + 1, depth - 1),
+            token == |lex|::TOK_RPAREN || token == |lex|::TOK_RBRACKET || token == |lex|::TOK_RBRACE || (token == |lex|::TOK_GT && expected == |lex|::TOK_GT) ->
+                match token == expected && depth > 0 && cursor < 4094 {
+                    true -> scan_arm(ts, cursor + 1, closers, depth - 1),
                     _ -> 0
                 },
-            _ -> arm_end(ts, cursor + 1, depth)
+            cursor < 4094 -> scan_arm(ts, cursor + 1, closers, depth),
+            _ -> 0
         }
     }
 
@@ -1493,8 +1592,9 @@ machine lower_multi_transition(
     ) -> u64
         terminates?
     {
-        let end: u64 = arm_end(ts, cursor, 0);
+        let end: u64 = arm_end(ts, cursor);
         transition {
+            end == cursor && cursor > 0 && cursor < 4094 && |lcor|::tok_kind(ts, cursor) == |lex|::TOK_RBRACE -> cursor,
             end <= cursor || end >= 4094 -> 0,
             |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA -> transition_end(ts, end + 1),
             _ -> end
@@ -1531,26 +1631,6 @@ machine lower_multi_transition(
         };
         transition result.val_id > 0 && result.next_tok == end && close >= end {
             true -> close_default(src, prog, ts, result.val_id, close, result_type, result.type_id, pos, ir),
-            _ -> |lcor|::fail_ir_keep(ir, pos)
-        }
-    }
-
-    machine runtime_guard(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> bool
-        terminates?
-    {
-        let next_cur: u64 = lower_one_guard_arm(src, prog, mono, prov, ts, cur, pos, base, ir);
-        transition next_cur > cur {
-            true -> walk_arms(src, prog, mono, prov, ts, next_cur, pos, base, ir),
             _ -> |lcor|::fail_ir_keep(ir, pos)
         }
     }
