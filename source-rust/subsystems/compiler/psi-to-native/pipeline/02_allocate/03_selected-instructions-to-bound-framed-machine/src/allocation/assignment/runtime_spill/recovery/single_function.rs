@@ -1039,11 +1039,17 @@ fn recover_single_function_pass(
                 continue;
             }
         }
-        // When a single batch spills many registers out of a saturated clique,
-        // all K hardware registers remain occupied across the newly inserted
-        // reload sequences (`FrameAddress` + `Load`). Reserving two cold
-        // (`loop_uses == 0`) interfering registers for reload scratch avoids
-        // cascading single-register reanalysis rounds.
+        // A batch of direct frame transfers needs no separate frame address.
+        // Try allocating it before evicting more values for speculative scratch.
+        // If the new operands still cause pressure, the normal retry handles it.
+        let direct_batch = batch_spills >= 8
+            && batch_spills == pending_spills.len()
+            && pending_spills
+                .iter()
+                .all(|(_, transfer)| transfer.direct_frame_load && transfer.direct_frame_store);
+        #[cfg(feature = "allocation-research")]
+        let direct_batch =
+            direct_batch && std::env::var_os("OMEGA_RESEARCH_RESERVE_DIRECT_SCRATCH").is_none();
         let mut rewrite = if !pending_spills.is_empty() {
             flush_pending_spills(
                 rewrite,
@@ -1055,6 +1061,7 @@ fn recover_single_function_pass(
             rewrite
         };
         if batch_spills >= 8
+            && !direct_batch
             && failed_crossing.is_none()
             && let Some(domain) = &domain
             && domain.direct_pressure_len() >= 12
