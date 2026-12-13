@@ -1,0 +1,4 @@
+data Part [linear] { pad: address; length: u64; }
+data Pair [linear] { tag: u8; left: Part; right: Part; count: u64; }
+data Bag [copy] { pair: Pair; }
+machine main() -> u8 { 42 }

@@ -1,0 +1,5 @@
+data Part [linear] { pad: address; length: u64; }
+data Pair [linear] { tag: u8; left: Part; right: Part; count: u64; }
+data Box [linear] { pair: Pair; }
+machine depth(x: @Box) -> address { x.pair.right.pad }
+machine main() -> u8 { 42 }

@@ -16,7 +16,7 @@ array	refuse	2
 fixed	refuse	2
 empty	refuse	2
 bad	refuse	2
-nested	refuse	2
+nested	exit	42
 unsafe	refuse	2
 genericzero	refuse	2
 misalias	refuse	2

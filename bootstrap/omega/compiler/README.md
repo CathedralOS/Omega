@@ -1498,13 +1498,17 @@ distinct clauses. Scalar construction reports incomplete at an unsupported
 suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
 ordered lifetime, type and const parameter list before its multiplicity.
 Records and sums retain `[linear]` on the declaration. For a nonempty linear
-record with plain scalar fields, the checker computes offsets for an existing
-`@` or `@mutable` parameter. It checks field names, access and declared bounds
+record with plain scalar fields or other such linear records, the checker
+computes offsets for an existing `@` or `@mutable` parameter. Nested fields use
+the child's checked extent within the parent loan. The checker verifies field names, access and declared bounds
 as for ordinary records. The layout supplies no by-value size, so constructing,
 storing or transferring the record still requires exactly-once custody support.
-Linear sums and unsupported fields remain incomplete.
+Linear sums, protected fields and by-value arrays of linear records remain incomplete.
 The [loan controls](../../../tests/fixtures/bootstrap/compiler_cases/linear_loans)
 check machine bodies without manufacturing a linear value at the entry.
+The [nested controls](../../../tests/fixtures/bootstrap/compiler_cases/nested_linear_loans)
+cover projections through several loans, recursive layouts and attempts to
+store or move a child.
 The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
 

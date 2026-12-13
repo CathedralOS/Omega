@@ -1,0 +1,4 @@
+boundary data Part [linear];
+data Pair [linear] { tag: u8; left: Part; right: Part; count: u64; }
+machine read(x: @Pair) -> u64 { x.left.length }
+machine main() -> u8 { 42 }

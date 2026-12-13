@@ -1,0 +1,3 @@
+data Part [linear] { pad: address; length: u64; }
+data Pair [linear] { tag: u8; left: Part; right: Part; count: u64; }
+machine main() -> u8 { mutable value: [Pair; 2]; 42 }
