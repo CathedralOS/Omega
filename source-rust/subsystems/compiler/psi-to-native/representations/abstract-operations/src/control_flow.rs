@@ -13,7 +13,10 @@ use semantic_vocabulary::{
     BlockId, EdgeId, MachineId, PlaceId, ScalarType, ServiceId, StructuralCaseId, StructuralTypeId,
     ValueId,
 };
-use terminal_psi::{EntryClaim, StructuralParameterDeclaration as ParameterDeclaration};
+use terminal_psi::{
+    EntryClaim, StructuralParameterDeclaration as ParameterDeclaration,
+    structural_parameter_position,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbstractFunction {
@@ -73,28 +76,26 @@ impl AbstractFunction {
     }
 
     pub fn arrival_parameter(&self, place: PlaceId) -> Option<&ParameterDeclaration> {
-        let mut found = None;
-        for parameter in self
-            .structural_parameters
+        let entrance = (None, self.structural_parameters.as_slice());
+        let blocks = self
+            .blocks
             .iter()
-            .filter(|parameter| parameter.place == place)
-        {
-            if found.replace(parameter).is_some() {
+            .map(|block| (Some(block.block), block.structural_parameters.as_slice()));
+        let mut found = None;
+        for (owner, parameters) in std::iter::once(entrance).chain(blocks) {
+            let Some(position) = structural_parameter_position(parameters, place) else {
+                continue;
+            };
+            let parameter = &parameters[position];
+            if found.is_some()
+                || owner.is_some_and(|block| {
+                    block == self.entry || parameter.position as usize != position
+                })
+                || structural_parameter_position(&parameters[position + 1..], place).is_some()
+            {
                 return None;
             }
-        }
-        for block in &self.blocks {
-            for (position, parameter) in block.structural_parameters.iter().enumerate() {
-                if parameter.place != place {
-                    continue;
-                }
-                if block.block == self.entry
-                    || parameter.position as usize != position
-                    || found.replace(parameter).is_some()
-                {
-                    return None;
-                }
-            }
+            found = Some(parameter);
         }
         found
     }
@@ -146,5 +147,66 @@ impl AbstractSuccessor {
         self.structural_bindings
             .iter()
             .find(|binding| binding.parameter == parameter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+
+    #[test]
+    fn arrival_parameters_require_one_owner_and_a_valid_block_position() {
+        let place = |number| PlaceId::new(number).unwrap();
+        assert!(PlaceId::new(0).is_none());
+        let parameter = |number, position| ParameterDeclaration {
+            place: place(number),
+            position,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            access: StructuralAccess::SharedBorrow,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let block = |number, structural_parameters| AbstractBlock {
+            block: BlockId::new(number).unwrap(),
+            structural_parameters,
+            parameters: Vec::new(),
+            operations: Vec::new(),
+        };
+        let mut function = AbstractFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            entry: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: vec![parameter(10, 0)],
+            result: AbstractFunctionResult::Unit,
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+            blocks: vec![
+                block(1, vec![parameter(20, 0)]),
+                block(2, vec![parameter(30, 0), parameter(40, 1)]),
+                block(5, vec![parameter(50, 1)]),
+            ],
+        };
+        assert_eq!(
+            function.arrival_parameter(place(10)),
+            Some(&function.structural_parameters[0])
+        );
+        assert_eq!(
+            function.arrival_parameter(place(40)),
+            Some(&function.blocks[1].structural_parameters[1])
+        );
+        for missing in [20, 50, 60] {
+            assert!(function.arrival_parameter(place(missing)).is_none());
+        }
+        function.blocks[2].structural_parameters[0] = parameter(30, 0);
+        assert!(function.arrival_parameter(place(30)).is_none());
+        function.structural_parameters.push(parameter(40, 1));
+        assert!(function.arrival_parameter(place(40)).is_none());
+        function.structural_parameters.push(parameter(10, 2));
+        assert!(function.arrival_parameter(place(10)).is_none());
     }
 }

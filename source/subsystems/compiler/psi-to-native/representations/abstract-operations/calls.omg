@@ -135,29 +135,31 @@ public machine sig_scalar_result(
     }
 }
 
-// Mirrors `structural_parameter_position` lookup.
-public machine find_structural_param_position(
-    params: @[StructuralParamRow],
+// Mirrors structural_parameter_position. A miss returns the slice length.
+public machine structural_parameter_position(
+    parameters: @[StructuralParamRow],
     place: u64
-) -> u64 {
-    scan(params, place, 0u64)
+) -> u64
+    ensures result <= parameters.length
+{
+    match place == 0u64 {
+        true -> parameters.length,
+        _ -> scan(parameters, place, 0u64)
+    }
 
     machine scan(
-        params: @[StructuralParamRow],
+        parameters: @[StructuralParamRow],
         place: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= params.length
-        terminates by params.length - i
+        requires index <= parameters.length
+        ensures result <= parameters.length
+        terminates by parameters.length - index
     {
-        transition i < params.length {
-            true -> {
-                transition params[i].place == place {
-                    true -> i,
-                    _ -> scan(params, place, i + 1u64)
-                }
-            },
-            _ -> params.length
+        transition {
+            index == parameters.length -> index,
+            parameters[index].place == place -> index,
+            _ -> scan(parameters, place, index + 1u64)
         }
     }
 }
@@ -172,10 +174,10 @@ public machine call_source(
     formal_path_pool: @[u64],
     out_path: @mutable [u64]
 ) -> CallSourceResult {
-    let position: u64 = find_structural_param_position(structural_parameters, formal.place);
+    let position: u64 = structural_parameter_position(structural_parameters, formal.place);
     // A missing formal returns the parameter count. A longer argument
     // roster must never turn that sentinel into a valid position.
-    transition formal.place != 0u64 && position < structural_parameters.length && position < arguments.length {
+    transition position < structural_parameters.length && position < arguments.length {
         true -> {
             let argument: StructuralArgSpan = arguments[position];
             transition {

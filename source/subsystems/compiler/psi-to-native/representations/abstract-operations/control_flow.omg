@@ -196,154 +196,113 @@ public machine plan_operation_count(
     }
 }
 
-data BlockParamScanResult [copy] {
-    ok: bool;
-    has_found: bool;
-    found_idx: u64;
+// One-based parameter pool handle. Zero means no match so far.
+// A collision or malformed span rejects the whole lookup.
+data ArrivalSearch [copy] {
+    handle: u64;
+    rejected: bool;
 }
 
-// Mirrors `AbstractFunction::arrival_parameter`:
-// Resolves a unique place across function entrance structural parameters and non-entry
-// block parameters (requiring exact positional order and failing closed on duplicates or
-// entry-block parameter collisions).
-public machine find_arrival_parameter(
-    func: AbstractFunctionRow,
-    params_pool: @[|calls|::StructuralParamRow],
-    blocks_pool: @[AbstractBlockRow],
+// Mirrors AbstractFunction::arrival_parameter. The function entrance and
+// each block own a span in the same parameter pool.
+public machine arrival_parameter(
+    function: AbstractFunctionRow,
+    parameters: @[|calls|::StructuralParamRow],
+    blocks: @[AbstractBlockRow],
     place: u64
 ) -> OptIndex {
-    let fs_start: u64 = func.struct_params_start;
-    let fs_len: u64 = func.struct_params_len;
-    let b_start: u64 = func.blocks_start;
-    let b_len: u64 = func.blocks_len;
-    transition fs_start <= params_pool.length && b_start <= blocks_pool.length {
-        true -> {
-            transition fs_len <= params_pool.length - fs_start && b_len <= blocks_pool.length - b_start {
-                true -> {
-                    let fs_end: u64 = fs_start + fs_len;
-                    let b_end: u64 = b_start + b_len;
-                    scan_func_params(func.entry_block_id, params_pool, @blocks_pool[b_start..b_end], place, fs_start, fs_end, false, 0u64)
-                },
-                _ -> OptIndex { found: false, index: 0u64 }
-            }
-        },
-        _ -> OptIndex { found: false, index: 0u64 }
-    }
-
-    machine scan_func_params(
-        entry_block_id: u64,
-        params_pool: @[|calls|::StructuralParamRow],
-        blocks: @[AbstractBlockRow],
-        place: u64,
-        i: u64,
-        end: u64,
-        has_found: bool,
-        found_idx: u64
-    ) -> OptIndex
-        requires i <= end && end <= params_pool.length
-        terminates by end - i
-    {
-        transition i < end {
-            true -> {
-                transition params_pool[i].place == place {
-                    true -> {
-                        transition has_found {
-                            true -> OptIndex { found: false, index: 0u64 },
-                            _ -> scan_func_params(entry_block_id, params_pool, blocks, place, i + 1u64, end, true, i)
-                        }
-                    },
-                    _ -> scan_func_params(entry_block_id, params_pool, blocks, place, i + 1u64, end, has_found, found_idx)
-                }
-            },
-            _ -> scan_blocks(entry_block_id, params_pool, blocks, place, 0u64, has_found, found_idx)
+    let start: u64 = function.blocks_start;
+    let count: u64 = function.blocks_len;
+    transition {
+        place == 0u64 || function.entry_block_id == 0u64 -> OptIndex { .. },
+        start > blocks.length || count > blocks.length - start -> OptIndex { .. },
+        _ -> {
+            let entrance: ArrivalSearch = scan_parameters(
+                parameters,
+                function.struct_params_start,
+                function.struct_params_len,
+                place,
+                function.entry_block_id,
+                0u64,
+                0u64
+            );
+            scan_blocks(@blocks[start..start + count], parameters, place, function.entry_block_id, 0u64, entrance)
         }
     }
 
     machine scan_blocks(
-        entry_block_id: u64,
-        params_pool: @[|calls|::StructuralParamRow],
         blocks: @[AbstractBlockRow],
+        parameters: @[|calls|::StructuralParamRow],
         place: u64,
-        bi: u64,
-        has_found: bool,
-        found_idx: u64
+        entry_block: u64,
+        index: u64,
+        search: ArrivalSearch
     ) -> OptIndex
-        requires bi <=
+        requires index <=
         blocks.length
         terminates by
-        blocks.length - bi
+        blocks.length - index
     {
-        transition bi < blocks.length {
-            true -> {
-                let blk: AbstractBlockRow = blocks[bi];
-                let ps: u64 = blk.struct_params_start;
-                let pl: u64 = blk.struct_params_len;
-                transition ps <= params_pool.length {
-                    true -> {
-                        transition pl <= params_pool.length - ps {
-                            true -> {
-                                let res: BlockParamScanResult = scan_block_params(
-                                    entry_block_id,
-                                    blk.block_id,
-                                    params_pool,
-                                    place,
-                                    ps,
-                                    pl,
-                                    0u64,
-                                    has_found,
-                                    found_idx
-                                );
-                                transition res.ok {
-                                    true -> scan_blocks(entry_block_id, params_pool, blocks, place, bi + 1u64, res.has_found, res.found_idx),
-                                    _ -> OptIndex { found: false, index: 0u64 }
-                                }
-                            },
-                            _ -> OptIndex { found: false, index: 0u64 }
-                        }
-                    },
-                    _ -> OptIndex { found: false, index: 0u64 }
+        transition {
+            search.rejected -> OptIndex { .. },
+            index == blocks.length -> {
+                match search.handle == 0u64 {
+                    true -> OptIndex { .. },
+                    _ -> OptIndex { found: true, index: search.handle - 1u64 }
                 }
             },
-            _ -> OptIndex { found: has_found, index: found_idx }
+            blocks[index].block_id == 0u64 -> OptIndex { .. },
+            _ -> {
+                let block: AbstractBlockRow = blocks[index];
+                let next: ArrivalSearch = scan_parameters(
+                    parameters,
+                    block.struct_params_start,
+                    block.struct_params_len,
+                    place,
+                    entry_block,
+                    block.block_id,
+                    search.handle
+                );
+                scan_blocks(blocks, parameters, place, entry_block, index + 1u64, next)
+            }
         }
     }
 
-    machine scan_block_params(
-        entry_block_id: u64,
-        block_id: u64,
-        params_pool: @[|calls|::StructuralParamRow],
+    // A zero owner denotes the function entrance. For a block, position
+    // is relative to its own span, even when the pool starts elsewhere.
+    machine scan_parameters(
+        parameters: @[|calls|::StructuralParamRow],
+        start: u64,
+        count: u64,
         place: u64,
-        ps: u64,
-        pl: u64,
-        pos: u64,
-        has_found: bool,
-        found_idx: u64
-    ) -> BlockParamScanResult
-        requires ps <= params_pool.length && pl <= params_pool.length - ps && pos <= pl
-        terminates by pl - pos
-    {
-        transition pos < pl {
-            true -> {
-                let idx: u64 = ps + pos;
-                let row: |calls|::StructuralParamRow = params_pool[idx];
-                transition row.place != place {
-                    true -> scan_block_params(entry_block_id, block_id, params_pool, place, ps, pl, pos + 1u64, has_found, found_idx),
+        entry_block: u64,
+        owner: u64,
+        handle: u64
+    ) -> ArrivalSearch {
+        transition {
+            start > parameters.length || count > parameters.length - start -> ArrivalSearch { rejected: true, .. },
+            _ -> {
+                let span: @[|calls|::StructuralParamRow] = @parameters[start..start + count];
+                let position: u64 = |calls|::structural_parameter_position(span, place);
+                transition {
+                    position >= span.length -> ArrivalSearch { handle: handle, .. },
+                    handle != 0u64 || owner == entry_block -> ArrivalSearch { rejected: true, .. },
+                    owner != 0u64 && (span[position].position as u64) != position -> ArrivalSearch { rejected: true, .. },
                     _ -> {
-                        let pos_u64: u64 = row.position as u64;
-                        transition block_id == entry_block_id || pos_u64 != pos || has_found {
-                            true -> BlockParamScanResult { ok: false, has_found: false, found_idx: 0u64 },
-                            _ -> scan_block_params(entry_block_id, block_id, params_pool, place, ps, pl, pos + 1u64, true, idx)
+                        let rest: @[|calls|::StructuralParamRow] = @span[position + 1u64..];
+                        match |calls|::structural_parameter_position(rest, place) < rest.length {
+                            true -> ArrivalSearch { rejected: true, .. },
+                            _ -> ArrivalSearch { handle: start + position + 1u64, .. }
                         }
                     }
                 }
-            },
-            _ -> BlockParamScanResult { ok: true, has_found: has_found, found_idx: found_idx }
+            }
         }
     }
 }
 
-// Mirrors `AbstractSuccessor::structural_binding`.
-public machine find_structural_binding(
+// Mirrors AbstractSuccessor::structural_binding.
+public machine structural_binding(
     bindings: @[StructuralBindingRow],
     parameter_place: u64
 ) -> OptIndex {
@@ -352,19 +311,16 @@ public machine find_structural_binding(
     machine scan(
         bindings: @[StructuralBindingRow],
         parameter_place: u64,
-        i: u64
+        index: u64
     ) -> OptIndex
-        requires i <= bindings.length
-        terminates by bindings.length - i
+        requires index <= bindings.length
+        terminates by bindings.length - index
     {
-        transition i < bindings.length {
-            true -> {
-                transition bindings[i].parameter_place == parameter_place {
-                    true -> OptIndex { found: true, index: i },
-                    _ -> scan(bindings, parameter_place, i + 1u64)
-                }
-            },
-            _ -> OptIndex { found: false, index: 0u64 }
+        transition {
+            parameter_place == 0u64 || index == bindings.length -> OptIndex { .. },
+            bindings[index].parameter_place != parameter_place -> scan(bindings, parameter_place, index + 1u64),
+            bindings[index].argument_place == 0u64 -> OptIndex { .. },
+            _ -> OptIndex { found: true, index: index }
         }
     }
 }

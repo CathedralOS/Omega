@@ -704,22 +704,109 @@ public machine test_calls_and_control_flow(
         blocks_start: 0u64,
         blocks_len: 3u64
     };
-    let arr_fn: |cf|::OptIndex = |cf|::find_arrival_parameter(func, @all_params[..], @blocks[..], 20u64);
-    require_ok(arr_fn.found && arr_fn.index == 1u64);
-    let arr_blk: |cf|::OptIndex = |cf|::find_arrival_parameter(func, @all_params[..], @blocks[..], 30u64);
-    require_ok(arr_blk.found && arr_blk.index == 2u64);
+    let entrance: |cf|::OptIndex = |cf|::arrival_parameter(func, @all_params[..], @blocks[..], 20u64);
+    require_ok(entrance.found && entrance.index == 1u64);
+    let arrival: |cf|::OptIndex = |cf|::arrival_parameter(func, @all_params[..], @blocks[..], 30u64);
+    require_ok(arrival.found && arrival.index == 2u64);
     // Block 5 has place=40 at slice index 0, but row.position=1 -> must fail closed!
-    require_ok(!|cf|::find_arrival_parameter(func, @all_params[..], @blocks[..], 40u64).found);
+    require_ok(!|cf|::arrival_parameter(func, @all_params[..], @blocks[..], 40u64).found);
 
     let funcs: [|cf|::AbstractFunctionRow; 1] = [func];
     require_ok(|cf|::find_function_dense(@funcs[..], 1u64).found);
     require_ok(!|cf|::find_function_dense(@funcs[..], 2u64).found);
 
-    let sbinds: [|cf|::StructuralBindingRow; 2] = [
+    let bindings: [|cf|::StructuralBindingRow; 2] = [
         |cf|::StructuralBindingRow { parameter_place: 30u64, argument_place: 10u64 },
         |cf|::StructuralBindingRow { parameter_place: 40u64, argument_place: 20u64 }
     ];
-    require_ok(|cf|::find_structural_binding(@sbinds[..], 40u64).found && |cf|::find_structural_binding(@sbinds[..], 40u64).index == 1u64);
+    let binding: |cf|::OptIndex = |cf|::structural_binding(@bindings[..], 40u64);
+    require_ok(binding.found && binding.index == 1u64);
+}
+
+public machine test_arrival_parameter_ownership_and_invalid_places(
+    buffers: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    let empty: |calls|::StructuralParamRow = |calls|::StructuralParamRow { .. };
+    let entrance: |calls|::StructuralParamRow = |calls|::StructuralParamRow { place: 10u64, .. };
+    let first: |calls|::StructuralParamRow = |calls|::StructuralParamRow { place: 30u64, .. };
+    let second: |calls|::StructuralParamRow = |calls|::StructuralParamRow { place: 40u64, position: 1u32, .. };
+    mutable parameters: [|calls|::StructuralParamRow; 7] = [
+        empty,
+        entrance,
+        |calls|::StructuralParamRow { place: 20u64, .. },
+        first,
+        second,
+        |calls|::StructuralParamRow { place: 50u64, position: 1u32, .. },
+        empty
+    ];
+    mutable blocks: [|cf|::AbstractBlockRow; 4] = [
+        |cf|::AbstractBlockRow { .. },
+        |cf|::AbstractBlockRow {
+            block_id: 1u64,
+            struct_params_start: 2u64,
+            struct_params_len: 1u64,
+            ..
+        },
+        |cf|::AbstractBlockRow {
+            block_id: 2u64,
+            struct_params_start: 3u64,
+            struct_params_len: 2u64,
+            ..
+        },
+        |cf|::AbstractBlockRow {
+            block_id: 5u64,
+            struct_params_start: 5u64,
+            struct_params_len: 1u64,
+            ..
+        }
+    ];
+    mutable function: |cf|::AbstractFunctionRow = |cf|::AbstractFunctionRow {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        struct_params_start: 1u64,
+        struct_params_len: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 3u64
+    };
+    let parameter: |cf|::OptIndex = |cf|::arrival_parameter(function, @parameters[..], @blocks[..], 40u64);
+    require_ok(parameter.found && parameter.index == 4u64);
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 20u64).found);
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 50u64).found);
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 60u64).found);
+
+    // A second owner, a repeated place within a span, and a truncated
+    // final span must all invalidate an earlier match.
+    parameters[5] = first;
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 30u64).found);
+    parameters[5] = entrance;
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    parameters[5] = empty;
+    parameters[0] = entrance;
+    function.struct_params_start = 0u64;
+    function.struct_params_len = 2u64;
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    function.struct_params_len = 1u64;
+    let at_start: |cf|::OptIndex = |cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64);
+    require_ok(at_start.found && at_start.index == 0u64);
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 0u64).found);
+    require_ok(|calls|::structural_parameter_position(@parameters[..], 0u64) == 7u64);
+    blocks[3].struct_params_len = 3u64;
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    blocks[3].struct_params_len = 1u64;
+    blocks[3].block_id = 0u64;
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    function.blocks_len = 0u64;
+    function.entry_block_id = 0u64;
+    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    let invalid_bindings: [|cf|::StructuralBindingRow; 2] = [
+        |cf|::StructuralBindingRow { argument_place: 10u64, .. },
+        |cf|::StructuralBindingRow { parameter_place: 30u64, .. }
+    ];
+    require_ok(!|cf|::structural_binding(@invalid_bindings[..], 0u64).found);
+    require_ok(!|cf|::structural_binding(@invalid_bindings[..], 30u64).found);
 }
 
 public machine test_quotients_and_replay_requirements(
