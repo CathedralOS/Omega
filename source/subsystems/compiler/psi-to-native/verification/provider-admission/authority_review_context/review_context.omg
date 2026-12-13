@@ -200,40 +200,91 @@ machine u64_16_is_sorted(
     }
 }
 
-machine insert_u64_16_step(
+machine sift_down_u64_16(
     arr: @mutable [u64; 16],
-    j: u64,
-    key: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key < arr[j - 1] {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            arr[j] = arr[j - 1];
-            insert_u64_16_step(arr, j - 1, key)
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < 16u64 && arr[right_child] > arr[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < 16u64 && arr[largest_child] > arr[root_index] {
+                        true -> {
+                            let tmp: u64 = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_u64_16(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
         },
-        _ -> {
-            arr[j] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_u64_16_loop(
+machine build_u64_16_heap(
     arr: @mutable [u64; 16],
-    i: u64,
+    n: u64,
+    remaining: u64
+)
+    requires n <= 16u64 && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u64_16(arr, n, node_index, n);
+            build_u64_16_heap(arr, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_u64_16_heap(
+    arr: @mutable [u64; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_val: u64 = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_val;
+            sift_down_u64_16(arr, last_index, 0u64, last_index);
+            extract_u64_16_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_u64_16_heapsort(
+    arr: @mutable [u64; 16],
     n: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires n <= 16u64
 {
-    transition i < n {
-        true -> {
-            let key: u64 = arr[i];
-            insert_u64_16_step(arr, i, key);
-            sort_u64_16_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_16_heap(arr, n, n / 2u64);
+            extract_u64_16_heap(arr, n)
         }
     }
 }
@@ -274,40 +325,91 @@ machine bounds_is_sorted(
     }
 }
 
-machine insert_bound_step(
+machine sift_down_bounds(
     arr: @mutable [BoundaryRow; 16],
-    j: u64,
-    key: BoundaryRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            arr[j] = arr[j - 1];
-            insert_bound_step(arr, j - 1, key)
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < 16u64 && arr[right_child].boundary_id > arr[left_child].boundary_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < 16u64 && arr[largest_child].boundary_id > arr[root_index].boundary_id {
+                        true -> {
+                            let tmp: BoundaryRow = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_bounds(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
         },
-        _ -> {
-            arr[j] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_bounds_loop(
+machine build_bounds_heap(
     arr: @mutable [BoundaryRow; 16],
-    i: u64,
+    n: u64,
+    remaining: u64
+)
+    requires n <= 16u64 && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_bounds(arr, n, node_index, n);
+            build_bounds_heap(arr, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_bounds_heap(
+    arr: @mutable [BoundaryRow; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: BoundaryRow = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_row;
+            sift_down_bounds(arr, last_index, 0u64, last_index);
+            extract_bounds_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_bounds_heapsort(
+    arr: @mutable [BoundaryRow; 16],
     n: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires n <= 16u64
 {
-    transition i < n {
-        true -> {
-            let key: BoundaryRow = arr[i];
-            insert_bound_step(arr, i, key);
-            sort_bounds_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_bounds_heap(arr, n, n / 2u64);
+            extract_bounds_heap(arr, n)
         }
     }
 }
@@ -378,40 +480,91 @@ machine mechs_is_sorted(
     }
 }
 
-machine insert_mech_step(
+machine sift_down_mechs(
     arr: @mutable [MechanismIndexRow; 16],
-    j: u64,
-    key: MechanismIndexRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            arr[j] = arr[j - 1];
-            insert_mech_step(arr, j - 1, key)
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < 16u64 && arr[right_child].boundary_id > arr[left_child].boundary_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < 16u64 && arr[largest_child].boundary_id > arr[root_index].boundary_id {
+                        true -> {
+                            let tmp: MechanismIndexRow = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_mechs(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
         },
-        _ -> {
-            arr[j] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_mechs_loop(
+machine build_mechs_heap(
     arr: @mutable [MechanismIndexRow; 16],
-    i: u64,
+    n: u64,
+    remaining: u64
+)
+    requires n <= 16u64 && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_mechs(arr, n, node_index, n);
+            build_mechs_heap(arr, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_mechs_heap(
+    arr: @mutable [MechanismIndexRow; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: MechanismIndexRow = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_row;
+            sift_down_mechs(arr, last_index, 0u64, last_index);
+            extract_mechs_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_mechs_heapsort(
+    arr: @mutable [MechanismIndexRow; 16],
     n: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires n <= 16u64
 {
-    transition i < n {
-        true -> {
-            let key: MechanismIndexRow = arr[i];
-            insert_mech_step(arr, i, key);
-            sort_mechs_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_mechs_heap(arr, n, n / 2u64);
+            extract_mechs_heap(arr, n)
         }
     }
 }
@@ -516,8 +669,7 @@ machine fill_mechanism_map(
             };
             fill_mechanism_map(src, i + 1, n, dst)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -627,14 +779,12 @@ public machine build_review_context(
             match b_n > 1 {
                 true -> {
                     match u64_16_is_sorted(@ids, 1, b_n) {
-                        true -> {
-                        },
-                        _ -> sort_u64_16_loop(@mutable ids, 1, b_n)
+                        true -> {},
+                        _ -> sort_u64_16_heapsort(@mutable ids, b_n)
                     };
                     ids_dup = u64_16_has_dup(@ids, 1, b_n);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match ids_dup {
                 true -> {
@@ -647,14 +797,12 @@ public machine build_review_context(
                     match b_n > 1 {
                         true -> {
                             match bounds_is_sorted(@bounds, 1, b_n) {
-                                true -> {
-                                },
-                                _ -> sort_bounds_loop(@mutable bounds, 1, b_n)
+                                true -> {},
+                                _ -> sort_bounds_heapsort(@mutable bounds, b_n)
                             };
                             b_dup = bounds_has_dup(@bounds, 1, b_n);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match b_dup {
                         true -> {
@@ -669,14 +817,12 @@ public machine build_review_context(
                             match m_n > 1 {
                                 true -> {
                                     match mechs_is_sorted(@mechs, 1, m_n) {
-                                        true -> {
-                                        },
-                                        _ -> sort_mechs_loop(@mutable mechs, 1, m_n)
+                                        true -> {},
+                                        _ -> sort_mechs_heapsort(@mutable mechs, m_n)
                                     };
                                     m_dup = mechs_has_dup(@mechs, 1, m_n);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             match m_dup {
                                 true -> {

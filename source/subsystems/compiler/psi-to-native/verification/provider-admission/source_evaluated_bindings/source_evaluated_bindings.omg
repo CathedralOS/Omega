@@ -234,40 +234,91 @@ machine exact_is_sorted(
     }
 }
 
-machine insert_exact_step(
+machine sift_down_exact(
     arr: @mutable [ExactPlanEntry; 16],
-    j: u64,
-    key: ExactPlanEntry
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.requirement_id < arr[j - 1].requirement_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            arr[j] = arr[j - 1];
-            insert_exact_step(arr, j - 1, key)
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < 16u64 && arr[right_child].requirement_id > arr[left_child].requirement_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < 16u64 && arr[largest_child].requirement_id > arr[root_index].requirement_id {
+                        true -> {
+                            let tmp: ExactPlanEntry = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_exact(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
         },
-        _ -> {
-            arr[j] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_exact_loop(
+machine build_exact_heap(
     arr: @mutable [ExactPlanEntry; 16],
-    i: u64,
+    n: u64,
+    remaining: u64
+)
+    requires n <= 16u64 && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_exact(arr, n, node_index, n);
+            build_exact_heap(arr, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_exact_heap(
+    arr: @mutable [ExactPlanEntry; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_entry: ExactPlanEntry = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_entry;
+            sift_down_exact(arr, last_index, 0u64, last_index);
+            extract_exact_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_exact_heapsort(
+    arr: @mutable [ExactPlanEntry; 16],
     n: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires n <= 16u64
 {
-    transition i < n {
-        true -> {
-            let key: ExactPlanEntry = arr[i];
-            insert_exact_step(arr, i, key);
-            sort_exact_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_exact_heap(arr, n, n / 2u64);
+            extract_exact_heap(arr, n)
         }
     }
 }
@@ -357,8 +408,7 @@ machine collect_demanded_imports(
                                             };
                                             $exact_len = cur + 1;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
                                 },
@@ -406,8 +456,7 @@ machine mint_imports_loop(
                                     };
                                     out.settlement_count = s_n + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             mint_imports_loop(input, exact, i + 1, exact_n, rows_n, id_n, out)
                         }
@@ -450,8 +499,7 @@ machine rejoin_supplied_loop(
                                         true -> {
                                             $remaining = rem - 1;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     let s_n: u64 = clamp_u64(out.settlement_count, 16);
                                     match s_n < 16 {
@@ -466,8 +514,7 @@ machine rejoin_supplied_loop(
                                             };
                                             out.settlement_count = s_n + 1;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out)
                                 }
@@ -537,8 +584,7 @@ machine prepare_syscalls_loop(
                                     };
                                     out.settlement_count = s_n + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             prepare_syscalls_loop(input, i + 1, rows_n, dem_n, dem_sorted, out)
                         }
@@ -577,14 +623,12 @@ public machine prepare_source_evaluated_bindings(
             match exact_n > 1 {
                 true -> {
                     match exact_is_sorted(@exact, 1, exact_n) {
-                        true -> {
-                        },
-                        _ -> sort_exact_loop(@mutable exact, 1, exact_n)
+                        true -> {},
+                        _ -> sort_exact_heapsort(@mutable exact, exact_n)
                     };
                     dup_imp = exact_has_dup(@exact, 1, exact_n);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match dup_imp {
                 true -> {
