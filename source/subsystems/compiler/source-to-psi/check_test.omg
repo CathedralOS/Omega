@@ -7515,6 +7515,41 @@ machine check_widened_index_sum(
     require_true(!check_decl_id(edge, 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
 }
 
+machine check_imported_integer_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The local WIDTH remains distinct from the imported one in either file order.
+    let input: @[u8] = "sizes.omgmain.omgpublic const WIDTH: u64 = 8;use sizes.omg as s; const WIDTH: u64 = 2; const TOTAL: u64 = WIDTH + 3 * |s|::WIDTH; machine value() -> u64 ensures result == 26 { TOTAL }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(input, |arena|::PKG_ROOT, 0, 0, 9, 17, 28, ts, prog));
+    require_true(|index|::scan_file_in_pkg(input, |arena|::PKG_ROOT, 0, 9, 8, 45, 138, ts, prog));
+    require_true(prog.decls[3].const_val == 26 && prog.decls[3].alias_type_len == 0);
+    require_true(lower_plain(input, prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, cs));
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(input, |arena|::PKG_ROOT, 0, 9, 8, 45, 138, ts, prog));
+    require_true(|index|::scan_file_in_pkg(input, |arena|::PKG_ROOT, 0, 0, 9, 17, 28, ts, prog));
+    require_true(prog.decls[2].const_val == 26 && prog.decls[2].alias_type_len == 0);
+    require_true(lower_plain(input, prog, mono, 3, ts, ir) && |chk|::check_machine(prog, ir, cs));
+
+    // Neither the retained expression nor its streamed summary represents zero.
+    let missing: @[u8] = "const WIDTH: u64 = 2; const TOTAL: u64 = 1 + |bad|::WIDTH; machine value() -> u64 { TOTAL }";
+    require_true(|index|::scan_file(missing, ts, prog));
+    require_true(!lower_plain(missing, prog, mono, 3, ts, ir));
+    prog.decls[2].alias_type_start = 0;
+    prog.decls[2].alias_type_len = 0;
+    require_true(!lower_plain(missing, prog, mono, 3, ts, ir));
+    let actual_zero: @[u8] = "const WIDTH: u64 = 2; const TOTAL: u64 = WIDTH - 2; machine value() -> u64 ensures result == 0 { TOTAL }";
+    require_true(check_decl_id(actual_zero, 3, ts, prog, mono, ir, cs));
+}
+
 machine check_compound_requirements_preserve_constant_sign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

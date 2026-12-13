@@ -951,7 +951,7 @@ machine materialize_contract_observations(
             true -> {
                 let declaration: |ptab|::Decl = program.decls[declaration_id];
                 let folded: |lprt|::LayoutInitializer = |lprt|::evaluate_layout_constant(source, program, mono, providers, declaration);
-                transition !folded.found || folded.value.ok {
+                transition (folded.found && folded.value.ok) || (!folded.found && (declaration.flags & |ptab|::FLAG_CONST_DEFERRED) == 0) {
                     true -> {
                         let value: u64 = match folded.found {
                             true -> folded.value.val,

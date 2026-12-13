@@ -161,6 +161,9 @@ public data Evaluation {
     values: [u64; 32];
     types: [OperandType; 32];
     infer: bool;
+    owner: u64;
+    requires_binding: bool;
+    sole_import: bool;
     operators: [u8; 32];
     type_start: u64;
     type_length: u64;
@@ -386,8 +389,9 @@ machine apply_top(
         _ -> false
     }
 }
-machine find_prior_const(
+public machine find_prior_const(
     src: @[u8],
+    owner: u64,
     prog: @|pops|::ProgramArena,
     ns: u64,
     nl: u64,
@@ -398,9 +402,9 @@ machine find_prior_const(
     transition k > 0 && k < |arena|::MAX_DECLS {
         true -> {
             let d: |ptab|::Decl = prog.decls[k];
-            transition d.kind == |arena|::DECL_CONST && |icor|::spans_eq(src, d.name_start, d.name_len, ns, nl) {
+            transition d.kind == |arena|::DECL_CONST && (d.file_id == 0 || d.file_id == owner) && |icor|::spans_eq(src, d.name_start, d.name_len, ns, nl) {
                 true -> k,
-                _ -> find_prior_const(src, prog, ns, nl, k - 1)
+                _ -> find_prior_const(src, owner, prog, ns, nl, k - 1)
             }
         },
         _ -> 0
@@ -449,6 +453,67 @@ machine push_op_loop(
         _ -> ConstStackStep { ok: false, vn: vn, on: on }
     }
 }
+public data NamedOperand [copy] {
+    declaration: u64;
+    qualifier: u64;
+    name: u64;
+}
+
+// Keep the source tokens on a lookup miss. A streamed batch may have
+// the declaration only in its retained index.
+public machine named_operand(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    prog: @|pops|::ProgramArena,
+    owner: u64,
+    prior: u64,
+    i: u64,
+    end_i: u64
+) -> NamedOperand {
+    transition {
+        i >= end_i || i >= |lex|::TOK_LAST -> NamedOperand { .. },
+        |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT ->
+            NamedOperand {
+                declaration: find_prior_const(src, owner, prog, ts.tokens[i].start, ts.tokens[i].len, prior),
+                name: i,
+                ..
+            },
+        |icor|::tok_kind(ts, i) == |lex|::TOK_PIPE && i + 4 < end_i && i + 4 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT -> {
+            let qualifier: |lex|::Token = ts.tokens[i + 1];
+            let name: |lex|::Token = ts.tokens[i + 4];
+            let cid: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, owner, qualifier.start, qualifier.len, name.start, name.len, |arena|::DECL_CONST);
+            NamedOperand { declaration: cid, qualifier: i + 1, name: i + 4 }
+        },
+        _ -> NamedOperand { .. }
+    }
+}
+
+machine record_declaration(
+    src: @[u8],
+    d: |ptab|::Decl,
+    evaluated: bool,
+    vn: u64,
+    state: @mutable Evaluation
+)
+    requires vn < 32
+{
+    let ty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+        true -> d.byte_size as u16,
+        _ -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
+    };
+    state.exact = state.exact && (d.alias_type_len == 0 || evaluated) && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0;
+    match state.infer {
+        true -> {
+            state.types[vn] = OperandType { start: d.ret_type_start, length: d.ret_type_len, carrier: ty };
+            state.exact = state.exact && fits(ty, false, d.const_val);
+        },
+        _ -> {
+            state.exact = state.exact && d.const_val <= state.limit && ty == state.carrier;
+        }
+    };
+    state.values[vn] = d.const_val;
+}
+
 machine unresolved_operand(
     state: @mutable Evaluation,
     name: u64,
@@ -512,31 +577,34 @@ public machine evaluate(
                 },
                 // A bar in operator position remains bitwise OR. Consume the
                 // complete qualified operand before suspending evaluation.
-                want_val && k == |lex|::TOK_PIPE && vn < 32 && i + 4 < end_i && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT ->
-                    unresolved_operand(state, i + 4, i + 1, vn, on),
-                want_val && k == |lex|::TOK_IDENT && vn < 32 -> {
-                    let ns: u64 = |icor|::tok_start(ts, i);
-                    let nl: u64 = ts.tokens[i].len;
-                    let cid: u64 = find_prior_const(src, prog, ns, nl, prior);
-                    transition {
-                        cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
-                            let d: |ptab|::Decl = prog.decls[cid];
-                            let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len);
-                            state.exact = state.exact && d.alias_type_len == 0;
-                            match state.infer {
-                                true -> {
-                                    state.types[vn] = OperandType { start: d.ret_type_start, length: d.ret_type_len, carrier: ty };
-                                    state.exact = state.exact && (d.file_id == 0 || d.file_id == prog.file_count) && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0
-                                        && fits(ty, false, d.const_val);
+                want_val && (k == |lex|::TOK_IDENT || k == |lex|::TOK_PIPE) && vn < 32 -> {
+                    let operand: NamedOperand = named_operand(src, ts, prog, state.owner, prior, i, end_i);
+                    let name: u64 = operand.name;
+                    let qualifier: u64 = operand.qualifier;
+                    transition name > 0 && name < end_i {
+                        true -> {
+                            let cid: u64 = operand.declaration;
+                            state.requires_binding = state.requires_binding || qualifier != 0;
+                            state.sole_import = qualifier != 0 && vn == 0 && on == 0 && name + 1 == end_i;
+                            transition {
+                                cid == 0 -> unresolved_operand(state, name, qualifier, vn, on),
+                                cid < |arena|::MAX_DECLS && (prog.decls[cid].flags & |ptab|::FLAG_CONST_DEFERRED) != 0 -> {
+                                    state.requires_binding = true;
+                                    unresolved_operand(state, name, qualifier, vn, on)
                                 },
-                                _ -> {
-                                    state.exact = state.exact && d.const_val <= state.limit && ty == state.carrier;
-                                }
-                            };
-                            state.values[vn] = d.const_val;
-                            evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
+                                cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
+                                    record_declaration(src, prog.decls[cid], (prog.const_eval.eval_flags[cid] & |ptab|::CONSTF_EVALUATED) != 0, vn, state);
+                                    // Advance by the parsed token width. The name
+                                    // position is retained for deferred binding.
+                                    transition {
+                                        name == i -> evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on),
+                                        name == i + 4 && i + 4 < end_i -> evaluate(src, ts, prog, prior, i + 5, end_i, false, state, vn + 1, on),
+                                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: name }
+                                    }
+                                },
+                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: name }
+                            }
                         },
-                        cid == 0 -> unresolved_operand(state, i, 0, vn, on),
                         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
                     }
                 },
