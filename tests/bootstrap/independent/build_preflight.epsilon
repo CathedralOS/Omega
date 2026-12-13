@@ -1,0 +1,60 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+machine Main::unit(@mutable self, index: i32, start: i32, end: i32) {
+    self.compiler.parser.sources.units[index].path.start = 3 + 5 * index;
+    self.compiler.parser.sources.units[index].path.end = 8 + 5 * index;
+    self.compiler.parser.sources.units[index].start = start;
+    self.compiler.parser.sources.units[index].end = end;
+}
+
+machine Main::parse(@mutable self, source: @[u8]) {
+    assert self.compiler.parser.sources.valid(source) == 1;
+    let preflight: OmegaUnitPreflight = self.compiler.discover_build_demand(source, 3);
+    self.compiler.parser.sources.unit_count = 3;
+    self.compiler.parser.parse_demanded_designators(source, preflight);
+    self.compiler.parser.sources.unit_count = 4;
+    assert self.compiler.parser.defer_free_bodies == 0;
+}
+
+machine Main::failure(@mutable self, source: @[u8], offset: i32) {
+    self.parse(source);
+    transition self.compiler.parser.status {
+        OmegaParserStatus::LexicalFailure -> assert_offset(offset)
+        _ -> self.console.exit_process(10)
+    }
+    machine assert_offset(expected: i32) {
+        assert self.compiler.parser.diagnostic_start == expected;
+    }
+}
+
+machine Main::main(@mutable self) {
+    self.compiler.parser.sources.package_count = 1;
+    self.compiler.parser.sources.packages[0].name.end = 3;
+    self.compiler.parser.sources.unit_count = 4;
+    self.unit(0, 23, 37);
+    self.unit(1, 37, 51);
+    self.unit(2, 51, 52);
+    self.unit(3, 52, 72);
+    // The malformed third Product is initially outside the demand closure.
+    let good: @[u8] = "appa.omgb.omgc.omgd.omgmachine a(){} machine b(){} \"use b.omg;use a.omg;";
+    self.parse(good);
+    assert self.compiler.parser.machine_count == 2;
+    assert self.compiler.parser.sources.unit_included(2) == 0;
+    // The first discovered failure is b. The first source error is a.
+    self.failure("appa.omgb.omgc.omgd.omgmachine a(){}\"machine b(){}\"\"use b.omg;use a.omg;", 36);
+    self.failure("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){}\"\"use b.omg;use a.omg;", 50);
+    self.failure("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){} \"use b.omg;use c.omg;", 51);
+    self.parse(good);
+    assert self.compiler.parser.machine_count == 2;
+    self.console.exit_process(42);
+}

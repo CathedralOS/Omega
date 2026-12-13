@@ -321,6 +321,16 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
+
+Build lookup and pooled Product parsing validate each demanded source while following imports. Once
+every queued unit passes, the parser reads those same immutable ranges in
+source order within the same call. If any unit fails, the parser repeats the
+lexical checks in source order to report the same first error as an ordinary
+parse. Directory probes, retries and separate parser calls validate their own
+views. No result survives into a later request. The
+[preflight test](../../../tests/bootstrap/independent/build_preflight.epsilon)
+reverses import order and changes bytes without changing any file bounds.
+
 Build lookup can keep up to 16,384 machine states across its demanded files
 and the appended Build. A deferred body still owns a state for its signature.
 Each append has the usual 4,096-state limit. Free machine rows and the Build
