@@ -1,25 +1,34 @@
-//! `cargo xtask vm`: start a heavy job on a LAN VM and watch it while it runs.
+//! `cargo xtask vm`: run heavy jobs on LAN VMs under `vm-heavy`, watch them,
+//! fetch their artifacts, and orchestrate optional measurement workflows.
 //!
-//! Heavy builds and test runs go to `omega-linux` and `omega-win` under
-//! `~/omega-agent/bin/vm-heavy`, which allows one heavy job per machine. Before
-//! this command an agent copied a script over, ran it through `vm-heavy` in a
-//! background ssh session, and saw nothing until the whole chain exited; its
-//! log sat on the VM where only someone who sshed in and grepped it could see
-//! progress. `vm` gives every job a known place and a way to look at it:
+//! Heavy builds, test suites, complexity comparisons, status-page sweeps,
+//! benchmarks, and compiler/Wasm qualification go to the LAN VMs
+//! (`omega-linux`, `omega-win`, `omega-mac`, and optional guest VMs) under
+//! `~/omega-agent/bin/vm-heavy`, which allows one heavy job per machine.
 //!
-//! - `start <host> <label> <script>` copies the script to
-//!   `~/omega-agent/jobs/<label>/job.sh` on the VM and starts it detached under
-//!   `vm-heavy <label>` at the lowest operating-system priority, with its
-//!   output in `~/omega-agent/jobs/<label>/log`. It waits until `vm-heavy`
-//!   either takes the machine's lock or refuses, and exits 75 when it refuses,
-//!   as `vm-heavy` does. The lock and its refusal rules are `vm-heavy`'s own.
+//! Core job commands:
+//! - `start <host> <label> <script>` (or `-- <command> [<arg>...]`) copies the
+//!   script to `~/omega-agent/jobs/<label>/job.sh` on the VM and starts it
+//!   detached under `vm-heavy <label>` at the lowest operating-system priority,
+//!   with output in `~/omega-agent/jobs/<label>/log`. It waits until `vm-heavy`
+//!   takes the lock or refuses (exit 75).
 //! - `status <host> [<label>]` reports one job (state, elapsed time, `test ...
 //!   ok` and `test ... FAILED` counts, `DIVERGENCE` and `error` lines grouped
 //!   by text, and the last lines of output), or, without a label, the lock
 //!   holder and every job on the VM.
 //! - `follow <host> <label>` streams the log until the job ends, then prints
-//!   the status and exits with the job's exit code. Stopping `follow` does not
-//!   stop the job.
+//!   the status and exits with the job's exit code. Stopping `follow` leaves
+//!   the job running.
+//! - `fetch <host> <label> <remote-path> <local-path>` streams a single file or
+//!   directory tree out of `~/omega-agent/jobs/<label>/` over `ssh <host> sh -s`
+//!   using a binary-safe framed stream so Linux, macOS, and Windows MSYS VMs
+//!   transfer artifacts uniformly without `scp` shell-quoting hazards.
+//!
+//! Local orchestration commands (see [`orchestrate`]):
+//! - `complexity`: advisory Psi work comparison on the local Linux VM.
+//! - `status-refresh`: parallel `sample-gate` across LAN VMs + local `status-pack`.
+//! - `bench-refresh`: `bench all` on a dedicated target VM + local JSON update & validation.
+//! - `qualify`: remote `mbx xtask qualify` (+ `wasm_compare_tests` for Wasm targets).
 //!
 //! Every remote step is a POSIX shell script sent on the stdin of
 //! `ssh <host> sh -s`, so nothing is quoted through the remote login shell
@@ -27,9 +36,13 @@
 //! `Win32_Process.Create`, because Windows OpenSSH ends the processes of a
 //! session when it closes.
 
+mod orchestrate;
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "\
@@ -37,14 +50,23 @@ usage: cargo xtask vm start <host> <label> <script>
        cargo xtask vm start <host> <label> -- <command> [<arg>...]
        cargo xtask vm status <host> [<label>] [--lines <n>]
        cargo xtask vm follow <host> <label> [--lines <n> | --all]
+       cargo xtask vm fetch <host> <label> <remote-path> <local-path>
+       cargo xtask vm complexity [options]
+       cargo xtask vm status-refresh [options]
+       cargo xtask vm bench-refresh --host <host> --data-file <path> [options]
+       cargo xtask vm qualify [options]
 
-<host> is an ssh destination such as omega-linux or omega-win. <label> names
-the job and its folder, ~/omega-agent/jobs/<label>/ on the VM, which holds
-job.sh and its output in log. `start` runs the job under
-~/omega-agent/bin/vm-heavy, which refuses (exit 75) while another heavy job
-runs there. `status` without a label lists the lock holder and every job.
-`follow` streams the log until the job ends and exits with its exit code;
-stopping it leaves the job running.";
+<host> is an ssh destination such as omega-linux, omega-win, or omega-mac.
+<label> names the job and its folder, ~/omega-agent/jobs/<label>/ on the VM,
+which holds job.sh, its output in log, and any produced files under artifacts/.
+`start` runs the job under ~/omega-agent/bin/vm-heavy, which refuses (exit 75)
+while another heavy job runs there. `status` without a label lists the lock
+holder and every job. `follow` streams the log until the job ends and exits
+with its exit code; stopping it leaves the job running. `fetch` downloads a
+file or directory relative to ~/omega-agent/jobs/<label>/ to <local-path>.
+
+Pass `--help` to `complexity`, `status-refresh`, `bench-refresh`, or `qualify`
+for local LAN-VM orchestration options.";
 
 /// How many lines of output `status` and `follow` show by default.
 const DEFAULT_LINES: usize = 10;
@@ -85,20 +107,53 @@ cd "$HOME"
 echo "$? $(date +%s)" > "$dir/exit"
 "#;
 
-fn sh_quote(text: &str) -> String {
+pub(super) fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// A label becomes a folder name on both operating systems and appears in
 /// shell scripts, so it is kept to letters, digits, `.`, `_` and `-`.
-fn validate_label(label: &str) -> Result<(), String> {
+pub(super) fn validate_label(label: &str) -> Result<(), String> {
     let plain = label
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'));
     if label.is_empty() || !plain || label.starts_with(['.', '-']) {
         return Err(format!(
             "label `{label}` must be letters, digits, `.`, `_` or `-`, not starting with `.` or `-`"
         ));
+    }
+    Ok(())
+}
+
+/// A relative path transferred from a job folder or named under the repository
+/// must never escape its root or carry control/Windows separator characters.
+pub(super) fn validate_relative_path(path_text: &str) -> Result<(), String> {
+    if path_text.is_empty()
+        || path_text.starts_with('/')
+        || path_text.contains('\\')
+        || path_text
+            .bytes()
+            .any(|byte| byte == 0 || byte == b'\r' || byte == b'\n')
+    {
+        return Err(format!(
+            "relative path `{path_text}` must be a non-empty POSIX relative path"
+        ));
+    }
+    if path_text
+        .split('/')
+        .any(|segment| matches!(segment, "" | "." | ".."))
+    {
+        return Err(format!(
+            "relative path `{path_text}` cannot contain empty, `.`, or `..` segments"
+        ));
+    }
+    let path = Path::new(path_text);
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(format!(
+                "relative path `{path_text}` cannot contain `.`, `..`, or root prefixes"
+            ));
+        }
     }
     Ok(())
 }
@@ -128,7 +183,7 @@ fn command_job(command: &[String]) -> String {
 /// A here-document delimiter that no line of `body` equals.
 fn delimiter(body: &str) -> String {
     (0usize..)
-        .map(|n| format!("OMEGA_VM_JOB_{n}"))
+        .map(|number| format!("OMEGA_VM_JOB_{number}"))
         .find(|candidate| !body.lines().any(|line| line == candidate))
         .expect("a body has finitely many lines")
 }
@@ -172,6 +227,9 @@ rm -rf "$dir" && mkdir -p "$dir" || exit 1
 if command -v chmod > /dev/null 2>&1; then chmod +x "$dir/job.sh" "$dir/run.sh"; fi
 q() {{ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }}
 path="$HOME/.cargo/bin:$PATH"
+for extra in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+  if [ -d "$extra" ]; then path="$path:$extra"; fi
+done
 if [ -n "$mbx" ] && [ -d "$mbx" ]; then path="$mbx:$path"; fi
 printf 'export HOME=%s\nexport PATH=%s\n' "$(q "$HOME")" "$(q "$path")" > "$dir/env"
 case "$(uname -s)" in
@@ -226,7 +284,7 @@ done
 /// The remote script for `follow`: stream the log until the runner ends.
 /// `tail -f` stops when its reader goes away, so the loop ends with it.
 fn follow_script(label: &str, lines: Option<usize>) -> String {
-    let from = lines.map_or_else(|| "+1".to_owned(), |lines| lines.to_string());
+    let from = lines.map_or_else(|| "+1".to_owned(), |count| count.to_string());
     format!(
         r#"{REMOTE_PRELUDE}dir="$jobs"/{quoted}
 if [ ! -f "$dir/log" ]; then echo "vm: no job {label} here (no $dir/log)" >&2; exit 3; fi
@@ -245,9 +303,152 @@ exit 0
     )
 }
 
+/// The remote script for `wait_for_job(..., stream_log = false)`: wait quietly
+/// until the runner records an exit status or dies without streaming its log.
+fn wait_quiet_script(label: &str) -> String {
+    format!(
+        r#"{REMOTE_PRELUDE}dir="$jobs"/{quoted}
+if [ ! -d "$dir" ]; then echo "vm: no job {label} here (no $dir)" >&2; exit 3; fi
+r=$(cat "$dir/runner" 2> /dev/null)
+while [ ! -f "$dir/exit" ] && [ -n "$r" ] && kill -0 "$r" 2> /dev/null; do
+  sleep 2
+done
+report "$dir" brief
+"#,
+        quoted = sh_quote(label),
+    )
+}
+
+/// The remote script for `fetch`: emits a portable, binary-safe framed byte
+/// stream for either a single file or every regular file under a directory
+/// inside `~/omega-agent/jobs/<label>/<remote_rel>`.
+fn fetch_script(label: &str, remote_rel: &str) -> String {
+    format!(
+        r#"set -eu
+target="$HOME/omega-agent/jobs"/{label_quoted}/{path_quoted}
+if [ -f "$target" ]; then
+  size=$(wc -c < "$target" | tr -d ' \t\r\n')
+  printf 'TYPE file\nSIZE %s\n' "$size"
+  cat "$target"
+elif [ -d "$target" ]; then
+  printf 'TYPE dir\n'
+  cd "$target"
+  find . -type f | LC_ALL=C sort | while IFS= read -r rel; do
+    rel=${{rel#./}}
+    size=$(wc -c < "$rel" | tr -d ' \t\r\n')
+    printf 'FILE %s\nSIZE %s\n' "$rel" "$size"
+    cat "$rel"
+  done
+else
+  echo "vm: no file or directory at $target" >&2
+  exit 3
+fi
+"#,
+        label_quoted = sh_quote(label),
+        path_quoted = sh_quote(remote_rel),
+    )
+}
+
+/// Summary of files written by [`fetch_path`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct FetchSummary {
+    pub(super) file_count: usize,
+    pub(super) byte_count: usize,
+}
+
+fn read_header_line<'bytes>(cursor: &mut &'bytes [u8]) -> Result<&'bytes str, String> {
+    let Some(newline_index) = cursor.iter().position(|byte| *byte == b'\n') else {
+        return Err("truncated fetch header from VM".to_owned());
+    };
+    let raw_line = &cursor[..newline_index];
+    *cursor = &cursor[newline_index + 1..];
+    let text = std::str::from_utf8(raw_line)
+        .map_err(|error| format!("non-UTF-8 fetch header from VM: {error}"))?;
+    Ok(text.trim_end_matches('\r'))
+}
+
+fn read_sized_payload<'bytes>(cursor: &mut &'bytes [u8]) -> Result<&'bytes [u8], String> {
+    let size_line = read_header_line(cursor)?;
+    let size_text = size_line
+        .strip_prefix("SIZE ")
+        .ok_or_else(|| format!("expected `SIZE <bytes>` header, got `{size_line}`"))?;
+    let byte_count: usize = size_text
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid byte count `{size_text}` in fetch stream"))?;
+    if cursor.len() < byte_count {
+        return Err(format!(
+            "truncated fetch payload: expected {byte_count} bytes, got {}",
+            cursor.len()
+        ));
+    }
+    let payload = &cursor[..byte_count];
+    *cursor = &cursor[byte_count..];
+    Ok(payload)
+}
+
+/// Unpack the framed byte stream produced by [`fetch_script`] onto disk at
+/// `local_path`. Every relative path in a directory stream is validated against
+/// path traversal before writing.
+pub(super) fn unpack_fetch_stream(bytes: &[u8], local_path: &Path) -> Result<FetchSummary, String> {
+    let mut cursor = bytes;
+    let header = read_header_line(&mut cursor)?;
+    match header {
+        "TYPE file" => {
+            let payload = read_sized_payload(&mut cursor)?;
+            if !cursor.is_empty() {
+                return Err(format!(
+                    "unexpected {} trailing byte(s) in file fetch stream",
+                    cursor.len()
+                ));
+            }
+            if let Some(parent) = local_path
+                .parent()
+                .filter(|directory| !directory.as_os_str().is_empty())
+            {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
+            }
+            fs::write(local_path, payload)
+                .map_err(|error| format!("write {}: {error}", local_path.display()))?;
+            Ok(FetchSummary {
+                file_count: 1,
+                byte_count: payload.len(),
+            })
+        }
+        "TYPE dir" => {
+            fs::create_dir_all(local_path)
+                .map_err(|error| format!("create {}: {error}", local_path.display()))?;
+            let mut summary = FetchSummary::default();
+            while !cursor.is_empty() {
+                let file_line = read_header_line(&mut cursor)?;
+                let relative_path = file_line
+                    .strip_prefix("FILE ")
+                    .ok_or_else(|| format!("expected `FILE <path>` header, got `{file_line}`"))?;
+                validate_relative_path(relative_path)?;
+                let payload = read_sized_payload(&mut cursor)?;
+                let destination = local_path.join(relative_path);
+                if let Some(parent) = destination
+                    .parent()
+                    .filter(|directory| !directory.as_os_str().is_empty())
+                {
+                    fs::create_dir_all(parent)
+                        .map_err(|error| format!("create {}: {error}", parent.display()))?;
+                }
+                fs::write(&destination, payload)
+                    .map_err(|error| format!("write {}: {error}", destination.display()))?;
+                summary.file_count += 1;
+                summary.byte_count += payload.len();
+            }
+            Ok(summary)
+        }
+        other => Err(format!("unexpected fetch stream header `{other}`")),
+    }
+}
+
 /// One job as its folder on the VM describes it. Times are the VM's clock.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Report {
+pub(super) struct Report {
     label: String,
     path: String,
     now: u64,
@@ -261,7 +462,7 @@ struct Report {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum State {
+pub(super) enum State {
     /// The runner is alive but `vm-heavy` has not decided yet.
     Starting,
     Running,
@@ -274,7 +475,7 @@ enum State {
 }
 
 impl Report {
-    fn state(&self) -> State {
+    pub(super) fn state(&self) -> State {
         match self.exit {
             Some((75, _)) if self.running.is_none() => State::Refused,
             Some((code, _)) => State::Finished(code),
@@ -444,50 +645,50 @@ fn headline(host: &str, report: &Report) -> String {
     format!("{host} {}: {state}", report.label)
 }
 
-fn render_group(out: &mut String, title: &str, group: &Grouped) {
+fn render_group(output: &mut String, title: &str, group: &Grouped) {
     if group.lines.is_empty() {
         return;
     }
-    out.push_str(&format!("  {title}: {}\n", group.total()));
+    output.push_str(&format!("  {title}: {}\n", group.total()));
     for (line, count) in &group.lines {
         if *count == 1 {
-            out.push_str(&format!("    {line}\n"));
+            output.push_str(&format!("    {line}\n"));
         } else {
-            out.push_str(&format!("    {count}x {line}\n"));
+            output.push_str(&format!("    {count}x {line}\n"));
         }
     }
 }
 
 /// The full `status` of one job.
 fn render(host: &str, report: &Report, lines: usize) -> String {
-    let mut out = headline(host, report);
-    out.push('\n');
+    let mut output = headline(host, report);
+    output.push('\n');
     let log = report.log.as_deref().unwrap_or("");
     let summary = summarize(log);
-    out.push_str(&format!(
+    output.push_str(&format!(
         "  tests: {} ok, {} FAILED, {} ignored\n",
         summary.passed,
         summary.failed.len(),
         summary.ignored
     ));
     if !summary.failed.is_empty() {
-        out.push_str("  FAILED:\n");
+        output.push_str("  FAILED:\n");
         for name in &summary.failed {
-            out.push_str(&format!("    {name}\n"));
+            output.push_str(&format!("    {name}\n"));
         }
     }
-    render_group(&mut out, "DIVERGENCE lines", &summary.divergences);
-    render_group(&mut out, "error lines", &summary.errors);
+    render_group(&mut output, "DIVERGENCE lines", &summary.divergences);
+    render_group(&mut output, "error lines", &summary.errors);
     let all: Vec<&str> = log.lines().map(shown).collect();
     let tail = &all[all.len().saturating_sub(lines)..];
     if tail.is_empty() {
-        out.push_str(&format!(
+        output.push_str(&format!(
             "  log: {}/log ({} lines)\n",
             report.path,
             all.len()
         ));
     } else {
-        out.push_str(&format!(
+        output.push_str(&format!(
             "  last {} of {} lines of {}/log:\n",
             tail.len(),
             all.len(),
@@ -495,32 +696,30 @@ fn render(host: &str, report: &Report, lines: usize) -> String {
         ));
     }
     for line in tail {
-        out.push_str(&format!("    {line}\n"));
+        output.push_str(&format!("    {line}\n"));
     }
-    out
+    output
 }
 
 /// `status` without a label: the lock holder, then one line per job.
 fn render_list(host: &str, lock: Option<&str>, reports: &[Report]) -> String {
-    let mut out = match lock {
+    let mut output = match lock {
         Some(owner) => format!("{host}: heavy lock held by {owner}\n"),
         None => format!("{host}: heavy lock free\n"),
     };
     if reports.is_empty() {
-        out.push_str("  no jobs in ~/omega-agent/jobs\n");
+        output.push_str("  no jobs in ~/omega-agent/jobs\n");
     }
     for report in reports {
-        out.push_str(&format!("  {}\n", headline(host, report)));
+        output.push_str(&format!("  {}\n", headline(host, report)));
     }
-    out
+    output
 }
 
-/// Runs a script on the host through `ssh <host> sh -s`. With `capture`, it
-/// returns the script's stdout; otherwise stdout streams to this console.
-/// The script's stderr always passes through, so a remote refusal reads as
-/// the script wrote it, and a failed script's exit code becomes this
-/// command's.
-fn remote(host: &str, script: &str, capture: bool) -> Result<String, u8> {
+/// Runs a script on the host through `ssh <host> sh -s`, returning raw stdout
+/// bytes when `capture` is true. Stderr always passes through so remote
+/// refusals read as the script wrote them.
+fn remote_bytes(host: &str, script: &str, capture: bool) -> Result<Vec<u8>, u8> {
     let mut child = Command::new("ssh")
         .args([
             "-o",
@@ -562,18 +761,25 @@ fn remote(host: &str, script: &str, capture: bool) -> Result<String, u8> {
         return Err(fail(format!("{host}: cannot send the script: {error}")));
     }
     match output.status.code() {
-        Some(0) => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+        Some(0) => Ok(output.stdout),
         Some(255) => Err(fail(format!("ssh {host} failed (exit 255)"))),
         code => Err(exit_code(code.unwrap_or(1))),
     }
 }
 
+/// Runs a script on the host through `ssh <host> sh -s` and decodes stdout as
+/// UTF-8 text.
+fn remote(host: &str, script: &str, capture: bool) -> Result<String, u8> {
+    let bytes = remote_bytes(host, script, capture)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// A process exit code for this command: the job's own, or 1 when it does
 /// not fit.
-fn exit_code(code: i32) -> u8 {
+pub(super) fn exit_code(code: i32) -> u8 {
     u8::try_from(code)
         .ok()
-        .filter(|&code| code != 0)
+        .filter(|&value| value != 0)
         .unwrap_or(1)
 }
 
@@ -581,7 +787,7 @@ fn one_report(host: &str, text: &str) -> Result<Report, String> {
     let (_, mut reports) = parse_reports(text)?;
     match reports.len() {
         1 => Ok(reports.remove(0)),
-        n => Err(format!("{host}: expected one job record, got {n}")),
+        count => Err(format!("{host}: expected one job record, got {count}")),
     }
 }
 
@@ -589,6 +795,44 @@ fn mbx_version() -> Option<String> {
     let root = crate::repo_root().ok()?;
     let text = fs::read_to_string(root.join("tools").join("mbx-version")).ok()?;
     Some(text.trim().to_owned()).filter(|version| !version.is_empty())
+}
+
+pub(super) fn start_job_script(host: &str, label: &str, raw_job: &str) -> Result<Report, u8> {
+    validate_label(label).map_err(fail)?;
+    let job = normalize_job(raw_job);
+    let script = start_script(label, &job, mbx_version().as_deref());
+    let text = remote(host, &script, true)?;
+    let report = one_report(host, &text).map_err(fail)?;
+    print!("{}", render(host, &report, DEFAULT_LINES));
+    Ok(report)
+}
+
+pub(super) fn wait_for_job(host: &str, label: &str, stream_log: bool) -> Result<Report, u8> {
+    validate_label(label).map_err(fail)?;
+    if stream_log {
+        eprintln!("vm: following {label} on {host}; stopping this leaves the job running");
+        remote(host, &follow_script(label, Some(DEFAULT_LINES)), false)?;
+    } else {
+        eprintln!("vm: waiting for {label} on {host}...");
+        let _ = remote(host, &wait_quiet_script(label), true)?;
+    }
+    let text = remote(host, &status_script(Some(label)), true)?;
+    let report = one_report(host, &text).map_err(fail)?;
+    println!();
+    print!("{}", render(host, &report, 0));
+    Ok(report)
+}
+
+pub(super) fn fetch_path(
+    host: &str,
+    label: &str,
+    remote_rel: &str,
+    local_path: &Path,
+) -> Result<FetchSummary, u8> {
+    validate_label(label).map_err(fail)?;
+    validate_relative_path(remote_rel).map_err(fail)?;
+    let bytes = remote_bytes(host, &fetch_script(label, remote_rel), true)?;
+    unpack_fetch_stream(&bytes, local_path).map_err(fail)
 }
 
 fn start(args: &[String]) -> Result<(), u8> {
@@ -603,11 +847,7 @@ fn start(args: &[String]) -> Result<(), u8> {
         }
         _ => return Err(usage_error()),
     };
-    validate_label(label).map_err(fail)?;
-    let script = start_script(label, &job, mbx_version().as_deref());
-    let text = remote(host, &script, true)?;
-    let report = one_report(host, &text).map_err(fail)?;
-    print!("{}", render(host, &report, DEFAULT_LINES));
+    let report = start_job_script(host, label, &job)?;
     match report.state() {
         State::Refused => Err(75),
         State::Finished(0) => Ok(()),
@@ -626,13 +866,14 @@ fn start(args: &[String]) -> Result<(), u8> {
 fn parse_view(args: &[String], allow_all: bool) -> Result<(Vec<&String>, Option<usize>), u8> {
     let mut positional = Vec::new();
     let mut lines = Some(DEFAULT_LINES);
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
+    let mut iterator = args.iter();
+    while let Some(arg) = iterator.next() {
         match arg.as_str() {
             "--lines" => {
                 lines = Some(
-                    iter.next()
-                        .and_then(|n| n.parse().ok())
+                    iterator
+                        .next()
+                        .and_then(|count| count.parse().ok())
                         .ok_or_else(usage_error)?,
                 );
             }
@@ -688,7 +929,22 @@ fn follow(args: &[String]) -> Result<(), u8> {
     }
 }
 
-fn fail(error: String) -> u8 {
+fn fetch(args: &[String]) -> Result<(), u8> {
+    let [host, label, remote_rel, local_destination] = args else {
+        return Err(usage_error());
+    };
+    let local_path = Path::new(local_destination);
+    let summary = fetch_path(host, label, remote_rel, local_path)?;
+    println!(
+        "vm fetch: saved {} file(s) ({} bytes) from {host}:{label}/{remote_rel} to {}",
+        summary.file_count,
+        summary.byte_count,
+        local_path.display()
+    );
+    Ok(())
+}
+
+pub(super) fn fail(error: String) -> u8 {
     eprintln!("vm: {error}");
     1
 }
@@ -703,215 +959,15 @@ pub(crate) fn run(args: &[String]) -> Result<(), u8> {
         Some("start") => start(&args[1..]),
         Some("status") => status(&args[1..]),
         Some("follow") => follow(&args[1..]),
+        Some("fetch") => fetch(&args[1..]),
+        Some("complexity") => orchestrate::run_complexity(&args[1..]),
+        Some("status-refresh") => orchestrate::run_status_refresh(&args[1..]),
+        Some("bench-refresh") => orchestrate::run_bench_refresh(&args[1..]),
+        Some("qualify") => orchestrate::run_qualify(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
         }
         _ => Err(usage_error()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn report(text: &str) -> Report {
-        one_report("vm", text).expect("one record")
-    }
-
-    #[test]
-    fn labels_are_plain_folder_names() {
-        for good in ["both-output", "xtask_tests.2", "A1"] {
-            assert!(validate_label(good).is_ok(), "{good}");
-        }
-        for bad in ["", "-x", ".hidden", "a b", "a/b", "a'b", "a;b", "é"] {
-            assert!(validate_label(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_job_runs_as_written_with_lf_lines_and_an_interpreter() {
-        assert_eq!(
-            normalize_job("#!/usr/bin/env bash\r\necho hi"),
-            "#!/usr/bin/env bash\necho hi\n"
-        );
-        assert_eq!(normalize_job("echo hi\n"), "#!/bin/sh\necho hi\n");
-        assert_eq!(
-            command_job(&["sh".into(), "-c".into(), "echo 'it'".into()]),
-            "#!/bin/sh\n# Written by `cargo xtask vm start`.\nexec 'sh' '-c' 'echo '\\''it'\\'''\n"
-        );
-    }
-
-    #[test]
-    fn the_heredoc_delimiter_never_ends_the_body_early() {
-        assert_eq!(delimiter("echo hi\n"), "OMEGA_VM_JOB_0");
-        assert_eq!(
-            delimiter("OMEGA_VM_JOB_0\nOMEGA_VM_JOB_1\n"),
-            "OMEGA_VM_JOB_2"
-        );
-        assert_eq!(
-            heredoc("\"$f\"", "OMEGA_VM_JOB_0\n"),
-            "cat > \"$f\" <<'OMEGA_VM_JOB_1'\nOMEGA_VM_JOB_0\nOMEGA_VM_JOB_1\n"
-        );
-    }
-
-    #[test]
-    fn the_start_script_runs_the_job_under_vm_heavy_and_waits_for_its_verdict() {
-        let script = start_script(
-            "both-output",
-            "#!/bin/sh\necho hi\n",
-            Some("1.29.2-omega.2"),
-        );
-        assert!(script.contains("label='both-output'\n"));
-        assert!(script.contains("\"$HOME/omega-agent/bin/vm-heavy\" \"$label\" sh -c"));
-        assert!(script.contains("mbx=\"$HOME/.cache/omega-mbx-bin/\"'1.29.2-omega.2'\n"));
-        assert!(script.contains("nice -n 19 sh \"$dir/run.sh\""));
-        assert!(script.contains("PriorityClass = [uint32]64"));
-        assert!(script.contains("[ $i -lt 60 ]"));
-        assert!(script.ends_with("report \"$dir\" full\n"));
-        assert!(!script.contains('\r'));
-    }
-
-    #[test]
-    fn records_parse_with_the_log_kept_byte_for_byte() {
-        let text = "label both-output\npath /home/j/omega-agent/jobs/both-output\nnow 1000\n\
-                    started 100\nrunning 110\nalive\nlog\nfirst\r\nlog\nlabel x\n";
-        let report = report(text);
-        assert_eq!(report.label, "both-output");
-        assert_eq!(report.started, Some(100));
-        assert_eq!(report.running, Some(110));
-        assert!(report.alive);
-        assert_eq!(report.log.as_deref(), Some("first\r\nlog\nlabel x\n"));
-        assert_eq!(report.state(), State::Running);
-        assert_eq!(report.elapsed(), Some(890));
-    }
-
-    #[test]
-    fn a_list_reads_the_lock_owner_and_every_record() {
-        let text = "lock both-output, since 11-23 07:05\n\
-                    label a\npath /j/a\nnow 50\nstarted 1\nrunning 2\nexit 0 40\n\
-                    label b\npath /j/b\nnow 50\nstarted 3\nexit 75 4\n";
-        let (lock, reports) = parse_reports(text).unwrap();
-        assert_eq!(lock.as_deref(), Some("both-output, since 11-23 07:05"));
-        assert_eq!(reports.len(), 2);
-        assert_eq!(reports[0].state(), State::Finished(0));
-        assert_eq!(reports[0].elapsed(), Some(38));
-        assert_eq!(reports[1].state(), State::Refused);
-        let (lock, reports) = parse_reports("lock\n").unwrap();
-        assert_eq!(lock, None);
-        assert!(reports.is_empty());
-    }
-
-    #[test]
-    fn states_follow_the_runner_and_its_exit_record() {
-        let starting = Report {
-            now: 10,
-            started: Some(1),
-            alive: true,
-            ..Report::default()
-        };
-        assert_eq!(starting.state(), State::Starting);
-        let lost = Report {
-            running: Some(2),
-            ..Report::default()
-        };
-        assert_eq!(lost.state(), State::Lost);
-        // A job that ran and itself exited 75 failed; vm-heavy did not refuse it.
-        let failed = Report {
-            running: Some(2),
-            exit: Some((75, 9)),
-            ..Report::default()
-        };
-        assert_eq!(failed.state(), State::Finished(75));
-        assert!(parse_reports("now 1\n").is_err());
-        assert!(parse_reports("label a\nexit zero 1\n").is_err());
-        assert!(parse_reports("label a\nsurprise\n").is_err());
-    }
-
-    #[test]
-    fn the_summary_counts_test_lines_and_groups_divergence_and_error_lines() {
-        let log = "\
-running 3 tests
-test a ... ok
-test b ... FAILED
-test c ... ignored, slow
-test d ... ok\r
-progress 10%\rtest e ... ok
-DIVERGENCE: native 0 vs interp 1
-  DIVERGENCE: native 0 vs interp 1
-DIVERGENCE: native 2 vs interp crash Trap
-error[E0425]: cannot find value `x`
-error: test failed, to rerun pass `--test run`
-test result: ok. 2 passed; 1 failed; 1 ignored
-";
-        let summary = summarize(log);
-        assert_eq!(summary.passed, 3);
-        assert_eq!(summary.failed, vec!["b".to_owned()]);
-        assert_eq!(summary.ignored, 1);
-        assert_eq!(
-            summary.divergences.lines,
-            vec![
-                ("DIVERGENCE: native 0 vs interp 1".to_owned(), 2),
-                ("DIVERGENCE: native 2 vs interp crash Trap".to_owned(), 1),
-            ]
-        );
-        assert_eq!(summary.errors.total(), 2);
-    }
-
-    #[test]
-    fn status_shows_counts_groups_and_the_last_lines() {
-        let report = Report {
-            label: "both-output".into(),
-            path: "/j/both-output".into(),
-            now: 1300,
-            started: Some(100),
-            running: Some(110),
-            alive: true,
-            log: Some(
-                "test a ... ok\ntest b ... FAILED\nDIVERGENCE: x\nDIVERGENCE: x\nlast\n".into(),
-            ),
-            ..Report::default()
-        };
-        assert_eq!(
-            render("omega-linux", &report, 2),
-            "\
-omega-linux both-output: running for 19m 50s
-  tests: 1 ok, 1 FAILED, 0 ignored
-  FAILED:
-    b
-  DIVERGENCE lines: 2
-    2x DIVERGENCE: x
-  last 2 of 5 lines of /j/both-output/log:
-    DIVERGENCE: x
-    last
-"
-        );
-        let done = Report {
-            exit: Some((101, 1200)),
-            alive: false,
-            ..report
-        };
-        assert_eq!(
-            headline("omega-linux", &done),
-            "omega-linux both-output: failed, exit 101, after 18m 10s, 1m 40s ago"
-        );
-        assert_eq!(duration(3725), "1h 02m 05s");
-        assert_eq!(duration(7), "7s");
-        assert_eq!(exit_code(101), 101);
-        assert_eq!(exit_code(300), 1);
-        assert_eq!(exit_code(-1), 1);
-    }
-
-    #[test]
-    fn view_options_sit_beside_the_positional_arguments() {
-        let args: Vec<String> = ["omega-linux", "job", "--lines", "3"]
-            .map(String::from)
-            .to_vec();
-        let (positional, lines) = parse_view(&args, false).unwrap();
-        assert_eq!(positional, vec!["omega-linux", "job"]);
-        assert_eq!(lines, Some(3));
-        let all: Vec<String> = ["omega-linux", "job", "--all"].map(String::from).to_vec();
-        assert_eq!(parse_view(&all, true).unwrap().1, None);
-        assert!(parse_view(&all, false).is_err());
     }
 }
