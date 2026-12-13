@@ -4,7 +4,6 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
-use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
@@ -696,7 +695,7 @@ public machine refresh_data_layout_with_prov(
                 let s0: u64 = skip_ws_fwd(src, s, s + l);
                 let e0: u64 = |lcor|::trim_span_ws_end(src, s0, s + l);
                 let semi: u64 = match s0 < e0 && e0 <= src.length && src[s0] == 91 && src[e0 - 1] == 93 {
-                    true -> |icor|::find_semi_at_depth0(src, s0 + 1, e0 - 1),
+                    true -> |pops|::find_semi_at_depth0(src, s0 + 1, e0 - 1),
                     _ -> e0
                 };
                 transition s0 < e0 && e0 <= src.length && semi > s0 + 1 && semi < e0 && e0 - semi > 2 {
@@ -865,7 +864,7 @@ public machine refresh_data_layout_with_prov(
                 let end: u64 = |lcor|::trim_span_ws_end(src, first, start + len);
                 transition {
                     first < end && end <= src.length && src[first] == 91 && src[end - 1] == 93 -> {
-                        let semi: u64 = |icor|::find_semi_at_depth0(src, first + 1, end - 1);
+                        let semi: u64 = |pops|::find_semi_at_depth0(src, first + 1, end - 1);
                         transition n < 8 && first < semi && semi - first > 1 && semi < end - 1 {
                             true -> {
                                 let count: |mcor|::ConstEvalRes = eval_prov_const_expr(src, prog, prov, fid, semi + 1, end - 1, 0, |psi|::TY_NONE, false, true);

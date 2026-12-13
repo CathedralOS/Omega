@@ -710,30 +710,7 @@ public machine find_param_index(
     n_s: u64,
     n_l: u64
 ) -> u64 {
-    walk(src, prog, first_p, p_cnt, n_s, n_l, 0)
-    machine walk(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        first_p: u64,
-        p_cnt: u64,
-        n_s: u64,
-        n_l: u64,
-        i: u64
-    ) -> u64
-        requires i <= |arena|::MAX_PARAMS
-        terminates by |arena|::MAX_PARAMS - i
-    {
-        transition i < p_cnt && first_p <= |arena|::MAX_PARAMS && i < |arena|::MAX_PARAMS && first_p + i < |arena|::MAX_PARAMS {
-            true -> {
-                let p: |ptab|::Param = prog.params[first_p + i];
-                transition spans_eq(src, p.name_start, p.name_len, n_s, n_l) {
-                    true -> (i + 1), // 1-based parameter index
-                    _ -> walk(src, prog, first_p, p_cnt, n_s, n_l, i + 1)
-                }
-            },
-            _ -> 0
-        }
-    }
+    |pops|::find_param_index(src, prog, first_p, p_cnt, n_s, n_l)
 }
 
 public machine span_eq_lit(
@@ -1924,32 +1901,7 @@ public machine find_semi_at_depth0(
     start: u64,
     end: u64
 ) -> u64 {
-    transition start <= end {
-        true -> walk(src, start, end, 0),
-        _ -> end
-    }
-    machine walk(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        depth: u64
-    ) -> u64
-        requires i <= end
-        terminates by end - i
-    {
-        transition i < end && i < src.length {
-            true -> {
-                let b: u8 = src[i];
-                transition {
-                    depth == 0 && b == 59 -> i,
-                    (b == 91 || b == 60 || b == 40) && depth < 16 -> walk(src, i + 1, end, depth + 1),
-                    (b == 93 || b == 62 || b == 41) && depth > 0 -> walk(src, i + 1, end, depth - 1),
-                    _ -> walk(src, i + 1, end, depth)
-                }
-            },
-            _ -> end
-        }
-    }
+    |pops|::find_semi_at_depth0(src, start, end)
 }
 
 public data ConstTokRes [copy] {
