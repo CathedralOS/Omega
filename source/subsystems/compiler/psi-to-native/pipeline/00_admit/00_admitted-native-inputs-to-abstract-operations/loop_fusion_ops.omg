@@ -6,6 +6,7 @@ Zero `Unsafe`, zero heap allocations.
 */
 
 use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as intr;
 
 public machine to_u16(
     x: u64
@@ -62,40 +63,7 @@ public machine is_int_iv_type(
 public machine inst_produces_val(
     op: u8
 ) -> bool {
-    transition op {
-        1 -> true,
-        2 -> true,
-        4 -> true,
-        5 -> true,
-        7 -> true,
-        8 -> true,
-        9 -> true,
-        10 -> true,
-        16 -> true,
-        19 -> true,
-        22 -> true,
-        23 -> true,
-        24 -> true,
-        25 -> true,
-        26 -> true,
-        27 -> true,
-        28 -> true,
-        29 -> true,
-        30 -> true,
-        33 -> true,
-        34 -> true,
-        35 -> true,
-        36 -> true,
-        39 -> true,
-        40 -> true,
-        41 -> true,
-        59 -> true,
-        60 -> true,
-        88 -> true,
-        120 -> true,
-        179 -> true,
-        _ -> false
-    }
+    |intr|::op_defines_val(op)
 }
 
 // Pure scalar / length ops allowed in loop headers, pure bridges, and loop bodies.
@@ -199,61 +167,24 @@ public machine is_unit_add_op(
     ins.type_id == iv_ty && (ins.op == |psi|::OP_ADD_WRAP || (ins.op == |psi|::OP_ADD_TRAP && (ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_WRAP)))
 }
 
+machine is_value_operand(
+    kind: u8
+) -> bool {
+    kind == |intr|::OPD_VAL || kind == |intr|::OPD_VAL_OPT
+}
+
+// The allowed loop instructions only carry direct value operands.
 public machine inst_uses_val(
     ins: |psi|::Inst,
     vid: u64
 ) -> bool {
-    transition vid == 0 {
-        true -> false,
-        _ -> chk_op(ins, vid)
-    }
-    machine chk_op(
-        ins: |psi|::Inst,
-        vid: u64
-    ) -> bool {
-        let op: u8 = ins.op;
-        let a0: bool = ins.arg0 == vid;
-        let a1: bool = ins.arg1 == vid;
-        let a01: bool = a0 || a1;
-        match op {
-            3 -> a0,
-            6 -> a0,
-            11 -> a0,
-            16 -> a1,
-            17 -> a01,
-            36 -> a1,
-            42 -> a01,
-            24 -> a0,
-            25 -> a01 || ins.imm == vid,
-            30 -> a0,
-            39 -> a0,
-            40 -> a0,
-            59 -> a0,
-            60 -> a0,
-            179 -> a0,
-            4 -> a01,
-            5 -> a01,
-            7 -> a01,
-            8 -> a01,
-            9 -> a01,
-            10 -> a01,
-            19 -> a01,
-            20 -> a01,
-            21 -> a01,
-            22 -> a01,
-            23 -> a01,
-            26 -> a01,
-            27 -> a01,
-            28 -> a01,
-            29 -> a01,
-            33 -> a01,
-            34 -> a01,
-            41 -> a01,
-            48 -> a0,
-            49 -> a0,
-            50 -> a0,
-            _ -> false
-        }
+    transition vid != 0 && (ins.arg0 == vid || ins.arg1 == vid || ins.imm == vid) {
+        true -> {
+            let shape: |intr|::OpShape = |intr|::op_shape(ins.op);
+            (ins.arg0 == vid && is_value_operand(shape.arg0_kind)) || (ins.arg1 == vid && is_value_operand(shape.arg1_kind)) || (ins.imm == vid
+                && shape.imm_kind == |intr|::IMM_VAL)
+        },
+        _ -> false
     }
 }
 
@@ -284,60 +215,9 @@ public machine remap_inst_vals(
     map: @[u16; 1024]
 ) -> |psi|::Inst {
     let op: u8 = ins.op;
-    let map_a0: bool = match op {
-        3 -> true,
-        17 -> true,
-        42 -> true,
-        24 -> true,
-        25 -> true,
-        30 -> true,
-        39 -> true,
-        40 -> true,
-        59 -> true,
-        60 -> true,
-        179 -> true,
-        4 -> true,
-        5 -> true,
-        7 -> true,
-        8 -> true,
-        9 -> true,
-        10 -> true,
-        19 -> true,
-        22 -> true,
-        23 -> true,
-        26 -> true,
-        27 -> true,
-        28 -> true,
-        29 -> true,
-        33 -> true,
-        34 -> true,
-        41 -> true,
-        _ -> false
-    };
-    let map_a1: bool = match op {
-        16 -> true,
-        17 -> true,
-        36 -> true,
-        42 -> true,
-        25 -> true,
-        4 -> true,
-        5 -> true,
-        7 -> true,
-        8 -> true,
-        9 -> true,
-        10 -> true,
-        19 -> true,
-        22 -> true,
-        23 -> true,
-        26 -> true,
-        27 -> true,
-        28 -> true,
-        29 -> true,
-        33 -> true,
-        34 -> true,
-        41 -> true,
-        _ -> false
-    };
+    let shape: |intr|::OpShape = |intr|::op_shape(op);
+    let map_a0: bool = is_value_operand(shape.arg0_kind);
+    let map_a1: bool = is_value_operand(shape.arg1_kind);
     let new_a0: u64 = match map_a0 {
         true -> remap_val_id(ins.arg0, map),
         _ -> ins.arg0
@@ -346,7 +226,7 @@ public machine remap_inst_vals(
         true -> remap_val_id(ins.arg1, map),
         _ -> ins.arg1
     };
-    let new_im: u64 = match op == |psi|::OP_SELECT {
+    let new_im: u64 = match shape.imm_kind == |intr|::IMM_VAL {
         true -> remap_val_id(ins.imm, map),
         _ -> ins.imm
     };
