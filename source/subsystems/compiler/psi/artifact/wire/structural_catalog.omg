@@ -252,7 +252,7 @@ machine payload(
             let status: u8 = |fields|::decode_field_type(reader, bytes, @mutable resident);
             transition {
                 status != |codec|::CODEC_OK -> status,
-                valid_field_type(resident, tag, names.length, type_ids) -> |codec|::CODEC_OK,
+                valid_runtime_type(resident, tag, type_ids) -> |codec|::CODEC_OK,
                 _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
             }
         },
@@ -296,12 +296,28 @@ machine payload(
     }
 }
 
-// Match StructuralFieldType::atomic_cell_type. Only a plain unsigned
-// 128-bit integer qualifies for the compare-exchange-only exception.
 machine valid_field_type(
-    field_type: |fields|::FieldType,
+    field: @|fields|::FieldDeclaration,
     shape_tag: u8,
     identity_count: u64,
+    type_ids: @mutable [u64]
+) -> bool {
+    let erased: bool = field.header.relevance == |fields|::TAG_RELEVANCE_ERASED;
+    // Only records can carry provider-backed attachment storage. The
+    // specialization check needs the provider tables later in the module.
+    let allows_opaque: bool = erased || |types|::is_ordinary_record_storage_tag(shape_tag);
+    match field.field_type {
+        |fields|::FieldType::Erased { identity } -> allows_opaque && identity != 0 && (identity as u64) < identity_count,
+        |fields|::FieldType::ErasedScalar { identity, value } -> allows_opaque && identity != 0 && (identity as u64) < identity_count,
+        _ -> !erased && valid_runtime_type(field.field_type, shape_tag, type_ids)
+    }
+}
+
+// Match StructuralFieldType::atomic_cell_type. Only a plain unsigned
+// 128-bit integer qualifies for the compare-exchange-only exception.
+machine valid_runtime_type(
+    field_type: |fields|::FieldType,
+    shape_tag: u8,
     type_ids: @mutable [u64]
 ) -> bool {
     let allows_non_atomic: bool = shape_tag != |types|::TAG_ATOMIC_CELL;
@@ -315,8 +331,6 @@ machine valid_field_type(
             }
         },
         |fields|::FieldType::AtomicBoundedInteger { bounds } -> supported_integer(bounds.integer_type),
-        |fields|::FieldType::Erased { identity } -> allows_non_atomic && identity != 0 && (identity as u64) < identity_count,
-        |fields|::FieldType::ErasedScalar { identity, value } -> allows_non_atomic && identity != 0 && (identity as u64) < identity_count,
         |fields|::FieldType::Structural { type_id } -> allows_non_atomic && remember_type(type_ids, type_id),
         _ -> allows_non_atomic
     }
@@ -477,7 +491,7 @@ machine read_fields(
                 field.header.identity == 0 || (field.header.identity as u64) >= names.length || (field.header.declaration_identity as u64) >= names.length ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 names[field.header.identity as u64].start == list_start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                !valid_field_type(field.field_type, row.header.shape.shape_tag, names.length, type_ids) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !valid_field_type(@field, row.header.shape.shape_tag, names.length, type_ids) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     names[field.header.identity as u64].start = list_start;
                     reader.offset = field.end;

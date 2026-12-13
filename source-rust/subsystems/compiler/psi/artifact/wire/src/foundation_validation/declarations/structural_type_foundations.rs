@@ -76,26 +76,6 @@ pub(crate) fn validate_type_shape(
     )
 }
 
-fn check_field_identity_relevance(
-    field: &terminal_psi::StructuralFieldDeclaration,
-    erased_message: &'static str,
-) -> Result<(), CodecError> {
-    match field.field_type {
-        StructuralFieldType::Scalar(_)
-        | StructuralFieldType::Atomic(_)
-        | StructuralFieldType::AtomicBoundedInteger(_)
-        | StructuralFieldType::BoundedInteger(_)
-        | StructuralFieldType::RefinedScalar(_)
-        | StructuralFieldType::IeeeFloat(_)
-        | StructuralFieldType::Structural(_)
-            if field.relevance.is_erased() =>
-        {
-            malformed(erased_message)
-        }
-        _ => Ok(()),
-    }
-}
-
 pub(crate) fn validate_catalog_type_shape(
     module: &StructuralCatalog<'_>,
     declaration: &StructuralTypeDeclaration,
@@ -383,7 +363,10 @@ fn validate_field_decl(
         {
             malformed("provider-backed attachment specialization is incomplete")
         }
-        _ => check_field_identity_relevance(field, erased_msg),
+        // Erased fields retain a normalized type identity, even for byte sequences.
+        StructuralFieldType::Erased { .. } => Ok(()),
+        _ if field.relevance.is_erased() => malformed(erased_msg),
+        _ => Ok(()),
     }
 }
 
@@ -451,6 +434,43 @@ mod authored_storage_envelope_tests {
         StructuralFieldType, StructuralRecordStorage, StructuralTypeShape,
     };
 
+    fn erased_field(field_type: StructuralFieldType) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            relevance: BindingRelevance::Erased,
+            field_type,
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn byte_sequence_fields_require_runtime_relevance() {
+        use terminal_psi::{ByteSequenceCarrier, ByteSequencePredicateSet};
+
+        let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let catalog = super::StructuralCatalog::from(&module);
+        let carrier = ByteSequenceCarrier::BoundedOwned { capacity: 16 };
+        for field_type in [
+            StructuralFieldType::ByteSequence(carrier),
+            StructuralFieldType::PredicateByteSequence {
+                carrier,
+                predicates: ByteSequencePredicateSet::from_bits(1).unwrap(),
+            },
+        ] {
+            let mut field = erased_field(field_type);
+            let result = super::validate_field_decl(&catalog, &field, false, "unknown", "erased");
+            assert!(matches!(
+                result,
+                Err(super::CodecError::MalformedStructuralFoundation("erased"))
+            ));
+            field.relevance = BindingRelevance::Relevant;
+            super::validate_field_decl(&catalog, &field, false, "unknown", "erased").unwrap();
+        }
+    }
+
     #[test]
     fn erased_field_types_require_a_live_module_identity() {
         let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
@@ -458,18 +478,10 @@ mod authored_storage_envelope_tests {
         let catalog = super::StructuralCatalog::from(&module);
         for scalar in [None, Some(ScalarType::Boolean)] {
             for index in [2, 0, 3, u32::MAX] {
-                let field = StructuralFieldDeclaration {
-                    declaration_identity: Default::default(),
-                    inline_carrier: None,
-                    id: StructuralFieldId::new(1).unwrap(),
-                    identity: TerminalIdentityIndex(1),
-                    relevance: BindingRelevance::Erased,
-                    field_type: StructuralFieldType::Erased {
-                        type_identity: TerminalIdentityIndex(index),
-                        scalar,
-                    },
-                    storage: None,
-                };
+                let field = erased_field(StructuralFieldType::Erased {
+                    type_identity: TerminalIdentityIndex(index),
+                    scalar,
+                });
                 let result =
                     super::validate_field_decl(&catalog, &field, false, "unknown", "erased");
                 assert_eq!(result.is_ok(), index == 2, "{index} {scalar:?}: {result:?}");
