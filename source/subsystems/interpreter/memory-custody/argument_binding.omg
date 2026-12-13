@@ -312,6 +312,19 @@ public machine bind_boundary_scalar_arguments(
     }
 }
 
+machine forwards_lender_pair(
+    lender: @StructuralArgumentProvenance,
+    child: @StructuralArgumentProvenance,
+    lender_access: u8,
+    child_access: u8
+) -> bool {
+    lender.has_parameter && lender.parameter_access == lender_access && (lender_access != |af|::ACCESS_OWNED || lender.parameter_multiplicity == |af|::MULT_AFFINE)
+        && child.has_parameter && child.parameter_access != |af|::ACCESS_OWNED && child.parameter_multiplicity == |af|::MULT_UNRESTRICTED && access_covers(
+        child.parameter_access,
+        child_access
+    )
+}
+
 machine retains_directed_lender(
     lender_param: @StructuralParameterSpec,
     child_param: @StructuralParameterSpec,
@@ -327,10 +340,9 @@ machine retains_directed_lender(
         true -> false,
         false -> {
             let retained_mutable: bool = lender_param.access == |af|::ACCESS_MUTABLE_BORROW;
-            let mutable_lender_ok: bool = lender_param.access == |af|::ACCESS_MUTABLE_BORROW && lender_param.multiplicity == |af|::MULT_UNRESTRICTED
-                && lender_source.access == |af|::ACCESS_MUTABLE_BORROW && has_type_catalog && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW
-                && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED && |af|::path_starts_with(child_arg.path, lender_arg.path) && child_arg.path.len > lender_arg.path.len
-                && child_prov.suffix_has_non_view_segment && child_prov.suffix_stays_inline && lender_source.inline_storage_valid;
+            let mutable_lender_ok: bool = retained_mutable && lender_param.multiplicity == |af|::MULT_UNRESTRICTED && lender_source.access == |af|::ACCESS_MUTABLE_BORROW
+                && has_type_catalog && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED
+                && child_arg.path.len > lender_arg.path.len && child_prov.suffix_has_non_view_segment && child_prov.suffix_stays_inline && lender_source.inline_storage_valid;
             let owned_lender_ok: bool = lender_param.access == |af|::ACCESS_OWNED && lender_param.multiplicity == |af|::MULT_AFFINE && lender_source.access == |af|::ACCESS_OWNED;
             let shared_from_mutable: bool = lender_param.access == |af|::ACCESS_SHARED_BORROW && lender_source.access == |af|::ACCESS_SHARED_BORROW
                 && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED;
@@ -346,19 +358,13 @@ machine retains_directed_lender(
                     };
                     let shape_matches: bool = (retained_mutable || lender_source.path.len == 0u64) && |af|::path_starts_with(child_arg.path, lender_arg.path)
                         && child_source.access == child_param.access && access_covers(effective_lender_access, child_param.access);
-                    match shape_matches {
-                        false -> false,
-                        true -> {
-                            let resolved_reference: bool = child_prov.has_reference_projection && child_prov.reference_identity == child_arg.opaque_identity
-                                && |af|::path_eq(child_prov.reference_path, child_arg.path);
-                            let lender_forwarded: bool = lender_prov.has_parameter && lender_prov.parameter_access == effective_lender_access
-                                && (lender_prov.parameter_access != |af|::ACCESS_OWNED || lender_prov.parameter_multiplicity == |af|::MULT_AFFINE);
-                            let child_forwarded: bool = child_prov.has_parameter && child_prov.parameter_access != |af|::ACCESS_OWNED && child_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED
-                                && access_covers(child_prov.parameter_access, child_source.access);
-                            let forwarded_parameter: bool = lender_forwarded && child_forwarded;
-                            lender_source.place_id == child_source.place_id || resolved_reference || forwarded_parameter
-                        }
-                    }
+                    shape_matches && (lender_source.place_id == child_source.place_id || (child_prov.has_reference_projection && child_prov.reference_identity == child_arg.opaque_identity
+                        && |af|::path_eq(child_prov.reference_path, child_arg.path)) || forwards_lender_pair(
+                        lender_prov,
+                        child_prov,
+                        effective_lender_access,
+                        child_source.access
+                    ))
                 }
             }
         }

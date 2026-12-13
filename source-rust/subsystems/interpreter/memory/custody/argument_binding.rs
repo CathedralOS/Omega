@@ -146,7 +146,10 @@ impl crate::engine::execution::TerminalExecution<'_> {
                         &argument.path,
                         argument.access,
                     )?
-                    .map(|projection| StructuralRuntimePlace::from(&projection.value))
+                    .map(|projection| StructuralRuntimePlace {
+                        opaque_identity: projection.value.opaque_identity,
+                        path: projection.value.path,
+                    })
                 } else {
                     None
                 };
@@ -296,30 +299,39 @@ fn retains_source_lender(
             }
             _ => continue,
         };
-        if (!retained_mutable && !lender_source.path.is_empty())
-            || !arguments[child].path.starts_with(&arguments[lender].path)
+        if (!retained_mutable
+            && (!lender_source.path.is_empty()
+                || !arguments[child].path.starts_with(&arguments[lender].path)))
             || child_source.access != parameters[child].access
             || !crate::storage::reference::access_covers(lender_access, parameters[child].access)
         {
             continue;
         }
-        let resolved_reference = provenance
-            .get(child)
-            .and_then(|source| source.reference_projection.as_ref())
-            .is_some_and(|source| *source == StructuralRuntimePlace::from(&arguments[child]));
-        let forwarded_parameter = lender_parameter.is_some_and(|source| {
+        if lender_source.place == child_source.place {
+            return true;
+        }
+        let Some(child_provenance) = provenance.get(child) else {
+            continue;
+        };
+        if child_provenance
+            .reference_projection
+            .as_ref()
+            .is_some_and(|projection| {
+                projection.opaque_identity == arguments[child].opaque_identity
+                    && projection.path == arguments[child].path
+            })
+        {
+            return true;
+        }
+        if lender_parameter.is_some_and(|source| {
             source.access == lender_access
                 && (source.access != StructuralAccess::Owned
                     || source.multiplicity == StructuralMultiplicity::Affine)
-        }) && provenance
-            .get(child)
-            .and_then(|source| source.parameter)
-            .is_some_and(|source| {
-                source.access != StructuralAccess::Owned
-                    && source.multiplicity == StructuralMultiplicity::Unrestricted
-                    && crate::storage::reference::access_covers(source.access, child_source.access)
-            });
-        if lender_source.place == child_source.place || resolved_reference || forwarded_parameter {
+        }) && child_provenance.parameter.is_some_and(|source| {
+            source.access != StructuralAccess::Owned
+                && source.multiplicity == StructuralMultiplicity::Unrestricted
+                && crate::storage::reference::access_covers(source.access, child_source.access)
+        }) {
             return true;
         }
     }
