@@ -154,6 +154,7 @@ fn build_unit(
     optimization_unit::attach_verified_module_context(&mut seed, context.module())
         .map_err(AbstractInputError::MissingStructuralCatalogMachine)?;
     let seals = input.evidence_seals();
+    let machine_scope = input.evidence_machine_scope();
     let module = context.module();
     let mut validator = match context.authorization().artifact().encoded_evidence() {
         Some(encoded) if std::ptr::eq(seals, encoded.evidence().seals.as_slice()) => {
@@ -165,11 +166,18 @@ fn build_unit(
     let CheckedObligations {
         facts,
         index_orders,
-    } = source_checked_obligation_facts(&seed, module, seals, target, validator)?;
+    } = source_checked_obligation_facts(&seed, module, seals, machine_scope, target, validator)?;
     if std::env::var_os("OMEGA_PROOF_MEASUREMENTS").is_some() {
+        let scoped_seal_count = match machine_scope {
+            Some(scope) => seals
+                .iter()
+                .filter(|seal| scope.binary_search(&seal.machine).is_ok())
+                .count(),
+            None => seals.len(),
+        };
         eprint!(
             "{}",
-            product_obligation_census(context.module(), &facts, seals.len())
+            product_obligation_census(context.module(), &facts, scoped_seal_count)
         );
     }
     let unit = optimization_unit::attach_accepted_obligation_facts(seed, facts)?;
@@ -263,6 +271,7 @@ fn source_checked_obligation_facts(
     unit: &PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
+    machine_scope: Option<&[semantic_vocabulary::MachineId]>,
     target: target::NativeTarget,
     validator: terminal_codec::EvidenceSealValidator<'_, '_>,
 ) -> Result<CheckedObligations, AbstractInputError> {
@@ -633,10 +642,14 @@ fn source_checked_obligation_facts(
         facts.append(&mut chunk.facts);
         index_orders.append(&mut chunk.index_orders);
     }
-    if let Some(position) = attached
-        .iter()
-        .position(|used| !used.load(Ordering::Relaxed))
-    {
+    if let Some(position) = attached.iter().enumerate().find_map(|(position, used)| {
+        if used.load(Ordering::Relaxed) {
+            return None;
+        }
+        let in_scope =
+            machine_scope.is_none_or(|scope| scope.binary_search(&seals[position].machine).is_ok());
+        in_scope.then_some(position)
+    }) {
         let seal = &seals[position];
         return Err(AbstractInputError::UnattachedEvidenceSeal {
             machine: seal.machine,
@@ -859,7 +872,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
     .unwrap();
     let admit = |seals: &[terminal_codec::ObligationEvidenceSeal]| {
         let validator = terminal_codec::EvidenceSealValidator::new(&module, seals);
-        source_checked_obligation_facts(&unit, &module, seals, HOST(), validator)
+        source_checked_obligation_facts(&unit, &module, seals, None, HOST(), validator)
     };
     let companion = terminal_codec::EvidenceSeals {
         module: plan.psi,
@@ -883,6 +896,39 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
         }]
     );
     assert!(admit(&[]).unwrap().index_orders.is_empty());
+
+    // Scoped shared evidence ignores dormant seals outside the lowered machine
+    // scope while still rejecting any unattached seal inside the scope.
+    let dormant_machine = semantic_vocabulary::MachineId::new(99).unwrap();
+    let mut dormant_seal = seal.clone();
+    dormant_seal.machine = dormant_machine;
+    let scoped_seals = vec![seal.clone(), dormant_seal];
+    let scoped_validator = terminal_codec::EvidenceSealValidator::new(&module, &scoped_seals);
+    assert!(
+        source_checked_obligation_facts(
+            &unit,
+            &module,
+            &scoped_seals,
+            Some(&[machine()]),
+            HOST(),
+            scoped_validator,
+        )
+        .is_ok()
+    );
+    let unattached_in_scope_validator =
+        terminal_codec::EvidenceSealValidator::new(&module, &scoped_seals);
+    assert!(matches!(
+        source_checked_obligation_facts(
+            &unit,
+            &module,
+            &scoped_seals,
+            Some(&[machine(), dormant_machine]),
+            HOST(),
+            unattached_in_scope_validator,
+        ),
+        Err(AbstractInputError::UnattachedEvidenceSeal { machine, .. })
+            if machine == dormant_machine
+    ));
 
     let mut stale = seal;
     stale.goal = Proposition::LessThan(

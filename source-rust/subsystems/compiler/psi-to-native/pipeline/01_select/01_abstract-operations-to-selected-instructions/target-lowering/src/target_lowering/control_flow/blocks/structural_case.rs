@@ -329,21 +329,17 @@ pub(crate) fn lower(
             if case.structural_bindings.is_empty() && case.cleanup_actions.is_empty() {
                 reference_exits.push(live.reference_edge_exit(case.target));
             } else {
-                let mut edge_live = live.clone();
-                super::transfers::re_home_bound_references(
-                    function,
-                    structural_types,
-                    &case.structural_bindings,
-                    &target.structural_parameters,
-                    &mut edge_live,
-                )?;
-                plain_home_cleanup(
-                    function,
-                    &mut edge_live,
-                    structural_types,
-                    &case.cleanup_actions,
-                )?;
-                reference_exits.push(edge_live.reference_edge_exit(case.target));
+                let ((), exit) = live.with_edge_scope(case.target, |edge_live| {
+                    super::transfers::re_home_bound_references(
+                        function,
+                        structural_types,
+                        &case.structural_bindings,
+                        &target.structural_parameters,
+                        edge_live,
+                    )?;
+                    plain_home_cleanup(function, edge_live, structural_types, &case.cleanup_actions)
+                })?;
+                reference_exits.push(exit);
             }
         }
         let mut payloads = Vec::with_capacity(case.payloads.len());

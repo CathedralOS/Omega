@@ -148,14 +148,36 @@ impl<'request> NativeScopePreparation<'request> {
                 &full_machines
             }
         };
-        let evidence = evidence
-            .map(|evidence| {
-                evidence.project_for_machines(artifact.view().identity(), module, machines)
-            })
-            .transpose()
-            .map_err(|error| {
+        // Validate the complete bundle (including dormant machines' seals) before
+        // sharing the original Arc with the lowered machine scope, avoiding both
+        // deep-cloning retained seals here and re-hashing them in Stage 04.
+        let scoped_evidence = if let Some(encoded) = evidence {
+            if encoded.evidence().module != artifact.view().identity() {
+                return Err(ArtifactLoweringError::TargetContext(format!(
+                    "native operation evidence: {}",
+                    terminal_codec::EvidenceSealValidationError::ModuleIdentityMismatch
+                )));
+            }
+            encoded.validator(module).validate_all().map_err(|error| {
                 ArtifactLoweringError::TargetContext(format!("native operation evidence: {error}"))
             })?;
+            for &machine in machines {
+                if module.machine(machine).is_none() {
+                    return Err(ArtifactLoweringError::TargetContext(format!(
+                        "native operation evidence: {}",
+                        terminal_codec::EvidenceSealValidationError::UnknownSelectedMachine(
+                            machine
+                        )
+                    )));
+                }
+            }
+            Some((
+                std::sync::Arc::clone(encoded.evidence()),
+                scope.map(|_| machines.to_vec()),
+            ))
+        } else {
+            None
+        };
         let scalar_applications = selection
             .scalar_applications
             .as_ref()
@@ -235,8 +257,14 @@ impl<'request> NativeScopePreparation<'request> {
             access_view_establishments,
             private_entry_ram: Vec::new(),
         };
-        if let Some(evidence) = evidence {
-            input.attach_shared_evidence(evidence).map_err(|error| {
+        if let Some((evidence, selected_machines)) = scoped_evidence {
+            let attach_result = match selected_machines {
+                Some(selected_machines) => {
+                    input.attach_scoped_shared_evidence(evidence, selected_machines)
+                }
+                None => input.attach_shared_evidence(evidence),
+            };
+            attach_result.map_err(|error| {
                 ArtifactLoweringError::TargetContext(format!("native operation evidence: {error}"))
             })?;
         }
@@ -434,6 +462,19 @@ impl VerifiedNativeArtifactInput {
         }
         self.optimization_input
             .retain_shared_evidence_seals(evidence);
+        Ok(())
+    }
+
+    pub(crate) fn attach_scoped_shared_evidence(
+        &mut self,
+        evidence: std::sync::Arc<terminal_codec::EvidenceSeals>,
+        machines: Vec<semantic_vocabulary::MachineId>,
+    ) -> Result<(), &'static str> {
+        if self.optimization_input.plan().psi != evidence.module {
+            return Err("the evidence seals name a different module than the one lowered");
+        }
+        self.optimization_input
+            .retain_scoped_shared_evidence_seals(evidence, machines);
         Ok(())
     }
 

@@ -877,9 +877,9 @@ pub(crate) fn lower_terminator(
                         live.reference_edge_exit(when_true.target),
                     )
                 } else {
-                    let mut true_exit = live.clone();
-                    let lowered = successor(&mut true_exit, when_true)?;
-                    (lowered, true_exit.reference_edge_exit(when_true.target))
+                    live.with_edge_scope(when_true.target, |edge_live| {
+                        successor(edge_live, when_true)
+                    })?
                 };
                 let (lowered_false, false_edge_exit) = if false_is_trivial {
                     (
@@ -887,9 +887,9 @@ pub(crate) fn lower_terminator(
                         live.reference_edge_exit(when_false.target),
                     )
                 } else {
-                    let mut false_exit = live.clone();
-                    let lowered = successor(&mut false_exit, when_false)?;
-                    (lowered, false_exit.reference_edge_exit(when_false.target))
+                    live.with_edge_scope(when_false.target, |edge_live| {
+                        successor(edge_live, when_false)
+                    })?
                 };
                 live.finish_reference_edges(vec![true_edge_exit, false_edge_exit]);
                 (lowered_true, lowered_false)

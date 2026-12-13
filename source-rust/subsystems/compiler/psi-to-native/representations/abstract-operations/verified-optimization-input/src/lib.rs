@@ -67,6 +67,13 @@ pub enum ObligationEvidence {
     /// Shared validated seal bundle for the exact authorized module, avoiding
     /// deep-cloning every seal when all seals fall inside the lowered scope.
     RetainedShared(std::sync::Arc<terminal_codec::EvidenceSeals>),
+    /// Shared validated seal bundle for the exact authorized module together
+    /// with the sorted, deduplicated machine scope lowered for this native
+    /// root, avoiding deep-cloning seals when dormant machines carry seals.
+    RetainedSharedScoped {
+        evidence: std::sync::Arc<terminal_codec::EvidenceSeals>,
+        machines: Vec<semantic_vocabulary::MachineId>,
+    },
 }
 
 struct FlatUniqueMachines {
@@ -437,6 +444,23 @@ impl VerifiedPsiOptimizationInput {
         self.evidence = ObligationEvidence::RetainedShared(evidence);
     }
 
+    /// Attaches a shared seal bundle produced beside this exact in-memory
+    /// module together with the lowered machine scope so consumers validate
+    /// unattached seals within that scope without deep-cloning retained seals.
+    pub fn retain_scoped_shared_evidence_seals(
+        &mut self,
+        evidence: std::sync::Arc<terminal_codec::EvidenceSeals>,
+        mut machines: Vec<semantic_vocabulary::MachineId>,
+    ) {
+        if machines.len() > 1 {
+            if !machines.is_sorted() {
+                machines.sort_unstable();
+            }
+            machines.dedup();
+        }
+        self.evidence = ObligationEvidence::RetainedSharedScoped { evidence, machines };
+    }
+
     pub fn into_plan(self) -> AbstractOperationPlan {
         self.plan
     }
@@ -451,7 +475,19 @@ impl VerifiedPsiOptimizationInput {
         match &self.evidence {
             ObligationEvidence::NoSeals => &[],
             ObligationEvidence::Retained(seals) => seals,
-            ObligationEvidence::RetainedShared(evidence) => &evidence.seals,
+            ObligationEvidence::RetainedShared(evidence)
+            | ObligationEvidence::RetainedSharedScoped { evidence, .. } => &evidence.seals,
+        }
+    }
+
+    /// Sorted, deduplicated machine scope when `evidence_seals` shares the full
+    /// module's validated bundle while lowering only a selected subset of machines.
+    pub fn evidence_machine_scope(&self) -> Option<&[semantic_vocabulary::MachineId]> {
+        match &self.evidence {
+            ObligationEvidence::RetainedSharedScoped { machines, .. } => Some(machines.as_slice()),
+            ObligationEvidence::NoSeals
+            | ObligationEvidence::Retained(_)
+            | ObligationEvidence::RetainedShared(_) => None,
         }
     }
 
