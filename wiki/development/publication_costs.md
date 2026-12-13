@@ -120,3 +120,61 @@ qualification checks. The byte checks alone saw 49,207,042 structural
 declaration entries in aggregate. That path spent 17.13 worker-seconds,
 separate from the two main structural qualification windows. Its
 allocation volume warrants attention but it cannot explain the 699 s.
+
+## Reducing repeated structural work
+
+Two complete runs on the pinned compiler input above reduced publication
+from 1,825.16 to 1,636.58 s. Peak RSS rose 75 MiB. The reports matched
+byte for byte. These single runs compare the same profiled development
+build command at `5b3a0f08b73` and `d191e39ffe3` before rebasing the
+patches. They do not isolate each patch's effect. Use a 2,650 s timeout,
+fresh Omega cache and no allocator statistics for each variant.
+
+| Scope | Earlier | Changed |
+| --- | ---: | ---: |
+| Planning, s | 31.45 | 39.11 |
+| Resolution, s | 42.49 | 55.35 |
+| Lowering, s | 231.80 | 197.16 |
+| Checking, s | 1,490.33 | 1,327.92 |
+| Two main structural checks, s | 659.05 | 566.27 |
+| Two main discharge completions, s | 516.90 | 477.94 |
+| Final Product publication, s | 16.00 | 11.96 |
+| Inspection, ms | 329 | 278 |
+| Whole command, s | 1,865.76 | 1,685.43 |
+| Process user + system CPU, s | 6,512.65 | 5,635.59 |
+| Peak RSS, MiB | 13,608 | 13,683 |
+
+GNU gprofng sampled caller lookup at 51% of inclusive CPU time during
+235 s of the first structural check. Rebuilding descriptor histories
+accounted for much of that time. Permission checking now retains completed
+top-level histories after a repeated visit, up to 65,536 flow positions
+per validation. A position can own multiple records. This bound does
+not cap bytes. Reuse requires the same rows, type table and summary owner.
+The receiving analysis checks callee availability and remaining depth
+before accepting the history. Entry and permission decisions stay local.
+The two checks still perform 833,980 searches and 826,975 verifications
+in the main window in both runs.
+
+The liveness walk now indexes the first location at each position
+directly on ordinary graphs. Other locations and oversized graphs retain
+sparse lookup. Results on the math kernel were mixed. Emitting Psi took
+204.68 s before and 234.40 s after. A reverse-order pair under the same
+20 ms sampling interval took 196.84 s after and 198.16 s before. The four
+Psi files matched. Do not infer a kernel elapsed-time win from the profile.
+
+The byte check still validates declarations and edges but builds the type
+index only on a matching transfer. Its accumulated time fell from 18.98
+to 0.44 worker-seconds on the compiler. Run the isolated scaling probe
+with `mbx test -p terminal-semantics --lib byte_check -- --include-ignored --nocapture --test-threads=1`.
+At 4,096 types, 2,048 no-change calls previously initialized 7 GiB of
+logical slot payload on this host (eight 112-byte cells per declaration
+per call). The probe now constructs none of those indexes. This measures
+avoided initialization, separate from peak resident memory.
+
+On Squalr CLI `a69cc151fd49`, using the same source analysis command with
+the CLI build root, publication took 81.34 and 75.73 s. Inspection took
+47 and 50 ms. Both binary reports matched. Separate `--emit-psi` commands
+took 107.36 and 103.73 s and produced identical Psi with 77,652 kernel
+verifications each. The remaining time in checking warrants profiling
+the individual obligations. Similar block counts in a recursive component
+do not prove its different entries have interchangeable assumptions.
