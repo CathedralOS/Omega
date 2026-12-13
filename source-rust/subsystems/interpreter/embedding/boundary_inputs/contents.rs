@@ -21,6 +21,23 @@ fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> boo
     1 + entries[1..last_index].partition_point(predicate)
 }
 
+// The validated paths are in index order. A missing index leaves the
+// cursor in place. After the first match, the partition's first probe
+// handles a singleton without searching the remaining sequence.
+fn take_sequence_element<'a>(
+    remaining: &mut &'a [TerminalBoundaryStorageValue],
+    prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+) -> &'a [TerminalBoundaryStorageValue] {
+    let belongs = |value: &TerminalBoundaryStorageValue| value.path.starts_with(prefix);
+    let count = match remaining.split_first() {
+        Some((first, tail)) if belongs(first) => 1 + partition_point_sorted(tail, belongs),
+        _ => 0,
+    };
+    let (group, tail) = remaining.split_at(count);
+    *remaining = tail;
+    group
+}
+
 // Keep declaration order for deferred staging. Materialize references only
 // when a traversal needs a different order.
 fn in_path_order<'a>(
@@ -508,34 +525,19 @@ impl TerminalExecution<'_> {
             return Err(malformed()
                 .in_argument_preparation("sequence contents have no complete immutable roster"));
         }
-        let mut value_cursor = 0usize;
+        let mut remaining = values;
         let elements = ImmutableStructuralSequence::from_values(
             length,
             (0..length).map(|index| {
                 let index = u64::try_from(index).map_err(|_| malformed())?;
                 let prefix = [Path::FixedIndex(index)];
-                let start = value_cursor
-                    + partition_point_sorted(&values[value_cursor..], |value| {
-                        value.path.as_slice() < prefix.as_slice()
-                    });
-                let end = start
-                    + partition_point_sorted(&values[start..], |value| {
-                        value.path.starts_with(&prefix)
-                    });
-                value_cursor = end;
+                let group = take_sequence_element(&mut remaining, &prefix);
                 let child = crate::TerminalStructuralValue::minted(
                     self.local_structural_identities.allocate_staged(cursor)?,
                     element,
                     Vec::new(),
                 );
-                self.stage_structural_contents(
-                    origin,
-                    &child,
-                    &values[start..end],
-                    &prefix,
-                    staged,
-                    cursor,
-                )?;
+                self.stage_structural_contents(origin, &child, group, &prefix, staged, cursor)?;
                 Ok(child)
             }),
             self.account.as_ref(),
@@ -645,6 +647,34 @@ mod tests {
         StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
         TerminalIdentityIndex,
     };
+
+    #[test]
+    fn sequence_element_groups_preserve_gaps_and_nested_paths() {
+        let widths = [0, 1, 0, 2, 3, 4, 7, 8, 9, 33, 0];
+        let mut values = Vec::new();
+        for (index, width) in widths.into_iter().enumerate() {
+            for field in 0..width {
+                values.push(TerminalBoundaryStorageValue {
+                    path: vec![
+                        Path::FixedIndex(index as u64),
+                        Path::FixedIndex(field as u64),
+                    ],
+                    contents: TerminalStorageContents::Scalar {
+                        value: crate::TerminalScalarValue::Boolean(true),
+                        stored_scalar: semantic_vocabulary::ScalarType::Boolean,
+                    },
+                });
+            }
+        }
+        let mut remaining = values.as_slice();
+        for (index, width) in widths.into_iter().enumerate() {
+            let prefix = [Path::FixedIndex(index as u64)];
+            let group = take_sequence_element(&mut remaining, &prefix);
+            assert_eq!(group.len(), width);
+            assert!(group.iter().all(|value| value.path.starts_with(&prefix)));
+        }
+        assert!(remaining.is_empty());
+    }
 
     #[test]
     fn ordered_contents_leaves_skip_array_descriptors_and_sort_only_visible_paths() {
