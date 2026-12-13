@@ -1525,6 +1525,11 @@ runtime. A transfer to another machine with an outstanding exit proof
 still reports incomplete.
 [Transition checking](checking/transition_blocks.epsilon)
 
+A bare call such as `next(x)` transfers control when it fills the entire
+arm. In `value() % 43` and `value(x) as u64`, the call produces an operand.
+The parser keeps the call's arguments and acknowledgements and continues
+the result expression at the operator. [Result cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_blocks)
+
 A transition arm can call a Unit machine before yielding its result. A call
 such as `reset(kernel);` resolves its target, checks arguments and effects,
 and executes only when its arm runs. A call can invalidate a guard over

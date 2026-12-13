@@ -157,8 +157,48 @@ machine Main::check_streaming_ceilings(@mutable self) {
     }
 }
 
+// A call only transfers directly when it occupies the entire arm.
+machine Main::check_arm_calls(@mutable self) {
+    self.parser.parse_view("machine f()->u64 { transition true { true -> value(42) /* end */ as u64, _ -> value(1) } }");
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> results()
+        _ -> self.console.exit_process(30)
+    }
+    machine results() {
+        assert self.parser.transition_statement_count == 2;
+        assert self.parser.cast_expression_count == 1;
+        assert self.parser.call_expression_count == 1;
+        assert self.parser.call_expressions[0].argument_count == 1;
+        transition self.parser.transition_statements[0].target_kind {
+            OmegaTransitionTargetKind::Result -> terminal()
+            _ -> self.console.exit_process(31)
+        }
+    }
+    machine terminal() {
+        assert self.parser.transition_statements[1].argument_count == 1;
+        transition self.parser.transition_statements[1].target_kind {
+            OmegaTransitionTargetKind::Machine -> nested()
+            _ -> self.console.exit_process(32)
+        }
+    }
+    machine nested() {
+        self.parser.parse_view("machine f()->u8 { transition { _ -> value(value(41)) + 1 } }");
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> calls()
+            _ -> self.console.exit_process(33)
+        }
+    }
+    machine calls() {
+        assert self.parser.call_expression_count == 2;
+        assert self.parser.call_argument_count == 2;
+        assert self.parser.call_expressions[0].first_argument == 0;
+        assert self.parser.call_expressions[1].first_argument == 1;
+    }
+}
+
 machine Main::main(@mutable self) {
     self.check_real_product_units();
     self.check_streaming_ceilings();
+    self.check_arm_calls();
     self.console.write_byte(80);
 }
