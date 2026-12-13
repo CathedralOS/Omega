@@ -1,0 +1,9 @@
+data Cell { value: bool; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = get();
+    transition cell.value { true -> 42, _ -> 7 }
+}
+
+machine get() -> bool { true }

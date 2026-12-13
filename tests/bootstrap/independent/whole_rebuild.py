@@ -153,6 +153,7 @@ CONSTRUCTION_REFUSALS = {
     "boolean_arguments": 249,
     "boolean_operands": 249,
     "scalar_dispatch": 249,
+    "scalar_fields": 249,
     "byte_literals": 249,
     "word_immediates": 249,
     "word_literal_overflow": 246,

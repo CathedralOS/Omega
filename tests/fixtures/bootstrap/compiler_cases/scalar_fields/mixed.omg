@@ -1,0 +1,9 @@
+data Cell { flag: bool; value: u8; wide: u64; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.flag = true;
+    cell.value = 42;
+    cell.wide = cell.value as u64;
+    transition { cell.flag && cell.wide == 42 -> cell.value, _ -> 7 }
+}

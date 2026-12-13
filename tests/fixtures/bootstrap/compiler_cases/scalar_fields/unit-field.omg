@@ -1,0 +1,9 @@
+data Cell { value: u8; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = empty();
+    42
+}
+
+machine empty() {}

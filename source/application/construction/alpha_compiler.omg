@@ -867,6 +867,17 @@ machine operand_exclusive(
     compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE_RECORD
 }
 
+machine scalar_read_kind(
+    slot: u64
+) -> u64 {
+    transition {
+        slot == |acor|::BYTE_SLOT -> |acor|::EXPR_BYTE,
+        slot == |acor|::BOOL_SLOT -> |acor|::EXPR_BOOL,
+        slot == |acor|::NONBYTE_SLOT -> |acor|::EXPR_NONBYTE,
+        _ -> 0
+    }
+}
+
 machine expr_var_access(
     st: @mutable |acor|::CompilerState,
     base: u64,
@@ -881,22 +892,12 @@ machine expr_var_access(
     let dtype: u64 = st.v_dtype[vi];
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
     |acor|::check_record_read(st, vi);
-    set_operand(st, dtype, exclusive);
-    match kind == |acor|::BYTE_SLOT {
-        true -> {
-            st.last_expr_kind = |acor|::EXPR_INTEGER;
-        },
-        _ -> {}
-    };
-    match kind == |acor|::BOOL_SLOT || kind == |acor|::NONBYTE_SLOT {
-        true -> {
-            let expression_kind: u64 = match kind == |acor|::BOOL_SLOT {
-                true -> |acor|::EXPR_BOOL,
-                _ -> |acor|::EXPR_NONBYTE
-            };
-            st.last_expr_kind = expression_kind;
-        },
-        _ -> {}
+    let scalar: u64 = scalar_read_kind(kind);
+    match scalar == 0 {
+        true -> set_operand(st, dtype, exclusive),
+        _ -> {
+            st.last_expr_kind = scalar;
+        }
     };
     transition {
         // An owned record occupies its frame slot. A reader needs the
@@ -1067,9 +1068,9 @@ machine expr_field_ok(
 {
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
-    transition fkind == 0 {
-        true -> expr_field_scalar(st, base, var_off, var_kind, foff, fuel),
-        _ -> expr_field_index(st, base, var_off, var_kind, foff, fkind, fuel)
+    transition fkind == 1 || fkind == 2 {
+        true -> expr_field_index(st, base, var_off, var_kind, foff, fkind, fuel),
+        _ -> expr_field_scalar(st, base, var_off, var_kind, foff, fkind, fuel)
     }
 }
 
@@ -1079,6 +1080,7 @@ machine expr_field_scalar(
     var_off: u64,
     var_kind: u64,
     foff: u64,
+    fkind: u64,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
@@ -1087,7 +1089,7 @@ machine expr_field_scalar(
     |acor|::emit_struct_base(st, 1, var_off, var_kind);
     |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
-    st.last_expr_kind = 0;
+    st.last_expr_kind = scalar_read_kind(fkind);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1140,7 +1142,7 @@ machine expr_have_val_go(
         true -> check_record_operand(st, base),
         _ -> {}
     };
-    |acor|::compile_cast_tail(st);
+    |acor|::compile_cast_tail(st, base);
     let bop: u64 = |acor|::tok_to_binop(st.tok_kind);
     transition bop != 0 {
         true -> expr_push_binop(st, base, bop, fuel),
@@ -1463,8 +1465,9 @@ machine argument_shape(
 ) -> u64 {
     transition {
         kind == |acor|::EXPR_BOOL -> |acor|::BOOLEAN_SCALAR,
-        kind == |acor|::EXPR_NONBYTE || |acor|::outside_byte(kind) -> |acor|::WIDE_INTEGER,
-        kind == |acor|::EXPR_INTEGER || kind == |acor|::EXPR_POSITIVE_BYTE -> |acor|::INTEGER_ARGUMENT,
+        kind == |acor|::EXPR_BYTE -> |acor|::BYTE_PARAMETER,
+        kind == |acor|::EXPR_NONBYTE || kind == |acor|::EXPR_REQUIRES_WIDE -> |acor|::WIDE_INTEGER,
+        kind == |acor|::EXPR_INTEGER || kind == |acor|::EXPR_LITERAL_ZERO -> |acor|::INTEGER_ARGUMENT,
         _ -> record
     }
 }
@@ -2293,13 +2296,14 @@ machine compile_field_assign_ok(
 {
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
-    match fkind == 0 {
+    match fkind != 1 && fkind != 2 {
         true -> {
             match st.tok_kind == |acor|::TK_EQ {
                 true -> {
                     require_write(st, writable);
                     |acor|::next_tok(st);
                     compile_expr(st);
+                    |acor|::check_scalar_value(st, fkind);
                     |acor|::expect(st, |acor|::TK_SEMI);
                     |acor|::emit_struct_base(st, 1, var_off, var_kind);
                     |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
@@ -2309,7 +2313,7 @@ machine compile_field_assign_ok(
                     |acor|::emit_struct_base(st, 1, var_off, var_kind);
                     |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
                     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
-                    st.last_expr_kind = 0;
+                    st.last_expr_kind = scalar_read_kind(fkind);
                     let base: u64 = st.op_sp;
                     expr_have_val(st, base, EXPR_FUEL);
                     match st.tok_kind == |acor|::TK_SEMI {
@@ -2742,20 +2746,15 @@ machine add_integer_const(
         negative && !signed && magnitude != 0 -> |acor|::set_err(st, |acor|::ERR_TYPING),
         narrow && magnitude != |acor|::normalized_limb(magnitude) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         signed && (magnitude > 2147483648 || (!negative && magnitude == 2147483648)) -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        byte && |acor|::outside_byte(range) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        byte && range == |acor|::EXPR_REQUIRES_WIDE -> |acor|::set_err(st, |acor|::ERR_TYPING),
         negative && magnitude != 0 -> {
             let zero: u64 = 0;
             let value: u64 = ((zero as + |numeric_policy|::Wrapping) - magnitude) as - |numeric_policy|::Wrapping;
-            let tag: u8 = match range == |acor|::EXPR_LARGE_INTEGER {
-                true -> |acor|::EXPR_LARGE_INTEGER as u8,
-                _ -> |acor|::EXPR_NEGATIVE_BYTE as u8
-            };
-            |acor|::add_const(st, s, l, value, tag);
+            |acor|::add_const(st, s, l, value, |acor|::EXPR_REQUIRES_WIDE as u8);
         },
-        range == |acor|::EXPR_LARGE_INTEGER -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_LARGE_INTEGER as u8),
+        range == |acor|::EXPR_REQUIRES_WIDE -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_REQUIRES_WIDE as u8),
         !byte -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_NONBYTE as u8),
-        magnitude == 0 -> |acor|::add_const(st, s, l, 0, |acor|::EXPR_INTEGER as u8),
-        _ -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_POSITIVE_BYTE as u8)
+        _ -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_BYTE as u8)
     }
 }
 
@@ -2798,6 +2797,17 @@ machine parse_data_fields(
     }
 }
 
+machine field_kind(
+    kind: u64
+) -> u64 {
+    transition {
+        kind == 3 -> 1,
+        kind == 4 -> 2,
+        scalar_read_kind(kind) != 0 -> kind,
+        _ -> 0
+    }
+}
+
 machine parse_data_field_one(
     st: @mutable |acor|::CompilerState,
     fuel: u64
@@ -2813,21 +2823,7 @@ machine parse_data_field_one(
     let tkind: u64 = encoded / 1000000;
     let size: u64 = encoded % 1000000;
     |acor|::expect(st, |acor|::TK_SEMI);
-    match tkind == 3 {
-        true -> {
-            |acor|::add_field(st, s, l, 1, size);
-        },
-        _ -> {
-            match tkind == 4 {
-                true -> {
-                    |acor|::add_field(st, s, l, 2, size);
-                },
-                _ -> {
-                    |acor|::add_field(st, s, l, 0, size);
-                }
-            };
-        }
-    };
+    |acor|::add_field(st, s, l, field_kind(tkind), size);
     transition {
         _ -> parse_data_fields(st, fuel - 1)
     }

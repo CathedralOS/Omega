@@ -39,13 +39,14 @@ public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
 public const EXPR_IMPLICIT_RECORD: u64 = 5;
 public const EXPR_CALL: u64 = 6;
 public const EXPR_NONBYTE: u64 = 7;
-// Preserve a nonzero literal's sign until the expression has a destination.
-public const EXPR_POSITIVE_BYTE: u64 = 8;
-public const EXPR_NEGATIVE_BYTE: u64 = 9;
-public const EXPR_LARGE_INTEGER: u64 = 10;
-// Keep integers distinguishable from an unknown expression even when
-// no sign or width information is available. This includes zero.
-public const EXPR_INTEGER: u64 = 11;
+// Only a literal zero can be negated directly in a byte context.
+// A second negation is an operation on a value, not a signed literal.
+public const EXPR_LITERAL_ZERO: u64 = 8;
+public const EXPR_REQUIRES_WIDE: u64 = 9;
+// Untyped integers can still take their width from the destination.
+public const EXPR_INTEGER: u64 = 10;
+// A declared byte cannot fill a wider slot without an explicit cast.
+public const EXPR_BYTE: u64 = 11;
 
 // Named scalar slots occupy eight bytes. Retain their type for byte uses and Boolean casts.
 public const BYTE_SLOT: u64 = 5;
@@ -186,6 +187,8 @@ public data CompilerState {
     f_start: [u64; 128];
     f_len: [u64; 128];
     f_off: [u64; 128];
+    // 1 and 2 describe indexed byte and word storage. Scalar fields
+    // use the same slot tags as locals. Zero is unclassified.
     f_kind: [u64; 128];
     f_owner: [u64; 128];
     f_count: u64;
@@ -1054,27 +1057,19 @@ public machine integer_kind(
 ) -> u64 {
     // Normalize Alpha's signed remainder before comparing with the word.
     transition {
-        value == 0 -> EXPR_INTEGER,
-        value == (value % 256 + 256) % 256 -> EXPR_POSITIVE_BYTE,
-        _ -> EXPR_LARGE_INTEGER
+        value == 0 -> EXPR_LITERAL_ZERO,
+        value == (value % 256 + 256) % 256 -> EXPR_INTEGER,
+        _ -> EXPR_REQUIRES_WIDE
     }
 }
 
 machine negated_kind(
     kind: u64
 ) -> u64 {
-    transition {
-        kind == EXPR_POSITIVE_BYTE -> EXPR_NEGATIVE_BYTE,
-        kind == EXPR_NEGATIVE_BYTE -> EXPR_POSITIVE_BYTE,
-        kind == EXPR_LARGE_INTEGER -> EXPR_LARGE_INTEGER,
-        _ -> EXPR_INTEGER
+    transition kind == EXPR_LITERAL_ZERO {
+        true -> EXPR_INTEGER,
+        _ -> EXPR_REQUIRES_WIDE
     }
-}
-
-public machine outside_byte(
-    kind: u64
-) -> bool {
-    kind == EXPR_NEGATIVE_BYTE || kind == EXPR_LARGE_INTEGER
 }
 
 machine lex_str(
@@ -2597,6 +2592,10 @@ machine apply_top_op_ok(
     };
     match k == OPK_NEG {
         true -> {
+            match st.last_expr_kind == EXPR_BYTE || st.last_expr_kind == EXPR_BOOL {
+                true -> set_err(st, ERR_TYPING),
+                _ -> {}
+            };
             emit_imm(st, 1, 0);
             emit_rr(st, OP_SUB, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
@@ -2803,7 +2802,7 @@ const INTEGER_RESULT: u8 = 7;
 machine incompatible_byte(
     kind: u64
 ) -> bool {
-    kind == EXPR_BOOL || kind == EXPR_NONBYTE || outside_byte(kind)
+    kind == EXPR_BOOL || kind == EXPR_NONBYTE || kind == EXPR_REQUIRES_WIDE
 }
 
 // A call may precede its signature. Other known operands can be
@@ -2821,7 +2820,7 @@ public machine check_scalar_value(
             constrain_result(st, callee, required);
         },
         slot == BYTE_SLOT && incompatible_byte(kind) -> set_err(st, ERR_TYPING),
-        slot == NONBYTE_SLOT && kind == EXPR_BOOL -> set_err(st, ERR_TYPING),
+        slot == NONBYTE_SLOT && (kind == EXPR_BOOL || kind == EXPR_BYTE) -> set_err(st, ERR_TYPING),
         slot == BOOL_SLOT && kind != 0 && kind != EXPR_BOOL -> set_err(st, ERR_TYPING),
         _ -> {}
     }
@@ -2878,12 +2877,18 @@ public machine constrain_result(
 }
 
 public machine compile_cast_tail(
-    st: @mutable CompilerState
+    st: @mutable CompilerState,
+    base: u64
 ) {
     let p: u64 = st.pos;
     let end: u64 = st.src_end;
-    match p <= end {
-        true -> walk(st, p, end),
+    match p <= end && tok_is2(st, 97, 115) {
+        true -> {
+            // Finish the prefix before assigning the cast's type. In
+            // -0 as u8 the negation acts on a literal, not a typed byte.
+            reduce_ops(st, base, op_prec(OPK_NEG));
+            walk(st, p, end);
+        },
         _ -> {}
     };
 
@@ -2956,18 +2961,13 @@ machine compile_cast_step(
             next_tok(st);
             match is_u8 {
                 true -> {
-                    match outside_byte(st.last_expr_kind) {
+                    match st.last_expr_kind == EXPR_REQUIRES_WIDE {
                         true -> set_err(st, ERR_TYPING),
                         _ -> {}
                     };
                     emit_imm(st, 1, 256);
                     emit_rr(st, OP_MOD, 0, 1);
-                    match st.last_expr_kind != EXPR_POSITIVE_BYTE {
-                        true -> {
-                            st.last_expr_kind = EXPR_INTEGER;
-                        },
-                        _ -> {}
-                    };
+                    st.last_expr_kind = EXPR_BYTE;
                 },
                 _ -> {
                     let result: u64 = match boolean {
