@@ -788,3 +788,71 @@ public machine test_projected_callable_origin_worklist_and_backward_liveness()
     assert_true(visited_stamp[3u64] == 1u32);
     assert_true(visited_stamp[4u64] == 1u32);
 }
+
+// 6. O(N + M) sorted origin-set union merge fast paths and interleaved deduplication.
+public machine test_sorted_origin_set_union_merge()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let empty_set: [u32; 1] = [0u32];
+    let dst_initial: [u32; 3] = [2u32, 6u32, 10u32];
+    let subset_src: [u32; 2] = [2u32, 10u32];
+    let tail_src: [u32; 2] = [20u32, 30u32];
+    let interleaved_src: [u32; 6] = [1u32, 4u32, 6u32, 7u32, 10u32, 40u32];
+    mutable output: [u32; 12] = [
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32,
+        99u32
+    ];
+
+    // Empty source returns unchanged without writing output.
+    let r_empty: |pc|::SortedOriginMergeResult = |pc|::merge_sorted_origin_sets(3u64, @dst_initial[..], 0u64, @empty_set[..], @mutable output[..]);
+    assert_true(!r_empty.changed);
+    assert_true(r_empty.merged_count == 3u64);
+    assert_true(output[0u64] == 99u32);
+
+    // Proper subset returns unchanged without writing output.
+    let r_subset: |pc|::SortedOriginMergeResult = |pc|::merge_sorted_origin_sets(3u64, @dst_initial[..], 2u64, @subset_src[..], @mutable output[..]);
+    assert_true(!r_subset.changed);
+    assert_true(r_subset.merged_count == 3u64);
+    assert_true(output[0u64] == 99u32);
+
+    // Empty destination copies source directly.
+    let r_from_empty: |pc|::SortedOriginMergeResult = |pc|::merge_sorted_origin_sets(0u64, @empty_set[..], 3u64, @dst_initial[..], @mutable output[..]);
+    assert_true(r_from_empty.changed);
+    assert_true(r_from_empty.merged_count == 3u64);
+    assert_true(output[0u64] == 2u32);
+    assert_true(output[1u64] == 6u32);
+    assert_true(output[2u64] == 10u32);
+
+    // Disjoint tail append concatenates directly.
+    let r_tail: |pc|::SortedOriginMergeResult = |pc|::merge_sorted_origin_sets(3u64, @dst_initial[..], 2u64, @tail_src[..], @mutable output[..]);
+    assert_true(r_tail.changed);
+    assert_true(r_tail.merged_count == 5u64);
+    assert_true(output[0u64] == 2u32);
+    assert_true(output[1u64] == 6u32);
+    assert_true(output[2u64] == 10u32);
+    assert_true(output[3u64] == 20u32);
+    assert_true(output[4u64] == 30u32);
+
+    // Interleaved merge deduplicates shared elements and preserves ascending order.
+    let r_interleaved: |pc|::SortedOriginMergeResult = |pc|::merge_sorted_origin_sets(3u64, @dst_initial[..], 6u64, @interleaved_src[..], @mutable output[..]);
+    assert_true(r_interleaved.changed);
+    assert_true(r_interleaved.merged_count == 7u64);
+    assert_true(output[0u64] == 1u32);
+    assert_true(output[1u64] == 2u32);
+    assert_true(output[2u64] == 4u32);
+    assert_true(output[3u64] == 6u32);
+    assert_true(output[4u64] == 7u32);
+    assert_true(output[5u64] == 10u32);
+    assert_true(output[6u64] == 40u32);
+}

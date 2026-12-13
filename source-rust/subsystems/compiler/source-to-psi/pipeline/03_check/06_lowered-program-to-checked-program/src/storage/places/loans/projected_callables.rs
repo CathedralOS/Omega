@@ -50,8 +50,83 @@ impl<T: Ord> SortedSet<T> {
         }
     }
 
-    fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.0.iter()
+    /// Merges `other` into `self` in O(N + M), avoiding allocations when
+    /// `other` is empty, a subset of `self`, a single item, or strictly
+    /// greater than `self`'s tail.
+    fn union_from(&mut self, other: &Self) -> bool
+    where
+        T: Copy,
+    {
+        let src = other.0.as_slice();
+        if src.is_empty() {
+            return false;
+        }
+        if self.0.is_empty() {
+            self.0.extend_from_slice(src);
+            return true;
+        }
+        if src.len() == 1 {
+            return self.insert(src[0]);
+        }
+        if let Some(&last_dst) = self.0.last()
+            && last_dst < src[0]
+        {
+            self.0.extend_from_slice(src);
+            return true;
+        }
+        let dst = self.0.as_slice();
+        if dst == src {
+            return false;
+        }
+
+        // Scan in O(N + M) for the first element of `src` missing from `dst`.
+        // Converged fixpoint edges hit `src_index == src.len()` with zero allocations.
+        let mut dst_index = 0usize;
+        let mut src_index = 0usize;
+        while dst_index < dst.len() && src_index < src.len() {
+            match dst[dst_index].cmp(&src[src_index]) {
+                std::cmp::Ordering::Less => dst_index += 1,
+                std::cmp::Ordering::Equal => {
+                    dst_index += 1;
+                    src_index += 1;
+                }
+                std::cmp::Ordering::Greater => break,
+            }
+        }
+        if src_index == src.len() {
+            return false;
+        }
+
+        let mut merged = Vec::with_capacity(dst.len() + (src.len() - src_index));
+        merged.extend_from_slice(&dst[..dst_index]);
+        merged.push(src[src_index]);
+        src_index += 1;
+
+        while dst_index < dst.len() && src_index < src.len() {
+            match dst[dst_index].cmp(&src[src_index]) {
+                std::cmp::Ordering::Less => {
+                    merged.push(dst[dst_index]);
+                    dst_index += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(dst[dst_index]);
+                    dst_index += 1;
+                    src_index += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    merged.push(src[src_index]);
+                    src_index += 1;
+                }
+            }
+        }
+        if dst_index < dst.len() {
+            merged.extend_from_slice(&dst[dst_index..]);
+        }
+        if src_index < src.len() {
+            merged.extend_from_slice(&src[src_index..]);
+        }
+        self.0 = merged;
+        true
     }
 }
 
@@ -243,11 +318,7 @@ fn active_loans_covering_structural(
 }
 
 fn insert_set<T: Ord + Copy>(dst: &mut SortedSet<T>, src: &SortedSet<T>) -> bool {
-    let mut changed = false;
-    for &item in src.iter() {
-        changed |= dst.insert(item);
-    }
-    changed
+    dst.union_from(src)
 }
 
 fn build_directed_edge_csr(
@@ -1496,7 +1567,7 @@ impl<'a> super::super::Storage<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CallableLoanOrigin, SortedSet, propagate_origin_graph_worklist};
+    use super::{CallableLoanOrigin, SortedSet, insert_set, propagate_origin_graph_worklist};
 
     #[test]
     fn origin_graph_worklist_propagates_across_cycles_and_merges() {
@@ -1518,5 +1589,51 @@ mod tests {
             ]
         );
         assert_eq!(origins[4].0, vec![CallableLoanOrigin::IncomingScalar(1)]);
+    }
+
+    #[test]
+    fn sorted_set_union_handles_fast_paths_subsets_and_interleaved_merges() {
+        let mut dst = SortedSet::<u32>::default();
+        let empty = SortedSet::<u32>::default();
+        assert!(!insert_set(&mut dst, &empty));
+        assert!(dst.0.is_empty());
+
+        let mut initial = SortedSet::default();
+        for value in [2, 6, 10] {
+            initial.insert(value);
+        }
+        assert!(insert_set(&mut dst, &initial));
+        assert_eq!(dst.0, vec![2, 6, 10]);
+
+        // Equal set and proper subset do not mutate or report change.
+        assert!(!insert_set(&mut dst, &initial));
+        let mut subset = SortedSet::default();
+        subset.insert(2);
+        subset.insert(10);
+        assert!(!insert_set(&mut dst, &subset));
+
+        // Disjoint tail append extends in place.
+        let mut tail = SortedSet::default();
+        tail.insert(20);
+        tail.insert(30);
+        assert!(insert_set(&mut dst, &tail));
+        assert_eq!(dst.0, vec![2, 6, 10, 20, 30]);
+
+        // Single-element fast path (present vs absent).
+        let mut single_present = SortedSet::default();
+        single_present.insert(6);
+        assert!(!insert_set(&mut dst, &single_present));
+        let mut single_new = SortedSet::default();
+        single_new.insert(4);
+        assert!(insert_set(&mut dst, &single_new));
+        assert_eq!(dst.0, vec![2, 4, 6, 10, 20, 30]);
+
+        // Interleaved merge with duplicates, prefix items, and suffix items.
+        let mut interleaved = SortedSet::default();
+        for value in [1, 4, 7, 10, 25, 40] {
+            interleaved.insert(value);
+        }
+        assert!(insert_set(&mut dst, &interleaved));
+        assert_eq!(dst.0, vec![1, 2, 4, 6, 7, 10, 20, 25, 30, 40]);
     }
 }

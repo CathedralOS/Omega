@@ -686,3 +686,260 @@ public machine collect_backward_live_positions_bfs(
         false -> seeded.live_count
     }
 }
+
+public data SortedOriginMergeResult [copy] {
+    changed: bool;
+    merged_count: u64;
+}
+
+data SubsetScanResult [copy] {
+    destination_index: u64;
+    source_index: u64;
+    has_missing: bool;
+}
+
+machine find_first_missing_source_position(
+    destination_index: u64,
+    destination_count: u64,
+    destination_items: @[u32],
+    source_index: u64,
+    source_count: u64,
+    source_items: @[u32]
+) -> SubsetScanResult
+    requires destination_count <= 65536u64
+    requires source_count <= 65536u64
+    requires destination_count <= destination_items.length
+    requires source_count <= source_items.length
+    requires destination_index <= destination_count
+    requires source_index <= source_count
+    ensures result.destination_index <= destination_count
+    ensures result.source_index <= source_count
+    terminates by ((destination_count - destination_index) + (source_count - source_index))
+{
+    transition source_index == source_count {
+        true -> SubsetScanResult {
+                destination_index: destination_index,
+                source_index: source_index,
+                has_missing: false
+            },
+        false ->
+            match destination_index == destination_count {
+                true -> SubsetScanResult {
+                        destination_index: destination_index,
+                        source_index: source_index,
+                        has_missing: true
+                    },
+                false -> {
+                    let destination_item: u32 = destination_items[destination_index];
+                    let source_item: u32 = source_items[source_index];
+                    match destination_item < source_item {
+                        true ->
+                            find_first_missing_source_position(
+                                destination_index + 1u64,
+                                destination_count,
+                                destination_items,
+                                source_index,
+                                source_count,
+                                source_items
+                            ),
+                        false ->
+                            match destination_item == source_item {
+                                true ->
+                                    find_first_missing_source_position(
+                                        destination_index + 1u64,
+                                        destination_count,
+                                        destination_items,
+                                        source_index + 1u64,
+                                        source_count,
+                                        source_items
+                                    ),
+                                false -> SubsetScanResult {
+                                        destination_index: destination_index,
+                                        source_index: source_index,
+                                        has_missing: true
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine copy_origin_slice_step(
+    item_index: u64,
+    item_count: u64,
+    source_items: @[u32],
+    output_items: @mutable [u32],
+    output_count: u64
+) -> u64
+    requires item_count <= source_items.length
+    requires item_index <= item_count
+    requires output_count <= output_items.length
+    ensures result <= output_items.length
+    terminates by item_count - item_index
+{
+    transition item_index == item_count {
+        true -> output_count,
+        false ->
+            match output_count < output_items.length {
+                true -> {
+                    output_items[output_count] = source_items[item_index];
+                    copy_origin_slice_step(item_index + 1u64, item_count, source_items, output_items, output_count + 1u64)
+                },
+                false -> output_count
+            }
+    }
+}
+
+machine merge_sorted_origin_tail_step(
+    destination_index: u64,
+    destination_count: u64,
+    destination_items: @[u32],
+    source_index: u64,
+    source_count: u64,
+    source_items: @[u32],
+    output_items: @mutable [u32],
+    output_count: u64
+) -> u64
+    requires destination_count <= 65536u64
+    requires source_count <= 65536u64
+    requires destination_count <= destination_items.length
+    requires source_count <= source_items.length
+    requires destination_index <= destination_count
+    requires source_index <= source_count
+    requires output_count <= output_items.length
+    ensures result <= output_items.length
+    terminates by ((destination_count - destination_index) + (source_count - source_index))
+{
+    transition destination_index == destination_count && source_index == source_count {
+        true -> output_count,
+        false ->
+            match destination_index == destination_count {
+                true -> copy_origin_slice_step(source_index, source_count, source_items, output_items, output_count),
+                false ->
+                    match source_index == source_count {
+                        true -> copy_origin_slice_step(destination_index, destination_count, destination_items, output_items, output_count),
+                        false -> {
+                            let destination_item: u32 = destination_items[destination_index];
+                            let source_item: u32 = source_items[source_index];
+                            match output_count < output_items.length {
+                                false -> output_count,
+                                true ->
+                                    match destination_item < source_item {
+                                        true -> {
+                                            output_items[output_count] = destination_item;
+                                            merge_sorted_origin_tail_step(
+                                                destination_index + 1u64,
+                                                destination_count,
+                                                destination_items,
+                                                source_index,
+                                                source_count,
+                                                source_items,
+                                                output_items,
+                                                output_count + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            match destination_item == source_item {
+                                                true -> {
+                                                    output_items[output_count] = destination_item;
+                                                    merge_sorted_origin_tail_step(
+                                                        destination_index + 1u64,
+                                                        destination_count,
+                                                        destination_items,
+                                                        source_index + 1u64,
+                                                        source_count,
+                                                        source_items,
+                                                        output_items,
+                                                        output_count + 1u64
+                                                    )
+                                                },
+                                                false -> {
+                                                    output_items[output_count] = source_item;
+                                                    merge_sorted_origin_tail_step(
+                                                        destination_index,
+                                                        destination_count,
+                                                        destination_items,
+                                                        source_index + 1u64,
+                                                        source_count,
+                                                        source_items,
+                                                        output_items,
+                                                        output_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `projected_callables::SortedSet::union_from` / `insert_set`: merges two
+// sorted origin sets in O(N + M) with zero-write fast paths when `source_items` is
+// empty or already a subset of `destination_items`, and a disjoint tail-append fast path.
+public machine merge_sorted_origin_sets(
+    destination_count: u64,
+    destination_items: @[u32],
+    source_count: u64,
+    source_items: @[u32],
+    output_items: @mutable [u32]
+) -> SortedOriginMergeResult
+    requires destination_count <= 65536u64
+    requires source_count <= 65536u64
+    requires destination_count <= destination_items.length
+    requires source_count <= source_items.length
+{
+    match source_count == 0u64 {
+        true -> SortedOriginMergeResult { changed: false, merged_count: destination_count },
+        false ->
+            match destination_count == 0u64 {
+                true -> {
+                    let copied: u64 = copy_origin_slice_step(0u64, source_count, source_items, output_items, 0u64);
+                    SortedOriginMergeResult { changed: true, merged_count: copied }
+                },
+                false ->
+                    match destination_items[destination_count - 1u64] < source_items[0u64] {
+                        true -> {
+                            let after_dst: u64 = copy_origin_slice_step(0u64, destination_count, destination_items, output_items, 0u64);
+                            let total: u64 = copy_origin_slice_step(0u64, source_count, source_items, output_items, after_dst);
+                            SortedOriginMergeResult { changed: true, merged_count: total }
+                        },
+                        false -> {
+                            let scan: SubsetScanResult = find_first_missing_source_position(
+                                0u64,
+                                destination_count,
+                                destination_items,
+                                0u64,
+                                source_count,
+                                source_items
+                            );
+                            match scan.has_missing && scan.source_index < source_count {
+                                false -> SortedOriginMergeResult { changed: false, merged_count: destination_count },
+                                true -> {
+                                    let after_prefix: u64 = copy_origin_slice_step(0u64, scan.destination_index, destination_items, output_items, 0u64);
+                                    match after_prefix < output_items.length {
+                                        true -> {
+                                            output_items[after_prefix] = source_items[scan.source_index];
+                                            let total: u64 = merge_sorted_origin_tail_step(
+                                                scan.destination_index,
+                                                destination_count,
+                                                destination_items,
+                                                scan.source_index + 1u64,
+                                                source_count,
+                                                source_items,
+                                                output_items,
+                                                after_prefix + 1u64
+                                            );
+                                            SortedOriginMergeResult { changed: true, merged_count: total }
+                                        },
+                                        false -> SortedOriginMergeResult { changed: true, merged_count: after_prefix }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
