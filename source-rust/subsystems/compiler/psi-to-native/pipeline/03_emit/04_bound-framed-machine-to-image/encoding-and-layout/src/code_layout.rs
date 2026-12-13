@@ -52,17 +52,16 @@ pub(crate) fn requested_native_code_layouts(
         return Ok(Arc::from([]));
     }
     let mut layouts = Vec::<NativeCodeLayout>::new();
-    let mut seen_machines = Vec::<MachineId>::new();
+    let mut seen_machines = SeenMachineSet::default();
     let mut functions_by_machine: Option<Vec<(MachineId, usize)>> = None;
     let mut frames_by_machine: Option<Vec<(MachineId, usize)>> = None;
     for address in &text.unresolved_image_addresses {
         let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
             continue;
         };
-        let Err(insert_index) = seen_machines.binary_search(&machine) else {
+        if !seen_machines.insert(machine) {
             continue;
-        };
-        seen_machines.insert(insert_index, machine);
+        }
         let functions_index = functions_by_machine.get_or_insert_with(|| {
             build_machine_index(&text.functions, |fragment| fragment.machine)
         });
@@ -208,5 +207,107 @@ fn canonical_regions(
     Ok(spans)
 }
 
+#[derive(Default)]
+struct SeenMachineSet {
+    inline_words: [u64; 4],
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
+}
+
+impl SeenMachineSet {
+    #[inline]
+    fn insert(&mut self, machine: MachineId) -> bool {
+        let machine_raw = machine.get();
+        if machine_raw < 256 {
+            let word_index = (machine_raw >> 6) as usize;
+            let bit_mask = 1u64 << (machine_raw & 63);
+            let word = &mut self.inline_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            return true;
+        }
+        self.insert_overflow(machine_raw)
+    }
+
+    fn insert_overflow(&mut self, machine_raw: u64) -> bool {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow machine table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_machine_raw(machine_raw) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(machine_raw);
+                    self.overflow_count += 1;
+                    return true;
+                }
+                Some(existing) if existing == machine_raw => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
+        }
+    }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_machine_raw(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_machine_raw(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod seen_machine_set_tests {
+    use super::SeenMachineSet;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn seen_machine_set_tracks_inline_and_overflow_ids() {
+        let mut seen = SeenMachineSet::default();
+        for raw in [255u64, 1, 64, 128, 63, 191, 2, 127] {
+            assert!(seen.insert(MachineId::new(raw).unwrap()));
+        }
+        assert!(seen.overflow_slots.is_none());
+        for raw in [1u64, 63, 64, 128, 255] {
+            assert!(!seen.insert(MachineId::new(raw).unwrap()));
+        }
+        for offset in (0..48u64).rev() {
+            let sparse_raw = 10_000 + offset * 7;
+            assert!(seen.insert(MachineId::new(sparse_raw).unwrap()));
+        }
+        assert!(seen.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        for offset in [0u64, 15, 24, 47] {
+            let sparse_raw = 10_000 + offset * 7;
+            assert!(!seen.insert(MachineId::new(sparse_raw).unwrap()));
+        }
+    }
+}
