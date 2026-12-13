@@ -25,6 +25,9 @@ public const PARAM_ERASED: u8 = 1;
 public const MEMBER_ERASED: u8 = 1;
 
 public const FLAG_PUBLIC: u8 = 1;
+// On DECL_CONST, preserve the literal sign independently of the raw u64 bits.
+// Positive out-of-range literals must never be reinterpreted as negatives.
+public const FLAG_CONST_NEGATIVE: u8 = 2;
 public const FLAG_COPY: u8 = 2;
 public const FLAG_HAS_BODY: u8 = 4;
 public const FLAG_IS_SUM: u8 = 8;
@@ -618,6 +621,21 @@ public data SomeTable {
 // Boolean constants carry either 0, 1, or this unevaluated state. Streamed
 // summaries retain the state even when they cannot retain an initializer.
 public const PENDING_BOOLEAN: u64 = 2;
+
+// Constant evaluation uses raw bits, while OP_CONST_INT takes sign and magnitude.
+public data ConstantOperand [copy] {
+    negative: u64;
+    magnitude: u64;
+}
+
+public machine constant_operand(
+    declaration: Decl
+) -> ConstantOperand {
+    transition (declaration.flags & FLAG_CONST_NEGATIVE) != 0 {
+        true -> ConstantOperand { negative: 1, magnitude: 0u64 -% declaration.const_val },
+        _ -> ConstantOperand { negative: 0, magnitude: declaration.const_val }
+    }
+}
 
 public machine pending_boolean(
     source: @[u8],

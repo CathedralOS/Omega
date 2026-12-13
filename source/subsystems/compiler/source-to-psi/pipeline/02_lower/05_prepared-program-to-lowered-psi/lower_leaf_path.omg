@@ -1671,8 +1671,8 @@ public machine lower_scoped_index_leaf(
             true -> d.byte_size as u16,
             _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
         };
-        transition d.alias_type_len == 0 {
-            true -> emit_index_const(next, pos, ty, d.const_val, expected, ir),
+        transition d.alias_type_len == 0 && |lcor|::is_int_type(ty) {
+            true -> |lcor|::emit_declared_constant(src, d, expected, next, pos, 112, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }

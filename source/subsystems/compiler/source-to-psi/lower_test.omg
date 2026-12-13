@@ -2830,3 +2830,38 @@ machine lower_displaced_storage(
         }
     }
 }
+
+machine lower_literal_constant_carriers(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    let signed: @[u8] = "const OFFSET = -3i32; machine read() -> i32 { OFFSET }";
+    require_true(|driver|::check_source(signed, tokens, program, body, @mutable state));
+    require_true(body.insts[1].op == |psi|::OP_CONST_INT && body.insts[1].type_id == |psi|::TY_I32 && body.insts[1].arg0 == 1 && body.insts[1].imm == 3);
+    require_true(|driver|::check_source("const MIN: i8 = -128; machine read() -> i8 { MIN }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const READY = false; machine read() -> bool { READY }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const HALF = 0.5f32; machine read() -> f32 { HALF }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const LIMIT = 7u8; machine read() -> u8 { LIMIT }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source(
+        "const OFFSET = -3i32; machine read(x: i32) -> u8 { match x { OFFSET -> 1, _ -> 0 } }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source("const READY = true; const FLAG: bool = READY; machine read() -> bool { FLAG }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const MAX = 18446744073709551615u64; machine read() -> u64 { MAX }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const VALUE = -1u64; machine read() -> u64 { VALUE }", tokens, program, body, @mutable state) && state.err_kind == |cst|::CHK_CONST_RANGE);
+    require_true(!|driver|::check_source("const LIMIT = 7u8; machine read() -> u32 { LIMIT }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const LIMIT = 256u8; machine read() -> u8 { LIMIT }", tokens, program, body, @mutable state) && state.err_kind == |cst|::CHK_CONST_RANGE);
+    require_true(!|driver|::check_source("const LOW = -129i8; machine read() -> i8 { LOW }", tokens, program, body, @mutable state) && state.err_kind == |cst|::CHK_CONST_RANGE);
+    require_true(!|driver|::check_source("const HIGH = 9223372036854775808i64; machine read() -> i64 { HIGH }", tokens, program, body, @mutable state)
+        && state.err_kind == |cst|::CHK_CONST_RANGE);
+}

@@ -2957,22 +2957,14 @@ public machine stream_decl_record_batch(
         let is_quoted_array: bool = has_array_initializer && d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 91
             && src[d.alias_type_start] == 34;
         let is_arr_const: bool = is_quoted_array || (has_array_initializer && src[d.alias_type_start] == 91);
-        let raw_rty_base: u16 = match is_arr_const {
-            true -> 6,
-            _ ->
-                match d.kind == |ptab|::DECL_MACHINE {
-                    true -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
-                    _ ->
-                        match d.kind == |ptab|::DECL_DATA {
-                            true ->
-                                match d.align > 0 && d.align < 65536 {
-                                    true -> (d.align as u16),
-                                    _ -> 1
-                                },
-                            _ -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
-                        }
-                }
+        let raw_rty_base: u16 = match {
+            is_arr_const -> 6,
+            d.kind == |ptab|::DECL_CONST && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 -> d.byte_size as u16,
+            d.kind == |ptab|::DECL_DATA && d.align > 0 && d.align < 65536 -> d.align as u16,
+            d.kind == |ptab|::DECL_DATA -> 1,
+            _ -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
         };
+
         let raw_rty: u16 = match d.kind == |ptab|::DECL_MATH_DEF && raw_rty_base == 0 && is_prop_ret_span(src, d.ret_type_start, d.ret_type_len) {
             true -> 19,
             _ -> raw_rty_base
