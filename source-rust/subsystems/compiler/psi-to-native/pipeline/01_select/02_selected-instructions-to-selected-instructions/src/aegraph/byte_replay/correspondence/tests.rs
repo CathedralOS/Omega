@@ -1077,6 +1077,57 @@ fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
 }
 
 #[test]
+fn a_saved_input_precedes_the_combined_references() {
+    let premises = super::Premises {
+        literals: vec![(4, 0, 4), (5, 0, 5)],
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    let incoming = concat!(
+        "0![]!4=0,5=0,10=6,11=0,!",
+        "133~CopyI64~8.0.Use,9.0.Def,~1~4~[]~[]~[]~v6,;",
+        "134~MaterializeI64{value:Unsigned(6)}~10.0.Def,~1~4~[]~[]~[]~7,v7,;",
+        "135~MaterializeI64{value:Unsigned(0)}~11.0.Def,~1~4~[]~[]~[]~8,v8,;",
+        "136~CopyI64~1.0.Use,92.0.Def,~4~4~[]~[]~[]~9,;",
+        "137~CopyI64~4.0.Use,93.0.Def,~1~4~[]~[]~[]~9,;",
+        "138~CopyI64~5.0.Use,94.0.Def,~1~4~[]~[]~[]~9,;",
+        "139~CopyI64~9.0.Use,95.0.Def,~1~4~[]~[]~[]~9,;",
+        "140~CopyI64~10.0.Use,96.0.Def,~1~4~[]~[]~[]~9,;",
+        "141~CopyI64~11.0.Use,97.0.Def,~1~4~[]~[]~[]~9,;!1,4,5,8,!"
+    );
+    let placed = concat!(
+        "213~CopyI64~8.0.Use,152.0.Def,~0~4~[]~[]~[]~;",
+        "136~CopyI64~1.0.Use,92.0.Def,~0~4~[]~[]~[]~9,7,8,v6,v7,v8,;",
+        "137~CopyI64~5.0.Use,93.0.Def,~0~4~[]~[]~[]~9,;",
+        "140~MaterializeI64{value:Unsigned(6)}~96.0.Def,~0~4~[]~[]~[]~9,;",
+        "138~CopyI64~93.0.Use,94.0.Def,~0~4~[]~[]~[]~9,;",
+        "139~CopyI64~152.0.Use,95.0.Def,~0~4~[]~[]~[]~9,;",
+        "141~CopyI64~93.0.Use,97.0.Def,~0~4~[]~[]~[]~9,;"
+    );
+    let graph = "rewrite 36 28 0,1,0,0/,0,1,2,0 0,1,1,2,3,1 input~0@0|Const(0)~1@4;input~0@0;input~0@0|input~0@0|Const(6)~1@4";
+    let check =
+        |text: &str| super::transfers::verify(&format!("{incoming}{text}"), 9, graph, &premises);
+    check(placed).unwrap();
+    for changed in [
+        placed.replace("213~", "133~"),
+        placed.replace("213~", "139~"),
+        placed.replace("152.", "4."),
+        placed.replace("8.0.Use", "1.0.Use"),
+        placed.replace("152.0.Use", "8.0.Use"),
+        placed.replace("~;136~", "~v6,;136~"),
+        placed.replace("v6,", ""),
+        placed.replace("v6,", "v6,v6,"),
+        placed.replace("Unsigned(6)", "Unsigned(7)"),
+        placed.replace("~;136~", "~9,7,8,v6,v7,v8,;136~").replace(
+            "92.0.Def,~0~4~[]~[]~[]~9,7,8,v6,v7,v8,;",
+            "92.0.Def,~0~4~[]~[]~[]~9,;",
+        ),
+    ] {
+        assert!(check(&changed).is_err(), "{changed}");
+    }
+}
+
+#[test]
 fn folded_zero_must_feed_repeated_outputs_from_the_first_copy() {
     let premises = super::Premises {
         literals: vec![(5, 0, 5), (6, 0, 6)],
