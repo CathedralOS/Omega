@@ -5,6 +5,154 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 
+// Numeric suffixes already name the type in the source buffer. Reuse the
+// lexer's landing and the annotation matcher, including nonstandard widths.
+machine integer_suffix_length(
+    source: @[u8],
+    literal: |lex|::Token,
+    suffix: u8
+) -> u64 {
+    transition suffix != |lex|::INT_SUF_NONE && literal.start <= source.length && literal.len <= source.length - literal.start {
+        true -> {
+            let end: u64 = literal.start + literal.len;
+            match {
+                literal.len > 1 && |icor|::const_suffix_ok(source, end - 1, 1, suffix) -> 1,
+                literal.len > 2 && |icor|::const_suffix_ok(source, end - 2, 2, suffix) -> 2,
+                literal.len > 3 && |icor|::const_suffix_ok(source, end - 3, 3, suffix) -> 3,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+// A literal and any plain integer casts around it have a known value
+// without a lookup. Keep the magnitude until every conversion is checked.
+public data Literal [copy] {
+    recognized: bool;
+    ok: bool;
+    negative: bool;
+    suffix: u8;
+    magnitude: u64;
+    type_start: u64;
+    type_length: u64;
+}
+
+machine fits(
+    ty: u16,
+    negative: bool,
+    magnitude: u64
+) -> bool {
+    let width: u64 = |psi|::int_bit_width(ty);
+    transition {
+        width < 2 || width > 64 -> false,
+        |psi|::is_signed_type(ty) -> {
+            let boundary: u64 = 1u64 << (width - 1);
+            match negative {
+                true -> magnitude <= boundary,
+                _ -> magnitude < boundary
+            }
+        },
+        _ -> !negative && (width == 64 || magnitude <= (18446744073709551615u64 >>(64 - width)))
+    }
+}
+
+public machine read_literal(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    first: u64,
+    end: u64
+) -> Literal
+    requires first < end, end <= |lex|::TOK_LAST
+{
+    walk(src, ts, first, end, 0, Literal { .. })
+
+    // Consume the entire initializer. Any other operator leaves the expression
+    // to the ordinary evaluator, even if its final tokens are a plain cast.
+    machine walk(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        end: u64,
+        depth: u64,
+        operand: Literal
+    ) -> Literal
+        requires i <= end, end <= |lex|::TOK_LAST, depth <= i
+        terminates by end - i
+    {
+        transition {
+            i == end && depth == 0 -> operand,
+            i >= end -> Literal { .. },
+            !operand.recognized && |icor|::tok_kind(ts, i) == |lex|::TOK_LPAREN -> walk(src, ts, i + 1, end, depth + 1, operand),
+            !operand.recognized -> {
+                let signed: bool = |icor|::tok_kind(ts, i) == |lex|::TOK_MINUS;
+                let at: u64 = match signed {
+                    true -> i + 1,
+                    _ -> i
+                };
+                transition at >= i && at < end && |icor|::tok_kind(ts, at) == |lex|::TOK_INT {
+                    true -> {
+                        let number: |lex|::Token = ts.tokens[at];
+                        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, number.start, number.len);
+                        let length: u64 = integer_suffix_length(src, number, parsed.suf_kind);
+                        let after: u64 = |icor|::tok_end(ts, at);
+                        match parsed.ok && length <= after && (length > 0 || parsed.suf_kind == |lex|::INT_SUF_NONE) {
+                            true ->
+                                walk(
+                                    src,
+                                    ts,
+                                    at + 1,
+                                    end,
+                                    depth,
+                                    Literal {
+                                        recognized: true,
+                                        ok: true,
+                                        negative: signed && parsed.val != 0,
+                                        magnitude: parsed.val,
+                                        suffix: parsed.suf_kind,
+                                        type_start: after - length,
+                                        type_length: length
+                                    }
+                                ),
+                            _ -> Literal { recognized: true, .. }
+                        }
+                    },
+                    _ -> Literal { .. }
+                }
+            },
+            depth > 0 && |icor|::tok_kind(ts, i) == |lex|::TOK_RPAREN -> walk(src, ts, i + 1, end, depth - 1, operand),
+            i + 1 < end && |icor|::tok_kind(ts, i) == |lex|::TOK_AS && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT -> {
+                let target: |lex|::Token = ts.tokens[i + 1];
+                let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, target.start, target.len);
+                let source_ty: u16 = |ptab|::resolve_stream_scalar_ty(src, operand.type_start, operand.type_length);
+                transition {
+                    |psi|::int_bit_width(ty) < 2 -> Literal { .. },
+                    (operand.type_length > 0 && !fits(source_ty, operand.negative, operand.magnitude)) || !fits(ty, operand.negative, operand.magnitude) ->
+                        Literal { recognized: true, .. },
+                    _ ->
+                        walk(
+                            src,
+                            ts,
+                            i + 2,
+                            end,
+                            depth,
+                            Literal {
+                                recognized: true,
+                                ok: true,
+                                negative: operand.negative,
+                                magnitude: operand.magnitude,
+                                suffix: |lex|::INT_SUF_NONE,
+                                type_start: target.start,
+                                type_length: target.len
+                            }
+                        )
+                }
+            },
+            _ -> Literal { .. }
+        }
+    }
+}
+
 // A completed fixed-width expression is indistinguishable from a literal.
 // Deferred expressions retain their source for the full constant evaluator.
 // A missing name suspends the operator and operand stacks at that token so

@@ -1505,3 +1505,27 @@ machine index_literal_constant_refusals(
     require_true(!|index|::scan_file("const LIMIT = ;", tokens, program));
     require_true(!|index|::scan_file("const LIMIT = 7u8", tokens, program));
 }
+
+machine index_literal_constant_casts(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "const WIDE = 300u16 as u64; const NEG = (-128i8 as i32) as i16; const SMALL: u8 = 7u32 as u8;";
+    require_true(|index|::scan_file(source, tokens, program) && program.decl_count == 3);
+    require_true(program.decls[1].ret_type_start == 23 && program.decls[1].alias_type_len == 0);
+    require_true(program.decls[2].ret_type_start == 59 && program.decls[2].alias_type_len == 0);
+    require_true(program.decls[3].ret_type_start == 77 && program.decls[3].alias_type_len == 0);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(source, program, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 3 && declarations.overflow_count == 0);
+    require_true(declarations.entries[1].ret_ty == |psi|::TY_U64 && declarations.entries[1].const_val == 300);
+    require_true(declarations.entries[2].ret_ty == |psi|::TY_I16 && declarations.entries[2].const_val == 0u64 -% 128 && (declarations.entries[2].flags & |tables|::FLAG_CONST_NEGATIVE) != 0);
+    require_true(declarations.entries[3].ret_ty == |psi|::TY_U8 && declarations.entries[3].const_val == 7);
+    require_true(|index|::scan_file("const WIDTH: u<7> = 5u7;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = 2u16 + 3u16 as u64;", tokens, program));
+}

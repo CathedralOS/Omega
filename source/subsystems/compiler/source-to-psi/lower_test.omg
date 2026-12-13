@@ -2883,3 +2883,33 @@ machine lower_literal_constant_carriers(
     require_true(!|driver|::check_source("const HIGH = 9223372036854775808i64; machine read() -> i64 { HIGH }", tokens, program, body, @mutable state)
         && state.err_kind == |cst|::CHK_CONST_RANGE);
 }
+
+machine lower_literal_constant_casts(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    require_true(|driver|::check_source("const A = 300u16 as u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(body.insts[1].op == |psi|::OP_CONST_INT && body.insts[1].type_id == |psi|::TY_U64 && body.insts[1].imm == 300);
+    require_true(|driver|::check_source("const A = 4u64 as u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = -5i16 as i32; machine get() -> i32 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = 300 as u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = (300u16) as u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A = (-128i8 as i32) as i16; machine get() -> i16 { A }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("const A: u64 = 300u16 as u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 300u16 as u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 256u8 as u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = -1i8 as u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 255u8 as i8; machine get() -> i8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 300 as u8; machine get() -> u8 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 18446744073709551615u64 as i64; machine get() -> i64 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 256u16 as u8 as u64; machine get() -> u64 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A = 300u16 as u64; machine get() -> u16 { A }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("const A: u16 = 300u16 as u64; machine get() -> u16 { A }", tokens, program, body, @mutable state));
+}
