@@ -78,57 +78,43 @@ public machine collect_unique_units(
         _ -> push_all(clobbers, 0u64, clob_count, out_units, r1.value)
     }
 
-    machine contains_unit(
+    machine lower_bound_unit(
         buf: @[u32],
-        lo: u64,
-        hi: u64,
-        rem: u64,
-        val: u32
-    ) -> bool
-        requires lo <= hi && hi <= buf.length
-        terminates by rem
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64,
+        target: u32
+    ) -> u64
+        requires low_index <= high_index && high_index <= buf.length
+        ensures result <= high_index
+        terminates by steps_remaining
     {
-        transition lo < hi && rem > 0u64 {
+        transition low_index < high_index && steps_remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u32 = buf[mid];
-                match cur == val {
-                    true -> true,
-                    _ ->
-                        match cur < val {
-                            true -> contains_unit(buf, mid + 1u64, hi, rem - 1u64, val),
-                            _ -> contains_unit(buf, lo, mid, rem - 1u64, val)
-                        }
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match buf[mid_index] < target {
+                    true -> lower_bound_unit(buf, mid_index + 1u64, high_index, steps_remaining - 1u64, target),
+                    _ -> lower_bound_unit(buf, low_index, mid_index, steps_remaining - 1u64, target)
                 }
             },
-            _ -> false
+            _ -> low_index
         }
     }
 
-    machine insert_sorted(
+    machine shift_units_right(
         buf: @mutable [u32],
-        pos: u64,
-        val: u32
+        write_index: u64,
+        insert_index: u64
     )
-        requires pos < buf.length
-        terminates by pos
+        requires write_index < buf.length && insert_index <= write_index
+        terminates by write_index - insert_index
     {
-        transition pos > 0u64 {
+        transition write_index > insert_index {
             true -> {
-                let prev: u32 = buf[pos - 1u64];
-                match prev > val {
-                    true -> {
-                        buf[pos] = prev;
-                        insert_sorted(buf, pos - 1u64, val)
-                    },
-                    _ -> {
-                        buf[pos] = val;
-                    }
-                }
+                buf[write_index] = buf[write_index - 1u64];
+                shift_units_right(buf, write_index - 1u64, insert_index)
             },
-            _ -> {
-                buf[0u64] = val;
-            }
+            _ -> {}
         }
     }
 
@@ -146,16 +132,47 @@ public machine collect_unique_units(
         transition i < n {
             true -> {
                 let val: u32 = src[i];
-                match contains_unit(out_units, 0u64, written, written, val) {
-                    true -> push_all(src, i + 1u64, n, out_units, written),
-                    _ ->
-                        match written >= out_units.length {
-                            true -> |cb|::OptU64 { some: false, value: written },
-                            _ -> {
-                                insert_sorted(out_units, written, val);
-                                push_all(src, i + 1u64, n, out_units, written + 1u64)
-                            }
+                match written == 0u64 {
+                    true ->
+                        match written < out_units.length {
+                            true -> {
+                                out_units[0u64] = val;
+                                push_all(src, i + 1u64, n, out_units, 1u64)
+                            },
+                            _ -> |cb|::OptU64 { some: false, value: written }
+                        },
+                    _ -> {
+                        let tail_unit: u32 = out_units[written - 1u64];
+                        match tail_unit == val {
+                            true -> push_all(src, i + 1u64, n, out_units, written),
+                            _ ->
+                                match tail_unit < val {
+                                    true ->
+                                        match written < out_units.length {
+                                            true -> {
+                                                out_units[written] = val;
+                                                push_all(src, i + 1u64, n, out_units, written + 1u64)
+                                            },
+                                            _ -> |cb|::OptU64 { some: false, value: written }
+                                        },
+                                    _ -> {
+                                        let insert_at: u64 = lower_bound_unit(out_units, 0u64, written, 64u64, val);
+                                        match insert_at < written && out_units[insert_at] == val {
+                                            true -> push_all(src, i + 1u64, n, out_units, written),
+                                            _ ->
+                                                match written < out_units.length {
+                                                    true -> {
+                                                        shift_units_right(out_units, written, insert_at);
+                                                        out_units[insert_at] = val;
+                                                        push_all(src, i + 1u64, n, out_units, written + 1u64)
+                                                    },
+                                                    _ -> |cb|::OptU64 { some: false, value: written }
+                                                }
+                                        }
+                                    }
+                                }
                         }
+                    }
                 }
             },
             _ -> |cb|::OptU64 { some: true, value: written }

@@ -212,8 +212,7 @@ machine rc_shift_right(
             contents.entries[cur] = contents.entries[cur - 1u64];
             rc_shift_right(contents, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -231,8 +230,7 @@ machine rc_shift_left(
             contents.entries[idx] = contents.entries[idx + 1u64];
             rc_shift_left(contents, idx + 1u64, last)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -429,8 +427,7 @@ machine claim_shift_right(
             ids[cur] = ids[cur - 1u64];
             claim_shift_right(ids, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -443,22 +440,46 @@ machine insert_sorted_claim(
     ensures result <= ids.length
     reaches none
 {
-    // Returns new len, or ids.length + 1? Keep exact: return 0u64 on duplicate since valid new_len >= 1!
-    let pos: u64 = claim_lower_bound(@ids[0u64..len], 0u64, len, claim_id);
-    let dup: bool = match pos < len {
-        true -> ids[pos] == claim_id,
-        _ -> false
-    };
-    transition dup {
-        true -> 0u64,
-        _ -> {
-            transition len < ids.length && pos <= len {
+    // Returns new len, or 0u64 on duplicate/capacity error (since valid new_len >= 1).
+    match len == 0u64 {
+        true ->
+            match ids.length > 0u64 {
                 true -> {
-                    claim_shift_right(ids, pos, len);
-                    ids[pos] = claim_id;
-                    len + 1u64
+                    ids[0u64] = claim_id;
+                    1u64
                 },
                 _ -> 0u64
+            },
+        _ -> {
+            let tail_claim: u64 = ids[len - 1u64];
+            match tail_claim == claim_id {
+                true -> 0u64,
+                _ ->
+                    match tail_claim < claim_id {
+                        true ->
+                            match len < ids.length {
+                                true -> {
+                                    ids[len] = claim_id;
+                                    len + 1u64
+                                },
+                                _ -> 0u64
+                            },
+                        _ -> {
+                            let pos: u64 = claim_lower_bound(@ids[0u64..len], 0u64, len, claim_id);
+                            match pos < len && ids[pos] == claim_id {
+                                true -> 0u64,
+                                _ ->
+                                    match len < ids.length && pos <= len {
+                                        true -> {
+                                            claim_shift_right(ids, pos, len);
+                                            ids[pos] = claim_id;
+                                            len + 1u64
+                                        },
+                                        _ -> 0u64
+                                    }
+                            }
+                        }
+                    }
             }
         }
     }
