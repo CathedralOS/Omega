@@ -735,6 +735,37 @@ support member to occur exactly once. Its wider transport leaves the
 constructor responsible for comparing the approved deployment against the
 separate invocation bytes before reading its Build or Product.
 
+### Plan a concrete target from the complete deployment
+
+The hosted CLI binds six hosted entries. Its Build has no Alpha entry.
+Give the embedding a concrete target to replay the Builds independently
+of Product compilation. Keep the complete inventory. For example, at
+`cffe9d4be687` the [backend target Build](../../../source/subsystems/compiler/psi-to-native/targets/target/build.omg)
+imports `target_test.omg` for a test registration. The final Product
+selection omits that file. The 939-file input includes it and all 36
+Build files remain in their separate scope.
+
+```sh
+tools=tests/bootstrap/independent
+revision=$(git rev-parse cffe9d4be687)
+python3 "$tools/whole_request.py" "$work/plan" --product-cli \
+  --deployment-revision "$revision" --plan-target macos_arm64
+```
+
+Follow [the compiled deployment steps](#compile-epsilon-on-the-deployment-input-profile)
+with `$work/plan/whole.epsilon` as the source and `$work/plan/product.bin`
+as the guest input. The guest receives the same bytes for every target.
+The source and input travel separately on this route. At the revision above
+the combined interpreter request exceeds 64 MiB.
+
+The [plan check](deployment_plan.epsilon) resolves the target through the
+Build prelude and verifies the selected entry's file and name after package
+replay. Success produces the five bytes `00 2a 00 00 00` (guest exit 42,
+empty stdout). A missing binding reports Incomplete. An invalid target,
+a profile without an entry slot or a changed invocation refuses with exit 3.
+Planning stops before Product admission, provider execution, optimization
+or tape publication. Omit `--plan-target` for ordinary Alpha construction.
+
 ### Publish a constructor for the selected hosted Product
 
 The ordinary planner first runs on both source trees. After their source and

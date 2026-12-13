@@ -1,0 +1,15 @@
+
+// The embedding selects a target by its ordinary Build spelling. Check the
+// resolved root after supplier replay while the invocation still owns the arena.
+machine Main::verify_plan(@mutable self, target: @[u8], deployment: @[u8], roots: @[u8]) {
+    let name: OmegaRelativeSpan = self.entry_name;
+    name.start = 0;
+    name.end = target.len;
+    let ordinal: i32 = self.compiler.build_target(target, name);
+    let entry: OmegaRelativeSpan = self.plan_deployment(deployment, roots, ordinal);
+    assert entry.end > entry.start;
+    assert self.compiler.parser.sources.unit_at(entry.start) == self.entry_unit;
+    assert self.compiler.parser.sources.equal_name(self.console.remaining_input, entry, self.entry_name) == 1;
+    assert (self.compiler.parser.sources.dependency_count == 0) || (self.compiler.dependency_reach.active == 1);
+    self.console.exit_process(42);
+}
