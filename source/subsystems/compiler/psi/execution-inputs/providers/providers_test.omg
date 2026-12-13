@@ -941,4 +941,24 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     require_true(!invoked.has_overflow);
     require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
     require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
+
+    // 6. Append-then-finalize caller edge normalization (mirrors dependency_reach.rs::CallGraph::finalize).
+    let target_m2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
+    let target_m5: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 5u32 };
+    let target_b1: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
+    mutable raw_edges: [|dr|::CallTargetOriginEdge; 6] = [
+        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 20u32 },
+        |dr|::CallTargetOriginEdge { callee: target_m2, has_origin: false, origin_id: 0u32 },
+        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 10u32 },
+        |dr|::CallTargetOriginEdge { callee: target_b1, has_origin: false, origin_id: 0u32 },
+        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 10u32 },
+        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: false, origin_id: 0u32 }
+    ];
+    let finalized_len: u64 = |dr|::finalize_caller_edges(@mutable raw_edges[..], 6u64);
+    require_true(finalized_len == 5u64);
+    require_true(|cp|::callable_eq(raw_edges[0u64].callee, target_m2) && !raw_edges[0u64].has_origin);
+    require_true(|cp|::callable_eq(raw_edges[1u64].callee, target_m5) && !raw_edges[1u64].has_origin);
+    require_true(|cp|::callable_eq(raw_edges[2u64].callee, target_m5) && raw_edges[2u64].has_origin && raw_edges[2u64].origin_id == 10u32);
+    require_true(|cp|::callable_eq(raw_edges[3u64].callee, target_m5) && raw_edges[3u64].has_origin && raw_edges[3u64].origin_id == 20u32);
+    require_true(|cp|::callable_eq(raw_edges[4u64].callee, target_b1) && !raw_edges[4u64].has_origin);
 }
