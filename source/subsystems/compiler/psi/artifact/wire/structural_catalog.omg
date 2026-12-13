@@ -430,6 +430,74 @@ machine authored_record(
     }
 }
 
+// Authored records use the idle case stamp for one storage fact per
+// field. Widths 1..16 and these markers precede every possible case
+// list offset. Forward structural links need the selected child layout.
+const ERASED_FIELD: u64 = 0;
+const UNKNOWN_WIDTH: u64 = 17;
+const STRUCTURAL_FIELD: u64 = 18;
+
+machine field_footprint(
+    field: @|fields|::FieldDeclaration
+) -> u64 {
+    transition {
+        field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> ERASED_FIELD,
+        _ ->
+            match field.field_type {
+                |fields|::FieldType::Scalar { value } -> scalar_width(value),
+                |fields|::FieldType::Atomic { value } -> scalar_width(value),
+                |fields|::FieldType::BoundedInteger { bounds } -> scalar_width(bounds.integer_type),
+                |fields|::FieldType::AtomicBoundedInteger { bounds } -> scalar_width(bounds.integer_type),
+                |fields|::FieldType::IeeeFloat { format } -> float_width(format),
+                |fields|::FieldType::Structural { type_id } -> STRUCTURAL_FIELD,
+                _ -> UNKNOWN_WIDTH
+            }
+    }
+}
+
+// Match reference_storage_byte_width on portable wire tags. Addresses,
+// open widths and non-byte-sized integers have no fixed byte extent.
+machine scalar_width(
+    scalar: |places|::ScalarTypeWire
+) -> u64 {
+    let bits: u16 = scalar.width_bits;
+    transition {
+        scalar.tag == |places|::SCALAR_BOOLEAN -> 1,
+        scalar.tag == |places|::SCALAR_CALLABLE -> 8,
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT -> float_width(scalar.sub_tag),
+        scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag > 2 -> UNKNOWN_WIDTH,
+        bits == 0 || bits > 128 || bits % 8 != 0 -> UNKNOWN_WIDTH,
+        _ -> ((bits / 8) as u64)
+    }
+}
+
+machine float_width(
+    format: u8
+) -> u64 {
+    match format == |places|::FLOAT_BINARY32 {
+        true -> 4,
+        false -> 8
+    }
+}
+
+machine valid_extent(
+    storage: @|types|::FieldStorageDecoded,
+    footprint: u64,
+    size: u64
+) -> bool {
+    transition {
+        storage.tag == |types|::FIELD_STORAGE_NONE || storage.tag == |types|::FIELD_STORAGE_FRAGMENTED -> true,
+        storage.tag == |types|::FIELD_STORAGE_REPEATED -> (footprint == STRUCTURAL_FIELD),
+        storage.byte_offset > size -> false,
+        storage.tag == |types|::FIELD_STORAGE_SCALAR_STORED -> {
+            let width: u64 = scalar_width(storage.stored_scalar);
+            width != UNKNOWN_WIDTH && width <= size - storage.byte_offset
+        },
+        footprint == STRUCTURAL_FIELD || footprint == UNKNOWN_WIDTH -> true,
+        _ -> (footprint <= size - storage.byte_offset)
+    }
+}
+
 machine storage_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -458,7 +526,7 @@ machine storage_list(
     machine valid_mapping(
         row: @StructuralRow,
         storage: @|types|::FieldStorageDecoded,
-        relevance: u64
+        footprint: u64
     ) -> bool {
         let tag: u8 = row.header.shape.shape_tag;
         transition {
@@ -466,13 +534,13 @@ machine storage_list(
             tag == |types|::TAG_RECORD_ACCESSOR -> (storage.tag == |types|::FIELD_STORAGE_NONE),
             _ -> {
                 mutable field: |foundation|::FieldDeclSpec;
-                field.is_erased_relevance = relevance == (|fields|::TAG_RELEVANCE_ERASED as u64);
+                field.is_erased_relevance = footprint == ERASED_FIELD;
                 field.has_storage = storage.tag != |types|::FIELD_STORAGE_NONE;
                 field.has_byte_offset = field.has_storage && storage.tag != |types|::FIELD_STORAGE_FRAGMENTED;
                 field.byte_offset = storage.byte_offset;
                 field.has_element_stride = storage.tag == |types|::FIELD_STORAGE_REPEATED;
                 field.element_stride = storage.element_stride;
-                |foundation|::authored_field_status(@field, row.byte_size) == |foundation|::ERR_OK
+                |foundation|::authored_field_status(@field, row.byte_size) == |foundation|::ERR_OK && valid_extent(storage, footprint, row.byte_size)
             }
         }
     }
@@ -528,7 +596,7 @@ machine read_fields(
                     // by ordinal to pair fields with the following storage list.
                     match row.header.shape.shape_tag == |types|::TAG_RECORD_AUTHORED {
                         true -> {
-                            names[remaining - 1].end = field.header.relevance as u64;
+                            names[remaining - 1].end = field_footprint(@field);
                         },
                         false -> {}
                     };
