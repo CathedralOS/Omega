@@ -420,7 +420,11 @@ machine write_operations(
             );
             let w2: |codec_bytes|::WriteResult = match {
                 prefix.code != |blocks|::OK -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                op.kind == UNIT_CALL -> |codec_bytes|::WriteResult { ok: op.result.id == 0 && same_type(op.result.scalar_type, unit_result_type()), next_pos: prefix.offset },
+                op.kind == UNIT_CALL ->
+                    |codec_bytes|::WriteResult {
+                        ok: op.result.id == 0 && same_type(op.result.scalar_type, unit_result_type()),
+                        next_pos: prefix.offset
+                    },
                 _ -> write_value_decl(out, prefix.offset, op.result)
             };
             let w3: |codec_bytes|::WriteResult = match w2.ok {
@@ -1477,7 +1481,8 @@ public machine call_at(
         !caller.ok || !callee.ok || block >= MAX_BLOCKS -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
-        !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) -> false,
+        !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
+            false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
         _ ->
