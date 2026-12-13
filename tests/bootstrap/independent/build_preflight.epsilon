@@ -37,6 +37,36 @@ machine Main::failure(@mutable self, source: @[u8], offset: i32) {
     }
 }
 
+// Visit b before a, then install only their Product syntax in source order.
+// A bad byte in c must stay outside the demand closure.
+machine Main::directory(@mutable self, source: @[u8], failure: i32) {
+    self.compiler.entry_unit = 0;
+    self.compiler.reset_construction_directory();
+    self.compiler.reset_demand(source);
+    self.compiler.enqueue_demanded_unit(1, 3);
+    self.compiler.enqueue_demanded_unit(0, 3);
+    let checked: OmegaUnitPreflight = self.compiler.expand_demanded_units(source, 3);
+    self.compiler.index_demanded_units(source, "a", checked);
+    transition checked {
+        OmegaUnitPreflight::DemandedUnitsAccepted -> ready()
+        OmegaUnitPreflight::Required -> refused()
+    }
+    machine ready() {
+        assert failure < 0;
+        assert self.compiler.construction.active == 1;
+        assert self.compiler.construction.syntax.count == 2;
+        assert self.compiler.selected_machine == 0;
+        assert self.compiler.parser.machine_count == 2;
+    }
+    machine refused() {
+        transition self.compiler.parser.status {
+            OmegaParserStatus::LexicalFailure -> offset()
+            _ -> self.console.exit_process(11)
+        }
+    }
+    machine offset() { assert self.compiler.parser.diagnostic_start == failure; }
+}
+
 machine Main::main(@mutable self) {
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.packages[0].name.end = 3;
@@ -78,5 +108,9 @@ machine Main::main(@mutable self) {
     self.failure("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){} \"use b.omg;use c.omg;", 51);
     self.parse(good);
     assert self.compiler.parser.machine_count == 2;
+    self.directory(good, -1);
+    self.directory("appa.omgb.omgc.omgd.omgmachine a(){}\"machine b(){}\"\"use b.omg;use a.omg;", 36);
+    self.directory("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){}\"\"use b.omg;use a.omg;", 50);
+    self.directory(good, -1);
     self.console.exit_process(42);
 }

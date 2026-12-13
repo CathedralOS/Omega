@@ -146,19 +146,19 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         // Size selects a probe only. Use the per-file result only when its
         // measured row counts prove that a pooled syntax tree cannot fit.
         transition (self.parser.sources.unit_count > 1) && (source.len >= 262144) {
-            true -> validate_probe()
+            true -> validate_probe(preflight)
             _ -> pooled(preflight)
         }
     }
-    machine validate_probe() {
+    machine validate_probe(preflight: OmegaUnitPreflight) {
         transition self.parser.sources.valid(source) {
-            1 -> probe(self.parser, self.selected_machine)
+            1 -> probe(self.parser, self.selected_machine, preflight)
             _ -> pooled(OmegaUnitPreflight::Required)
         }
     }
-    machine probe(original: OmegaParser, selected: i32) {
+    machine probe(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
         self.parser.streaming = 0;
-        self.index_construction_units(source, entry);
+        self.index_demanded_units(source, entry, preflight);
         transition (self.construction.pooled_expressions > 16384) || (self.construction.pooled_members > 16384) {
             true -> return
             _ -> restore(original, selected)
@@ -223,6 +223,14 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
 }
 
 machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u8], entry: @[u8]) {
+    self.index_demanded_units(source, entry, OmegaUnitPreflight::Required);
+}
+
+// The same call's demand walk validated every included range, or else
+// requires independent checks in source order. Direct probes and retries
+// never inherit a previous walk's result.
+machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], entry: @[u8],
+    preflight: OmegaUnitPreflight) {
     transition true { true -> units(0, 1) }
     machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
@@ -248,7 +256,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine declarations(unit: i32, eligible: i32) {
-        self.parse_construction_file(source, unit);
+        self.parse_construction_file(source, unit, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> index_unit(unit, eligible)
             OmegaParserStatus::ResourceFailure -> stream_large_unit(unit)
@@ -1145,9 +1153,10 @@ machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 
 }
 
 // Index each immutable file once, preserving syntax and diagnostics together.
-machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8], unit: i32) {
+machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8], unit: i32,
+    preflight: OmegaUnitPreflight) {
     let parser: OmegaParser = self.parser;
     parser.body_row_limit = 32768;
-    parser.append_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start);
+    parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     self.parser = parser;
 }
