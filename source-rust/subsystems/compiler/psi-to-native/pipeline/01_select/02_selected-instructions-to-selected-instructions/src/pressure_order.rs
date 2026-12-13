@@ -12,6 +12,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 mod certificate;
 #[path = "pressure_order/interactions.rs"]
 mod interactions;
+#[path = "pressure_order/predicates.rs"]
+mod predicates;
 #[path = "pressure_order/tests.rs"]
 mod tests;
 

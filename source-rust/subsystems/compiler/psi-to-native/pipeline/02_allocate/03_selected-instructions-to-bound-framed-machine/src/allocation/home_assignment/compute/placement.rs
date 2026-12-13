@@ -1,6 +1,6 @@
 mod recolor;
 #[cfg(all(test, feature = "allocation-research"))]
-pub(super) use recolor::exchange::improve;
+pub(super) use recolor::exchange::{improve, refine};
 
 use std::cmp::Reverse;
 

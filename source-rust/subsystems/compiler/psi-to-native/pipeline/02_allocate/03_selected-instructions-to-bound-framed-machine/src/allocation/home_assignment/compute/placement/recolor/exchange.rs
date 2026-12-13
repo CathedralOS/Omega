@@ -4,6 +4,11 @@
 use super::super::{PreparedAffinities, PreservationPreference};
 use super::{AllocationDomain, PreparedConflicts, RegisterViewId, assign, candidates};
 
+#[cfg(all(test, feature = "allocation-research"))]
+mod groups;
+#[cfg(all(test, feature = "allocation-research"))]
+pub(in crate::allocation::home_assignment::compute) use groups::refine;
+
 // Bound scratch independently of the visit budget.
 pub(in crate::allocation::home_assignment::compute::placement) const MAX_DOMAINS: usize = 1024;
 
