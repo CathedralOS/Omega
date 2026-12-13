@@ -11,17 +11,145 @@ use crate::source_state::values::expression::{
 };
 use arena::{Handle, HandleSpan};
 
+const SMALL_COPY_MAP_INLINE: usize = 16;
+const SMALL_COPY_MAP_SPILL_INITIAL_SLOTS: usize = 64;
+
 #[inline]
 fn handle_key<T>(handle: Handle<T>) -> (u32, u32) {
     (handle.arena_index(), handle.generation())
 }
 
+#[inline]
+fn handle_slot_hash<T>(handle: Handle<T>) -> u64 {
+    let low = handle.arena_index() as u64;
+    let generation_part = handle.generation() as u64;
+    let mixed_a = low ^ (low << 17) ^ (low >> 7) ^ (generation_part << 29) ^ (generation_part >> 3);
+    let mixed_b = mixed_a ^ (mixed_a >> 33);
+    mixed_b ^ (mixed_b >> 16)
+}
+
+enum SmallHandleMap<T> {
+    Inline {
+        entries: [(Handle<T>, Handle<T>); SMALL_COPY_MAP_INLINE],
+        len: usize,
+    },
+    Spilled {
+        slots: Vec<Option<(Handle<T>, Handle<T>)>>,
+        count: usize,
+    },
+}
+
+impl<T> Default for SmallHandleMap<T> {
+    fn default() -> Self {
+        Self::Inline {
+            entries: [(Handle::invalid(), Handle::invalid()); SMALL_COPY_MAP_INLINE],
+            len: 0,
+        }
+    }
+}
+
+impl<T> SmallHandleMap<T> {
+    fn get(&self, key: Handle<T>) -> Option<Handle<T>> {
+        match self {
+            Self::Inline { entries, len } => entries[..*len]
+                .iter()
+                .find_map(|&(original, copied)| (original == key).then_some(copied)),
+            Self::Spilled { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = (handle_slot_hash(key) as usize) & mask;
+                loop {
+                    let (original, copied) = slots[slot_index]?;
+                    if original == key {
+                        return Some(copied);
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn upsert_into_slots(
+        slots: &mut [Option<(Handle<T>, Handle<T>)>],
+        key: Handle<T>,
+        value: Handle<T>,
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = (handle_slot_hash(key) as usize) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some((key, value));
+                    return true;
+                }
+                Some((existing_key, _)) if existing_key == key => {
+                    slots[slot_index] = Some((key, value));
+                    return false;
+                }
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash_slots(slots: &mut Vec<Option<(Handle<T>, Handle<T>)>>, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for (key, value) in slots.drain(..).flatten() {
+            let mut slot_index = (handle_slot_hash(key) as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some((key, value));
+        }
+        *slots = next_slots;
+    }
+
+    fn insert(&mut self, key: Handle<T>, value: Handle<T>) {
+        match self {
+            Self::Inline { entries, len } => {
+                for (original, copied) in &mut entries[..*len] {
+                    if *original == key {
+                        *copied = value;
+                        return;
+                    }
+                }
+                if *len < SMALL_COPY_MAP_INLINE {
+                    entries[*len] = (key, value);
+                    *len += 1;
+                } else {
+                    let mut slots = vec![None; SMALL_COPY_MAP_SPILL_INITIAL_SLOTS];
+                    let mut count = 0usize;
+                    for &(existing_key, existing_value) in &entries[..*len] {
+                        if Self::upsert_into_slots(&mut slots, existing_key, existing_value) {
+                            count += 1;
+                        }
+                    }
+                    if Self::upsert_into_slots(&mut slots, key, value) {
+                        count += 1;
+                    }
+                    *self = Self::Spilled { slots, count };
+                }
+            }
+            Self::Spilled { slots, count } => {
+                if (*count + 1) * 2 > slots.len() {
+                    let next_len = slots.len() * 2;
+                    Self::rehash_slots(slots, next_len);
+                }
+                if Self::upsert_into_slots(slots, key, value) {
+                    *count += 1;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct CopyGraph {
     expressions: Vec<(ExpressionHandle, ExpressionHandle)>,
-    expression_index: Vec<((u32, u32), ExpressionHandle)>,
+    expression_index: SmallHandleMap<ExpressionNode>,
     subjects: Vec<(Handle<CompletedValueCapture>, Handle<CompletedValueCapture>)>,
-    subject_index: Vec<((u32, u32), Handle<CompletedValueCapture>)>,
+    subject_index: SmallHandleMap<CompletedValueCapture>,
     build_calls: Vec<(
         Handle<super::BuildSelectionCall>,
         Handle<super::BuildSelectionCall>,
@@ -30,34 +158,19 @@ struct CopyGraph {
 
 impl CopyGraph {
     fn find_expression(&self, original: ExpressionHandle) -> Option<ExpressionHandle> {
-        let key = handle_key(original);
-        self.expression_index
-            .binary_search_by_key(&key, |&(existing, _)| existing)
-            .ok()
-            .map(|position| self.expression_index[position].1)
+        self.expression_index.get(original)
     }
 
     fn record_expression(&mut self, original: ExpressionHandle, copied: ExpressionHandle) {
         self.expressions.push((original, copied));
-        let key = handle_key(original);
-        match self
-            .expression_index
-            .binary_search_by_key(&key, |&(existing, _)| existing)
-        {
-            Ok(position) => self.expression_index[position].1 = copied,
-            Err(position) => self.expression_index.insert(position, (key, copied)),
-        }
+        self.expression_index.insert(original, copied);
     }
 
     fn find_subject(
         &self,
         original: Handle<CompletedValueCapture>,
     ) -> Option<Handle<CompletedValueCapture>> {
-        let key = handle_key(original);
-        self.subject_index
-            .binary_search_by_key(&key, |&(existing, _)| existing)
-            .ok()
-            .map(|position| self.subject_index[position].1)
+        self.subject_index.get(original)
     }
 
     fn record_subject(
@@ -66,14 +179,7 @@ impl CopyGraph {
         copied: Handle<CompletedValueCapture>,
     ) {
         self.subjects.push((original, copied));
-        let key = handle_key(original);
-        match self
-            .subject_index
-            .binary_search_by_key(&key, |&(existing, _)| existing)
-        {
-            Ok(position) => self.subject_index[position].1 = copied,
-            Err(position) => self.subject_index.insert(position, (key, copied)),
-        }
+        self.subject_index.insert(original, copied);
     }
 }
 use symbols::SymbolHandle;
@@ -107,6 +213,44 @@ fn retain_every_field(_: &TableStructLiteral, _: &TableStructLiteralField) -> bo
 
 #[cfg(test)]
 mod correspondence_tests;
+
+#[cfg(test)]
+mod small_handle_map_tests {
+    use super::{CopyGraph, ExpressionHandle, SMALL_COPY_MAP_INLINE, SmallHandleMap};
+    use arena::Handle;
+
+    #[test]
+    fn copy_graph_small_handle_map_spills_rehashes_and_overwrites_cleanly() {
+        let mut graph = CopyGraph::default();
+        for i in 1..=(SMALL_COPY_MAP_INLINE as u32) {
+            let k: ExpressionHandle = Handle::from_parts(i, 1);
+            let v: ExpressionHandle = Handle::from_parts(i * 10, 1);
+            graph.record_expression(k, v);
+            assert_eq!(graph.find_expression(k), Some(v));
+        }
+        assert!(matches!(
+            graph.expression_index,
+            SmallHandleMap::Inline { .. }
+        ));
+
+        for i in 1..=80u32 {
+            let k: ExpressionHandle = Handle::from_parts(100 + i, 2);
+            let v: ExpressionHandle = Handle::from_parts(1000 + i, 2);
+            graph.record_expression(k, v);
+            assert_eq!(graph.find_expression(k), Some(v));
+        }
+        assert!(matches!(
+            graph.expression_index,
+            SmallHandleMap::Spilled { count, ref slots } if count == SMALL_COPY_MAP_INLINE + 80 && slots.len() >= 256
+        ));
+
+        let existing: ExpressionHandle = Handle::from_parts(1, 1);
+        let updated: ExpressionHandle = Handle::from_parts(9999, 3);
+        graph.record_expression(existing, updated);
+        assert_eq!(graph.find_expression(existing), Some(updated));
+        assert_eq!(graph.find_expression(Handle::from_parts(999, 9)), None);
+    }
+}
 
 impl ExpressionTable {
     fn copy_build_selection_call(
