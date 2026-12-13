@@ -1,8 +1,10 @@
 use effects_test.omg as etest;
+use ceilings_and_crashes_test.omg as cctest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_effects_check" };
     _ = builder.tests.group::<|etest|::Stage06EffectsCheckTests::run>();
+    _ = builder.tests.group::<|cctest|::CeilingsAndCrashesTests::run>();
 }
