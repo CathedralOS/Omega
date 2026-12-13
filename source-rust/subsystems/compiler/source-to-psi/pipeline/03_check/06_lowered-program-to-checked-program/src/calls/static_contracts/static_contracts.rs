@@ -536,16 +536,18 @@ fn check_deferred_callback_crashes(
     if required.crash_policy == CallableCrashPolicy::Open {
         return Ok(());
     }
-    let covers = |cause| {
-        required.proof.crash_routes.iter().any(|route| {
-            route.cause == cause
-                && route
-                    .alternatives
-                    .contains(&terminal_psi::CrashRouteGuard::Truth)
-        })
-    };
+    let mut covered_causes = SmallKeySet::default();
+    for route in &required.proof.crash_routes {
+        if route
+            .alternatives
+            .contains(&terminal_psi::CrashRouteGuard::Truth)
+        {
+            covered_causes.insert(route.cause);
+        }
+    }
     let mut pending = vec![application];
     while let Some(application) = pending.pop() {
+        let arguments_lookup = ReachArgumentLookup::new(&application.arguments);
         let parameters = &elaboration.static_reach_parameters;
         let first = parameters.partition_point(|row| row.owner < application.selected);
         for parameter in parameters[first..]
@@ -566,10 +568,7 @@ fn check_deferred_callback_crashes(
                 // own refinement question checks the nested selection.
                 continue;
             }
-            let actual = application.arguments.iter().find(|actual| {
-                actual.parameter == parameter.parameter
-                    && actual.requirement == parameter.requirement
-            });
+            let actual = arguments_lookup.find(parameter.parameter, parameter.requirement);
             let Some(actual) = actual else {
                 return Err(Refusal::at(
                     RefusalReason::ForeignIdentity,
@@ -599,7 +598,7 @@ fn check_deferred_callback_crashes(
                 .contract
                 .crash_routes
                 .iter()
-                .any(|route| !covers(route.cause))
+                .any(|route| !covered_causes.contains(route.cause))
             {
                 return Err(Refusal::at(
                     RefusalReason::Conflict,
@@ -768,6 +767,195 @@ impl<K: Copy + Eq + std::hash::Hash> SmallKeySet<K> {
     }
 }
 
+struct ReachArgumentLookup<'a> {
+    arguments: &'a [terminal_psi::static_reach::StaticReachArgument],
+    slots: Vec<Option<usize>>,
+}
+
+impl<'a> ReachArgumentLookup<'a> {
+    fn new(arguments: &'a [terminal_psi::static_reach::StaticReachArgument]) -> Self {
+        if arguments.len() <= STATIC_CONTRACT_INLINE_THRESHOLD {
+            return Self {
+                arguments,
+                slots: Vec::new(),
+            };
+        }
+        let capacity = arguments
+            .len()
+            .saturating_mul(2)
+            .max(STATIC_CONTRACT_INLINE_THRESHOLD * 2)
+            .next_power_of_two();
+        let mask = capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        for (argument_index, argument) in arguments.iter().enumerate() {
+            let key = (argument.parameter, argument.requirement);
+            let mut slot_position = static_key_hash(&key) & mask;
+            loop {
+                match slots[slot_position] {
+                    None => {
+                        slots[slot_position] = Some(argument_index);
+                        break;
+                    }
+                    Some(existing_index) => {
+                        let existing = &arguments[existing_index];
+                        if existing.parameter == argument.parameter
+                            && existing.requirement == argument.requirement
+                        {
+                            break;
+                        }
+                        slot_position = (slot_position + 1) & mask;
+                    }
+                }
+            }
+        }
+        Self { arguments, slots }
+    }
+
+    fn find(
+        &self,
+        parameter: u32,
+        requirement: MachineId,
+    ) -> Option<&'a terminal_psi::static_reach::StaticReachArgument> {
+        if self.slots.is_empty() {
+            return self
+                .arguments
+                .iter()
+                .find(|actual| actual.parameter == parameter && actual.requirement == requirement);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = static_key_hash(&(parameter, requirement)) & mask;
+        while let Some(argument_index) = self.slots[slot_position] {
+            let actual = &self.arguments[argument_index];
+            if actual.parameter == parameter && actual.requirement == requirement {
+                return Some(actual);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        None
+    }
+}
+
+struct BinderRenamingLookup<'a> {
+    entries: &'a [((u32, u32), (u32, u32))],
+    slots: Vec<Option<usize>>,
+}
+
+impl<'a> BinderRenamingLookup<'a> {
+    fn new(entries: &'a [((u32, u32), (u32, u32))]) -> Self {
+        if entries.len() <= STATIC_CONTRACT_INLINE_THRESHOLD {
+            return Self {
+                entries,
+                slots: Vec::new(),
+            };
+        }
+        let capacity = entries
+            .len()
+            .saturating_mul(2)
+            .max(STATIC_CONTRACT_INLINE_THRESHOLD * 2)
+            .next_power_of_two();
+        let mask = capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        for (entry_index, &(from, _)) in entries.iter().enumerate() {
+            let mut slot_position = static_key_hash(&from) & mask;
+            loop {
+                match slots[slot_position] {
+                    None => {
+                        slots[slot_position] = Some(entry_index);
+                        break;
+                    }
+                    Some(existing_index) if entries[existing_index].0 == from => {
+                        break;
+                    }
+                    Some(_) => {
+                        slot_position = (slot_position + 1) & mask;
+                    }
+                }
+            }
+        }
+        Self { entries, slots }
+    }
+
+    fn find(&self, from: (u32, u32)) -> Option<(u32, u32)> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|(candidate, _)| *candidate == from)
+                .map(|(_, to)| *to);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = static_key_hash(&from) & mask;
+        while let Some(entry_index) = self.slots[slot_position] {
+            let (candidate, to) = self.entries[entry_index];
+            if candidate == from {
+                return Some(to);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        None
+    }
+}
+
+struct ForwardedBinderLookup<'a> {
+    selections_by_conformance: Vec<
+        Option<(
+            &'a terminal_psi::static_reach::StaticReachApplication,
+            &'a terminal_psi::static_reach::StaticReachArgument,
+        )>,
+    >,
+    forwarded_by_call: Vec<(
+        (MachineId, semantic_vocabulary::InvocationSite),
+        (u32, u32),
+        (u32, u32),
+    )>,
+}
+
+impl<'a> ForwardedBinderLookup<'a> {
+    fn new(elaboration: &'a Elaboration) -> Self {
+        let mut selections_by_conformance = vec![None; elaboration.static_conformances.len()];
+        let mut pending = elaboration
+            .static_reach_applications
+            .iter()
+            .flat_map(|call| call.arguments.iter().map(move |argument| (call, argument)))
+            .collect::<Vec<_>>();
+        while let Some((call, argument)) = pending.pop() {
+            if let Some(slot) = selections_by_conformance.get_mut(argument.conformance as usize) {
+                slot.get_or_insert((call, argument));
+            }
+            pending.extend(argument.arguments.iter().map(|nested| (call, nested)));
+        }
+        let mut forwarded_by_call: Vec<_> = elaboration
+            .forwarded_binders()
+            .into_iter()
+            .map(|(caller, site, from, to)| ((caller, site), from, to))
+            .collect();
+        forwarded_by_call.sort_by_key(|(call_key, ..)| *call_key);
+        Self {
+            selections_by_conformance,
+            forwarded_by_call,
+        }
+    }
+
+    fn forwarded_for_call(
+        &self,
+        caller: MachineId,
+        site: semantic_vocabulary::InvocationSite,
+    ) -> &[(
+        (MachineId, semantic_vocabulary::InvocationSite),
+        (u32, u32),
+        (u32, u32),
+    )] {
+        let key = (caller, site);
+        let start = self
+            .forwarded_by_call
+            .partition_point(|(call_key, ..)| *call_key < key);
+        let end = self.forwarded_by_call[start..]
+            .partition_point(|(call_key, ..)| *call_key == key)
+            + start;
+        &self.forwarded_by_call[start..end]
+    }
+}
+
 pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
     if elaboration.static_schemas.is_empty() && elaboration.static_conformances.is_empty() {
         return Ok(());
@@ -932,6 +1120,11 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         })
         .then(|| requirement_declarations(elaboration))
         .transpose()?;
+    let forwarded_binder_lookup = elaboration
+        .static_conformances
+        .iter()
+        .any(|question| matches!(question.implementation, StaticImplementation::Parameter(_)))
+        .then(|| ForwardedBinderLookup::new(elaboration));
     for (index, question) in elaboration.static_conformances.iter().enumerate() {
         let site = RefusalSite::Declaration(question.declaration);
         if question.application.is_empty() {
@@ -1062,7 +1255,13 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
             }
         };
         let header = captured::checking_header(elaboration, question, supplied)?;
-        let header = forwarded_binder_header(elaboration, question, index, header);
+        let header = forwarded_binder_header(
+            elaboration,
+            forwarded_binder_lookup.as_ref(),
+            question,
+            index,
+            header,
+        );
         // A requirement's progress premises are its contract's
         // `termination_premises` (termination.md, "Opaque progress
         // profiles"); a selection may need only premises it publishes.
@@ -1133,6 +1332,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
 /// callee requires of its binder is then the same law over the caller's.
 fn forwarded_binder_header<'a>(
     elaboration: &Elaboration,
+    lookup: Option<&ForwardedBinderLookup<'_>>,
     question: &terminal_check_tables::contracts::StaticConformanceQuestion,
     index: usize,
     header: std::borrow::Cow<'a, CallableHeader>,
@@ -1140,21 +1340,16 @@ fn forwarded_binder_header<'a>(
     let StaticImplementation::Parameter(parameter) = question.implementation else {
         return header;
     };
+    let Some(lookup) = lookup else {
+        return header;
+    };
     // The call that supplies this question names the callee's requirement row.
-    let mut pending = elaboration
-        .static_reach_applications
-        .iter()
-        .flat_map(|call| call.arguments.iter().map(move |argument| (call, argument)))
-        .collect::<Vec<_>>();
-    let mut selection = None;
-    while let Some((call, argument)) = pending.pop() {
-        if argument.conformance as usize == index {
-            selection = Some((call, argument));
-            break;
-        }
-        pending.extend(argument.arguments.iter().map(|nested| (call, nested)));
-    }
-    let Some((call, argument)) = selection else {
+    let Some((call, argument)) = lookup
+        .selections_by_conformance
+        .get(index)
+        .copied()
+        .flatten()
+    else {
         return header;
     };
     let Some(own) = elaboration.binder_renaming(argument.requirement, parameter.requirement) else {
@@ -1163,14 +1358,14 @@ fn forwarded_binder_header<'a>(
     // The row also names the callee's other binders, which the same call
     // forwards from the caller's.
     let mut renamed = vec![own];
-    for (caller, site, from, to) in elaboration.forwarded_binders() {
-        if caller == call.caller
-            && site == call.site
-            && !renamed.iter().any(|(known, _)| *known == from)
-        {
+    let mut seen_from = SmallKeySet::default();
+    seen_from.insert(own.0);
+    for &(_, from, to) in lookup.forwarded_for_call(call.caller, call.site) {
+        if seen_from.insert(from) {
             renamed.push((from, to));
         }
     }
+    let renaming_lookup = BinderRenamingLookup::new(&renamed);
     let mut header = header.into_owned();
     let proof = &mut header.proof;
     for proposition in proof
@@ -1190,7 +1385,7 @@ fn forwarded_binder_header<'a>(
                 .map(|ensure| &mut ensure.proposition),
         )
     {
-        rename_binders(proposition, &renamed);
+        rename_binders_with_lookup(proposition, &renaming_lookup);
     }
     std::borrow::Cow::Owned(header)
 }
@@ -1250,6 +1445,14 @@ fn rename_binders(
     proposition: &mut semantic_vocabulary::Proposition,
     renamed: &[((u32, u32), (u32, u32))],
 ) {
+    let lookup = BinderRenamingLookup::new(renamed);
+    rename_binders_with_lookup(proposition, &lookup);
+}
+
+fn rename_binders_with_lookup(
+    proposition: &mut semantic_vocabulary::Proposition,
+    lookup: &BinderRenamingLookup<'_>,
+) {
     use semantic_vocabulary::{ClauseDeclaration, ClauseOperand, Proposition};
     match proposition {
         Proposition::DeclarationIdentity(identity) => {
@@ -1258,27 +1461,28 @@ fn rename_binders(
                     declaration: ClauseDeclaration::Source { supplier, .. },
                     ..
                 } = &mut value.operand
-                    && let Some((_, to)) = renamed.iter().find(|(from, _)| Some(*from) == *supplier)
+                    && let Some(from) = *supplier
+                    && let Some(to) = lookup.find(from)
                 {
-                    *supplier = Some(*to);
+                    *supplier = Some(to);
                 }
             }
         }
         Proposition::IsMere(inner) | Proposition::Boxed(inner) | Proposition::Squash(inner) => {
-            rename_binders(inner, renamed)
+            rename_binders_with_lookup(inner, lookup)
         }
-        Proposition::Universal { body, .. } => rename_binders(body, renamed),
+        Proposition::Universal { body, .. } => rename_binders_with_lookup(body, lookup),
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             for part in parts {
-                rename_binders(part, renamed);
+                rename_binders_with_lookup(part, lookup);
             }
         }
         Proposition::Implication {
             premise,
             conclusion,
         } => {
-            rename_binders(premise, renamed);
-            rename_binders(conclusion, renamed);
+            rename_binders_with_lookup(premise, lookup);
+            rename_binders_with_lookup(conclusion, lookup);
         }
         _ => {}
     }
@@ -1966,5 +2170,52 @@ mod provider_order_tests {
             assert!(from_slice.contains(value));
         }
         assert!(!from_slice.contains(99));
+    }
+
+    #[test]
+    fn binder_renaming_and_reach_argument_lookups_preserve_first_match() {
+        let small_entries = vec![((1, 1), (10, 1)), ((2, 1), (20, 1)), ((1, 1), (99, 9))];
+        let small_renaming = super::BinderRenamingLookup::new(&small_entries);
+        assert!(small_renaming.slots.is_empty());
+        assert_eq!(small_renaming.find((1, 1)), Some((10, 1)));
+        assert_eq!(small_renaming.find((2, 1)), Some((20, 1)));
+        assert_eq!(small_renaming.find((3, 1)), None);
+
+        let mut large_entries: Vec<((u32, u32), (u32, u32))> =
+            (1..=32u32).map(|k| ((k, 0), (k + 100, 1))).collect();
+        large_entries.push(((5, 0), (999, 9)));
+        let large_renaming = super::BinderRenamingLookup::new(&large_entries);
+        assert!(!large_renaming.slots.is_empty());
+        assert_eq!(large_renaming.find((5, 0)), Some((105, 1)));
+        assert_eq!(large_renaming.find((32, 0)), Some((132, 1)));
+        assert_eq!(large_renaming.find((40, 0)), None);
+
+        let mut large_arguments: Vec<terminal_psi::static_reach::StaticReachArgument> = (1..=24u32)
+            .map(|k| terminal_psi::static_reach::StaticReachArgument {
+                parameter: k,
+                requirement: semantic_vocabulary::MachineId::new(u64::from(k)).unwrap(),
+                selected: semantic_vocabulary::MachineId::new(u64::from(k + 100)).unwrap(),
+                conformance: k,
+                arguments: Vec::new(),
+            })
+            .collect();
+        large_arguments.push(terminal_psi::static_reach::StaticReachArgument {
+            parameter: 4,
+            requirement: semantic_vocabulary::MachineId::new(4).unwrap(),
+            selected: semantic_vocabulary::MachineId::new(999).unwrap(),
+            conformance: 999,
+            arguments: Vec::new(),
+        });
+        let arg_lookup = super::ReachArgumentLookup::new(&large_arguments);
+        assert!(!arg_lookup.slots.is_empty());
+        let found = arg_lookup
+            .find(4, semantic_vocabulary::MachineId::new(4).unwrap())
+            .expect("first matching argument");
+        assert_eq!(found.conformance, 4);
+        assert!(
+            arg_lookup
+                .find(4, semantic_vocabulary::MachineId::new(5).unwrap())
+                .is_none()
+        );
     }
 }
