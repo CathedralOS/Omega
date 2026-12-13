@@ -9,18 +9,29 @@
   or by clearing reusable `Vec` capacity.
 */
 
+/// Hash mixer for sparse overflow `u32` IDs (`id >= MAX_DENSE_LEN > 0`).
+#[inline]
+fn mix_overflow_key(id: u32) -> usize {
+    let mut mixed = id.wrapping_mul(0x9e37_79b9);
+    mixed ^= mixed >> 16;
+    mixed = mixed.wrapping_mul(0x85eb_ca6b);
+    (mixed ^ (mixed >> 13)) as usize
+}
+
 /// Generation-stamped dense `u32` set with O(1) `clear()` and zero hashing.
 ///
 /// IDs below `MAX_DENSE_LEN` (`65_536`) are tracked directly in a flat
 /// `Vec<u32>` stamped with `generation`. Clearing increments `generation`
 /// without zeroing memory (only zeroing on `u32::MAX` wraparound). Any sparse
-/// ID `>= MAX_DENSE_LEN` falls back to a sorted `overflow` vector so synthetic
-/// or uncompacted large IDs cannot trigger oversized allocations.
+/// ID `>= MAX_DENSE_LEN` falls back to an open-addressed `overflow_keys` table
+/// (using `0` as the empty sentinel, since every overflow ID is non-zero) so
+/// synthetic or uncompacted large IDs stay O(1) without oversized allocations.
 #[derive(Debug, Clone)]
 pub struct StampSet {
     stamps: Vec<u32>,
     generation: u32,
-    overflow: Vec<u32>,
+    overflow_keys: Vec<u32>,
+    overflow_occupied: usize,
 }
 
 impl Default for StampSet {
@@ -31,12 +42,14 @@ impl Default for StampSet {
 
 impl StampSet {
     pub const MAX_DENSE_LEN: usize = 65_536;
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
 
     pub fn new() -> Self {
         Self {
             stamps: Vec::new(),
             generation: 1,
-            overflow: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_occupied: 0,
         }
     }
 
@@ -44,14 +57,18 @@ impl StampSet {
         Self {
             stamps: Vec::with_capacity(capacity.min(Self::MAX_DENSE_LEN)),
             generation: 1,
-            overflow: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_occupied: 0,
         }
     }
 
     /// Resets the set in O(1) without releasing backing memory.
     #[inline]
     pub fn clear(&mut self) {
-        self.overflow.clear();
+        if self.overflow_occupied > 0 {
+            self.overflow_keys.fill(0);
+            self.overflow_occupied = 0;
+        }
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.stamps.fill(0);
@@ -66,6 +83,28 @@ impl StampSet {
         if self.stamps.len() < clamped {
             self.stamps.resize(clamped, 0);
         }
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_keys.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_keys.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_keys = vec![0u32; next_slots];
+        for &existing in &self.overflow_keys {
+            if existing == 0 {
+                continue;
+            }
+            let mut slot_index = mix_overflow_key(existing) & mask;
+            while next_keys[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_keys[slot_index] = existing;
+        }
+        self.overflow_keys = next_keys;
     }
 
     /// Inserts `id`, returning `true` if it was not already present.
@@ -85,22 +124,22 @@ impl StampSet {
                 true
             }
         } else {
-            if let Some(&last_id) = self.overflow.last() {
-                match last_id.cmp(&id) {
-                    std::cmp::Ordering::Less => {
-                        self.overflow.push(id);
-                        return true;
-                    }
-                    std::cmp::Ordering::Equal => return false,
-                    std::cmp::Ordering::Greater => {}
-                }
+            if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+                self.grow_overflow();
             }
-            match self.overflow.binary_search(&id) {
-                Ok(_) => false,
-                Err(pos) => {
-                    self.overflow.insert(pos, id);
-                    true
+            let mask = self.overflow_keys.len() - 1;
+            let mut slot_index = mix_overflow_key(id) & mask;
+            loop {
+                let existing = self.overflow_keys[slot_index];
+                if existing == id {
+                    return false;
                 }
+                if existing == 0 {
+                    self.overflow_keys[slot_index] = id;
+                    self.overflow_occupied += 1;
+                    return true;
+                }
+                slot_index = (slot_index + 1) & mask;
             }
         }
     }
@@ -110,8 +149,19 @@ impl StampSet {
         let idx = id as usize;
         if idx < self.stamps.len() {
             self.stamps[idx] == self.generation
-        } else if idx >= Self::MAX_DENSE_LEN && !self.overflow.is_empty() {
-            self.overflow.binary_search(&id).is_ok()
+        } else if idx >= Self::MAX_DENSE_LEN && self.overflow_occupied > 0 {
+            let mask = self.overflow_keys.len() - 1;
+            let mut slot_index = mix_overflow_key(id) & mask;
+            loop {
+                let existing = self.overflow_keys[slot_index];
+                if existing == id {
+                    return true;
+                }
+                if existing == 0 {
+                    return false;
+                }
+                slot_index = (slot_index + 1) & mask;
+            }
         } else {
             false
         }
@@ -124,13 +174,17 @@ impl StampSet {
 /// `MAX_DENSE_LEN` store generation stamps in a tight `Vec<u32>` parallel to
 /// `values: Vec<Option<V>>`. `contains_key` and failed lookups only inspect the
 /// 4-byte stamp array without touching cold value cache lines or paying padding
-/// between `u32` and `Option<V>`.
+/// between `u32` and `Option<V>`. Sparse IDs `>= MAX_DENSE_LEN` use a parallel
+/// SoA open-addressed table (`overflow_keys` + `overflow_values`, `0` = empty)
+/// with backward-shift deletion.
 #[derive(Debug, Clone)]
 pub struct StampMap<V> {
     stamps: Vec<u32>,
     values: Vec<Option<V>>,
     generation: u32,
-    overflow: Vec<(u32, V)>,
+    overflow_keys: Vec<u32>,
+    overflow_values: Vec<Option<V>>,
+    overflow_occupied: usize,
 }
 
 impl<V> Default for StampMap<V> {
@@ -141,13 +195,16 @@ impl<V> Default for StampMap<V> {
 
 impl<V> StampMap<V> {
     pub const MAX_DENSE_LEN: usize = 65_536;
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
 
     pub fn new() -> Self {
         Self {
             stamps: Vec::new(),
             values: Vec::new(),
             generation: 1,
-            overflow: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_values: Vec::new(),
+            overflow_occupied: 0,
         }
     }
 
@@ -157,7 +214,9 @@ impl<V> StampMap<V> {
             stamps: Vec::with_capacity(clamped),
             values: Vec::with_capacity(clamped),
             generation: 1,
-            overflow: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_values: Vec::new(),
+            overflow_occupied: 0,
         }
     }
 
@@ -165,7 +224,11 @@ impl<V> StampMap<V> {
     /// backing capacity.
     #[inline]
     pub fn clear(&mut self) {
-        self.overflow.clear();
+        if self.overflow_occupied > 0 {
+            self.overflow_keys.fill(0);
+            self.overflow_values.fill_with(|| None);
+            self.overflow_occupied = 0;
+        }
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.stamps.fill(0);
@@ -180,6 +243,55 @@ impl<V> StampMap<V> {
         if self.stamps.len() < clamped {
             self.stamps.resize(clamped, 0);
             self.values.resize_with(clamped, || None);
+        }
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_keys.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_keys.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_keys = vec![0u32; next_slots];
+        let mut next_values = Vec::with_capacity(next_slots);
+        next_values.resize_with(next_slots, || None);
+        for (existing_key, existing_value) in self
+            .overflow_keys
+            .drain(..)
+            .zip(self.overflow_values.drain(..))
+        {
+            if existing_key == 0 {
+                continue;
+            }
+            let mut slot_index = mix_overflow_key(existing_key) & mask;
+            while next_keys[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_keys[slot_index] = existing_key;
+            next_values[slot_index] = existing_value;
+        }
+        self.overflow_keys = next_keys;
+        self.overflow_values = next_values;
+    }
+
+    #[inline]
+    fn find_overflow_slot(&self, id: u32) -> Option<usize> {
+        if self.overflow_occupied == 0 {
+            return None;
+        }
+        let mask = self.overflow_keys.len() - 1;
+        let mut slot_index = mix_overflow_key(id) & mask;
+        loop {
+            let existing = self.overflow_keys[slot_index];
+            if existing == id {
+                return Some(slot_index);
+            }
+            if existing == 0 {
+                return None;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -201,24 +313,23 @@ impl<V> StampMap<V> {
                 None
             }
         } else {
-            if let Some((last_id, last_value)) = self.overflow.last_mut() {
-                match (*last_id).cmp(&id) {
-                    std::cmp::Ordering::Less => {
-                        self.overflow.push((id, value));
-                        return None;
-                    }
-                    std::cmp::Ordering::Equal => {
-                        return Some(std::mem::replace(last_value, value));
-                    }
-                    std::cmp::Ordering::Greater => {}
-                }
+            if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+                self.grow_overflow();
             }
-            match self.overflow.binary_search_by_key(&id, |(k, _)| *k) {
-                Ok(pos) => Some(std::mem::replace(&mut self.overflow[pos].1, value)),
-                Err(pos) => {
-                    self.overflow.insert(pos, (id, value));
-                    None
+            let mask = self.overflow_keys.len() - 1;
+            let mut slot_index = mix_overflow_key(id) & mask;
+            loop {
+                let existing = self.overflow_keys[slot_index];
+                if existing == id {
+                    return self.overflow_values[slot_index].replace(value);
                 }
+                if existing == 0 {
+                    self.overflow_keys[slot_index] = id;
+                    self.overflow_values[slot_index] = Some(value);
+                    self.overflow_occupied += 1;
+                    return None;
+                }
+                slot_index = (slot_index + 1) & mask;
             }
         }
     }
@@ -232,11 +343,9 @@ impl<V> StampMap<V> {
             } else {
                 None
             }
-        } else if idx >= Self::MAX_DENSE_LEN && !self.overflow.is_empty() {
-            self.overflow
-                .binary_search_by_key(&id, |(k, _)| *k)
-                .ok()
-                .map(|pos| &self.overflow[pos].1)
+        } else if idx >= Self::MAX_DENSE_LEN {
+            let slot_index = self.find_overflow_slot(id)?;
+            self.overflow_values[slot_index].as_ref()
         } else {
             None
         }
@@ -251,11 +360,9 @@ impl<V> StampMap<V> {
             } else {
                 None
             }
-        } else if idx >= Self::MAX_DENSE_LEN && !self.overflow.is_empty() {
-            self.overflow
-                .binary_search_by_key(&id, |(k, _)| *k)
-                .ok()
-                .map(|pos| &mut self.overflow[pos].1)
+        } else if idx >= Self::MAX_DENSE_LEN {
+            let slot_index = self.find_overflow_slot(id)?;
+            self.overflow_values[slot_index].as_mut()
         } else {
             None
         }
@@ -277,12 +384,27 @@ impl<V> StampMap<V> {
             }
             self.values[idx].as_mut().expect("stamped slot initialized")
         } else {
-            match self.overflow.binary_search_by_key(&id, |(k, _)| *k) {
-                Ok(pos) => &mut self.overflow[pos].1,
-                Err(pos) => {
-                    self.overflow.insert(pos, (id, default()));
-                    &mut self.overflow[pos].1
+            if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+                self.grow_overflow();
+            }
+            let mask = self.overflow_keys.len() - 1;
+            let mut slot_index = mix_overflow_key(id) & mask;
+            loop {
+                let existing = self.overflow_keys[slot_index];
+                if existing == id {
+                    return self.overflow_values[slot_index]
+                        .as_mut()
+                        .expect("overflow slot initialized");
                 }
+                if existing == 0 {
+                    self.overflow_keys[slot_index] = id;
+                    self.overflow_values[slot_index] = Some(default());
+                    self.overflow_occupied += 1;
+                    return self.overflow_values[slot_index]
+                        .as_mut()
+                        .expect("overflow slot initialized");
+                }
+                slot_index = (slot_index + 1) & mask;
             }
         }
     }
@@ -297,11 +419,31 @@ impl<V> StampMap<V> {
             } else {
                 None
             }
-        } else if idx >= Self::MAX_DENSE_LEN && !self.overflow.is_empty() {
-            self.overflow
-                .binary_search_by_key(&id, |(k, _)| *k)
-                .ok()
-                .map(|pos| self.overflow.remove(pos).1)
+        } else if idx >= Self::MAX_DENSE_LEN {
+            let slot_index = self.find_overflow_slot(id)?;
+            let mask = self.overflow_keys.len() - 1;
+            let removed = self.overflow_values[slot_index].take();
+            self.overflow_keys[slot_index] = 0;
+            self.overflow_occupied -= 1;
+            let mut hole_index = slot_index;
+            let mut probe_index = (hole_index + 1) & mask;
+            loop {
+                let moved_key = self.overflow_keys[probe_index];
+                if moved_key == 0 {
+                    break;
+                }
+                let home_index = mix_overflow_key(moved_key) & mask;
+                let probe_distance = probe_index.wrapping_sub(home_index) & mask;
+                let hole_distance = hole_index.wrapping_sub(home_index) & mask;
+                if hole_distance < probe_distance {
+                    self.overflow_keys[hole_index] = moved_key;
+                    self.overflow_values[hole_index] = self.overflow_values[probe_index].take();
+                    self.overflow_keys[probe_index] = 0;
+                    hole_index = probe_index;
+                }
+                probe_index = (probe_index + 1) & mask;
+            }
+            removed
         } else {
             None
         }
@@ -312,8 +454,8 @@ impl<V> StampMap<V> {
         let idx = id as usize;
         if idx < self.stamps.len() {
             self.stamps[idx] == self.generation
-        } else if idx >= Self::MAX_DENSE_LEN && !self.overflow.is_empty() {
-            self.overflow.binary_search_by_key(&id, |(k, _)| *k).is_ok()
+        } else if idx >= Self::MAX_DENSE_LEN {
+            self.find_overflow_slot(id).is_some()
         } else {
             false
         }
@@ -480,5 +622,61 @@ mod tests {
             assert!(set.contains(&i));
         }
         assert!(!set.contains(&32));
+    }
+
+    #[test]
+    fn stamp_set_and_map_overflow_rehash_and_backward_shift_remove() {
+        let mut set = StampSet::new();
+        for offset in (0..80u32).rev() {
+            let id = 100_000 + offset * 3;
+            assert!(set.insert(id));
+            assert!(!set.insert(id));
+        }
+        for offset in 0..80u32 {
+            let id = 100_000 + offset * 3;
+            assert!(set.contains(id));
+            assert!(!set.contains(id + 1));
+        }
+        set.clear();
+        for offset in 0..80u32 {
+            assert!(!set.contains(100_000 + offset * 3));
+        }
+        assert!(set.insert(100_000));
+        assert!(set.contains(100_000));
+
+        let mut map = StampMap::new();
+        for offset in (0..80u32).rev() {
+            let id = 200_000 + offset * 5;
+            assert_eq!(map.insert(id, u64::from(offset) * 10), None);
+        }
+        // Remove every even offset to exercise backward-shift deletion across probe clusters.
+        for offset in (0..80u32).step_by(2) {
+            let id = 200_000 + offset * 5;
+            assert_eq!(map.remove(id), Some(u64::from(offset) * 10));
+            assert_eq!(map.remove(id), None);
+            assert!(!map.contains_key(id));
+        }
+        for offset in 0..80u32 {
+            let id = 200_000 + offset * 5;
+            if offset % 2 == 0 {
+                assert_eq!(map.get(id), None);
+            } else {
+                assert_eq!(map.get(id), Some(&(u64::from(offset) * 10)));
+                assert_eq!(*map.get_or_insert_with(id, || 999), u64::from(offset) * 10);
+            }
+        }
+        // Re-insert deleted keys via `get_or_insert_with` and verify clear reuses capacity.
+        for offset in (0..80u32).step_by(2) {
+            let id = 200_000 + offset * 5;
+            assert_eq!(
+                *map.get_or_insert_with(id, || u64::from(offset) + 1),
+                u64::from(offset) + 1
+            );
+            assert_eq!(map.get(id), Some(&(u64::from(offset) + 1)));
+        }
+        map.clear();
+        for offset in 0..80u32 {
+            assert!(!map.contains_key(200_000 + offset * 5));
+        }
     }
 }

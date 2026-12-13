@@ -71,27 +71,80 @@ struct SparseBitSet(Vec<(u32, u64)>);
 /// Fast dense bitset accumulator for `BlockLookup` and `BlockSlotSummary`
 /// construction. Dense words (`word < 1024`, covering IDs `0..65_536`) take
 /// O(1) indexed bit-OR instead of binary-searching and shifting a sorted
-/// `Vec<(u32, u64)>` on every instruction operand. Any ID `>= 65_536` spills
-/// into `overflow` and is merged cleanly on `finish()`.
+/// `Vec<(u32, u64)>` on every instruction operand. Any word `>= 1024` spills
+/// into an open-addressed `overflow_words` table (where word `0` marks an empty
+/// slot, since every overflow word is `>= 1024`) and is sorted once on
+/// `finish()`.
 #[derive(Default)]
 struct BitSetBuilder {
     dense: Vec<u64>,
-    overflow: SparseBitSet,
+    overflow_words: Vec<(u32, u64)>,
+    overflow_occupied: usize,
 }
 
 impl BitSetBuilder {
     const MAX_DENSE_WORDS: usize = 1024;
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
+    #[inline]
+    fn mix_overflow_word(word: u32) -> usize {
+        let mut mixed = word.wrapping_mul(0x9e37_79b9);
+        mixed ^= mixed >> 16;
+        mixed = mixed.wrapping_mul(0x85eb_ca6b);
+        (mixed ^ (mixed >> 13)) as usize
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_words.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_words.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_words = vec![(0u32, 0u64); next_slots];
+        for &(word, bits) in &self.overflow_words {
+            if word == 0 {
+                continue;
+            }
+            let mut slot_index = Self::mix_overflow_word(word) & mask;
+            while next_words[slot_index].0 != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_words[slot_index] = (word, bits);
+        }
+        self.overflow_words = next_words;
+    }
 
     #[inline]
     fn set(&mut self, id: u32) {
-        let word = (id >> 6) as usize;
-        if word < Self::MAX_DENSE_WORDS {
-            if word >= self.dense.len() {
-                self.dense.resize(word + 1, 0);
+        let word = id >> 6;
+        let word_index = word as usize;
+        let bit_mask = 1u64 << (id & 63);
+        if word_index < Self::MAX_DENSE_WORDS {
+            if word_index >= self.dense.len() {
+                self.dense.resize(word_index + 1, 0);
             }
-            self.dense[word] |= 1u64 << (id & 63);
+            self.dense[word_index] |= bit_mask;
         } else {
-            self.overflow.set(id);
+            if (self.overflow_occupied + 1) * 4 > self.overflow_words.len() * 3 {
+                self.grow_overflow();
+            }
+            let mask = self.overflow_words.len() - 1;
+            let mut slot_index = Self::mix_overflow_word(word) & mask;
+            loop {
+                let existing_word = self.overflow_words[slot_index].0;
+                if existing_word == word {
+                    self.overflow_words[slot_index].1 |= bit_mask;
+                    return;
+                }
+                if existing_word == 0 {
+                    self.overflow_words[slot_index] = (word, bit_mask);
+                    self.overflow_occupied += 1;
+                    return;
+                }
+                slot_index = (slot_index + 1) & mask;
+            }
         }
     }
 
@@ -102,13 +155,28 @@ impl BitSetBuilder {
 
     #[inline]
     fn test(&self, id: u32) -> bool {
-        let word = (id >> 6) as usize;
-        if word < Self::MAX_DENSE_WORDS {
+        let word = id >> 6;
+        let word_index = word as usize;
+        let bit_mask = 1u64 << (id & 63);
+        if word_index < Self::MAX_DENSE_WORDS {
             self.dense
-                .get(word)
-                .is_some_and(|&bits| (bits & (1u64 << (id & 63))) != 0)
+                .get(word_index)
+                .is_some_and(|&bits| (bits & bit_mask) != 0)
+        } else if self.overflow_occupied > 0 {
+            let mask = self.overflow_words.len() - 1;
+            let mut slot_index = Self::mix_overflow_word(word) & mask;
+            loop {
+                let (existing_word, bits) = self.overflow_words[slot_index];
+                if existing_word == word {
+                    return (bits & bit_mask) != 0;
+                }
+                if existing_word == 0 {
+                    return false;
+                }
+                slot_index = (slot_index + 1) & mask;
+            }
         } else {
-            self.overflow.test(id)
+            false
         }
     }
 
@@ -118,42 +186,29 @@ impl BitSetBuilder {
     }
 
     fn finish(self) -> SparseBitSet {
-        if self.dense.is_empty() {
-            return self.overflow;
-        }
         let dense_active = self.dense.iter().filter(|&&bits| bits != 0).count();
-        let mut out = Vec::with_capacity(dense_active + self.overflow.0.len());
+        let mut out = Vec::with_capacity(dense_active + self.overflow_occupied);
         for (word, bits) in self.dense.into_iter().enumerate() {
             if bits != 0 {
                 out.push((word as u32, bits));
             }
         }
-        out.extend(self.overflow.0);
+        if self.overflow_occupied > 0 {
+            let overflow_start = out.len();
+            for (word, bits) in self.overflow_words {
+                if word != 0 {
+                    out.push((word, bits));
+                }
+            }
+            if out.len() - overflow_start > 1 {
+                out[overflow_start..].sort_unstable_by_key(|&(word, _)| word);
+            }
+        }
         SparseBitSet(out)
     }
 }
 
 impl SparseBitSet {
-    #[inline]
-    fn set(&mut self, id: u32) {
-        let word = id >> 6;
-        let mask = 1u64 << (id & 63);
-        if let Some(last) = self.0.last_mut() {
-            if last.0 == word {
-                last.1 |= mask;
-                return;
-            }
-            if last.0 < word {
-                self.0.push((word, mask));
-                return;
-            }
-        }
-        match self.0.binary_search_by_key(&word, |&(w, _)| w) {
-            Ok(idx) => self.0[idx].1 |= mask,
-            Err(idx) => self.0.insert(idx, (word, mask)),
-        }
-    }
-
     #[inline]
     fn find_word(&self, word: u32) -> Option<usize> {
         let distance = word.checked_sub(self.0.first()?.0)? as usize;
@@ -1360,18 +1415,30 @@ mod span_tests {
             assert!(!set.test_register(VirtualRegisterId(absent)));
         }
 
-        // Overflow-only builder returns overflow directly without allocating dense storage.
+        // Overflow-only builder handles descending sparse IDs across table growth and sorts once on finish.
         let mut overflow_only = BitSetBuilder::default();
-        overflow_only.set_register(VirtualRegisterId(131_072));
+        for offset in (0..40u32).rev() {
+            let reg = 131_072 + offset * 128;
+            overflow_only.set_register(VirtualRegisterId(reg));
+            assert!(overflow_only.test_register(VirtualRegisterId(reg)));
+            assert!(!overflow_only.test_register(VirtualRegisterId(reg + 1)));
+        }
         let overflow_set = overflow_only.finish();
-        assert!(overflow_set.test_register(VirtualRegisterId(131_072)));
+        assert_eq!(overflow_set.0.len(), overflow_set.0.capacity());
+        assert!(overflow_set.words().is_sorted_by_key(|&(word, _)| word));
+        for offset in 0..40u32 {
+            let reg = 131_072 + offset * 128;
+            assert!(overflow_set.test_register(VirtualRegisterId(reg)));
+            assert!(!overflow_set.test_register(VirtualRegisterId(reg + 1)));
+        }
         assert!(!overflow_set.test_register(VirtualRegisterId(0)));
 
         // Offset contiguous words hit the O(1) distance fast path in `find_word`.
-        let mut offset_dense = SparseBitSet::default();
+        let mut offset_builder = BitSetBuilder::default();
         for reg in [640_u32, 704, 768] {
-            offset_dense.set(reg);
+            offset_builder.set(reg);
         }
+        let offset_dense = offset_builder.finish();
         assert!(!offset_dense.test(639));
         assert!(offset_dense.test(640));
         assert!(offset_dense.test(704));
