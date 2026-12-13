@@ -382,6 +382,17 @@ machine field_list(
     }
 }
 
+machine valid_field_type_identity(
+    field_type: |fields|::FieldType,
+    identity_count: u64
+) -> bool {
+    match field_type {
+        |fields|::FieldType::Erased { identity } -> identity != 0 && (identity as u64) < identity_count,
+        |fields|::FieldType::ErasedScalar { identity, value } -> identity != 0 && (identity as u64) < identity_count,
+        _ -> true
+    }
+}
+
 machine read_fields(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -404,6 +415,7 @@ machine read_fields(
                 field.header.identity == 0 || (field.header.identity as u64) >= names.length || (field.header.declaration_identity as u64) >= names.length ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 names[field.header.identity as u64].start == list_start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !valid_field_type_identity(field.field_type, names.length) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     names[field.header.identity as u64].start = list_start;
                     reader.offset = field.end;
