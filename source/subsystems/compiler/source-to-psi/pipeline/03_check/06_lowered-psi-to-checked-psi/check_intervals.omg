@@ -14,8 +14,7 @@ public machine tb_log_val(
 {
     transition cs.tb_undo_active != 0 {
         true -> do_log_v(cs, v),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_log_v(
         cs: @mutable |cst|::CheckState,
@@ -47,8 +46,7 @@ public machine tb_log_place(
 {
     transition cs.tb_undo_active != 0 {
         true -> do_log_p(cs, p),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_log_p(
         cs: @mutable |cst|::CheckState,
@@ -87,8 +85,7 @@ public machine tb_log_rel(
 {
     transition cs.tb_undo_active != 0 {
         true -> do_log_r(cs, is_le, slot),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_log_r(
         cs: @mutable |cst|::CheckState,
@@ -129,18 +126,15 @@ public machine tb_undo_replay(
     let rc: u64 = cs.tb_ur_cnt as u64;
     match vc > 0 {
         true -> rev_v(cs, vc),
-        _ -> {
-        }
+        _ -> {}
     };
     match pc > 0 {
         true -> rev_p(cs, pc),
-        _ -> {
-        }
+        _ -> {}
     };
     match rc > 0 {
         true -> rev_r(cs, rc),
-        _ -> {
-        }
+        _ -> {}
     };
     cs.tb_uv_cnt = 0;
     cs.tb_up_cnt = 0;
@@ -166,13 +160,11 @@ public machine tb_undo_replay(
                         cs.val_lo[v] = cs.tb_uv_lo[k];
                         cs.val_hi[v] = cs.tb_uv_hi[k];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rev_v(cs, k)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine rev_p(
@@ -200,13 +192,11 @@ public machine tb_undo_replay(
                         cs.place_le_val[p] = cs.tb_up_le[k];
                         cs.place_ge_val[p] = cs.tb_up_ge[k];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rev_p(cs, k)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine rev_r(
@@ -231,13 +221,11 @@ public machine tb_undo_replay(
                                 cs.rel_le_rhs[s] = cs.tb_ur_rhs[k] as u64;
                             }
                         },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rev_r(cs, k)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -366,8 +354,7 @@ public machine reset_check_state(
             cs.ap_state_cur = 0;
             cs.m18_dirty = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match cs.m19_dirty != 0 {
         true -> {
@@ -377,8 +364,7 @@ public machine reset_check_state(
             cs.classicality_ok = 0;
             cs.m19_dirty = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match cs.m28_dirty != 0 {
         true -> {
@@ -387,13 +373,11 @@ public machine reset_check_state(
             cs.cex_synthesized = 0;
             cs.m28_dirty = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match dp > 0 {
         true -> clear_places(cs, 1, dp),
-        _ -> {
-        }
+        _ -> {}
     };
     match dv > 0 {
         true ->
@@ -401,33 +385,27 @@ public machine reset_check_state(
                 true -> clear_vals(cs, 1, dv),
                 _ -> clear_vals_fast(cs, 1, dv)
             },
-        _ -> {
-        }
+        _ -> {}
     };
     match dl > 0 {
         true -> clear_loans(cs, 1, dl),
-        _ -> {
-        }
+        _ -> {}
     };
     match doc > 0 {
         true -> clear_openings(cs, 1, doc),
-        _ -> {
-        }
+        _ -> {}
     };
     match dwc > 0 {
         true -> clear_wloans(cs, 1, dwc),
-        _ -> {
-        }
+        _ -> {}
     };
     match m17d != 0 {
         true -> clear_m17(cs, dp, ddev),
-        _ -> {
-        }
+        _ -> {}
     };
     match hpdw != 0 {
         true -> clear_param_dw(cs, 0),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_param_dw(
@@ -443,8 +421,7 @@ public machine reset_check_state(
                 cs.param_write_pos[i] = 0;
                 clear_param_dw(cs, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -477,8 +454,7 @@ public machine reset_check_state(
                 cs.aux.place_utf8_valid[i] = 0;
                 clear_m17_p(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_m17_d(
@@ -497,8 +473,7 @@ public machine reset_check_state(
                 cs.aux.dev_loan_role_mask[i] = 0;
                 clear_m17_d(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_m17_c(
@@ -514,8 +489,7 @@ public machine reset_check_state(
                 cs.aux.act_claim_bound[i] = 0;
                 clear_m17_c(cs, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -534,8 +508,7 @@ public machine reset_check_state(
                 cs.opening_idx_val[i] = 0;
                 clear_openings(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_wloans(
@@ -551,8 +524,7 @@ public machine reset_check_state(
                 cs.witness_loan_place[i] = 0;
                 clear_wloans(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -573,8 +545,7 @@ public machine reset_check_state(
                 do_p(cs, i);
                 clear_places(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_p4(
@@ -749,8 +720,7 @@ public machine reset_check_state(
                 do_vf(cs, i);
                 clear_vals_fast(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_vf4(
@@ -835,8 +805,7 @@ public machine reset_check_state(
                 do_v(cs, i);
                 clear_vals(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_v4(
@@ -968,8 +937,7 @@ public machine reset_check_state(
                 cs.loan_field_written[i] = 0;
                 clear_loans(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1011,8 +979,7 @@ public machine remember_case(
             cs.next_case_key = cs.next_case_key + 1;
             cs.place_case[pid].identity = cs.next_case_key;
         },
-        false -> {
-        }
+        false -> {}
     };
     cs.read_case[vid] = cs.place_case[pid];
 }
@@ -1035,13 +1002,11 @@ public machine forget_borrowed_case_views(
         true -> {
             cs.place_case[root] = |cst|::CaseValue { .. };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition cs.next_case_key != 0 && cs.loan_count != 0 {
         true -> walk(root, 1, keep_whole, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         root: u64,
@@ -1059,13 +1024,11 @@ public machine forget_borrowed_case_views(
                     true -> {
                         cs.place_case[i] = |cst|::CaseValue { .. };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(root, i + 1, keep_whole, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1077,8 +1040,7 @@ public machine forget_call_argument_case(
 ) {
     transition vid > 0 && vid < |psi|::MAX_VALS {
         true -> inspect(vid, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine inspect(
         vid: u64,
@@ -1092,8 +1054,7 @@ public machine forget_call_argument_case(
                 let root: u64 = cs.loan_root[lid] as u64;
                 forget_borrowed_cases(root, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1143,8 +1104,7 @@ public machine narrow_observed_tag(
     transition {
         possible == 0 -> dead(cs),
         key != 0 -> walk(cs, key, possible, 1),
-        _ -> {
-        }
+        _ -> {}
     }
     machine dead(
         cs: @mutable |cst|::CheckState
@@ -1171,17 +1131,14 @@ public machine narrow_observed_tag(
                             true -> {
                                 cs.blk_dead = 1;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 walk(cs, key, possible, i + 1)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -1637,42 +1594,50 @@ public machine reject(
     false
 }
 
-public machine seed_agg_param_fields(
+// A layout changes byte offsets, not the possible input values. Start
+// every tracked field at the full range and intersect with its carrier
+// when a projection supplies the actual field type.
+public machine seed_param_bounds(
     base: u64,
-    fc: u64,
+    fields: u64,
     ty: u16,
     cs: @mutable |cst|::CheckState
 )
-    requires base < 128
+    requires base < |psi|::MAX_PLACES
 {
-    transition |psi|::is_data_type(ty) && fc > 1 && fc <= 16 {
-        true -> walk_af(base, fc, 1, cs),
-        _ -> {
-        }
-    }
-    machine walk_af(
-        base: u64,
-        fc: u64,
-        k: u64,
+    let aggregate: bool = |psi|::is_data_type(ty) || |psi|::is_layout_storage_type(ty);
+    let count: u64 = match aggregate && fields > 1 && fields <= 16 {
+        true -> fields,
+        _ -> 1
+    };
+    let lo: SmInt = match aggregate {
+        true -> SmInt { neg: 1, mag: 9223372036854775808 },
+        _ -> carrier_min(ty)
+    };
+    let hi: SmInt = match aggregate {
+        true -> SmInt { neg: 0, mag: U64_MAX },
+        _ -> carrier_max_sm(ty)
+    };
+    seed(base, count, lo, hi, cs);
+
+    machine seed(
+        slot: u64,
+        remaining: u64,
+        lo: SmInt,
+        hi: SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires base < 128, k <= 128
-        terminates by 128u64 - k
+        terminates by remaining
     {
-        transition k < fc && k < 128 && base + k < 128 {
+        transition remaining > 0 && slot < |psi|::MAX_PLACES {
             true -> {
-                let s: u64 = base + k;
-                cs.place_live[s] = 1;
-                cs.place_val[s] = 0;
-                cs.place_lo[s] = 9223372036854775808;
-                cs.place_hi[s] = U64_MAX;
-                cs.place_lo_neg[s] = 1;
-                cs.place_hi_neg[s] = 0;
-                cs.place_key[s] = s as u16;
-                walk_af(base, fc, k + 1, cs)
+                cs.place_live[slot] = 1;
+                cs.place_val[slot] = 0;
+                cs.place_key[slot] = slot as u16;
+                set_place_bounds(slot, lo, hi, cs);
+                seed(slot + 1, remaining - 1, lo, hi, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

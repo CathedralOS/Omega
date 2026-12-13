@@ -95,9 +95,6 @@ public machine seed_places(
     )
         requires pid < |psi|::MAX_PLACES, slot < |psi|::MAX_PLACES
     {
-        cs.place_live[slot] = 1;
-        cs.place_val[slot] = 0;
-        cs.place_key[slot] = slot as u16;
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
         cs.place_state[pid] = |cst|::PSTATE_INIT;
         cs.place_init_mask[pid] = |cown|::all_fields_mask(ir, pid);
@@ -117,21 +114,15 @@ public machine seed_places(
             true -> |psi|::strip_domains(prog, ety),
             _ -> bty
         };
-        let br_lo: |cint|::SmInt = match |psi|::is_data_type(eff_ty) {
-            true -> |cint|::SmInt { neg: 1, mag: 9223372036854775808 },
-            _ -> |cint|::carrier_min(eff_ty)
+        let fields: u64 = match (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0 {
+            true -> ir.places[pid].field_count,
+            _ -> 1
         };
-        let br_hi: |cint|::SmInt = match |psi|::is_data_type(eff_ty) {
-            true -> |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX },
-            _ -> |cint|::carrier_max_sm(eff_ty)
-        };
-        |cint|::set_place_bounds(slot, br_lo, br_hi, cs);
+        |cint|::seed_param_bounds(slot, fields, eff_ty, cs);
         match !is_br_p && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && prog.decls[ir.decl_id].parent_decl != 0 && pid >= 1 && pid <= 16 {
             true -> apply_nested_param_bounds(prog, ir.decl_id, pid - 1, slot, cs),
             _ -> {}
         };
-        let fc: u64 = ir.places[pid].field_count;
-        |cint|::seed_agg_param_fields(slot, fc, eff_ty, cs);
         let agg_ty: u16 = match is_br_p {
             true -> ety,
             _ -> bty
