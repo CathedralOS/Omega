@@ -5511,6 +5511,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // is its generated top-level entry and the rest are authored states.
     machine begin_states(index: i32) {
         self.terminal_loans.first_invocation = self.state_invocation_count;
+        self.cycles.active_count = 0;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
         self.pre_summarize_machine_writes(source, index);
@@ -6179,6 +6180,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine finish_machine(index: i32) {
+        self.finish_helper_ranks(source, index);
         self.finish_local_transfers(self.terminal_loans.first_invocation);
         self.summarize_machine_writes(index, self.terminal_loans.first_invocation);
         transition self.check_private_arrivals(source, index) {

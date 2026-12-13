@@ -28,6 +28,8 @@ helper-advance	exit	42
 helper-undo-advance	refuse	2	0	walk(next - 1, end)
 helper-unbound	refuse	2	0	visit(limit, step + 1)
 helper-same-step	refuse	2
+helper-reverse-order	exit	42
+helper-reverse-reset	refuse	2	0	walk(0, cap)
 stale-inline-divisor	refuse	2	0	step(next)
 stale-inline-shift	refuse	2	0	step(next)
 stale-inline-decrement	refuse	2	0	step(next)
