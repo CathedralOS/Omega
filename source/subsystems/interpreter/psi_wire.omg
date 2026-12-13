@@ -5,6 +5,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
+use execution_layouts.omg as layouts;
 use psi_wire_progress.omg as progress;
 use psi_wire_eval.omg as pw_evl;
 use psi_wire_exec.omg as pw_exe;
@@ -27,6 +28,23 @@ public machine publication_error(
     }
 }
 
+// Live execution retains the checked body tables and their progress proof.
+// Resolve references to the program before releasing the compilation arena.
+public machine prepare_execution(
+    program: @|pops|::ProgramArena,
+    module: @mutable |pw_cod|::PsiModule
+) -> bool {
+    let error: u8 = publication_error(program, module);
+    let result: u8 = match {
+        error != |pw_cod|::PSI_ERR_NONE -> error,
+        module.entry_machine_id == 0 || |pw_cod|::find_machine_slot(module, module.entry_machine_id) == 0 -> |pw_cod|::PSI_ERR_UNCHECKED,
+        |layouts|::resolve(program, module) -> |pw_cod|::PSI_ERR_NONE,
+        _ -> |pw_cod|::PSI_ERR_LIMIT
+    };
+    module.err_code = result;
+    result == |pw_cod|::PSI_ERR_NONE
+}
+
 public machine encode_psi_module(
     prog: @|pops|::ProgramArena,
     m: @|pw_cod|::PsiModule,
@@ -47,10 +65,7 @@ public machine encode_psi_module(
         out: @mutable |pw_cod|::PsiBuffer
     ) -> bool {
         mutable dsz: [u32; 4096];
-        init_dsz(m, @mutable dsz, 0);
-        mark_machines(prog, m, @mutable dsz, 1);
-        mark_ops(prog, m, @mutable dsz, 1);
-        mark_bps(prog, m, @mutable dsz, 0);
+        |layouts|::declaration_sizes(prog, m, @mutable dsz);
         let safe_d: u64 = count_dsz(@dsz, 1, 0);
         let bp_cnt: u64 = match m.big_place_count <= |pw_cod|::PSI_MAX_BIG_PLACES {
             true -> m.big_place_count,
@@ -60,123 +75,6 @@ public machine encode_psi_module(
         transition |pw_cod|::w_u32(out, ty_cnt as u32) && emit_decls(prog, m, @dsz, 1, out) && emit_bps(prog, m, 0, bp_cnt, out) {
             true -> true,
             _ -> false
-        }
-        machine init_dsz(
-            m: @|pw_cod|::PsiModule,
-            dsz: @mutable [u32; 4096],
-            i: u64
-        )
-            requires i <= |arena|::MAX_DECLS
-            terminates by |arena|::MAX_DECLS - i
-        {
-            transition i < |arena|::MAX_DECLS {
-                true -> {
-                    let dv: u32 = match m.has_decl_sizes {
-                        true -> m.decl_byte_sizes[i],
-                        _ -> 0
-                    };
-                    dsz[i] = dv;
-                    init_dsz(m, dsz, i + 1)
-                },
-                _ -> {
-                }
-            }
-        }
-        machine record_decl_ty(
-            prog: @|pops|::ProgramArena,
-            dsz: @mutable [u32; 4096],
-            raw_ty: u16
-        ) {
-            let st: u16 = match raw_ty > |psi|::TY_QUAL_BASE || raw_ty == |psi|::TY_U32_WRAP || raw_ty == |psi|::TY_U64_WRAP {
-                true -> |psi|::strip_domains(prog, raw_ty),
-                _ -> raw_ty
-            };
-            transition |psi|::is_data_type(st) {
-                true -> record_did(prog, dsz, |psi|::data_decl_id(st)),
-                _ -> {
-                }
-            }
-        }
-        machine record_did(
-            prog: @|pops|::ProgramArena,
-            dsz: @mutable [u32; 4096],
-            did: u64
-        ) {
-            transition did > 0 && did < |arena|::MAX_DECLS {
-                true -> {
-                    let psz: u64 = prog.decls[did].byte_size;
-                    let cur: u64 = dsz[did] as u64;
-                    let nv: u32 = match psz > cur && psz <= 4294967295u64 {
-                        true -> psz as u32,
-                        _ -> dsz[did]
-                    };
-                    dsz[did] = nv;
-                },
-                _ -> {
-                }
-            }
-        }
-        machine mark_machines(
-            prog: @|pops|::ProgramArena,
-            m: @|pw_cod|::PsiModule,
-            dsz: @mutable [u32; 4096],
-            mi: u64
-        )
-            requires mi <= |pw_cod|::PSI_MAX_MACHINES
-            terminates by |pw_cod|::PSI_MAX_MACHINES - mi
-        {
-            transition mi <= m.machine_count && mi < |pw_cod|::PSI_MAX_MACHINES {
-                true -> {
-                    record_decl_ty(prog, dsz, m.machine_ret_ty[mi]);
-                    mark_machines(prog, m, dsz, mi + 1)
-                },
-                _ -> {
-                }
-            }
-        }
-        machine mark_ops(
-            prog: @|pops|::ProgramArena,
-            m: @|pw_cod|::PsiModule,
-            dsz: @mutable [u32; 4096],
-            oi: u64
-        )
-            requires oi <= |pw_cod|::PSI_MAX_OPS
-            terminates by 2 * (|pw_cod|::PSI_MAX_OPS - oi) + 1
-        {
-            transition oi <= m.op_count && oi < |pw_cod|::PSI_MAX_OPS {
-                true -> step_mo(prog, m, dsz, oi),
-                _ -> {
-                }
-            }
-        }
-        machine record_did_if(
-            prog: @|pops|::ProgramArena,
-            dsz: @mutable [u32; 4096],
-            cond: bool,
-            did: u64
-        ) {
-            transition cond {
-                true -> record_did(prog, dsz, did),
-                _ -> {
-                }
-            }
-        }
-        machine step_mo(
-            prog: @|pops|::ProgramArena,
-            m: @|pw_cod|::PsiModule,
-            dsz: @mutable [u32; 4096],
-            oi: u64
-        )
-            requires oi < |pw_cod|::PSI_MAX_OPS
-            terminates by 2 * (|pw_cod|::PSI_MAX_OPS - oi)
-        {
-            record_decl_ty(prog, dsz, m.op_res_ty[oi]);
-            let tag: u8 = m.op_tag[oi];
-            let imm: u64 = m.op_imm[oi];
-            record_did_if(prog, dsz, tag == |pw_cod|::P_OP_BYTE_VIEW_EST && (imm & 4611686018427387904u64) != 0, (imm >> 50) & 4095u64);
-            record_did_if(prog, dsz, tag == |pw_cod|::P_OP_BYTE_VIEW_EST && (imm & 9223372036854775808u64) != 0, (imm >> 38) & 4095u64);
-            record_did_if(prog, dsz, tag == |pw_cod|::P_OP_MAKE_SUBSLICE && (imm & 9223372036854775808u64) != 0, (imm >> 32) & 4095u64);
-            mark_ops(prog, m, dsz, oi + 1)
         }
         machine count_dsz(
             dsz: @[u32; 4096],
@@ -225,9 +123,7 @@ public machine encode_psi_module(
         {
             // The declaration row's second index carries the boundary-stub flag.
             // Older rows write zero, which retains ordinary record handling.
-            let decl: |ptab|::Decl = prog.decls[i];
-            let flags: u16 = match (m.has_decl_sizes && m.decl_is_boundary_stub[i]) || (decl.kind == |arena|::DECL_DATA && (decl.flags & |arena|::FLAG_BOUNDARY_OP) != 0
-                    && decl.member_count == 0) {
+            let flags: u16 = match |layouts|::boundary_stub(prog, m, i) {
                 true -> 1,
                 _ -> 0
             };
@@ -238,25 +134,6 @@ public machine encode_psi_module(
             transition ok {
                 true -> emit_decls(prog, m, dsz, i + 1, out),
                 _ -> false
-            }
-        }
-        machine mark_bps(
-            prog: @|pops|::ProgramArena,
-            m: @|pw_cod|::PsiModule,
-            dsz: @mutable [u32; 4096],
-            k: u64
-        )
-            requires k <= |pw_cod|::PSI_MAX_BIG_PLACES
-            terminates by |pw_cod|::PSI_MAX_BIG_PLACES - k
-        {
-            transition k < m.big_place_count && k < |pw_cod|::PSI_MAX_BIG_PLACES {
-                true -> {
-                    let bty: u16 = m.big_place_ty[k];
-                    record_did_if(prog, dsz, |psi|::is_data_type(bty), |psi|::data_decl_id(bty));
-                    mark_bps(prog, m, dsz, k + 1)
-                },
-                _ -> {
-                }
             }
         }
         machine emit_bps(
@@ -284,50 +161,7 @@ public machine encode_psi_module(
             requires k < |pw_cod|::PSI_MAX_BIG_PLACES
             terminates by 2 * (|pw_cod|::PSI_MAX_BIG_PLACES - k)
         {
-            let bty: u16 = m.big_place_ty[k];
-            let bfc: u64 = match m.big_place_fc[k] > 0 {
-                true -> m.big_place_fc[k] as u64,
-                _ -> 1
-            };
-            let raw_sz: u64 = m.big_place_size[k] as u64;
-            let is_dt: bool = |psi|::is_data_type(bty);
-            let did: u64 = match is_dt {
-                true -> |psi|::data_decl_id(bty),
-                _ -> 0
-            };
-            let dsz_v: u64 = match is_dt && did > 0 && did < |arena|::MAX_DECLS {
-                true -> prog.decls[did].byte_size,
-                _ -> 0
-            };
-            let dt_sz: u64 = match dsz_v > 0 && dsz_v <= 65536 && bfc <= 65536 {
-                true -> dsz_v * bfc,
-                _ -> raw_sz
-            };
-            let is_lt: bool = !is_dt && |psi|::is_layout_storage_type(bty);
-            let ltid: u64 = match is_lt {
-                true -> |psi|::layout_storage_tid(bty),
-                _ -> 0
-            };
-            let lsz: u64 = match is_lt && ltid > 0 && ltid < |arena|::MAX_TYPES {
-                true -> prog.types[ltid].byte_size,
-                _ -> 0
-            };
-            let lt_sz: u64 = match lsz > 0 {
-                true -> lsz,
-                _ -> raw_sz
-            };
-            let resolved_sz: u64 = match is_dt {
-                true -> dt_sz,
-                _ ->
-                    match is_lt {
-                        true -> lt_sz,
-                        _ -> raw_sz
-                    }
-            };
-            let out_sz: u32 = match resolved_sz > 0 && resolved_sz <= 65536 {
-                true -> resolved_sz as u32,
-                _ -> m.big_place_size[k]
-            };
+            let out_sz: u32 = |layouts|::place_size(prog, m, k);
             let ok: bool = |pw_cod|::w_u8(out, 2) && |pw_cod|::w_u16(out, m.big_place_mslot[k]) && |pw_cod|::w_u16(out, m.big_place_pid[k]) && |pw_cod|::w_u32(
                 out,
                 out_sz
@@ -412,11 +246,7 @@ public machine encode_psi_module(
         terminates by 3 * (|pw_cod|::PSI_MAX_MACHINES - mi)
     {
         let mid: u64 = m.machine_ids[mi];
-        let raw_rty: u16 = m.machine_ret_ty[mi];
-        let rty: u16 = match raw_rty > |psi|::TY_QUAL_BASE || raw_rty == |psi|::TY_U32_WRAP || raw_rty == |psi|::TY_U64_WRAP {
-            true -> |psi|::strip_domains(prog, raw_rty),
-            _ -> raw_rty
-        };
+        let rty: u16 = |layouts|::execution_type(prog, m.machine_ret_ty[mi]);
         let fblk: u64 = m.machine_first_blk[mi];
         let ok: bool = |pw_cod|::w_u64(out, mid) && |pw_cod|::w_u32(out, 0) // name_ident
             && |pw_cod|::w_scalar_type(out, rty) && |pw_cod|::w_u32(out, pcnt as u32) && write_params(pcnt, 0, out) && |pw_cod|::w_u32(out, bcnt as u32)

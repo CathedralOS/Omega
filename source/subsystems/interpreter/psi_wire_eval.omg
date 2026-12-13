@@ -7,6 +7,7 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
+use execution_layouts.omg as layouts;
 
 public machine r_scalar_type(
     buf: @mutable |pw_cod|::PsiBuffer
@@ -1332,25 +1333,11 @@ machine encode_op_row(
     requires oidx < |pw_cod|::PSI_MAX_OPS
 {
     let tag: u8 = m.op_tag[oidx];
-    let raw_rty: u16 = m.op_res_ty[oidx];
-    let rty: u16 = match raw_rty > |psi|::TY_QUAL_BASE || raw_rty == |psi|::TY_U32_WRAP || raw_rty == |psi|::TY_U64_WRAP {
-        true -> |psi|::strip_domains(prog, raw_rty),
-        _ -> raw_rty
-    };
+    let rty: u16 = |layouts|::execution_type(prog, m.op_res_ty[oidx]);
     let dst: u64 = m.op_dst[oidx];
     let a0: u64 = m.op_arg0[oidx];
     let a1: u64 = m.op_arg1[oidx];
-    let raw_imm: u64 = m.op_imm[oidx];
-    let is_res_field: bool = (tag == 46 || tag == 47 || tag == 168 || tag == 169) && (raw_imm & 4611686018427387904u64) != 0 && (raw_imm & 9223372036854775808u64) == 0;
-    let imm: u64 = match is_res_field {
-        true -> {
-            let odid: u64 = (raw_imm >> 32) & 4095u64;
-            let foff: u64 = raw_imm & 4294967295u64;
-            let fsz: u64 = |pw_cod|::resolve_field_size_at(prog, odid, foff);
-            ((fsz & 1073741823u64) << 32) | foff
-        },
-        _ -> raw_imm
-    };
+    let imm: u64 = |layouts|::execution_immediate(prog, tag, m.op_imm[oidx]);
     let h0_ok: bool = |pw_cod|::w_u64(out, oidx) && |pw_cod|::w_u8(out, 0);
     let h1_ok: bool = match h0_ok {
         true ->

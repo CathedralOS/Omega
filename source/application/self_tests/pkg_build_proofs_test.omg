@@ -2941,7 +2941,7 @@ machine publish_forward_call(
         @mutable module,
         @mutable publication
     ));
-    |fix|::require_true(|psi_wire|::decode_psi_module(@mutable publication.bytes, |pw_cod|::PSI_MAX_BYTES, @mutable module));
+    |fix|::require_true(publication.bytes.len == 0 && module.ok);
     |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
 }
 
