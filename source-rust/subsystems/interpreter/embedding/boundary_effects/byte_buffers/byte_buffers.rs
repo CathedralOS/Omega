@@ -120,12 +120,12 @@ impl BoundaryArguments {
                 sources.arguments,
                 &self.values,
                 sources.provenance,
-                &|argument_index, rows| {
-                    crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+                &|argument_index, path| {
+                    crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
                         types,
                         &self.values[argument_index],
                         cases,
-                        rows,
+                        path,
                     )
                 },
                 types,

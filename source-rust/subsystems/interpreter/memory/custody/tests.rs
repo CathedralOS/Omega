@@ -1113,6 +1113,67 @@ fn overlapping_custody_bearing_arguments_still_alias() {
     );
 }
 
+#[test]
+fn active_qualifications_preserve_case_and_argument_error_order() {
+    let required = terminal_psi::StructuralPathQualification {
+        path: vec![field("left")],
+        domain: semantic_vocabulary::StructuralDomainId::new(1).unwrap(),
+    };
+    let mut parameters = [
+        parameter(1, 0, 3, StructuralMultiplicity::Affine),
+        parameter(2, 1, 3, StructuralMultiplicity::Affine),
+    ];
+    for input in &mut parameters {
+        input.projected_qualifications.push(required.clone());
+    }
+    let sources = [50, 51].map(|raw| StructuralArgument {
+        place: place(raw),
+        path: Vec::new(),
+        access: StructuralAccess::Owned,
+    });
+    let types = crate::embedding::program::ProgramDeclarations::new(&[]);
+    let bind = |arguments: &[TerminalStructuralValue], active: [Option<bool>; 2]| {
+        super::bind_active_retained_arguments(
+            &parameters,
+            &sources,
+            arguments,
+            &[Default::default(), Default::default()],
+            &|index, path| {
+                assert_eq!(path, required.path);
+                active[index].ok_or_else(super::malformed)
+            },
+            &types,
+            None,
+        )
+    };
+    let mut values = [value(7, 3, vec![]), value(8, 3, vec![])];
+    assert_eq!(bind(&values, [Some(false); 2]).unwrap().len(), 2);
+    assert_eq!(
+        bind(&values, [Some(true), None]).unwrap_err(),
+        super::malformed()
+    );
+    assert_eq!(
+        bind(&values, [Some(true); 2]).unwrap_err(),
+        TerminalInterpretError::StructuralQualificationMissing(place(1))
+    );
+    assert_eq!(
+        bind(&values, [Some(false), Some(true)]).unwrap_err(),
+        TerminalInterpretError::StructuralQualificationMissing(place(2))
+    );
+    values[0].projected_qualifications.push(required.clone());
+    assert_eq!(bind(&values, [Some(true), Some(false)]).unwrap().len(), 2);
+    values[0].structural_type = structural_type(4);
+    assert!(matches!(
+        bind(&values, [Some(true); 2]),
+        Err(TerminalInterpretError::StructuralArgumentType { .. })
+    ));
+    values[0].projected_qualifications.push(required.clone());
+    assert_eq!(
+        bind(&values, [Some(true); 2]).unwrap_err(),
+        TerminalInterpretError::StructuralQualificationsNonCanonical
+    );
+}
+
 fn mutable_lender_pair(
     root_shape: terminal_psi::StructuralTypeShape,
     child_path: Vec<StructuralPathSegment>,
@@ -1186,12 +1247,12 @@ fn mutable_lender_pair(
         &sources,
         &values,
         &provenance,
-        &|argument_index, rows| {
-            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+        &|argument_index, path| {
+            crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
                 &types,
                 &values[argument_index],
                 &BTreeMap::new(),
-                rows,
+                path,
             )
         },
         &types,

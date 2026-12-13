@@ -1114,31 +1114,31 @@ impl TerminalExecution<'_> {
             descriptor_arguments,
             &resolved_arguments,
             &provenance,
-            &|argument_index, rows| {
+            &|argument_index, path| {
                 let source = &descriptor_arguments[argument_index];
-                let mut active = Vec::new();
-                for row in rows {
-                    let is_active = case_projection_with_checked_membership_is_active(
-                        &types,
-                        resolved_arguments[argument_index].structural_type,
-                        &row.path,
-                        &|prefix| {
-                            // Conditions name the selected value, while a Referent
-                            // crosses the original descriptor's captured backing.
-                            // Resolve before cleanup or destination rebinding; this
-                            // metadata query grants no payload read/write access.
-                            let mut selected = Vec::with_capacity(source.path.len() + prefix.len());
+                case_projection_with_checked_membership_is_active(
+                    &types,
+                    resolved_arguments[argument_index].structural_type,
+                    path,
+                    &|prefix| {
+                        // A Referent crosses the descriptor's captured backing.
+                        // Resolve before cleanup or destination rebinding. This
+                        // metadata query grants no payload read/write access.
+                        let mut selected;
+                        let path = if source.path.is_empty() {
+                            prefix
+                        } else if prefix.is_empty() {
+                            &source.path
+                        } else {
+                            selected = Vec::with_capacity(source.path.len() + prefix.len());
                             selected.extend_from_slice(&source.path);
                             selected.extend_from_slice(prefix);
-                            let carrier = self.resolve_case_guard_carrier(source.place, &selected)?;
-                            Ok(stored_case_at_projection(&types, &carrier, get_cases(), &[]))
-                        },
-                    )?;
-                    if is_active {
-                        active.push(row.clone());
-                    }
-                }
-                Ok(active)
+                            &selected
+                        };
+                        let carrier = self.resolve_case_guard_carrier(source.place, path)?;
+                        Ok(stored_case_at_projection(&types, &carrier, get_cases(), &[]))
+                    },
+                )
             },
             &types,
             self.account.as_ref(),
