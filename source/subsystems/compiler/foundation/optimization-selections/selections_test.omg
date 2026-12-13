@@ -222,13 +222,11 @@ public machine test_authoritative_vocabulary(
                 require_true(|psi|::psi_opt_valid(ptag) == is_psi);
                 match is_psi {
                     true -> require_true(|cat|::opt_from_psi_tag(ptag) == tag),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 check_all(bufs, tag + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -379,6 +377,34 @@ public machine test_phase_psi_and_post_terminal_projections(
     let ptn: u64 = |sel|::opt_selections_to_tags(pt_proj.selected.selected, @mutable bufs.tags60[..]);
     require_true(ptn == 1u64 && bufs.tags60[0u64] == |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE);
 
+    // O(1) Psi bit-packing covers high-tag Psi rules (42, 43, 52) as well as low-tag rules (1..6).
+    let high_psi_tags: [u8; 4] = [
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_STATE_SPECIALIZATION,
+        |cat|::OPT_REPRESENTATION_SPECIALIZATION,
+        |cat|::OPT_LOOP_INVARIANT_SCALAR_MOTION
+    ];
+    let high_psi: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@high_psi_tags[..]);
+    require_true(high_psi.status == |sel|::OPT_SEL_OK && |sel|::opt_selections_count(high_psi.selections) == 4u64);
+    let high_proj: |sel|::PsiOptimizationSelectionProjection = |sel|::opt_selections_project_psi(@mutable bufs.dde, high_psi.selections);
+    let exp_high_psi: [u8; 4] = [
+        |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP,
+        |psi|::PSI_OPT_STATE_SPECIALIZATION,
+        |psi|::PSI_OPT_REPRESENTATION_SPECIALIZATION,
+        |psi|::PSI_OPT_LOOP_INVARIANT_SCALAR_MOTION
+    ];
+    let hpn: u64 = |psi|::psi_selections_to_tags(high_proj.selected, @mutable bufs.tags9[..]);
+    require_true(hpn == 4u64 && tags_eq(@bufs.tags9[..4u64], @exp_high_psi[..]));
+    require_true(|sel|::opt_selections_count(|sel|::opt_selections_empty()) == 0u64);
+
+    // Partition subtract separates removed vs remaining selections.
+    let part: |sel|::OptimizationPartitionResult = |sel|::opt_selections_partition_subtract(mix.selections, high_psi.selections);
+    require_true(|sel|::opt_selections_count(part.removed) == 1u64 && |sel|::opt_selections_contains(part.removed, |cat|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|sel|::opt_selections_count(part.remaining) == 1u64 && |sel|::opt_selections_contains(
+        part.remaining,
+        |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE
+    ));
+
     // Post-terminal constructor accepts every post-Terminal optimization and rejects every Psi optimization.
     check_post_terminal_all(1u8);
 
@@ -397,13 +423,11 @@ public machine test_phase_psi_and_post_terminal_projections(
                 require_true((res.status == |sel|::POST_TERM_OK) == expect_ok);
                 match expect_ok {
                     false -> require_true(res.bad_tag == tag),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 check_post_terminal_all(tag + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

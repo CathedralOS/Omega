@@ -421,17 +421,25 @@ impl OptimizationSelections {
     }
 
     pub fn project_psi(&self) -> PsiOptimizationSelectionProjection {
-        let selected =
-            if (self.mask & Optimization::phase_mask(OptimizationExecutionPhase::Psi)) == 0 {
-                optimization::PsiOptimizationSelections::default()
-            } else {
-                optimization::PsiOptimizationSelections::new(
-                    self.as_slice()
-                        .iter()
-                        .filter_map(|optimization| optimization.optimization()),
-                )
+        let mut psi_bits = self.mask & Optimization::phase_mask(OptimizationExecutionPhase::Psi);
+        let selected = if psi_bits == 0 {
+            optimization::PsiOptimizationSelections::default()
+        } else {
+            let mut psi_optimizations = [optimization::PsiOptimization::ControlFlowCleanup;
+                optimization::PsiOptimization::ALL.len()];
+            let mut count = 0usize;
+            while psi_bits != 0 {
+                let tag = psi_bits.trailing_zeros() as u8;
+                let optimization = Optimization::from_tag(tag)
+                    .and_then(Optimization::optimization)
+                    .expect("Psi phase mask bits map to valid PsiOptimization variants");
+                psi_optimizations[count] = optimization;
+                count += 1;
+                psi_bits &= psi_bits - 1;
+            }
+            optimization::PsiOptimizationSelections::new(psi_optimizations[..count].iter().copied())
                 .expect("the unified-to-Psi optimization map is injective")
-            };
+        };
         PsiOptimizationSelectionProjection {
             complete_selection: self.identity(),
             selected,
@@ -449,6 +457,15 @@ impl OptimizationSelections {
     }
 
     pub fn identity(&self) -> OptimizationSelectionIdentity {
+        if self.mask == 0 {
+            static EMPTY_SELECTION_IDENTITY: std::sync::OnceLock<OptimizationSelectionIdentity> =
+                std::sync::OnceLock::new();
+            return *EMPTY_SELECTION_IDENTITY.get_or_init(|| {
+                let digest =
+                    ::wire::digest_encoder::DomainDigestEncoder::new(SELECTION_IDENTITY_DOMAIN);
+                OptimizationSelectionIdentity(digest.finish())
+            });
+        }
         let mut digest =
             ::wire::digest_encoder::DomainDigestEncoder::new(SELECTION_IDENTITY_DOMAIN);
         for optimization in self.as_slice() {

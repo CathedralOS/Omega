@@ -86,31 +86,42 @@ public machine opt_selections_contains(
     }
 }
 
+const VALID_OPT_MASK: u64 = 2305843009213693950u64;
+
+public data OptimizationPartitionResult [copy] {
+    removed: OptimizationSelections;
+    remaining: OptimizationSelections;
+}
+
+public machine opt_selections_partition_subtract(
+    sel: OptimizationSelections,
+    removed: OptimizationSelections
+) -> OptimizationPartitionResult {
+    let removed_mask: u64 = sel.mask & removed.mask;
+    OptimizationPartitionResult {
+        removed: OptimizationSelections { mask: removed_mask },
+        remaining: OptimizationSelections { mask: sel.mask ^ removed_mask }
+    }
+}
+
 public machine opt_selections_count(
     sel: OptimizationSelections
 ) -> u64
     ensures result <= 60u64
 {
-    count_loop(sel.mask, 1u8, 0u64)
+    count_loop(sel.mask & VALID_OPT_MASK, 0u64, 0u64)
 
     machine count_loop(
         mask: u64,
-        tag: u8,
+        step_index: u64,
         acc: u64
     ) -> u64
-        requires tag >= 1u8 && tag <= 61u8
-        requires acc <= (tag - 1u8) as u64
+        requires step_index <= 60u64 && acc <= step_index
         ensures result <= 60u64
-        terminates by 61u8 - tag
+        terminates by 60u64 - step_index
     {
-        transition tag <= 60u8 {
-            true -> {
-                let next_acc: u64 = match (mask & |cat|::opt_bit(tag)) != 0u64 {
-                    true -> acc + 1u64,
-                    _ -> acc
-                };
-                count_loop(mask, tag + 1u8, next_acc)
-            },
+        transition mask != 0u64 && step_index < 60u64 {
+            true -> count_loop(mask & (mask - 1u64), step_index + 1u64, acc + 1u64),
             _ -> acc
         }
     }
@@ -123,7 +134,7 @@ machine first_set_opt_tag(
     requires tag >= 1u8 && tag <= 61u8
     terminates by 61u8 - tag
 {
-    transition tag <= 60u8 {
+    transition tag <= 60u8 && (mask >>(tag as u64)) != 0u64 {
         true ->
             match (mask & |cat|::opt_bit(tag)) != 0u64 {
                 true -> tag,
@@ -191,7 +202,7 @@ public machine opt_selections_to_tags(
     requires out.length >= 60u64
     ensures result <= 60u64
 {
-    emit(sel.mask, 1u8, out, 0u64)
+    emit(sel.mask & VALID_OPT_MASK, 1u8, out, 0u64)
 
     machine emit(
         mask: u64,
@@ -205,7 +216,7 @@ public machine opt_selections_to_tags(
         ensures result <= 60u64
         terminates by 61u8 - tag
     {
-        transition tag <= 60u8 {
+        transition tag <= 60u8 && (mask >>(tag as u64)) != 0u64 {
             true ->
                 match (mask & |cat|::opt_bit(tag)) != 0u64 {
                     true -> {
@@ -231,7 +242,7 @@ public machine opt_selections_identity(
     sel: OptimizationSelections
 ) -> [u8; 32] {
     |dde|::dde_init(enc, @SELECTION_IDENTITY_DOMAIN[..]);
-    feed_loop(enc, sel.mask, 1u8);
+    feed_loop(enc, sel.mask & VALID_OPT_MASK, 1u8);
     |dde|::dde_finish(enc)
 
     machine feed_loop(
@@ -242,17 +253,15 @@ public machine opt_selections_identity(
         requires tag >= 1u8 && tag <= 61u8
         terminates by 61u8 - tag
     {
-        transition tag <= 60u8 {
+        transition tag <= 60u8 && (mask >>(tag as u64)) != 0u64 {
             true -> {
                 match (mask & |cat|::opt_bit(tag)) != 0u64 {
                     true -> |cat|::opt_feed_name_to_digest(enc, tag),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 feed_loop(enc, mask, tag + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -295,36 +304,29 @@ public machine opt_selections_project_psi(
     sel: OptimizationSelections
 ) -> PsiOptimizationSelectionProjection {
     let complete: [u8; 32] = opt_selections_identity(enc, sel);
-    let psi_mask: u16 = collect_psi_mask(sel.mask & |cat|::OPT_PHASE_MASK_PSI, 1u8, 0u16);
+    let psi_bits: u64 = sel.mask & |cat|::OPT_PHASE_MASK_PSI;
+    let psi_mask: u16 = match psi_bits == 0u64 {
+        true -> 0u16,
+        _ -> {
+            let low_six: u16 = (psi_bits & 126u64) as u16;
+            let bit_state: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_STATE_SPECIALIZATION)) != 0u64 {
+                true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_STATE_SPECIALIZATION),
+                false -> 0u16
+            };
+            let bit_repr: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_REPRESENTATION_SPECIALIZATION)) != 0u64 {
+                true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_REPRESENTATION_SPECIALIZATION),
+                false -> 0u16
+            };
+            let bit_licm: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_LOOP_INVARIANT_SCALAR_MOTION)) != 0u64 {
+                true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_LOOP_INVARIANT_SCALAR_MOTION),
+                false -> 0u16
+            };
+            low_six | bit_state | bit_repr | bit_licm
+        }
+    };
     PsiOptimizationSelectionProjection {
         complete_selection: complete,
         selected: |psi|::PsiOptimizationSelections { mask: psi_mask }
-    }
-
-    machine collect_psi_mask(
-        mask: u64,
-        tag: u8,
-        acc: u16
-    ) -> u16
-        requires tag >= 1u8 && tag <= 61u8
-        terminates by 61u8 - tag
-    {
-        transition tag <= 60u8 {
-            true -> {
-                let next_acc: u16 = match (mask & |cat|::opt_bit(tag)) != 0u64 {
-                    true -> {
-                        let ptag: u8 = |cat|::opt_psi_tag(tag);
-                        match ptag >= 1u8 && ptag <= 9u8 {
-                            true -> acc | |psi|::psi_opt_bit(ptag),
-                            _ -> acc
-                        }
-                    },
-                    _ -> acc
-                };
-                collect_psi_mask(mask, tag + 1u8, next_acc)
-            },
-            _ -> acc
-        }
     }
 }
 
