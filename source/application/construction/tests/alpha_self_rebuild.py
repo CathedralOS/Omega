@@ -270,7 +270,9 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     # The bootstrap stages share source inputs. The construction application
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
-    cases = fixture_rows(directory / "record_operands") + fixture_rows(directory / "byte_call_results")
+    cases = []
+    for suite in ("record_operands", "byte_call_results", "byte_bindings"):
+        cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)

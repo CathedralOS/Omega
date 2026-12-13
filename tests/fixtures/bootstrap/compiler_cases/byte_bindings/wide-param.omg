@@ -1,0 +1,3 @@
+machine choose(x: u64) -> u8 { x }
+
+machine main() -> u8 { choose(42) }

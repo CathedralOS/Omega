@@ -881,6 +881,12 @@ machine expr_var_access(
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
     |acor|::check_record_read(st, vi);
     set_operand(st, dtype, exclusive);
+    match kind == |acor|::NONBYTE_SLOT {
+        true -> {
+            st.last_expr_kind = |acor|::EXPR_NONBYTE;
+        },
+        _ -> {}
+    };
     transition {
         // An owned record occupies its frame slot. A reader needs the
         // slot address, while a forwarded reference already contains it.
@@ -1647,6 +1653,16 @@ machine compile_blk_pop(
     let p2: u64 = st.blk_p2[idx];
     st.v_count = st.blk_v[idx];
     st.blk_sp = idx;
+    // After dropping arm locals, the pending binding is the last slot.
+    // Check each value before the other arm can replace its expression kind.
+    let count: u64 = st.v_count;
+    match (k == LET_TRUE || k == LET_FALSE || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS {
+        true -> {
+            let byte: bool = st.v_kind[count - 1] == |acor|::BYTE_SLOT;
+            check_byte_value(st, byte);
+        },
+        _ -> {}
+    };
     match k == MATCH_TRUE || k == MATCH_FALSE || k == LET_TRUE || k == LET_FALSE {
         true -> {
             // A statement continues at the join, unlike a transition.
@@ -1819,6 +1835,7 @@ machine check_initializer(
     kind: u64,
     record: u64
 ) {
+    check_byte_value(compiler, kind == |acor|::BYTE_SLOT);
     let allowed: bool = !exclusive || operand_exclusive(compiler);
     transition {
         kind == 2 -> |acor|::set_err(compiler, |acor|::ERR_UNSUPPORTED),
@@ -2002,22 +2019,26 @@ machine finish_transition_arm(
     };
 }
 
-machine emit_machine_return(
-    st: @mutable |acor|::CompilerState
+machine check_byte_value(
+    st: @mutable |acor|::CompilerState,
+    expected: bool
 ) {
-    match st.cur_ret_u8 == 1 && st.last_expr_kind == |acor|::EXPR_CALL {
-        true -> {
+    transition {
+        !expected -> {},
+        st.last_expr_kind == |acor|::EXPR_CALL -> {
             let callee: u64 = st.last_callee;
             constrain_result(st, callee, BYTE_RESULT);
         },
+        st.last_expr_kind == |acor|::EXPR_BOOL || st.last_expr_kind == |acor|::EXPR_NONBYTE -> |acor|::set_err(st, |acor|::ERR_TYPING),
         _ -> {}
-    };
-    match st.cur_ret_u8 == 1 && st.last_expr_kind == |acor|::EXPR_BOOL {
-        true -> {
-            |acor|::set_err(st, |acor|::ERR_TYPING);
-        },
-        _ -> {}
-    };
+    }
+}
+
+machine emit_machine_return(
+    st: @mutable |acor|::CompilerState
+) {
+    let byte: bool = st.cur_ret_u8 == 1;
+    check_byte_value(st, byte);
     match st.cur_has_ret == 0 {
         true -> {
             |acor|::emit_imm(st, 0, 0);
@@ -2747,7 +2768,7 @@ machine parse_data_field_one(
     }
 }
 
-// A direct return from a u8 machine constrains its callee even when the
+// A direct call in a byte context constrains its callee even when the
 // declaration follows the call. Zero means no result constraint yet.
 const BYTE_RESULT: u8 = 1;
 const OTHER_RESULT: u8 = 2;

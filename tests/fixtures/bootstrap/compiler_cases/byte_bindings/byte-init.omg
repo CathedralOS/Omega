@@ -1,0 +1,3 @@
+machine main() -> u8 { let x: u8 = answer(); x }
+
+machine answer() -> u8 { 42 }
