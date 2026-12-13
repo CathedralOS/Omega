@@ -4290,27 +4290,6 @@ machine check_unsigned_distance_endpoints(
     require_true(!compile_and_check_mono(growing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
-machine check_joined_lower_bounds(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
-)
-    satisfies CheckTests::run
-    crashes? Trap
-    terminates?
-{
-    let next: @[u8] = "machine next(a:u64,b:u64,n:u64) -> u64 requires a < n ensures result > a, result <= n { match b > a && b <= n { true -> b, _ -> a + 1 } }";
-    require_true(compile_and_check_mono(next, ts, prog, mono, ir, cs));
-    let different: @[u8] = "machine advance(x:u64,c:bool) -> u64 requires x <= 64 ensures result > x { match c { true -> x + 1, _ -> x + 2 } }";
-    require_true(compile_and_check_mono(different, ts, prog, mono, ir, cs));
-    let same: @[u8] = "machine advance(x:u64,c:bool) -> u64 requires x <= 64 ensures result > x { match c { true -> x + 1, _ -> x } }";
-    require_true(!compile_and_check_mono(same, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
-    let weak: @[u8] = "machine next(a:u64,b:u64,n:u64) -> u64 requires a < n ensures result > a { match b >= a && b <= n { true -> b, _ -> a + 1 } }";
-    require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
-}
-
 machine check_polynomial_rank_progress(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -5580,6 +5559,27 @@ machine check_never_type(
     terminates?
 {
     require_true(test_check_never_type(ts, prog, mono, ir, cs));
+}
+
+machine check_joined_lower_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let next: @[u8] = "machine next(a:u64,b:u64,n:u64) -> u64 requires a < n ensures result > a, result <= n { match b > a && b <= n { true -> b, _ -> a + 1 } }";
+    require_true(compile_and_check_mono(next, ts, prog, mono, ir, cs));
+    let different: @[u8] = "machine advance(x:u64,c:bool) -> u64 requires x <= 64 ensures result > x { match c { true -> x + 1, _ -> x + 2 } }";
+    require_true(compile_and_check_mono(different, ts, prog, mono, ir, cs));
+    let same: @[u8] = "machine advance(x:u64,c:bool) -> u64 requires x <= 64 ensures result > x { match c { true -> x + 1, _ -> x } }";
+    require_true(!compile_and_check_mono(same, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let weak: @[u8] = "machine next(a:u64,b:u64,n:u64) -> u64 requires a < n ensures result > a { match b >= a && b <= n { true -> b, _ -> a + 1 } }";
+    require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
 machine check_general_contracts(
