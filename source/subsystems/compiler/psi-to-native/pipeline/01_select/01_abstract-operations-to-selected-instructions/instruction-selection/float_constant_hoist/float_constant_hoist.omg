@@ -1,0 +1,4442 @@
+/*
+float_constant_hoist.omg:
+1:1 Omega port of
+`instruction-selection/src/instruction_selection/selection/transport/float_constant_hoist.rs`:
+- Dead pure `MaterializeI64` elimination (`plan_dead_pure_materialization_deletions`)
+- Fast entry gate and Euler-tour dominator query (`should_run_float_constant_hoist`, `dominates_block`)
+- Natural loop collection, float-constant filtering, and innermost-first ordering
+  (`collect_natural_loops`)
+- Block-parameter flat CSR construction (`build_block_parameter_csr`)
+- Unique reachable `Jump` preheader lookup and call/unsafe barrier scanning
+  (`find_unique_jump_preheader`, `scan_loop_call_barriers`)
+- Hoistable instruction gating and loop float-constant candidate discovery for both
+  `MaterializeScalarFloatImmediate` and paired `MaterializeI64` + `BitsToFloat32`/`BitsToFloat64`
+  (`collect_loop_float_constant_candidates`)
+- Dense loop-local multi-word bitset FP/vector liveness fixpoint and exact peak-live /
+  peak-live-across-call computation (`compute_loop_fp_liveness_multi_word`)
+- Target FP headroom budget (`compute_float_hoist_budget`)
+- Candidate priority sorting, bit-pattern deduplication (`f32`/`f64`/splat constants),
+  rewrite action + substitution + sorted/deduplicated removal planning
+  (`plan_float_constant_hoist_rewrites`)
+- Linear block instruction compaction (`compact_block_instructions_excluding_removals`)
+
+Zero `crashes?` and zero `terminates?`: every traversal, sort, and fixpoint carries a
+proved `terminates by` bound.
+*/
+
+public const NO_BLOCK: u64 = 18446744073709551615u64;
+public const NO_REGISTER: u32 = 4294967295u32;
+public const NO_POSITION: u32 = 4294967295u32;
+public const NO_SLOT: u32 = 4294967295u32;
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_MATERIALIZE_I64: u8 = 1u8;
+public const INST_MATERIALIZE_FLOAT_IMMEDIATE: u8 = 2u8;
+public const INST_BITS_TO_FLOAT32: u8 = 3u8;
+public const INST_BITS_TO_FLOAT64: u8 = 4u8;
+public const INST_MACHINE_CALL: u8 = 5u8;
+public const INST_UNSAFE_BARRIER: u8 = 6u8;
+
+public const FLOAT_FORMAT_BINARY32: u8 = 0u8;
+public const FLOAT_FORMAT_BINARY64: u8 = 1u8;
+public const FLOAT_FORMAT_SPLAT_F32: u8 = 2u8;
+public const FLOAT_FORMAT_SPLAT_F64: u8 = 3u8;
+
+public const HOIST_ACTION_SKIP: u8 = 0u8;
+public const HOIST_ACTION_MOVE_TO_PREHEADER: u8 = 1u8;
+public const HOIST_ACTION_REUSE_HOISTED: u8 = 2u8;
+
+public const BARRIER_NONE: u8 = 0u8;
+public const BARRIER_MACHINE_CALL_ONLY: u8 = 1u8;
+public const BARRIER_UNSAFE: u8 = 2u8;
+
+public data CfgBlockSpan [copy] {
+    predecessor_start: u32;
+    predecessor_count: u32;
+    successor_start: u32;
+    successor_count: u32;
+    is_jump_terminator: bool;
+    terminator_accepts_merged_provenance: bool;
+}
+
+public data DominatorInterval [copy] {
+    immediate_dominator: u64;
+    tour_enter: u32;
+    tour_exit: u32;
+    in_loop: bool;
+}
+
+public data NaturalLoopRange [copy] {
+    header_block: u32;
+    body_start: u32;
+    body_count: u32;
+}
+
+public data RegisterMetadata [copy] {
+    register_class: u32;
+    scalar_type_tag: u32;
+    is_float_or_wide_vector: bool;
+    is_ssa_value: bool;
+    use_count: u32;
+    is_entry_fixed: bool;
+    is_edge_transported: bool;
+    has_tied_use: bool;
+    has_fixed_operand: bool;
+    is_block_parameter: bool;
+    block_parameter_block: u32;
+}
+
+public data InstructionMetadata [copy] {
+    instruction_id: u32;
+    kind: u8;
+    float_format_tag: u8;
+    constant_bits: u64;
+    has_valid_constant_bits: bool;
+    operand_count: u32;
+    source_register: u32;
+    source_is_use: bool;
+    destination_register: u32;
+    has_single_unpinned_def: bool;
+    destination_is_def: bool;
+    has_clobbers: bool;
+    clobber_count: u32;
+    has_implicit_defs: bool;
+    has_implicit_uses: bool;
+    has_memory_accesses: bool;
+    is_foreign_call_operation: bool;
+    has_provenance_edges: bool;
+    has_provenance_obligations: bool;
+    has_provenance_work: bool;
+    has_provenance_operations_or_values: bool;
+    has_pinned_or_tied_operand: bool;
+}
+
+public data BlockInstructionSpan [copy] {
+    instruction_start: u32;
+    instruction_count: u32;
+}
+
+public data DeadMaterializeSummary [copy] {
+    deleted_count: u64;
+    merged_provenance_count: u64;
+}
+
+public data LoopBarrierSummary [copy] {
+    loop_has_machine_call: bool;
+    loop_has_unsafe_barrier: bool;
+    hoisting_disallowed: bool;
+}
+
+public data FloatConstantCandidate [copy] {
+    block_index: u32;
+    has_materialize_pair: bool;
+    materialize_position: u32;
+    conversion_position: u32;
+    format_tag: u8;
+    constant_bits: u64;
+    destination_register: u32;
+    register_class: u32;
+    scalar_type_tag: u32;
+    use_count: u32;
+}
+
+public data OperandRef [copy] {
+    virtual_register: u32;
+    is_use: bool;
+    is_def: bool;
+    is_pure_def: bool;
+}
+
+public data LivenessInstructionSpan [copy] {
+    operand_start: u32;
+    operand_count: u32;
+    is_machine_call: bool;
+}
+
+public data LivenessBlockSpan [copy] {
+    block_index: u32;
+    instruction_start: u32;
+    instruction_count: u32;
+    terminator_use_start: u32;
+    terminator_use_count: u32;
+    edge_argument_start: u32;
+    edge_argument_count: u32;
+}
+
+public data MultiWordLivenessPeaks [copy] {
+    peak_live_fp: u64;
+    peak_live_across_call: u64;
+    word_count: u64;
+}
+
+public data FloatHoistRewriteAction [copy] {
+    action_kind: u8;
+    block_index: u32;
+    has_materialize_pair: bool;
+    materialize_position: u32;
+    conversion_position: u32;
+    destination_register: u32;
+    reuse_register: u32;
+}
+
+public data RemovalPosition [copy] {
+    block_index: u32;
+    instruction_position: u32;
+}
+
+public data RegisterSubstitution [copy] {
+    original_register: u32;
+    replacement_register: u32;
+}
+
+public data HoistPlanSummary [copy] {
+    hoisted_distinct_count: u64;
+    action_count: u64;
+    removal_count: u64;
+    substitution_count: u64;
+    preheader_instruction_count: u64;
+}
+
+data PreheaderScanState [copy] {
+    found_count: u64;
+    preheader_block: u64;
+}
+
+data LocalMaterializeLookup [copy] {
+    found: bool;
+    materialize_position: u32;
+    constant_bits: u64;
+}
+
+data LoopBodySeedState [copy] {
+    has_backedge: bool;
+    body_count: u64;
+    worklist_tail: u64;
+}
+
+data LoopBfsStepState [copy] {
+    body_count: u64;
+    worklist_tail: u64;
+}
+
+data HoistedConstantKey [copy] {
+    format_tag: u8;
+    constant_bits: u64;
+    register_class: u32;
+    scalar_type_tag: u32;
+    destination_register: u32;
+}
+
+data HoistedKeyLookup [copy] {
+    found: bool;
+    destination_register: u32;
+}
+
+data PeakScanAccumulator [copy] {
+    peak_live_fp: u64;
+    peak_live_across_call: u64;
+    live_count: u64;
+}
+
+// =========================================================================
+// Scalar math, bitset, and slice helpers
+// =========================================================================
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine saturating_sub_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left > right {
+        true -> left - right,
+        false -> 0u64
+    }
+}
+
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64
+    ensures result <= left && result <= right
+{
+    match left < right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    ensures result >= left && result >= right
+{
+    match left > right {
+        true -> left,
+        false -> right
+    }
+}
+
+public machine bit_mask_u64(
+    bit_offset: u64
+) -> u64 {
+    match bit_offset < 64u64 {
+        true -> 1u64 << bit_offset,
+        false -> 0u64
+    }
+}
+
+public machine popcount_u64(
+    mask: u64
+) -> u64 {
+    popcount_step(mask, 0u64, 0u64)
+
+    machine popcount_step(
+        remaining_mask: u64,
+        bit_index: u64,
+        bit_count: u64
+    ) -> u64
+        requires bit_index <= 64u64 && bit_count <= bit_index
+        terminates by 64u64 - bit_index
+    {
+        transition bit_index < 64u64 {
+            false -> bit_count,
+            true -> {
+                let low_bit_set: bool = (remaining_mask & 1u64) != 0u64;
+                let next_count: u64 = match low_bit_set {
+                    true -> bit_count + 1u64,
+                    false -> bit_count
+                };
+                popcount_step(remaining_mask >> 1u64, bit_index + 1u64, next_count)
+            }
+        }
+    }
+}
+
+public machine compute_word_count(
+    slot_count: u64
+) -> u64 {
+    match slot_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match slot_count <= 18446744073709551552u64 {
+                true -> (slot_count + 63u64) >> 6u64,
+                false -> 288230376151711744u64
+            }
+    }
+}
+
+machine safe_bitset_cell_index(
+    row_index: u64,
+    word_count: u64,
+    word_index: u64
+) -> u64 {
+    match row_index <= 1024u64 && word_count <= 64u64 && word_index < 64u64 {
+        true -> {
+            let row_start: u64 = row_index * word_count;
+            row_start + word_index
+        },
+        false -> NO_BLOCK
+    }
+}
+
+machine read_u64_or_zero(
+    words: @[u64],
+    element_index: u64
+) -> u64 {
+    match element_index < words.length {
+        true -> words[element_index],
+        false -> 0u64
+    }
+}
+
+machine set_bitset_word_mask(
+    words: @mutable [u64],
+    element_index: u64,
+    bit_mask: u64
+) {
+    match element_index < words.length {
+        true -> {
+            let existing_word: u64 = words[element_index];
+            words[element_index] = existing_word | bit_mask;
+        },
+        false -> {}
+    };
+}
+
+machine fill_u64_prefix(
+    words: @mutable [u64],
+    limit: u64,
+    fill_value: u64,
+    element_index: u64
+)
+    requires limit <= words.length && element_index <= limit
+    terminates by limit - element_index
+{
+    transition element_index < limit {
+        false -> {},
+        true -> {
+            words[element_index] = fill_value;
+            fill_u64_prefix(words, limit, fill_value, element_index + 1u64)
+        }
+    }
+}
+
+machine fill_bool_prefix(
+    flags: @mutable [bool],
+    limit: u64,
+    fill_value: bool,
+    element_index: u64
+)
+    requires limit <= flags.length && element_index <= limit
+    terminates by limit - element_index
+{
+    transition element_index < limit {
+        false -> {},
+        true -> {
+            flags[element_index] = fill_value;
+            fill_bool_prefix(flags, limit, fill_value, element_index + 1u64)
+        }
+    }
+}
+
+machine fill_u32_prefix(
+    values: @mutable [u32],
+    limit: u64,
+    fill_value: u32,
+    element_index: u64
+)
+    requires limit <= values.length && element_index <= limit
+    terminates by limit - element_index
+{
+    transition element_index < limit {
+        false -> {},
+        true -> {
+            values[element_index] = fill_value;
+            fill_u32_prefix(values, limit, fill_value, element_index + 1u64)
+        }
+    }
+}
+
+machine copy_u64_prefix(
+    source_words: @[u64],
+    destination_words: @mutable [u64],
+    limit: u64,
+    element_index: u64
+)
+    requires limit <= source_words.length && limit <= destination_words.length && element_index <= limit
+    terminates by limit - element_index
+{
+    transition element_index < limit {
+        false -> {},
+        true -> {
+            destination_words[element_index] = source_words[element_index];
+            copy_u64_prefix(source_words, destination_words, limit, element_index + 1u64)
+        }
+    }
+}
+
+public machine init_fp_register_slots(
+    fp_register_slots: @mutable [u32]
+) {
+    let slot_capacity: u64 = fp_register_slots.length;
+    fill_u32_prefix(fp_register_slots, slot_capacity, NO_SLOT, 0u64);
+}
+
+// =========================================================================
+// Fast entry gates, dominator queries, and register class/type predicates
+// =========================================================================
+
+// Mirrors the fast exit gate in `hoist_loop_float_constants` (lines 89-117).
+public machine should_run_float_constant_hoist(
+    block_count: u64,
+    virtual_register_count: u64,
+    has_any_float_constant: bool,
+    has_any_loop: bool,
+    has_entry_block: bool
+) -> bool {
+    block_count >= 2u64 && virtual_register_count > 0u64 && has_any_float_constant && has_any_loop && has_entry_block
+}
+
+// Mirrors `CfgDominators::dominates` using Euler tour intervals.
+public machine dominates_block(
+    dominators: @[DominatorInterval],
+    ancestor_block: u64,
+    target_block: u64
+) -> bool {
+    match ancestor_block < dominators.length && target_block < dominators.length {
+        false -> false,
+        true -> {
+            let ancestor_entry: DominatorInterval = dominators[ancestor_block];
+            let target_entry: DominatorInterval = dominators[target_block];
+            ancestor_entry.tour_enter != 0u32 && target_entry.tour_enter != 0u32 && ancestor_entry.tour_enter <= target_entry.tour_enter && target_entry.tour_enter <= ancestor_entry.tour_exit
+        }
+    }
+}
+
+// Mirrors `same_register_class_and_type` (`view_descriptor_loads.rs:3121`).
+public machine same_register_class_and_type(
+    registers: @[RegisterMetadata],
+    left_register: u32,
+    right_register: u32
+) -> bool {
+    let left_index: u64 = left_register as u64;
+    let right_index: u64 = right_register as u64;
+    match left_index < registers.length && right_index < registers.length {
+        false -> false,
+        true -> {
+            let left_meta: RegisterMetadata = registers[left_index];
+            let right_meta: RegisterMetadata = registers[right_index];
+            left_meta.register_class == right_meta.register_class && left_meta.scalar_type_tag == right_meta.scalar_type_tag
+        }
+    }
+}
+
+// Mirrors `is_fp_or_vec` (`float_constant_hoist.rs:437-452`).
+public machine is_fp_or_wide_vector_register(
+    registers: @[RegisterMetadata],
+    virtual_register: u32,
+    candidate_fp_class: u32
+) -> bool {
+    let register_index: u64 = virtual_register as u64;
+    match register_index < registers.length {
+        false -> false,
+        true -> {
+            let register_meta: RegisterMetadata = registers[register_index];
+            register_meta.register_class == candidate_fp_class || register_meta.is_float_or_wide_vector
+        }
+    }
+}
+
+// =========================================================================
+// Dead pure MaterializeI64 deletion (`delete_dead_pure_materializations`)
+// =========================================================================
+
+machine has_any_materialize_i64(
+    instructions: @[InstructionMetadata],
+    instruction_index: u64
+) -> bool
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
+{
+    transition instruction_index < instructions.length {
+        false -> false,
+        true -> {
+            let instruction: InstructionMetadata = instructions[instruction_index];
+            match instruction.kind == INST_MATERIALIZE_I64 {
+                true -> true,
+                false -> has_any_materialize_i64(instructions, instruction_index + 1u64)
+            }
+        }
+    }
+}
+
+machine instruction_has_mergeable_provenance(
+    instruction: InstructionMetadata
+) -> bool {
+    instruction.has_provenance_work || instruction.has_provenance_obligations || instruction.has_provenance_operations_or_values
+}
+
+// Mirrors lines 28-51 of `delete_dead_pure_materializations`.
+public machine is_dead_pure_materialize_i64(
+    instruction: InstructionMetadata,
+    registers: @[RegisterMetadata],
+    terminator_accepts_provenance: bool
+) -> bool {
+    let provenance_ok: bool = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_obligations);
+    let instruction_pure: bool = instruction.kind == INST_MATERIALIZE_I64 && !instruction.has_clobbers && !instruction.has_implicit_defs && !instruction.has_implicit_uses
+        && !instruction.has_memory_accesses && !instruction.is_foreign_call_operation && !instruction.has_provenance_edges && provenance_ok && instruction.has_single_unpinned_def;
+    match instruction_pure {
+        false -> false,
+        true -> {
+            let destination_index: u64 = instruction.destination_register as u64;
+            match destination_index < registers.length {
+                false -> false,
+                true -> {
+                    let destination_meta: RegisterMetadata = registers[destination_index];
+                    destination_meta.use_count == 0u32 && destination_meta.is_ssa_value && !destination_meta.is_entry_fixed && !destination_meta.is_edge_transported
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `delete_dead_pure_materializations` (lines 3-75).
+public machine plan_dead_pure_materialization_deletions(
+    blocks: @[CfgBlockSpan],
+    block_instruction_spans: @[BlockInstructionSpan],
+    instructions: @[InstructionMetadata],
+    registers: @[RegisterMetadata],
+    deleted_flags_out: @mutable [bool],
+    merged_terminator_provenance_out: @mutable [bool]
+) -> DeadMaterializeSummary
+    requires
+    blocks.length == block_instruction_spans.length
+    requires merged_terminator_provenance_out.length >=
+    blocks.length
+{
+    let deleted_capacity: u64 = deleted_flags_out.length;
+    fill_bool_prefix(deleted_flags_out, deleted_capacity, false, 0u64);
+    let block_count: u64 = blocks.length;
+    fill_bool_prefix(merged_terminator_provenance_out, block_count, false, 0u64);
+    match has_any_materialize_i64(instructions, 0u64) {
+        false -> DeadMaterializeSummary { deleted_count: 0u64, merged_provenance_count: 0u64 },
+        true ->
+            scan_blocks_for_dead_materializations(
+                blocks,
+                block_instruction_spans,
+                instructions,
+                registers,
+                deleted_flags_out,
+                merged_terminator_provenance_out,
+                0u64,
+                DeadMaterializeSummary { deleted_count: 0u64, merged_provenance_count: 0u64 }
+            )
+    }
+
+    machine scan_block_instructions(
+        instructions: @[InstructionMetadata],
+        registers: @[RegisterMetadata],
+        block_index: u64,
+        terminator_accepts_provenance: bool,
+        instruction_index: u64,
+        instruction_end: u64,
+        deleted_flags_out: @mutable [bool],
+        merged_terminator_provenance_out: @mutable [bool],
+        summary: DeadMaterializeSummary
+    ) -> DeadMaterializeSummary
+        requires block_index < merged_terminator_provenance_out.length
+        requires instruction_index <= instruction_end && instruction_end <= instructions.length
+        terminates by instruction_end - instruction_index
+    {
+        transition instruction_index < instruction_end {
+            false -> summary,
+            true -> {
+                let instruction: InstructionMetadata = instructions[instruction_index];
+                let should_delete: bool = is_dead_pure_materialize_i64(instruction, registers, terminator_accepts_provenance);
+                match should_delete {
+                    false ->
+                        scan_block_instructions(
+                            instructions,
+                            registers,
+                            block_index,
+                            terminator_accepts_provenance,
+                            instruction_index + 1u64,
+                            instruction_end,
+                            deleted_flags_out,
+                            merged_terminator_provenance_out,
+                            summary
+                        ),
+                    true -> {
+                        let instruction_id_index: u64 = instruction.instruction_id as u64;
+                        match instruction_id_index < deleted_flags_out.length {
+                            true -> {
+                                deleted_flags_out[instruction_id_index] = true;
+                            },
+                            false -> {}
+                        };
+                        let should_merge_prov: bool = terminator_accepts_provenance && instruction_has_mergeable_provenance(instruction);
+                        match should_merge_prov {
+                            true -> {
+                                merged_terminator_provenance_out[block_index] = true;
+                            },
+                            false -> {}
+                        };
+                        let next_deleted_count: u64 = saturating_add_u64(summary.deleted_count, 1u64);
+                        let next_merged_count: u64 = match should_merge_prov {
+                            true -> saturating_add_u64(summary.merged_provenance_count, 1u64),
+                            false -> summary.merged_provenance_count
+                        };
+                        let next_summary: DeadMaterializeSummary = DeadMaterializeSummary {
+                            deleted_count: next_deleted_count,
+                            merged_provenance_count: next_merged_count
+                        };
+                        scan_block_instructions(
+                            instructions,
+                            registers,
+                            block_index,
+                            terminator_accepts_provenance,
+                            instruction_index + 1u64,
+                            instruction_end,
+                            deleted_flags_out,
+                            merged_terminator_provenance_out,
+                            next_summary
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks_for_dead_materializations(
+        blocks: @[CfgBlockSpan],
+        block_instruction_spans: @[BlockInstructionSpan],
+        instructions: @[InstructionMetadata],
+        registers: @[RegisterMetadata],
+        deleted_flags_out: @mutable [bool],
+        merged_terminator_provenance_out: @mutable [bool],
+        block_index: u64,
+        summary: DeadMaterializeSummary
+    ) -> DeadMaterializeSummary
+        requires
+        blocks.length == block_instruction_spans.length
+        requires merged_terminator_provenance_out.length >=
+        blocks.length
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition block_index < blocks.length {
+            false -> summary,
+            true -> {
+                let block_span: CfgBlockSpan = blocks[block_index];
+                let instruction_span: BlockInstructionSpan = block_instruction_spans[block_index];
+                let instruction_start: u64 = instruction_span.instruction_start as u64;
+                let instruction_count: u64 = instruction_span.instruction_count as u64;
+                match instruction_start <= instructions.length && instruction_count <= instructions.length - instruction_start {
+                    false ->
+                        scan_blocks_for_dead_materializations(
+                            blocks,
+                            block_instruction_spans,
+                            instructions,
+                            registers,
+                            deleted_flags_out,
+                            merged_terminator_provenance_out,
+                            block_index + 1u64,
+                            summary
+                        ),
+                    true -> {
+                        let updated_summary: DeadMaterializeSummary = scan_block_instructions(
+                            instructions,
+                            registers,
+                            block_index,
+                            block_span.terminator_accepts_merged_provenance,
+                            instruction_start,
+                            instruction_start + instruction_count,
+                            deleted_flags_out,
+                            merged_terminator_provenance_out,
+                            summary
+                        );
+                        scan_blocks_for_dead_materializations(
+                            blocks,
+                            block_instruction_spans,
+                            instructions,
+                            registers,
+                            deleted_flags_out,
+                            merged_terminator_provenance_out,
+                            block_index + 1u64,
+                            updated_summary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Natural loop collection and innermost-first ordering (lines 119-166)
+// =========================================================================
+
+machine insertion_shift_u64_range(
+    values: @mutable [u64],
+    range_start: u64,
+    cursor_index: u64,
+    key_value: u64
+) -> u64
+    requires range_start <= cursor_index && cursor_index < values.length
+    ensures range_start <= result && result <= cursor_index
+    terminates by cursor_index - range_start
+{
+    transition cursor_index > range_start {
+        false -> range_start,
+        true -> {
+            let previous_value: u64 = values[cursor_index - 1u64];
+            match key_value < previous_value {
+                true -> {
+                    values[cursor_index] = previous_value;
+                    insertion_shift_u64_range(values, range_start, cursor_index - 1u64, key_value)
+                },
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+machine sort_u64_range_ascending(
+    values: @mutable [u64],
+    range_start: u64,
+    range_end: u64,
+    element_index: u64
+)
+    requires range_start <= element_index && element_index <= range_end && range_end <= values.length
+    terminates by range_end - element_index
+{
+    transition element_index < range_end {
+        false -> {},
+        true -> {
+            let key_value: u64 = values[element_index];
+            let target_position: u64 = insertion_shift_u64_range(values, range_start, element_index, key_value);
+            values[target_position] = key_value;
+            sort_u64_range_ascending(values, range_start, range_end, element_index + 1u64)
+        }
+    }
+}
+
+machine loop_range_is_inner_first(
+    left: NaturalLoopRange,
+    right: NaturalLoopRange
+) -> bool {
+    match left.body_count != right.body_count {
+        true -> left.body_count < right.body_count,
+        false -> left.header_block < right.header_block
+    }
+}
+
+machine insertion_shift_loop_range(
+    loops: @mutable [NaturalLoopRange],
+    cursor_index: u64,
+    key_loop: NaturalLoopRange
+) -> u64
+    requires cursor_index < loops.length
+    ensures result <= cursor_index
+    terminates by cursor_index
+{
+    transition cursor_index > 0u64 {
+        false -> 0u64,
+        true -> {
+            let previous_loop: NaturalLoopRange = loops[cursor_index - 1u64];
+            match loop_range_is_inner_first(key_loop, previous_loop) {
+                true -> {
+                    loops[cursor_index] = previous_loop;
+                    insertion_shift_loop_range(loops, cursor_index - 1u64, key_loop)
+                },
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+machine sort_natural_loops_innermost_first(
+    loops: @mutable [NaturalLoopRange],
+    loop_count: u64,
+    loop_index: u64
+)
+    requires loop_count <= loops.length && loop_index <= loop_count
+    terminates by loop_count - loop_index
+{
+    transition loop_index < loop_count {
+        false -> {},
+        true -> {
+            let key_loop: NaturalLoopRange = loops[loop_index];
+            let target_position: u64 = insertion_shift_loop_range(loops, loop_index, key_loop);
+            loops[target_position] = key_loop;
+            sort_natural_loops_innermost_first(loops, loop_count, loop_index + 1u64)
+        }
+    }
+}
+
+// Mirrors natural loop collection, float-constant filtering, and innermost-first
+// ordering in `hoist_loop_float_constants` (lines 119-166).
+public machine collect_natural_loops(
+    blocks: @[CfgBlockSpan],
+    predecessor_pool: @[u64],
+    dominators: @[DominatorInterval],
+    block_has_float_constant: @[bool],
+    in_body_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    body_pool_out: @mutable [u64],
+    loops_out: @mutable [NaturalLoopRange]
+) -> u64
+    requires
+    blocks.length <= 1024u64
+    requires dominators.length ==
+    blocks.length
+    requires block_has_float_constant.length ==
+    blocks.length
+    requires in_body_scratch.length >=
+    blocks.length
+    requires worklist_scratch.length >=
+    blocks.length
+    requires body_pool_out.length <= 1048576u64
+{
+    let block_count: u64 = blocks.length;
+    fill_bool_prefix(in_body_scratch, block_count, false, 0u64);
+    let body_pool_capacity: u64 = body_pool_out.length;
+    let loops_capacity: u64 = loops_out.length;
+    let collected_count: u64 = collect_headers(
+        blocks,
+        predecessor_pool,
+        dominators,
+        block_has_float_constant,
+        in_body_scratch,
+        worklist_scratch,
+        body_pool_out,
+        body_pool_capacity,
+        loops_out,
+        loops_capacity,
+        0u64,
+        0u64,
+        0u64
+    );
+    match collected_count > 1u64 && collected_count <= loops_capacity {
+        true -> {
+            sort_natural_loops_innermost_first(loops_out, collected_count, 1u64);
+        },
+        false -> {}
+    };
+    collected_count
+
+    machine seed_backedges(
+        predecessor_pool: @[u64],
+        dominators: @[DominatorInterval],
+        header_block: u64,
+        block_count: u64,
+        edge_index: u64,
+        edge_end: u64,
+        in_body_scratch: @mutable [bool],
+        worklist_scratch: @mutable [u64],
+        body_pool_out: @mutable [u64],
+        body_pool_capacity: u64,
+        body_start: u64,
+        state: LoopBodySeedState
+    ) -> LoopBodySeedState
+        requires block_count <= 1024u64 && dominators.length == block_count
+        requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
+        requires edge_index <= edge_end && edge_end <= predecessor_pool.length
+        requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
+        requires state.body_count <= body_pool_capacity - body_start
+        requires state.worklist_tail <= block_count
+        ensures result.body_count <= body_pool_capacity - body_start
+        ensures result.worklist_tail <= block_count
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> state,
+            true -> {
+                let predecessor_block: u64 = predecessor_pool[edge_index];
+                match predecessor_block < block_count && predecessor_block < in_body_scratch.length && dominates_block(
+                        dominators,
+                        header_block,
+                        predecessor_block
+                    ) {
+                    false ->
+                        seed_backedges(
+                            predecessor_pool,
+                            dominators,
+                            header_block,
+                            block_count,
+                            edge_index + 1u64,
+                            edge_end,
+                            in_body_scratch,
+                            worklist_scratch,
+                            body_pool_out,
+                            body_pool_capacity,
+                            body_start,
+                            state
+                        ),
+                    true -> {
+                        let already_in_body: bool = in_body_scratch[predecessor_block];
+                        match !already_in_body && state.worklist_tail < block_count && state.body_count < body_pool_capacity - body_start && state.worklist_tail + 1u64 <= block_count
+                                && state.body_count + 1u64 <= body_pool_capacity - body_start {
+                            false -> {
+                                let marked_state: LoopBodySeedState = LoopBodySeedState {
+                                    has_backedge: true,
+                                    body_count: state.body_count,
+                                    worklist_tail: state.worklist_tail
+                                };
+                                seed_backedges(
+                                    predecessor_pool,
+                                    dominators,
+                                    header_block,
+                                    block_count,
+                                    edge_index + 1u64,
+                                    edge_end,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    body_start,
+                                    marked_state
+                                )
+                            },
+                            true -> {
+                                in_body_scratch[predecessor_block] = true;
+                                worklist_scratch[state.worklist_tail] = predecessor_block;
+                                body_pool_out[body_start + state.body_count] = predecessor_block;
+                                let next_state: LoopBodySeedState = LoopBodySeedState {
+                                    has_backedge: true,
+                                    body_count: state.body_count + 1u64,
+                                    worklist_tail: state.worklist_tail + 1u64
+                                };
+                                seed_backedges(
+                                    predecessor_pool,
+                                    dominators,
+                                    header_block,
+                                    block_count,
+                                    edge_index + 1u64,
+                                    edge_end,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    body_start,
+                                    next_state
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_reachable_predecessors(
+        predecessor_pool: @[u64],
+        dominators: @[DominatorInterval],
+        block_count: u64,
+        edge_index: u64,
+        edge_end: u64,
+        in_body_scratch: @mutable [bool],
+        worklist_scratch: @mutable [u64],
+        body_pool_out: @mutable [u64],
+        body_pool_capacity: u64,
+        body_start: u64,
+        min_worklist_tail: u64,
+        state: LoopBfsStepState
+    ) -> LoopBfsStepState
+        requires block_count <= 1024u64 && dominators.length == block_count
+        requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
+        requires edge_index <= edge_end && edge_end <= predecessor_pool.length
+        requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
+        requires state.body_count <= body_pool_capacity - body_start
+        requires min_worklist_tail <= state.worklist_tail && state.worklist_tail <= block_count
+        ensures result.body_count <= body_pool_capacity - body_start
+        ensures result.worklist_tail >= min_worklist_tail && result.worklist_tail <= block_count
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> state,
+            true -> {
+                let predecessor_block: u64 = predecessor_pool[edge_index];
+                match predecessor_block < block_count && predecessor_block < in_body_scratch.length && !in_body_scratch[predecessor_block] && dominators[predecessor_block].immediate_dominator != NO_BLOCK
+                        && state.worklist_tail < block_count && state.body_count < body_pool_capacity - body_start && state.worklist_tail + 1u64 <= block_count
+                        && min_worklist_tail <= state.worklist_tail + 1u64 && state.body_count + 1u64 <= body_pool_capacity - body_start {
+                    false ->
+                        enqueue_reachable_predecessors(
+                            predecessor_pool,
+                            dominators,
+                            block_count,
+                            edge_index + 1u64,
+                            edge_end,
+                            in_body_scratch,
+                            worklist_scratch,
+                            body_pool_out,
+                            body_pool_capacity,
+                            body_start,
+                            min_worklist_tail,
+                            state
+                        ),
+                    true -> {
+                        in_body_scratch[predecessor_block] = true;
+                        worklist_scratch[state.worklist_tail] = predecessor_block;
+                        body_pool_out[body_start + state.body_count] = predecessor_block;
+                        let next_state: LoopBfsStepState = LoopBfsStepState {
+                            body_count: state.body_count + 1u64,
+                            worklist_tail: state.worklist_tail + 1u64
+                        };
+                        enqueue_reachable_predecessors(
+                            predecessor_pool,
+                            dominators,
+                            block_count,
+                            edge_index + 1u64,
+                            edge_end,
+                            in_body_scratch,
+                            worklist_scratch,
+                            body_pool_out,
+                            body_pool_capacity,
+                            body_start,
+                            min_worklist_tail,
+                            next_state
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_loop_bfs(
+        blocks: @[CfgBlockSpan],
+        predecessor_pool: @[u64],
+        dominators: @[DominatorInterval],
+        in_body_scratch: @mutable [bool],
+        worklist_scratch: @mutable [u64],
+        body_pool_out: @mutable [u64],
+        body_pool_capacity: u64,
+        body_start: u64,
+        worklist_head: u64,
+        state: LoopBfsStepState
+    ) -> u64
+        requires
+        blocks.length <= 1024u64 && dominators.length ==
+        blocks.length
+        requires in_body_scratch.length >=
+        blocks.length && worklist_scratch.length >=
+        blocks.length
+        requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
+        requires state.body_count <= body_pool_capacity - body_start
+        requires worklist_head <= state.worklist_tail && state.worklist_tail <=
+        blocks.length
+        ensures result <= body_pool_capacity - body_start
+        terminates by
+        blocks.length - worklist_head
+    {
+        transition worklist_head < state.worklist_tail {
+            false -> state.body_count,
+            true -> {
+                let current_block: u64 = worklist_scratch[worklist_head];
+                match current_block < blocks.length {
+                    false ->
+                        expand_loop_bfs(
+                            blocks,
+                            predecessor_pool,
+                            dominators,
+                            in_body_scratch,
+                            worklist_scratch,
+                            body_pool_out,
+                            body_pool_capacity,
+                            body_start,
+                            worklist_head + 1u64,
+                            state
+                        ),
+                    true -> {
+                        let current_edges: CfgBlockSpan = blocks[current_block];
+                        let pred_start: u64 = current_edges.predecessor_start as u64;
+                        let pred_count: u64 = current_edges.predecessor_count as u64;
+                        match pred_start <= predecessor_pool.length && pred_count <= predecessor_pool.length - pred_start {
+                            false ->
+                                expand_loop_bfs(
+                                    blocks,
+                                    predecessor_pool,
+                                    dominators,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    body_start,
+                                    worklist_head + 1u64,
+                                    state
+                                ),
+                            true -> {
+                                let updated_state: LoopBfsStepState = enqueue_reachable_predecessors(
+                                    predecessor_pool,
+                                    dominators,
+                                    blocks.length,
+                                    pred_start,
+                                    pred_start + pred_count,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    body_start,
+                                    state.worklist_tail,
+                                    state
+                                );
+                                expand_loop_bfs(
+                                    blocks,
+                                    predecessor_pool,
+                                    dominators,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    body_start,
+                                    worklist_head + 1u64,
+                                    updated_state
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_body_membership(
+        body_pool: @[u64],
+        in_body_scratch: @mutable [bool],
+        element_index: u64,
+        range_end: u64
+    )
+        requires element_index <= range_end && range_end <= body_pool.length
+        terminates by range_end - element_index
+    {
+        transition element_index < range_end {
+            false -> {},
+            true -> {
+                let member_block: u64 = body_pool[element_index];
+                match member_block < in_body_scratch.length {
+                    true -> {
+                        in_body_scratch[member_block] = false;
+                    },
+                    false -> {}
+                };
+                clear_body_membership(body_pool, in_body_scratch, element_index + 1u64, range_end)
+            }
+        }
+    }
+
+    machine body_contains_float_constant(
+        body_pool: @[u64],
+        block_has_float_constant: @[bool],
+        element_index: u64,
+        range_end: u64
+    ) -> bool
+        requires element_index <= range_end && range_end <= body_pool.length
+        terminates by range_end - element_index
+    {
+        transition element_index < range_end {
+            false -> false,
+            true -> {
+                let member_block: u64 = body_pool[element_index];
+                let has_const: bool = member_block < block_has_float_constant.length && block_has_float_constant[member_block];
+                match has_const {
+                    true -> true,
+                    false -> body_contains_float_constant(body_pool, block_has_float_constant, element_index + 1u64, range_end)
+                }
+            }
+        }
+    }
+
+    machine collect_headers(
+        blocks: @[CfgBlockSpan],
+        predecessor_pool: @[u64],
+        dominators: @[DominatorInterval],
+        block_has_float_constant: @[bool],
+        in_body_scratch: @mutable [bool],
+        worklist_scratch: @mutable [u64],
+        body_pool_out: @mutable [u64],
+        body_pool_capacity: u64,
+        loops_out: @mutable [NaturalLoopRange],
+        loops_capacity: u64,
+        header_block: u64,
+        body_cursor: u64,
+        loop_count: u64
+    ) -> u64
+        requires
+        blocks.length <= 1024u64
+        requires dominators.length ==
+        blocks.length
+        requires block_has_float_constant.length ==
+        blocks.length
+        requires in_body_scratch.length >=
+        blocks.length
+        requires worklist_scratch.length >=
+        blocks.length
+        requires body_pool_capacity == body_pool_out.length && body_pool_capacity <= 1048576u64
+        requires loops_capacity == loops_out.length
+        requires header_block <=
+        blocks.length && body_cursor <= body_pool_capacity && loop_count <= loops_capacity
+        ensures result <= loops_capacity
+        terminates by
+        blocks.length - header_block
+    {
+        transition header_block < blocks.length {
+            false -> loop_count,
+            true -> {
+                let header_dom: DominatorInterval = dominators[header_block];
+                match header_dom.in_loop && header_dom.immediate_dominator != NO_BLOCK && body_cursor < body_pool_capacity && 1u64 <= body_pool_capacity - body_cursor
+                        && loop_count < loops_capacity {
+                    false ->
+                        collect_headers(
+                            blocks,
+                            predecessor_pool,
+                            dominators,
+                            block_has_float_constant,
+                            in_body_scratch,
+                            worklist_scratch,
+                            body_pool_out,
+                            body_pool_capacity,
+                            loops_out,
+                            loops_capacity,
+                            header_block + 1u64,
+                            body_cursor,
+                            loop_count
+                        ),
+                    true -> {
+                        let header_edges: CfgBlockSpan = blocks[header_block];
+                        let pred_start: u64 = header_edges.predecessor_start as u64;
+                        let pred_count: u64 = header_edges.predecessor_count as u64;
+                        match pred_start <= predecessor_pool.length && pred_count <= predecessor_pool.length - pred_start {
+                            false ->
+                                collect_headers(
+                                    blocks,
+                                    predecessor_pool,
+                                    dominators,
+                                    block_has_float_constant,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    loops_out,
+                                    loops_capacity,
+                                    header_block + 1u64,
+                                    body_cursor,
+                                    loop_count
+                                ),
+                            true -> {
+                                in_body_scratch[header_block] = true;
+                                body_pool_out[body_cursor] = header_block;
+                                let seed_state: LoopBodySeedState = seed_backedges(
+                                    predecessor_pool,
+                                    dominators,
+                                    header_block,
+                                    blocks.length,
+                                    pred_start,
+                                    pred_start + pred_count,
+                                    in_body_scratch,
+                                    worklist_scratch,
+                                    body_pool_out,
+                                    body_pool_capacity,
+                                    body_cursor,
+                                    LoopBodySeedState { has_backedge: false, body_count: 1u64, worklist_tail: 0u64 }
+                                );
+                                match seed_state.has_backedge {
+                                    false -> {
+                                        in_body_scratch[header_block] = false;
+                                        collect_headers(
+                                            blocks,
+                                            predecessor_pool,
+                                            dominators,
+                                            block_has_float_constant,
+                                            in_body_scratch,
+                                            worklist_scratch,
+                                            body_pool_out,
+                                            body_pool_capacity,
+                                            loops_out,
+                                            loops_capacity,
+                                            header_block + 1u64,
+                                            body_cursor,
+                                            loop_count
+                                        )
+                                    },
+                                    true -> {
+                                        let body_count: u64 = expand_loop_bfs(
+                                            blocks,
+                                            predecessor_pool,
+                                            dominators,
+                                            in_body_scratch,
+                                            worklist_scratch,
+                                            body_pool_out,
+                                            body_pool_capacity,
+                                            body_cursor,
+                                            0u64,
+                                            LoopBfsStepState {
+                                                body_count: seed_state.body_count,
+                                                worklist_tail: seed_state.worklist_tail
+                                            }
+                                        );
+                                        let body_end: u64 = body_cursor + body_count;
+                                        clear_body_membership(@body_pool_out[..], in_body_scratch, body_cursor, body_end);
+                                        match body_count > 1u64 {
+                                            true -> {
+                                                sort_u64_range_ascending(body_pool_out, body_cursor, body_end, body_cursor + 1u64);
+                                            },
+                                            false -> {}
+                                        };
+                                        let keep_loop: bool = body_contains_float_constant(@body_pool_out[..], block_has_float_constant, body_cursor, body_end);
+                                        match keep_loop {
+                                            false ->
+                                                collect_headers(
+                                                    blocks,
+                                                    predecessor_pool,
+                                                    dominators,
+                                                    block_has_float_constant,
+                                                    in_body_scratch,
+                                                    worklist_scratch,
+                                                    body_pool_out,
+                                                    body_pool_capacity,
+                                                    loops_out,
+                                                    loops_capacity,
+                                                    header_block + 1u64,
+                                                    body_cursor,
+                                                    loop_count
+                                                ),
+                                            true -> {
+                                                loops_out[loop_count] = NaturalLoopRange {
+                                                    header_block: header_block as u32,
+                                                    body_start: body_cursor as u32,
+                                                    body_count: body_count as u32
+                                                };
+                                                collect_headers(
+                                                    blocks,
+                                                    predecessor_pool,
+                                                    dominators,
+                                                    block_has_float_constant,
+                                                    in_body_scratch,
+                                                    worklist_scratch,
+                                                    body_pool_out,
+                                                    body_pool_capacity,
+                                                    loops_out,
+                                                    loops_capacity,
+                                                    header_block + 1u64,
+                                                    body_end,
+                                                    loop_count + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Block-parameter flat CSR construction (lines 171-221)
+// =========================================================================
+
+// Mirrors flat CSR block-parameter membership per block for liveness analysis.
+public machine build_block_parameter_csr(
+    block_count: u64,
+    registers: @[RegisterMetadata],
+    offsets_out: @mutable [u64],
+    write_cursors_scratch: @mutable [u64],
+    param_registers_out: @mutable [u32]
+) -> u64
+    requires block_count <= 1024u64
+    requires block_count + 1u64 <= offsets_out.length
+    requires block_count <= write_cursors_scratch.length
+    requires
+    registers.length <= 4096u64
+{
+    fill_u64_prefix(offsets_out, block_count + 1u64, 0u64, 0u64);
+    let total_params: u64 = count_params(block_count, registers, offsets_out, 0u64, 0u64);
+    match total_params == 0u64 {
+        true -> 0u64,
+        false -> {
+            prefix_sum_offsets(offsets_out, write_cursors_scratch, block_count, 0u64, 0u64);
+            let param_capacity: u64 = param_registers_out.length;
+            scatter_params(block_count, registers, write_cursors_scratch, param_registers_out, param_capacity, 0u64);
+            total_params
+        }
+    }
+
+    machine count_params(
+        block_count: u64,
+        registers: @[RegisterMetadata],
+        counts_out: @mutable [u64],
+        register_index: u64,
+        running_total: u64
+    ) -> u64
+        requires block_count <= 1024u64 && block_count < counts_out.length
+        requires
+        registers.length <= 4096u64 && register_index <=
+        registers.length && running_total <= register_index
+        terminates by
+        registers.length - register_index
+    {
+        transition register_index < registers.length {
+            false -> running_total,
+            true -> {
+                let register_meta: RegisterMetadata = registers[register_index];
+                let owner_block: u64 = register_meta.block_parameter_block as u64;
+                match register_meta.is_block_parameter && owner_block < block_count {
+                    false -> count_params(block_count, registers, counts_out, register_index + 1u64, running_total),
+                    true -> {
+                        let current_count: u64 = counts_out[owner_block];
+                        counts_out[owner_block] = saturating_add_u64(current_count, 1u64);
+                        count_params(block_count, registers, counts_out, register_index + 1u64, running_total + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets_out: @mutable [u64],
+        write_cursors_scratch: @mutable [u64],
+        block_count: u64,
+        block_index: u64,
+        running_offset: u64
+    )
+        requires block_count <= 1024u64 && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
+        requires block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+                offsets_out[block_count] = running_offset;
+            },
+            true -> {
+                let block_param_count: u64 = offsets_out[block_index];
+                offsets_out[block_index] = running_offset;
+                write_cursors_scratch[block_index] = running_offset;
+                prefix_sum_offsets(offsets_out, write_cursors_scratch, block_count, block_index + 1u64, saturating_add_u64(running_offset, block_param_count))
+            }
+        }
+    }
+
+    machine scatter_params(
+        block_count: u64,
+        registers: @[RegisterMetadata],
+        write_cursors_scratch: @mutable [u64],
+        param_registers_out: @mutable [u32],
+        param_capacity: u64,
+        register_index: u64
+    )
+        requires block_count <= 1024u64 && block_count <= write_cursors_scratch.length
+        requires
+        registers.length <= 4096u64 && register_index <=
+        registers.length
+        requires param_capacity == param_registers_out.length
+        terminates by
+        registers.length - register_index
+    {
+        transition register_index < registers.length {
+            false -> {},
+            true -> {
+                let register_meta: RegisterMetadata = registers[register_index];
+                let owner_block: u64 = register_meta.block_parameter_block as u64;
+                match register_meta.is_block_parameter && owner_block < block_count {
+                    true -> {
+                        let slot_position: u64 = write_cursors_scratch[owner_block];
+                        match slot_position < param_capacity {
+                            true -> {
+                                param_registers_out[slot_position] = register_index as u32;
+                                write_cursors_scratch[owner_block] = saturating_add_u64(slot_position, 1u64);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_params(block_count, registers, write_cursors_scratch, param_registers_out, param_capacity, register_index + 1u64)
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unique Jump preheader lookup & loop call/barrier scan (lines 236-296)
+// =========================================================================
+
+// Mirrors unique non-loop reachable `Jump` preheader lookup (lines 236-269).
+public machine find_unique_jump_preheader(
+    header_block: u64,
+    entry_block: u64,
+    blocks: @[CfgBlockSpan],
+    predecessor_pool: @[u64],
+    dominators: @[DominatorInterval],
+    block_to_loop_position: @[u32]
+) -> u64
+    requires
+    blocks.length == dominators.length
+    requires
+    blocks.length == block_to_loop_position.length
+{
+    match header_block == entry_block || header_block >= blocks.length {
+        true -> NO_BLOCK,
+        false -> {
+            let header_edges: CfgBlockSpan = blocks[header_block];
+            let pred_start: u64 = header_edges.predecessor_start as u64;
+            let pred_count: u64 = header_edges.predecessor_count as u64;
+            match pred_start <= predecessor_pool.length && pred_count <= predecessor_pool.length - pred_start {
+                false -> NO_BLOCK,
+                true -> {
+                    let scan_result: PreheaderScanState = scan_header_predecessors(
+                        predecessor_pool,
+                        pred_start,
+                        pred_start + pred_count,
+                        dominators,
+                        block_to_loop_position,
+                        PreheaderScanState { found_count: 0u64, preheader_block: NO_BLOCK }
+                    );
+                    match scan_result.found_count == 1u64 && scan_result.preheader_block < blocks.length {
+                        false -> NO_BLOCK,
+                        true -> {
+                            let candidate_block: u64 = scan_result.preheader_block;
+                            let candidate_edges: CfgBlockSpan = blocks[candidate_block];
+                            match candidate_edges.successor_count == 1u32 && candidate_edges.is_jump_terminator {
+                                true -> candidate_block,
+                                false -> NO_BLOCK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_header_predecessors(
+        predecessor_pool: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        dominators: @[DominatorInterval],
+        block_to_loop_position: @[u32],
+        state: PreheaderScanState
+    ) -> PreheaderScanState
+        requires dominators.length == block_to_loop_position.length
+        requires edge_index <= edge_end && edge_end <= predecessor_pool.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> state,
+            true -> {
+                let predecessor_block: u64 = predecessor_pool[edge_index];
+                let outside_reachable: bool = predecessor_block < dominators.length && block_to_loop_position[predecessor_block] == NO_SLOT && dominators[predecessor_block].immediate_dominator != NO_BLOCK;
+                match outside_reachable {
+                    false -> scan_header_predecessors(predecessor_pool, edge_index + 1u64, edge_end, dominators, block_to_loop_position, state),
+                    true -> {
+                        let next_count: u64 = saturating_add_u64(state.found_count, 1u64);
+                        let next_state: PreheaderScanState = PreheaderScanState { found_count: next_count, preheader_block: predecessor_block };
+                        match next_count > 1u64 {
+                            true -> next_state,
+                            false -> scan_header_predecessors(predecessor_pool, edge_index + 1u64, edge_end, dominators, block_to_loop_position, next_state)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `is_cse_call_barrier` + `call_target().is_some()` priority (lines 278-288).
+public machine classify_instruction_barrier(
+    instruction: InstructionMetadata
+) -> u8 {
+    match instruction.kind == INST_MACHINE_CALL {
+        true -> BARRIER_MACHINE_CALL_ONLY,
+        false ->
+            match instruction.kind == INST_UNSAFE_BARRIER || instruction.clobber_count > 2u32 {
+                true -> BARRIER_UNSAFE,
+                false -> BARRIER_NONE
+            }
+    }
+}
+
+// Mirrors the `'barrier_scan` loop in `hoist_loop_float_constants` (lines 274-296).
+public machine scan_loop_call_barriers(
+    loop_blocks: @[u64],
+    block_instruction_spans: @[BlockInstructionSpan],
+    instructions: @[InstructionMetadata],
+    callee_saved_fp_register_count: u64
+) -> LoopBarrierSummary {
+    scan_loop_blocks_for_barriers(loop_blocks, block_instruction_spans, instructions, callee_saved_fp_register_count, 0u64, false)
+
+    machine scan_block_for_barriers(
+        instructions: @[InstructionMetadata],
+        callee_saved_fp_register_count: u64,
+        instruction_index: u64,
+        instruction_end: u64,
+        seen_machine_call: bool
+    ) -> LoopBarrierSummary
+        requires instruction_index <= instruction_end && instruction_end <= instructions.length
+        terminates by instruction_end - instruction_index
+    {
+        transition instruction_index < instruction_end {
+            false ->
+                LoopBarrierSummary {
+                    loop_has_machine_call: seen_machine_call,
+                    loop_has_unsafe_barrier: false,
+                    hoisting_disallowed: seen_machine_call && callee_saved_fp_register_count == 0u64
+                },
+            true -> {
+                let barrier_kind: u8 = classify_instruction_barrier(instructions[instruction_index]);
+                match barrier_kind == BARRIER_UNSAFE {
+                    true -> LoopBarrierSummary {
+                            loop_has_machine_call: seen_machine_call,
+                            loop_has_unsafe_barrier: true,
+                            hoisting_disallowed: true
+                        },
+                    false ->
+                        match barrier_kind == BARRIER_MACHINE_CALL_ONLY {
+                            true ->
+                                match callee_saved_fp_register_count == 0u64 {
+                                    true -> LoopBarrierSummary {
+                                            loop_has_machine_call: true,
+                                            loop_has_unsafe_barrier: false,
+                                            hoisting_disallowed: true
+                                        },
+                                    false ->
+                                        scan_block_for_barriers(instructions, callee_saved_fp_register_count, instruction_index + 1u64, instruction_end, true)
+                                },
+                            false ->
+                                scan_block_for_barriers(
+                                    instructions,
+                                    callee_saved_fp_register_count,
+                                    instruction_index + 1u64,
+                                    instruction_end,
+                                    seen_machine_call
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_loop_blocks_for_barriers(
+        loop_blocks: @[u64],
+        block_instruction_spans: @[BlockInstructionSpan],
+        instructions: @[InstructionMetadata],
+        callee_saved_fp_register_count: u64,
+        loop_position: u64,
+        seen_machine_call: bool
+    ) -> LoopBarrierSummary
+        requires loop_position <= loop_blocks.length
+        terminates by loop_blocks.length - loop_position
+    {
+        transition loop_position < loop_blocks.length {
+            false ->
+                LoopBarrierSummary {
+                    loop_has_machine_call: seen_machine_call,
+                    loop_has_unsafe_barrier: false,
+                    hoisting_disallowed: seen_machine_call && callee_saved_fp_register_count == 0u64
+                },
+            true -> {
+                let block_index: u64 = loop_blocks[loop_position];
+                match block_index < block_instruction_spans.length {
+                    false ->
+                        scan_loop_blocks_for_barriers(
+                            loop_blocks,
+                            block_instruction_spans,
+                            instructions,
+                            callee_saved_fp_register_count,
+                            loop_position + 1u64,
+                            seen_machine_call
+                        ),
+                    true -> {
+                        let span: BlockInstructionSpan = block_instruction_spans[block_index];
+                        let inst_start: u64 = span.instruction_start as u64;
+                        let inst_count: u64 = span.instruction_count as u64;
+                        match inst_start <= instructions.length && inst_count <= instructions.length - inst_start {
+                            false ->
+                                scan_loop_blocks_for_barriers(
+                                    loop_blocks,
+                                    block_instruction_spans,
+                                    instructions,
+                                    callee_saved_fp_register_count,
+                                    loop_position + 1u64,
+                                    seen_machine_call
+                                ),
+                            true -> {
+                                let block_verdict: LoopBarrierSummary = scan_block_for_barriers(
+                                    instructions,
+                                    callee_saved_fp_register_count,
+                                    inst_start,
+                                    inst_start + inst_count,
+                                    seen_machine_call
+                                );
+                                match block_verdict.hoisting_disallowed {
+                                    true -> block_verdict,
+                                    false ->
+                                        scan_loop_blocks_for_barriers(
+                                            loop_blocks,
+                                            block_instruction_spans,
+                                            instructions,
+                                            callee_saved_fp_register_count,
+                                            loop_position + 1u64,
+                                            block_verdict.loop_has_machine_call
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Hoistable instruction gate & candidate discovery (lines 308-424)
+// =========================================================================
+
+// Mirrors `is_hoistable_inst` (lines 308-324).
+public machine is_hoistable_instruction(
+    instruction: InstructionMetadata,
+    terminator_accepts_provenance: bool
+) -> bool {
+    let provenance_ok: bool = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_operations_or_values);
+    !instruction.has_clobbers && !instruction.has_implicit_defs && !instruction.has_implicit_uses && !instruction.has_memory_accesses && !instruction.is_foreign_call_operation
+        && !instruction.has_provenance_edges && !instruction.has_provenance_obligations && provenance_ok && !instruction.has_pinned_or_tied_operand
+}
+
+machine is_eligible_single_use_materialize_destination(
+    registers: @[RegisterMetadata],
+    destination_register: u32
+) -> bool {
+    let register_index: u64 = destination_register as u64;
+    match register_index < registers.length {
+        false -> false,
+        true -> {
+            let meta: RegisterMetadata = registers[register_index];
+            meta.is_ssa_value && meta.use_count == 1u32 && !meta.is_entry_fixed && !meta.is_edge_transported && !meta.has_tied_use && !meta.has_fixed_operand
+        }
+    }
+}
+
+machine is_eligible_float_destination(
+    registers: @[RegisterMetadata],
+    destination_register: u32
+) -> bool {
+    let register_index: u64 = destination_register as u64;
+    match register_index < registers.length {
+        false -> false,
+        true -> {
+            let meta: RegisterMetadata = registers[register_index];
+            meta.is_ssa_value && meta.use_count > 0u32 && !meta.is_entry_fixed && !meta.is_edge_transported && !meta.has_tied_use && !meta.has_fixed_operand
+        }
+    }
+}
+
+machine lookup_local_materialize_reverse(
+    local_mat_registers: @[u32],
+    local_mat_positions: @[u32],
+    local_mat_bits: @[u64],
+    source_register: u32,
+    remaining_count: u64
+) -> LocalMaterializeLookup
+    requires remaining_count <= local_mat_registers.length
+    requires remaining_count <= local_mat_positions.length
+    requires remaining_count <= local_mat_bits.length
+    terminates by remaining_count
+{
+    transition remaining_count > 0u64 {
+        false -> LocalMaterializeLookup {
+                found: false,
+                materialize_position: NO_POSITION,
+                constant_bits: 0u64
+            },
+        true -> {
+            let entry_index: u64 = remaining_count - 1u64;
+            match local_mat_registers[entry_index] == source_register {
+                true ->
+                    LocalMaterializeLookup {
+                        found: true,
+                        materialize_position: local_mat_positions[entry_index],
+                        constant_bits: local_mat_bits[entry_index]
+                    },
+                false -> lookup_local_materialize_reverse(local_mat_registers, local_mat_positions, local_mat_bits, source_register, entry_index)
+            }
+        }
+    }
+}
+
+// Mirrors candidate discovery in `hoist_loop_float_constants` (lines 326-424).
+public machine collect_loop_float_constant_candidates(
+    loop_blocks: @[u64],
+    blocks: @[CfgBlockSpan],
+    block_instruction_spans: @[BlockInstructionSpan],
+    instructions: @[InstructionMetadata],
+    registers: @[RegisterMetadata],
+    local_mat_registers_scratch: @mutable [u32],
+    local_mat_positions_scratch: @mutable [u32],
+    local_mat_bits_scratch: @mutable [u64],
+    candidates_out: @mutable [FloatConstantCandidate]
+) -> u64
+    requires
+    blocks.length == block_instruction_spans.length
+    requires local_mat_registers_scratch.length == local_mat_positions_scratch.length
+    requires local_mat_registers_scratch.length == local_mat_bits_scratch.length
+{
+    let local_mat_capacity: u64 = local_mat_registers_scratch.length;
+    let candidate_capacity: u64 = candidates_out.length;
+    scan_loop_blocks_for_candidates(
+        loop_blocks,
+        blocks,
+        block_instruction_spans,
+        instructions,
+        registers,
+        local_mat_registers_scratch,
+        local_mat_positions_scratch,
+        local_mat_bits_scratch,
+        local_mat_capacity,
+        candidates_out,
+        candidate_capacity,
+        0u64,
+        0u64
+    )
+
+    machine scan_block_for_candidates(
+        instructions: @[InstructionMetadata],
+        registers: @[RegisterMetadata],
+        block_index: u64,
+        terminator_accepts_provenance: bool,
+        instruction_start: u64,
+        instruction_count: u64,
+        position_in_block: u64,
+        local_mat_registers_scratch: @mutable [u32],
+        local_mat_positions_scratch: @mutable [u32],
+        local_mat_bits_scratch: @mutable [u64],
+        local_mat_capacity: u64,
+        local_mat_count: u64,
+        candidates_out: @mutable [FloatConstantCandidate],
+        candidate_capacity: u64,
+        candidate_count: u64
+    ) -> u64
+        requires block_index <= 4294967295u64
+        requires instruction_start <= instructions.length && instruction_count <= instructions.length - instruction_start
+        requires position_in_block <= instruction_count && instruction_count <= 4294967295u64
+        requires local_mat_capacity == local_mat_registers_scratch.length
+        requires local_mat_capacity == local_mat_positions_scratch.length
+        requires local_mat_capacity == local_mat_bits_scratch.length
+        requires local_mat_count <= local_mat_capacity
+        requires candidate_capacity == candidates_out.length && candidate_count <= candidate_capacity
+        ensures result <= candidate_capacity
+        terminates by instruction_count - position_in_block
+    {
+        transition position_in_block < instruction_count {
+            false -> candidate_count,
+            true -> {
+                let instruction: InstructionMetadata = instructions[instruction_start + position_in_block];
+                let hoistable: bool = is_hoistable_instruction(instruction, terminator_accepts_provenance);
+                match hoistable {
+                    false ->
+                        scan_block_for_candidates(
+                            instructions,
+                            registers,
+                            block_index,
+                            terminator_accepts_provenance,
+                            instruction_start,
+                            instruction_count,
+                            position_in_block + 1u64,
+                            local_mat_registers_scratch,
+                            local_mat_positions_scratch,
+                            local_mat_bits_scratch,
+                            local_mat_capacity,
+                            local_mat_count,
+                            candidates_out,
+                            candidate_capacity,
+                            candidate_count
+                        ),
+                    true ->
+                        match instruction.kind == INST_MATERIALIZE_I64 && instruction.operand_count == 1u32 {
+                            true -> {
+                                match instruction.has_single_unpinned_def && instruction.has_valid_constant_bits && is_eligible_single_use_materialize_destination(
+                                        registers,
+                                        instruction.destination_register
+                                    ) && local_mat_count < local_mat_capacity {
+                                    true -> {
+                                        local_mat_registers_scratch[local_mat_count] = instruction.destination_register;
+                                        local_mat_positions_scratch[local_mat_count] = position_in_block as u32;
+                                        local_mat_bits_scratch[local_mat_count] = instruction.constant_bits;
+                                        scan_block_for_candidates(
+                                            instructions,
+                                            registers,
+                                            block_index,
+                                            terminator_accepts_provenance,
+                                            instruction_start,
+                                            instruction_count,
+                                            position_in_block + 1u64,
+                                            local_mat_registers_scratch,
+                                            local_mat_positions_scratch,
+                                            local_mat_bits_scratch,
+                                            local_mat_capacity,
+                                            local_mat_count + 1u64,
+                                            candidates_out,
+                                            candidate_capacity,
+                                            candidate_count
+                                        )
+                                    },
+                                    false ->
+                                        scan_block_for_candidates(
+                                            instructions,
+                                            registers,
+                                            block_index,
+                                            terminator_accepts_provenance,
+                                            instruction_start,
+                                            instruction_count,
+                                            position_in_block + 1u64,
+                                            local_mat_registers_scratch,
+                                            local_mat_positions_scratch,
+                                            local_mat_bits_scratch,
+                                            local_mat_capacity,
+                                            local_mat_count,
+                                            candidates_out,
+                                            candidate_capacity,
+                                            candidate_count
+                                        )
+                                }
+                            },
+                            false ->
+                                match instruction.kind == INST_MATERIALIZE_FLOAT_IMMEDIATE && instruction.operand_count == 1u32 {
+                                    true -> {
+                                        let destination_index: u64 = instruction.destination_register as u64;
+                                        match instruction.has_single_unpinned_def && is_eligible_float_destination(registers, instruction.destination_register)
+                                                && destination_index < registers.length && candidate_count < candidate_capacity {
+                                            true -> {
+                                                let destination_meta: RegisterMetadata = registers[destination_index];
+                                                candidates_out[candidate_count] = FloatConstantCandidate {
+                                                    block_index: block_index as u32,
+                                                    has_materialize_pair: false,
+                                                    materialize_position: NO_POSITION,
+                                                    conversion_position: position_in_block as u32,
+                                                    format_tag: instruction.float_format_tag,
+                                                    constant_bits: instruction.constant_bits,
+                                                    destination_register: instruction.destination_register,
+                                                    register_class: destination_meta.register_class,
+                                                    scalar_type_tag: destination_meta.scalar_type_tag,
+                                                    use_count: destination_meta.use_count
+                                                };
+                                                scan_block_for_candidates(
+                                                    instructions,
+                                                    registers,
+                                                    block_index,
+                                                    terminator_accepts_provenance,
+                                                    instruction_start,
+                                                    instruction_count,
+                                                    position_in_block + 1u64,
+                                                    local_mat_registers_scratch,
+                                                    local_mat_positions_scratch,
+                                                    local_mat_bits_scratch,
+                                                    local_mat_capacity,
+                                                    local_mat_count,
+                                                    candidates_out,
+                                                    candidate_capacity,
+                                                    candidate_count + 1u64
+                                                )
+                                            },
+                                            false ->
+                                                scan_block_for_candidates(
+                                                    instructions,
+                                                    registers,
+                                                    block_index,
+                                                    terminator_accepts_provenance,
+                                                    instruction_start,
+                                                    instruction_count,
+                                                    position_in_block + 1u64,
+                                                    local_mat_registers_scratch,
+                                                    local_mat_positions_scratch,
+                                                    local_mat_bits_scratch,
+                                                    local_mat_capacity,
+                                                    local_mat_count,
+                                                    candidates_out,
+                                                    candidate_capacity,
+                                                    candidate_count
+                                                )
+                                        }
+                                    },
+                                    false -> {
+                                        let is_bits_to_float: bool = (instruction.kind == INST_BITS_TO_FLOAT32 || instruction.kind == INST_BITS_TO_FLOAT64)
+                                            && instruction.operand_count == 2u32 && instruction.source_is_use && instruction.destination_is_def;
+                                        match is_bits_to_float {
+                                            false ->
+                                                scan_block_for_candidates(
+                                                    instructions,
+                                                    registers,
+                                                    block_index,
+                                                    terminator_accepts_provenance,
+                                                    instruction_start,
+                                                    instruction_count,
+                                                    position_in_block + 1u64,
+                                                    local_mat_registers_scratch,
+                                                    local_mat_positions_scratch,
+                                                    local_mat_bits_scratch,
+                                                    local_mat_capacity,
+                                                    local_mat_count,
+                                                    candidates_out,
+                                                    candidate_capacity,
+                                                    candidate_count
+                                                ),
+                                            true -> {
+                                                let mat_lookup: LocalMaterializeLookup = lookup_local_materialize_reverse(
+                                                    @local_mat_registers_scratch[..],
+                                                    @local_mat_positions_scratch[..],
+                                                    @local_mat_bits_scratch[..],
+                                                    instruction.source_register,
+                                                    local_mat_count
+                                                );
+                                                let destination_index: u64 = instruction.destination_register as u64;
+                                                match mat_lookup.found && is_eligible_float_destination(registers, instruction.destination_register)
+                                                        && destination_index < registers.length && candidate_count < candidate_capacity {
+                                                    true -> {
+                                                        let destination_meta: RegisterMetadata = registers[destination_index];
+                                                        let pair_format: u8 = match instruction.kind == INST_BITS_TO_FLOAT32 {
+                                                            true -> FLOAT_FORMAT_BINARY32,
+                                                            false -> FLOAT_FORMAT_BINARY64
+                                                        };
+                                                        candidates_out[candidate_count] = FloatConstantCandidate {
+                                                            block_index: block_index as u32,
+                                                            has_materialize_pair: true,
+                                                            materialize_position: mat_lookup.materialize_position,
+                                                            conversion_position: position_in_block as u32,
+                                                            format_tag: pair_format,
+                                                            constant_bits: mat_lookup.constant_bits,
+                                                            destination_register: instruction.destination_register,
+                                                            register_class: destination_meta.register_class,
+                                                            scalar_type_tag: destination_meta.scalar_type_tag,
+                                                            use_count: destination_meta.use_count
+                                                        };
+                                                        scan_block_for_candidates(
+                                                            instructions,
+                                                            registers,
+                                                            block_index,
+                                                            terminator_accepts_provenance,
+                                                            instruction_start,
+                                                            instruction_count,
+                                                            position_in_block + 1u64,
+                                                            local_mat_registers_scratch,
+                                                            local_mat_positions_scratch,
+                                                            local_mat_bits_scratch,
+                                                            local_mat_capacity,
+                                                            local_mat_count,
+                                                            candidates_out,
+                                                            candidate_capacity,
+                                                            candidate_count + 1u64
+                                                        )
+                                                    },
+                                                    false ->
+                                                        scan_block_for_candidates(
+                                                            instructions,
+                                                            registers,
+                                                            block_index,
+                                                            terminator_accepts_provenance,
+                                                            instruction_start,
+                                                            instruction_count,
+                                                            position_in_block + 1u64,
+                                                            local_mat_registers_scratch,
+                                                            local_mat_positions_scratch,
+                                                            local_mat_bits_scratch,
+                                                            local_mat_capacity,
+                                                            local_mat_count,
+                                                            candidates_out,
+                                                            candidate_capacity,
+                                                            candidate_count
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_loop_blocks_for_candidates(
+        loop_blocks: @[u64],
+        blocks: @[CfgBlockSpan],
+        block_instruction_spans: @[BlockInstructionSpan],
+        instructions: @[InstructionMetadata],
+        registers: @[RegisterMetadata],
+        local_mat_registers_scratch: @mutable [u32],
+        local_mat_positions_scratch: @mutable [u32],
+        local_mat_bits_scratch: @mutable [u64],
+        local_mat_capacity: u64,
+        candidates_out: @mutable [FloatConstantCandidate],
+        candidate_capacity: u64,
+        loop_position: u64,
+        candidate_count: u64
+    ) -> u64
+        requires
+        blocks.length == block_instruction_spans.length
+        requires local_mat_capacity == local_mat_registers_scratch.length
+        requires local_mat_capacity == local_mat_positions_scratch.length
+        requires local_mat_capacity == local_mat_bits_scratch.length
+        requires candidate_capacity == candidates_out.length && candidate_count <= candidate_capacity
+        requires loop_position <= loop_blocks.length
+        ensures result <= candidate_capacity
+        terminates by loop_blocks.length - loop_position
+    {
+        transition loop_position < loop_blocks.length {
+            false -> candidate_count,
+            true -> {
+                let block_index: u64 = loop_blocks[loop_position];
+                match block_index < blocks.length && block_index <= 4294967295u64 {
+                    false ->
+                        scan_loop_blocks_for_candidates(
+                            loop_blocks,
+                            blocks,
+                            block_instruction_spans,
+                            instructions,
+                            registers,
+                            local_mat_registers_scratch,
+                            local_mat_positions_scratch,
+                            local_mat_bits_scratch,
+                            local_mat_capacity,
+                            candidates_out,
+                            candidate_capacity,
+                            loop_position + 1u64,
+                            candidate_count
+                        ),
+                    true -> {
+                        let block_span: CfgBlockSpan = blocks[block_index];
+                        let inst_span: BlockInstructionSpan = block_instruction_spans[block_index];
+                        let inst_start: u64 = inst_span.instruction_start as u64;
+                        let inst_count: u64 = inst_span.instruction_count as u64;
+                        match inst_start <= instructions.length && inst_count <= instructions.length - inst_start && inst_count <= 4294967295u64 {
+                            false ->
+                                scan_loop_blocks_for_candidates(
+                                    loop_blocks,
+                                    blocks,
+                                    block_instruction_spans,
+                                    instructions,
+                                    registers,
+                                    local_mat_registers_scratch,
+                                    local_mat_positions_scratch,
+                                    local_mat_bits_scratch,
+                                    local_mat_capacity,
+                                    candidates_out,
+                                    candidate_capacity,
+                                    loop_position + 1u64,
+                                    candidate_count
+                                ),
+                            true -> {
+                                let updated_count: u64 = scan_block_for_candidates(
+                                    instructions,
+                                    registers,
+                                    block_index,
+                                    block_span.terminator_accepts_merged_provenance,
+                                    inst_start,
+                                    inst_count,
+                                    0u64,
+                                    local_mat_registers_scratch,
+                                    local_mat_positions_scratch,
+                                    local_mat_bits_scratch,
+                                    local_mat_capacity,
+                                    0u64,
+                                    candidates_out,
+                                    candidate_capacity,
+                                    candidate_count
+                                );
+                                scan_loop_blocks_for_candidates(
+                                    loop_blocks,
+                                    blocks,
+                                    block_instruction_spans,
+                                    instructions,
+                                    registers,
+                                    local_mat_registers_scratch,
+                                    local_mat_positions_scratch,
+                                    local_mat_bits_scratch,
+                                    local_mat_capacity,
+                                    candidates_out,
+                                    candidate_capacity,
+                                    loop_position + 1u64,
+                                    updated_count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Multi-word bitset FP/vector liveness & peak counts (lines 432-690)
+// =========================================================================
+
+machine assign_single_fp_slot(
+    registers: @[RegisterMetadata],
+    candidate_fp_class: u32,
+    virtual_register: u32,
+    fp_register_slot_scratch: @mutable [u32],
+    touched_fp_registers_scratch: @mutable [u64],
+    touched_count: u64
+) -> u64
+    requires
+    registers.length <= 4096u64
+    requires fp_register_slot_scratch.length ==
+    registers.length
+    requires touched_fp_registers_scratch.length >=
+    registers.length
+    requires touched_count <=
+    registers.length
+    ensures result <=
+    registers.length
+{
+    let register_index: u64 = virtual_register as u64;
+    match register_index < registers.length && fp_register_slot_scratch[register_index] == NO_SLOT && touched_count < registers.length && is_fp_or_wide_vector_register(
+            registers,
+            virtual_register,
+            candidate_fp_class
+        ) {
+        false -> touched_count,
+        true -> {
+            fp_register_slot_scratch[register_index] = touched_count as u32;
+            touched_fp_registers_scratch[touched_count] = register_index;
+            touched_count + 1u64
+        }
+    }
+}
+
+machine reset_touched_fp_slots(
+    touched_fp_registers: @[u64],
+    touched_count: u64,
+    fp_register_slot_scratch: @mutable [u32],
+    entry_index: u64
+)
+    requires touched_count <= touched_fp_registers.length && entry_index <= touched_count
+    terminates by touched_count - entry_index
+{
+    transition entry_index < touched_count {
+        false -> {},
+        true -> {
+            let register_index: u64 = touched_fp_registers[entry_index];
+            match register_index < fp_register_slot_scratch.length {
+                true -> {
+                    fp_register_slot_scratch[register_index] = NO_SLOT;
+                },
+                false -> {}
+            };
+            reset_touched_fp_slots(touched_fp_registers, touched_count, fp_register_slot_scratch, entry_index + 1u64)
+        }
+    }
+}
+
+machine live_words_add_register(
+    fp_register_slots: @[u32],
+    virtual_register: u32,
+    live_words: @mutable [u64],
+    live_count: u64
+) -> u64 {
+    let register_index: u64 = virtual_register as u64;
+    match register_index < fp_register_slots.length {
+        false -> live_count,
+        true -> {
+            let slot_value: u32 = fp_register_slots[register_index];
+            match slot_value == NO_SLOT {
+                true -> live_count,
+                false -> {
+                    let slot_index: u64 = slot_value as u64;
+                    let word_index: u64 = slot_index >> 6u64;
+                    let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
+                    match word_index < live_words.length {
+                        false -> live_count,
+                        true -> {
+                            let existing_word: u64 = live_words[word_index];
+                            match (existing_word & bit_mask) == 0u64 {
+                                true -> {
+                                    live_words[word_index] = existing_word | bit_mask;
+                                    saturating_add_u64(live_count, 1u64)
+                                },
+                                false -> live_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine live_words_remove_register(
+    fp_register_slots: @[u32],
+    virtual_register: u32,
+    live_words: @mutable [u64],
+    live_count: u64
+) -> u64 {
+    let register_index: u64 = virtual_register as u64;
+    match register_index < fp_register_slots.length {
+        false -> live_count,
+        true -> {
+            let slot_value: u32 = fp_register_slots[register_index];
+            match slot_value == NO_SLOT {
+                true -> live_count,
+                false -> {
+                    let slot_index: u64 = slot_value as u64;
+                    let word_index: u64 = slot_index >> 6u64;
+                    let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
+                    match word_index < live_words.length {
+                        false -> live_count,
+                        true -> {
+                            let existing_word: u64 = live_words[word_index];
+                            match (existing_word & bit_mask) != 0u64 {
+                                true -> {
+                                    live_words[word_index] = existing_word & (~bit_mask);
+                                    saturating_sub_u64(live_count, 1u64)
+                                },
+                                false -> live_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors exact multi-word bitset FP/vector liveness and peak-live /
+// peak-live-across-call computation in `hoist_loop_float_constants` (lines 432-690).
+// Caller must initialize `fp_register_slot_scratch` to `NO_SLOT` once via
+// `init_fp_register_slots`; this machine sparse-resets every touched slot on exit.
+public machine compute_loop_fp_liveness_multi_word(
+    loop_blocks: @[u64],
+    blocks: @[CfgBlockSpan],
+    successor_pool: @[u64],
+    block_to_loop_position: @[u32],
+    has_block_params: bool,
+    block_param_offsets: @[u64],
+    block_param_registers: @[u32],
+    liveness_blocks: @[LivenessBlockSpan],
+    liveness_instructions: @[LivenessInstructionSpan],
+    operands: @[OperandRef],
+    terminator_uses: @[u32],
+    edge_arguments: @[u32],
+    registers: @[RegisterMetadata],
+    candidate_fp_class: u32,
+    fp_register_slot_scratch: @mutable [u32],
+    touched_fp_registers_scratch: @mutable [u64],
+    block_param_bits_scratch: @mutable [u64],
+    block_use_bits_scratch: @mutable [u64],
+    block_def_bits_scratch: @mutable [u64],
+    edge_arg_bits_scratch: @mutable [u64],
+    live_in_bits_scratch: @mutable [u64],
+    live_out_bits_scratch: @mutable [u64],
+    live_words_scratch: @mutable [u64]
+) -> MultiWordLivenessPeaks
+    requires loop_blocks.length <= 256u64
+    requires
+    blocks.length <= 1024u64
+    requires
+    blocks.length == block_to_loop_position.length
+    requires
+    blocks.length == liveness_blocks.length
+    requires
+    registers.length <= 4096u64
+    requires fp_register_slot_scratch.length ==
+    registers.length
+    requires touched_fp_registers_scratch.length >=
+    registers.length
+{
+    let touched_count: u64 = assign_loop_fp_slots(
+        loop_blocks,
+        has_block_params,
+        block_param_offsets,
+        block_param_registers,
+        liveness_blocks,
+        liveness_instructions,
+        operands,
+        terminator_uses,
+        edge_arguments,
+        registers,
+        candidate_fp_class,
+        fp_register_slot_scratch,
+        touched_fp_registers_scratch,
+        0u64,
+        0u64
+    );
+    let word_count: u64 = compute_word_count(touched_count);
+    let loop_block_count: u64 = loop_blocks.length;
+    let total_words: u64 = match word_count <= 64u64 {
+        true -> loop_block_count * word_count,
+        false -> 0u64
+    };
+    match word_count > 0u64 && word_count <= 64u64 && total_words <= block_param_bits_scratch.length && total_words <= block_use_bits_scratch.length
+            && total_words <= block_def_bits_scratch.length && total_words <= edge_arg_bits_scratch.length && total_words <= live_in_bits_scratch.length
+            && total_words <= live_out_bits_scratch.length && word_count <= live_words_scratch.length {
+        false -> {
+            reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
+            MultiWordLivenessPeaks {
+                peak_live_fp: 0u64,
+                peak_live_across_call: 0u64,
+                word_count: word_count
+            }
+        },
+        true -> {
+            fill_u64_prefix(block_param_bits_scratch, total_words, 0u64, 0u64);
+            fill_u64_prefix(block_use_bits_scratch, total_words, 0u64, 0u64);
+            fill_u64_prefix(block_def_bits_scratch, total_words, 0u64, 0u64);
+            fill_u64_prefix(edge_arg_bits_scratch, total_words, 0u64, 0u64);
+            fill_u64_prefix(live_in_bits_scratch, total_words, 0u64, 0u64);
+            fill_u64_prefix(live_out_bits_scratch, total_words, 0u64, 0u64);
+            populate_loop_block_bitsets(
+                loop_blocks,
+                has_block_params,
+                block_param_offsets,
+                block_param_registers,
+                liveness_blocks,
+                liveness_instructions,
+                operands,
+                terminator_uses,
+                edge_arguments,
+                @fp_register_slot_scratch[..],
+                word_count,
+                block_param_bits_scratch,
+                block_use_bits_scratch,
+                block_def_bits_scratch,
+                edge_arg_bits_scratch,
+                0u64
+            );
+            copy_u64_prefix(@block_use_bits_scratch[..], live_in_bits_scratch, total_words, 0u64);
+            let max_fixpoint_rounds: u64 = saturating_add_u64(loop_block_count * 4u64, 64u64);
+            run_multi_word_fixpoint(
+                loop_blocks,
+                blocks,
+                successor_pool,
+                block_to_loop_position,
+                word_count,
+                @block_param_bits_scratch[..],
+                @block_use_bits_scratch[..],
+                @block_def_bits_scratch[..],
+                live_in_bits_scratch,
+                live_out_bits_scratch,
+                max_fixpoint_rounds
+            );
+            let final_peaks: MultiWordLivenessPeaks = scan_all_loop_blocks_for_peaks(
+                loop_blocks,
+                liveness_blocks,
+                liveness_instructions,
+                operands,
+                terminator_uses,
+                @fp_register_slot_scratch[..],
+                word_count,
+                @live_out_bits_scratch[..],
+                @edge_arg_bits_scratch[..],
+                live_words_scratch,
+                0u64,
+                MultiWordLivenessPeaks {
+                    peak_live_fp: 0u64,
+                    peak_live_across_call: 0u64,
+                    word_count: word_count
+                }
+            );
+            reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
+            final_peaks
+        }
+    }
+
+    machine assign_register_list_slots(
+        register_list: @[u32],
+        entry_index: u64,
+        entry_end: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires entry_index <= entry_end && entry_end <= register_list.length
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by entry_end - entry_index
+    {
+        transition entry_index < entry_end {
+            false -> touched_count,
+            true -> {
+                let next_touched: u64 = assign_single_fp_slot(
+                    registers,
+                    candidate_fp_class,
+                    register_list[entry_index],
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                );
+                assign_register_list_slots(
+                    register_list,
+                    entry_index + 1u64,
+                    entry_end,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    next_touched
+                )
+            }
+        }
+    }
+
+    machine assign_operand_range_slots(
+        operands: @[OperandRef],
+        operand_index: u64,
+        operand_end: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires operand_index <= operand_end && operand_end <= operands.length
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by operand_end - operand_index
+    {
+        transition operand_index < operand_end {
+            false -> touched_count,
+            true -> {
+                let next_touched: u64 = assign_single_fp_slot(
+                    registers,
+                    candidate_fp_class,
+                    operands[operand_index].virtual_register,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                );
+                assign_operand_range_slots(
+                    operands,
+                    operand_index + 1u64,
+                    operand_end,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    next_touched
+                )
+            }
+        }
+    }
+
+    machine assign_block_instruction_slots(
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        instruction_index: u64,
+        instruction_end: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by instruction_end - instruction_index
+    {
+        transition instruction_index < instruction_end {
+            false -> touched_count,
+            true -> {
+                let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
+                let op_start: u64 = inst_span.operand_start as u64;
+                let op_count: u64 = inst_span.operand_count as u64;
+                match op_start <= operands.length && op_count <= operands.length - op_start {
+                    false ->
+                        assign_block_instruction_slots(
+                            liveness_instructions,
+                            operands,
+                            instruction_index + 1u64,
+                            instruction_end,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        ),
+                    true -> {
+                        let next_touched: u64 = assign_operand_range_slots(
+                            operands,
+                            op_start,
+                            op_start + op_count,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        );
+                        assign_block_instruction_slots(
+                            liveness_instructions,
+                            operands,
+                            instruction_index + 1u64,
+                            instruction_end,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            next_touched
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine assign_loop_fp_slots(
+        loop_blocks: @[u64],
+        has_block_params: bool,
+        block_param_offsets: @[u64],
+        block_param_registers: @[u32],
+        liveness_blocks: @[LivenessBlockSpan],
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        terminator_uses: @[u32],
+        edge_arguments: @[u32],
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        loop_position: u64,
+        touched_count: u64
+    ) -> u64
+        requires loop_position <= loop_blocks.length
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by loop_blocks.length - loop_position
+    {
+        transition loop_position < loop_blocks.length {
+            false -> touched_count,
+            true -> {
+                let block_index: u64 = loop_blocks[loop_position];
+                match block_index < liveness_blocks.length {
+                    false ->
+                        assign_loop_fp_slots(
+                            loop_blocks,
+                            has_block_params,
+                            block_param_offsets,
+                            block_param_registers,
+                            liveness_blocks,
+                            liveness_instructions,
+                            operands,
+                            terminator_uses,
+                            edge_arguments,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            loop_position + 1u64,
+                            touched_count
+                        ),
+                    true -> {
+                        let after_params: u64 = assign_block_params_slots(
+                            has_block_params,
+                            block_index,
+                            block_param_offsets,
+                            block_param_registers,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        );
+                        let live_block: LivenessBlockSpan = liveness_blocks[block_index];
+                        let after_insts: u64 = assign_block_insts_wrapper(
+                            liveness_instructions,
+                            operands,
+                            live_block.instruction_start as u64,
+                            live_block.instruction_count as u64,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            after_params
+                        );
+                        let after_term: u64 = assign_list_wrapper(
+                            terminator_uses,
+                            live_block.terminator_use_start as u64,
+                            live_block.terminator_use_count as u64,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            after_insts
+                        );
+                        let after_edges: u64 = assign_list_wrapper(
+                            edge_arguments,
+                            live_block.edge_argument_start as u64,
+                            live_block.edge_argument_count as u64,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            after_term
+                        );
+                        assign_loop_fp_slots(
+                            loop_blocks,
+                            has_block_params,
+                            block_param_offsets,
+                            block_param_registers,
+                            liveness_blocks,
+                            liveness_instructions,
+                            operands,
+                            terminator_uses,
+                            edge_arguments,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            loop_position + 1u64,
+                            after_edges
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine assign_block_params_slots(
+        has_block_params: bool,
+        block_index: u64,
+        block_param_offsets: @[u64],
+        block_param_registers: @[u32],
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+    {
+        match has_block_params && block_index <= 1024u64 && block_index + 1u64 < block_param_offsets.length {
+            false -> touched_count,
+            true -> {
+                let param_start: u64 = block_param_offsets[block_index];
+                let param_end: u64 = block_param_offsets[block_index + 1u64];
+                match param_start <= param_end && param_end <= block_param_registers.length {
+                    false -> touched_count,
+                    true ->
+                        assign_register_list_slots(
+                            block_param_registers,
+                            param_start,
+                            param_end,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        )
+                }
+            }
+        }
+    }
+
+    machine assign_block_insts_wrapper(
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        inst_start: u64,
+        inst_count: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+    {
+        match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+            false -> touched_count,
+            true ->
+                assign_block_instruction_slots(
+                    liveness_instructions,
+                    operands,
+                    inst_start,
+                    inst_start + inst_count,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                )
+        }
+    }
+
+    machine assign_list_wrapper(
+        register_list: @[u32],
+        list_start: u64,
+        list_count: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires
+        registers.length <= 4096u64
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+    {
+        match list_start <= register_list.length && list_count <= register_list.length - list_start {
+            false -> touched_count,
+            true ->
+                assign_register_list_slots(
+                    register_list,
+                    list_start,
+                    list_start + list_count,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                )
+        }
+    }
+
+    machine mark_param_bits_for_block(
+        block_param_registers: @[u32],
+        entry_index: u64,
+        entry_end: u64,
+        fp_register_slots: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        block_param_bits: @mutable [u64],
+        block_def_bits: @mutable [u64]
+    )
+        requires entry_index <= entry_end && entry_end <= block_param_registers.length
+        terminates by entry_end - entry_index
+    {
+        transition entry_index < entry_end {
+            false -> {},
+            true -> {
+                let register_index: u64 = block_param_registers[entry_index] as u64;
+                match register_index < fp_register_slots.length {
+                    true -> {
+                        let slot_value: u32 = fp_register_slots[register_index];
+                        match slot_value != NO_SLOT {
+                            true -> {
+                                let slot_index: u64 = slot_value as u64;
+                                let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
+                                let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
+                                set_bitset_word_mask(block_param_bits, cell_index, bit_mask);
+                                set_bitset_word_mask(block_def_bits, cell_index, bit_mask);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_param_bits_for_block(
+                    block_param_registers,
+                    entry_index + 1u64,
+                    entry_end,
+                    fp_register_slots,
+                    loop_position,
+                    word_count,
+                    block_param_bits,
+                    block_def_bits
+                )
+            }
+        }
+    }
+
+    machine mark_use_if_not_defined(
+        fp_register_slots: @[u32],
+        virtual_register: u32,
+        loop_position: u64,
+        word_count: u64,
+        block_def_bits: @[u64],
+        block_use_bits: @mutable [u64]
+    ) {
+        let register_index: u64 = virtual_register as u64;
+        match register_index < fp_register_slots.length {
+            true -> {
+                let slot_value: u32 = fp_register_slots[register_index];
+                match slot_value != NO_SLOT {
+                    true -> {
+                        let slot_index: u64 = slot_value as u64;
+                        let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
+                        let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
+                        let def_word: u64 = read_u64_or_zero(block_def_bits, cell_index);
+                        match (def_word & bit_mask) == 0u64 {
+                            true -> {
+                                set_bitset_word_mask(block_use_bits, cell_index, bit_mask);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+    }
+
+    machine mark_def_bit(
+        fp_register_slots: @[u32],
+        virtual_register: u32,
+        loop_position: u64,
+        word_count: u64,
+        block_def_bits: @mutable [u64]
+    ) {
+        let register_index: u64 = virtual_register as u64;
+        match register_index < fp_register_slots.length {
+            true -> {
+                let slot_value: u32 = fp_register_slots[register_index];
+                match slot_value != NO_SLOT {
+                    true -> {
+                        let slot_index: u64 = slot_value as u64;
+                        let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
+                        let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
+                        set_bitset_word_mask(block_def_bits, cell_index, bit_mask);
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+    }
+
+    machine mark_inst_operand_uses(
+        operands: @[OperandRef],
+        operand_index: u64,
+        operand_end: u64,
+        fp_register_slots: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        block_def_bits: @[u64],
+        block_use_bits: @mutable [u64]
+    )
+        requires operand_index <= operand_end && operand_end <= operands.length
+        terminates by operand_end - operand_index
+    {
+        transition operand_index < operand_end {
+            false -> {},
+            true -> {
+                let operand: OperandRef = operands[operand_index];
+                match operand.is_use {
+                    true -> {
+                        mark_use_if_not_defined(fp_register_slots, operand.virtual_register, loop_position, word_count, block_def_bits, block_use_bits);
+                    },
+                    false -> {}
+                };
+                mark_inst_operand_uses(
+                    operands,
+                    operand_index + 1u64,
+                    operand_end,
+                    fp_register_slots,
+                    loop_position,
+                    word_count,
+                    block_def_bits,
+                    block_use_bits
+                )
+            }
+        }
+    }
+
+    machine mark_inst_operand_defs(
+        operands: @[OperandRef],
+        operand_index: u64,
+        operand_end: u64,
+        fp_register_slots: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        block_def_bits: @mutable [u64]
+    )
+        requires operand_index <= operand_end && operand_end <= operands.length
+        terminates by operand_end - operand_index
+    {
+        transition operand_index < operand_end {
+            false -> {},
+            true -> {
+                let operand: OperandRef = operands[operand_index];
+                match operand.is_def {
+                    true -> {
+                        mark_def_bit(fp_register_slots, operand.virtual_register, loop_position, word_count, block_def_bits);
+                    },
+                    false -> {}
+                };
+                mark_inst_operand_defs(operands, operand_index + 1u64, operand_end, fp_register_slots, loop_position, word_count, block_def_bits)
+            }
+        }
+    }
+
+    machine mark_block_instructions_use_def(
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        instruction_index: u64,
+        instruction_end: u64,
+        fp_register_slots: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        block_use_bits: @mutable [u64],
+        block_def_bits: @mutable [u64]
+    )
+        requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
+        terminates by instruction_end - instruction_index
+    {
+        transition instruction_index < instruction_end {
+            false -> {},
+            true -> {
+                let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
+                let op_start: u64 = inst_span.operand_start as u64;
+                let op_count: u64 = inst_span.operand_count as u64;
+                match op_start <= operands.length && op_count <= operands.length - op_start {
+                    true -> {
+                        let op_end: u64 = op_start + op_count;
+                        mark_inst_operand_uses(operands, op_start, op_end, fp_register_slots, loop_position, word_count, @block_def_bits[..], block_use_bits);
+                        mark_inst_operand_defs(operands, op_start, op_end, fp_register_slots, loop_position, word_count, block_def_bits);
+                    },
+                    false -> {}
+                };
+                mark_block_instructions_use_def(
+                    liveness_instructions,
+                    operands,
+                    instruction_index + 1u64,
+                    instruction_end,
+                    fp_register_slots,
+                    loop_position,
+                    word_count,
+                    block_use_bits,
+                    block_def_bits
+                )
+            }
+        }
+    }
+
+    machine mark_terminator_uses_for_block(
+        terminator_uses: @[u32],
+        entry_index: u64,
+        entry_end: u64,
+        fp_register_slots: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        block_def_bits: @[u64],
+        block_use_bits: @mutable [u64]
+    )
+        requires entry_index <= entry_end && entry_end <= terminator_uses.length
+        terminates by entry_end - entry_index
+    {
+        transition entry_index < entry_end {
+            false -> {},
+            true -> {
+                mark_use_if_not_defined(fp_register_slots, terminator_uses[entry_index], loop_position, word_count, block_def_bits, block_use_bits);
+                mark_terminator_uses_for_block(
+                    terminator_uses,
+                    entry_index + 1u64,
+                    entry_end,
+                    fp_register_slots,
+                    loop_position,
+                    word_count,
+                    block_def_bits,
+                    block_use_bits
+                )
+            }
+        }
+    }
+
+    machine mark_edge_args_for_block(
+        edge_arguments: @[u32],
+        entry_index: u64,
+        entry_end: u64,
+        fp_register_slots: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        block_def_bits: @[u64],
+        block_use_bits: @mutable [u64],
+        edge_arg_bits: @mutable [u64]
+    )
+        requires entry_index <= entry_end && entry_end <= edge_arguments.length
+        terminates by entry_end - entry_index
+    {
+        transition entry_index < entry_end {
+            false -> {},
+            true -> {
+                let virtual_register: u32 = edge_arguments[entry_index];
+                let register_index: u64 = virtual_register as u64;
+                match register_index < fp_register_slots.length {
+                    true -> {
+                        let slot_value: u32 = fp_register_slots[register_index];
+                        match slot_value != NO_SLOT {
+                            true -> {
+                                let slot_index: u64 = slot_value as u64;
+                                let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
+                                let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
+                                set_bitset_word_mask(edge_arg_bits, cell_index, bit_mask);
+                                let def_word: u64 = read_u64_or_zero(block_def_bits, cell_index);
+                                match (def_word & bit_mask) == 0u64 {
+                                    true -> {
+                                        set_bitset_word_mask(block_use_bits, cell_index, bit_mask);
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_edge_args_for_block(
+                    edge_arguments,
+                    entry_index + 1u64,
+                    entry_end,
+                    fp_register_slots,
+                    loop_position,
+                    word_count,
+                    block_def_bits,
+                    block_use_bits,
+                    edge_arg_bits
+                )
+            }
+        }
+    }
+
+    machine populate_loop_block_bitsets(
+        loop_blocks: @[u64],
+        has_block_params: bool,
+        block_param_offsets: @[u64],
+        block_param_registers: @[u32],
+        liveness_blocks: @[LivenessBlockSpan],
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        terminator_uses: @[u32],
+        edge_arguments: @[u32],
+        fp_register_slots: @[u32],
+        word_count: u64,
+        block_param_bits: @mutable [u64],
+        block_use_bits: @mutable [u64],
+        block_def_bits: @mutable [u64],
+        edge_arg_bits: @mutable [u64],
+        loop_position: u64
+    )
+        requires loop_position <= loop_blocks.length
+        terminates by loop_blocks.length - loop_position
+    {
+        transition loop_position < loop_blocks.length {
+            false -> {},
+            true -> {
+                let block_index: u64 = loop_blocks[loop_position];
+                match block_index < liveness_blocks.length {
+                    true -> {
+                        match has_block_params && block_index <= 1024u64 && block_index < block_param_offsets.length && block_index + 1u64 < block_param_offsets.length {
+                            true -> {
+                                let param_start: u64 = block_param_offsets[block_index];
+                                let param_end: u64 = block_param_offsets[block_index + 1u64];
+                                match param_start <= param_end && param_end <= block_param_registers.length {
+                                    true -> {
+                                        mark_param_bits_for_block(
+                                            block_param_registers,
+                                            param_start,
+                                            param_end,
+                                            fp_register_slots,
+                                            loop_position,
+                                            word_count,
+                                            block_param_bits,
+                                            block_def_bits
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        let live_block: LivenessBlockSpan = liveness_blocks[block_index];
+                        let inst_start: u64 = live_block.instruction_start as u64;
+                        let inst_count: u64 = live_block.instruction_count as u64;
+                        match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+                            true -> {
+                                mark_block_instructions_use_def(
+                                    liveness_instructions,
+                                    operands,
+                                    inst_start,
+                                    inst_start + inst_count,
+                                    fp_register_slots,
+                                    loop_position,
+                                    word_count,
+                                    block_use_bits,
+                                    block_def_bits
+                                );
+                            },
+                            false -> {}
+                        };
+                        let term_start: u64 = live_block.terminator_use_start as u64;
+                        let term_count: u64 = live_block.terminator_use_count as u64;
+                        match term_start <= terminator_uses.length && term_count <= terminator_uses.length - term_start {
+                            true -> {
+                                mark_terminator_uses_for_block(
+                                    terminator_uses,
+                                    term_start,
+                                    term_start + term_count,
+                                    fp_register_slots,
+                                    loop_position,
+                                    word_count,
+                                    @block_def_bits[..],
+                                    block_use_bits
+                                );
+                            },
+                            false -> {}
+                        };
+                        let edge_start: u64 = live_block.edge_argument_start as u64;
+                        let edge_count: u64 = live_block.edge_argument_count as u64;
+                        match edge_start <= edge_arguments.length && edge_count <= edge_arguments.length - edge_start {
+                            true -> {
+                                mark_edge_args_for_block(
+                                    edge_arguments,
+                                    edge_start,
+                                    edge_start + edge_count,
+                                    fp_register_slots,
+                                    loop_position,
+                                    word_count,
+                                    @block_def_bits[..],
+                                    block_use_bits,
+                                    edge_arg_bits
+                                );
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                populate_loop_block_bitsets(
+                    loop_blocks,
+                    has_block_params,
+                    block_param_offsets,
+                    block_param_registers,
+                    liveness_blocks,
+                    liveness_instructions,
+                    operands,
+                    terminator_uses,
+                    edge_arguments,
+                    fp_register_slots,
+                    word_count,
+                    block_param_bits,
+                    block_use_bits,
+                    block_def_bits,
+                    edge_arg_bits,
+                    loop_position + 1u64
+                )
+            }
+        }
+    }
+
+    machine union_successor_live_in_word(
+        successor_pool: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        block_to_loop_position: @[u32],
+        word_count: u64,
+        word_index: u64,
+        block_param_bits: @[u64],
+        live_in_bits: @[u64],
+        accumulated_word: u64
+    ) -> u64
+        requires edge_index <= edge_end && edge_end <= successor_pool.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> accumulated_word,
+            true -> {
+                let successor_block: u64 = successor_pool[edge_index];
+                match successor_block < block_to_loop_position.length && block_to_loop_position[successor_block] != NO_SLOT {
+                    false ->
+                        union_successor_live_in_word(
+                            successor_pool,
+                            edge_index + 1u64,
+                            edge_end,
+                            block_to_loop_position,
+                            word_count,
+                            word_index,
+                            block_param_bits,
+                            live_in_bits,
+                            accumulated_word
+                        ),
+                    true -> {
+                        let succ_loop_position: u64 = block_to_loop_position[successor_block] as u64;
+                        let succ_cell: u64 = safe_bitset_cell_index(succ_loop_position, word_count, word_index);
+                        let succ_live_in: u64 = read_u64_or_zero(live_in_bits, succ_cell);
+                        let succ_params: u64 = read_u64_or_zero(block_param_bits, succ_cell);
+                        let next_word: u64 = accumulated_word | (succ_live_in & (~succ_params));
+                        union_successor_live_in_word(
+                            successor_pool,
+                            edge_index + 1u64,
+                            edge_end,
+                            block_to_loop_position,
+                            word_count,
+                            word_index,
+                            block_param_bits,
+                            live_in_bits,
+                            next_word
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine sweep_block_words_fixpoint(
+        successor_pool: @[u64],
+        succ_start: u64,
+        succ_end: u64,
+        block_to_loop_position: @[u32],
+        loop_position: u64,
+        word_count: u64,
+        word_index: u64,
+        block_param_bits: @[u64],
+        block_use_bits: @[u64],
+        block_def_bits: @[u64],
+        live_in_bits: @mutable [u64],
+        live_out_bits: @mutable [u64],
+        any_changed: bool
+    ) -> bool
+        requires succ_start <= succ_end && succ_end <= successor_pool.length
+        requires word_index <= word_count && word_count <= 64u64
+        terminates by word_count - word_index
+    {
+        transition word_index < word_count {
+            false -> any_changed,
+            true -> {
+                let new_out_word: u64 = union_successor_live_in_word(
+                    successor_pool,
+                    succ_start,
+                    succ_end,
+                    block_to_loop_position,
+                    word_count,
+                    word_index,
+                    block_param_bits,
+                    @live_in_bits[..],
+                    0u64
+                );
+                let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, word_index);
+                let use_word: u64 = read_u64_or_zero(block_use_bits, cell_index);
+                let def_word: u64 = read_u64_or_zero(block_def_bits, cell_index);
+                let new_in_word: u64 = use_word | (new_out_word & (~def_word));
+                let old_out_word: u64 = read_u64_or_zero(@live_out_bits[..], cell_index);
+                let old_in_word: u64 = read_u64_or_zero(@live_in_bits[..], cell_index);
+                let word_changed: bool = new_out_word != old_out_word || new_in_word != old_in_word;
+                match word_changed && cell_index < live_out_bits.length && cell_index < live_in_bits.length {
+                    true -> {
+                        live_out_bits[cell_index] = new_out_word;
+                        live_in_bits[cell_index] = new_in_word;
+                    },
+                    false -> {}
+                };
+                sweep_block_words_fixpoint(
+                    successor_pool,
+                    succ_start,
+                    succ_end,
+                    block_to_loop_position,
+                    loop_position,
+                    word_count,
+                    word_index + 1u64,
+                    block_param_bits,
+                    block_use_bits,
+                    block_def_bits,
+                    live_in_bits,
+                    live_out_bits,
+                    any_changed || word_changed
+                )
+            }
+        }
+    }
+
+    machine sweep_blocks_reverse_fixpoint(
+        loop_blocks: @[u64],
+        blocks: @[CfgBlockSpan],
+        successor_pool: @[u64],
+        block_to_loop_position: @[u32],
+        word_count: u64,
+        block_param_bits: @[u64],
+        block_use_bits: @[u64],
+        block_def_bits: @[u64],
+        live_in_bits: @mutable [u64],
+        live_out_bits: @mutable [u64],
+        remaining_blocks: u64,
+        any_changed: bool
+    ) -> bool
+        requires word_count <= 64u64 && remaining_blocks <= loop_blocks.length
+        terminates by remaining_blocks
+    {
+        transition remaining_blocks > 0u64 {
+            false -> any_changed,
+            true -> {
+                let loop_position: u64 = remaining_blocks - 1u64;
+                let block_index: u64 = loop_blocks[loop_position];
+                match block_index < blocks.length {
+                    false ->
+                        sweep_blocks_reverse_fixpoint(
+                            loop_blocks,
+                            blocks,
+                            successor_pool,
+                            block_to_loop_position,
+                            word_count,
+                            block_param_bits,
+                            block_use_bits,
+                            block_def_bits,
+                            live_in_bits,
+                            live_out_bits,
+                            loop_position,
+                            any_changed
+                        ),
+                    true -> {
+                        let block_edges: CfgBlockSpan = blocks[block_index];
+                        let succ_start: u64 = block_edges.successor_start as u64;
+                        let succ_count: u64 = block_edges.successor_count as u64;
+                        match succ_start <= successor_pool.length && succ_count <= successor_pool.length - succ_start {
+                            false ->
+                                sweep_blocks_reverse_fixpoint(
+                                    loop_blocks,
+                                    blocks,
+                                    successor_pool,
+                                    block_to_loop_position,
+                                    word_count,
+                                    block_param_bits,
+                                    block_use_bits,
+                                    block_def_bits,
+                                    live_in_bits,
+                                    live_out_bits,
+                                    loop_position,
+                                    any_changed
+                                ),
+                            true -> {
+                                let block_changed: bool = sweep_block_words_fixpoint(
+                                    successor_pool,
+                                    succ_start,
+                                    succ_start + succ_count,
+                                    block_to_loop_position,
+                                    loop_position,
+                                    word_count,
+                                    0u64,
+                                    block_param_bits,
+                                    block_use_bits,
+                                    block_def_bits,
+                                    live_in_bits,
+                                    live_out_bits,
+                                    false
+                                );
+                                sweep_blocks_reverse_fixpoint(
+                                    loop_blocks,
+                                    blocks,
+                                    successor_pool,
+                                    block_to_loop_position,
+                                    word_count,
+                                    block_param_bits,
+                                    block_use_bits,
+                                    block_def_bits,
+                                    live_in_bits,
+                                    live_out_bits,
+                                    loop_position,
+                                    any_changed || block_changed
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_multi_word_fixpoint(
+        loop_blocks: @[u64],
+        blocks: @[CfgBlockSpan],
+        successor_pool: @[u64],
+        block_to_loop_position: @[u32],
+        word_count: u64,
+        block_param_bits: @[u64],
+        block_use_bits: @[u64],
+        block_def_bits: @[u64],
+        live_in_bits: @mutable [u64],
+        live_out_bits: @mutable [u64],
+        remaining_rounds: u64
+    )
+        requires word_count <= 64u64
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> {},
+            true -> {
+                let round_changed: bool = sweep_blocks_reverse_fixpoint(
+                    loop_blocks,
+                    blocks,
+                    successor_pool,
+                    block_to_loop_position,
+                    word_count,
+                    block_param_bits,
+                    block_use_bits,
+                    block_def_bits,
+                    live_in_bits,
+                    live_out_bits,
+                    loop_blocks.length,
+                    false
+                );
+                match round_changed {
+                    false -> {},
+                    true ->
+                        run_multi_word_fixpoint(
+                            loop_blocks,
+                            blocks,
+                            successor_pool,
+                            block_to_loop_position,
+                            word_count,
+                            block_param_bits,
+                            block_use_bits,
+                            block_def_bits,
+                            live_in_bits,
+                            live_out_bits,
+                            remaining_rounds - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine seed_block_live_words(
+        live_out_bits: @[u64],
+        edge_arg_bits: @[u64],
+        loop_position: u64,
+        word_count: u64,
+        word_index: u64,
+        live_words: @mutable [u64],
+        live_count: u64
+    ) -> u64
+        requires word_index <= word_count && word_count <= live_words.length && word_count <= 64u64
+        terminates by word_count - word_index
+    {
+        transition word_index < word_count {
+            false -> live_count,
+            true -> {
+                let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, word_index);
+                let combined_bits: u64 = read_u64_or_zero(live_out_bits, cell_index) | read_u64_or_zero(edge_arg_bits, cell_index);
+                live_words[word_index] = combined_bits;
+                let updated_count: u64 = saturating_add_u64(live_count, popcount_u64(combined_bits));
+                seed_block_live_words(live_out_bits, edge_arg_bits, loop_position, word_count, word_index + 1u64, live_words, updated_count)
+            }
+        }
+    }
+
+    machine add_terminator_uses_to_live(
+        terminator_uses: @[u32],
+        entry_index: u64,
+        entry_end: u64,
+        fp_register_slots: @[u32],
+        live_words: @mutable [u64],
+        live_count: u64
+    ) -> u64
+        requires entry_index <= entry_end && entry_end <= terminator_uses.length
+        terminates by entry_end - entry_index
+    {
+        transition entry_index < entry_end {
+            false -> live_count,
+            true -> {
+                let updated_count: u64 = live_words_add_register(fp_register_slots, terminator_uses[entry_index], live_words, live_count);
+                add_terminator_uses_to_live(terminator_uses, entry_index + 1u64, entry_end, fp_register_slots, live_words, updated_count)
+            }
+        }
+    }
+
+    machine remove_pure_defs_from_live(
+        operands: @[OperandRef],
+        operand_index: u64,
+        operand_end: u64,
+        fp_register_slots: @[u32],
+        live_words: @mutable [u64],
+        live_count: u64
+    ) -> u64
+        requires operand_index <= operand_end && operand_end <= operands.length
+        terminates by operand_end - operand_index
+    {
+        transition operand_index < operand_end {
+            false -> live_count,
+            true -> {
+                let operand: OperandRef = operands[operand_index];
+                let updated_count: u64 = match operand.is_pure_def {
+                    true -> live_words_remove_register(fp_register_slots, operand.virtual_register, live_words, live_count),
+                    false -> live_count
+                };
+                remove_pure_defs_from_live(operands, operand_index + 1u64, operand_end, fp_register_slots, live_words, updated_count)
+            }
+        }
+    }
+
+    machine add_uses_to_live(
+        operands: @[OperandRef],
+        operand_index: u64,
+        operand_end: u64,
+        fp_register_slots: @[u32],
+        live_words: @mutable [u64],
+        live_count: u64
+    ) -> u64
+        requires operand_index <= operand_end && operand_end <= operands.length
+        terminates by operand_end - operand_index
+    {
+        transition operand_index < operand_end {
+            false -> live_count,
+            true -> {
+                let operand: OperandRef = operands[operand_index];
+                let updated_count: u64 = match operand.is_use {
+                    true -> live_words_add_register(fp_register_slots, operand.virtual_register, live_words, live_count),
+                    false -> live_count
+                };
+                add_uses_to_live(operands, operand_index + 1u64, operand_end, fp_register_slots, live_words, updated_count)
+            }
+        }
+    }
+
+    machine scan_block_insts_reverse_peaks(
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        inst_start: u64,
+        remaining_count: u64,
+        fp_register_slots: @[u32],
+        live_words: @mutable [u64],
+        accumulator: PeakScanAccumulator
+    ) -> PeakScanAccumulator
+        requires inst_start <= liveness_instructions.length && remaining_count <= liveness_instructions.length - inst_start
+        terminates by remaining_count
+    {
+        transition remaining_count > 0u64 {
+            false -> accumulator,
+            true -> {
+                let inst_index: u64 = inst_start + (remaining_count - 1u64);
+                match inst_index < liveness_instructions.length {
+                    false -> accumulator,
+                    true -> {
+                        let inst_span: LivenessInstructionSpan = liveness_instructions[inst_index];
+                        let op_start: u64 = inst_span.operand_start as u64;
+                        let op_count: u64 = inst_span.operand_count as u64;
+                        let after_defs_count: u64 = match op_start <= operands.length && op_count <= operands.length - op_start {
+                            true -> remove_pure_defs_from_live(operands, op_start, op_start + op_count, fp_register_slots, live_words, accumulator.live_count),
+                            false -> accumulator.live_count
+                        };
+                        let next_call_peak: u64 = match inst_span.is_machine_call {
+                            true -> max_u64(accumulator.peak_live_across_call, after_defs_count),
+                            false -> accumulator.peak_live_across_call
+                        };
+                        let after_uses_count: u64 = match op_start <= operands.length && op_count <= operands.length - op_start {
+                            true -> add_uses_to_live(operands, op_start, op_start + op_count, fp_register_slots, live_words, after_defs_count),
+                            false -> after_defs_count
+                        };
+                        let next_fp_peak: u64 = max_u64(accumulator.peak_live_fp, after_uses_count);
+                        let next_acc: PeakScanAccumulator = PeakScanAccumulator {
+                            peak_live_fp: next_fp_peak,
+                            peak_live_across_call: next_call_peak,
+                            live_count: after_uses_count
+                        };
+                        scan_block_insts_reverse_peaks(
+                            liveness_instructions,
+                            operands,
+                            inst_start,
+                            remaining_count - 1u64,
+                            fp_register_slots,
+                            live_words,
+                            next_acc
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_all_loop_blocks_for_peaks(
+        loop_blocks: @[u64],
+        liveness_blocks: @[LivenessBlockSpan],
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        terminator_uses: @[u32],
+        fp_register_slots: @[u32],
+        word_count: u64,
+        live_out_bits: @[u64],
+        edge_arg_bits: @[u64],
+        live_words: @mutable [u64],
+        loop_position: u64,
+        peaks: MultiWordLivenessPeaks
+    ) -> MultiWordLivenessPeaks
+        requires word_count <= live_words.length && word_count <= 64u64
+        requires loop_position <= loop_blocks.length
+        terminates by loop_blocks.length - loop_position
+    {
+        transition loop_position < loop_blocks.length {
+            false -> peaks,
+            true -> {
+                let block_index: u64 = loop_blocks[loop_position];
+                match block_index < liveness_blocks.length {
+                    false ->
+                        scan_all_loop_blocks_for_peaks(
+                            loop_blocks,
+                            liveness_blocks,
+                            liveness_instructions,
+                            operands,
+                            terminator_uses,
+                            fp_register_slots,
+                            word_count,
+                            live_out_bits,
+                            edge_arg_bits,
+                            live_words,
+                            loop_position + 1u64,
+                            peaks
+                        ),
+                    true -> {
+                        let live_block: LivenessBlockSpan = liveness_blocks[block_index];
+                        let initial_live: u64 = seed_block_live_words(live_out_bits, edge_arg_bits, loop_position, word_count, 0u64, live_words, 0u64);
+                        let term_start: u64 = live_block.terminator_use_start as u64;
+                        let term_count: u64 = live_block.terminator_use_count as u64;
+                        let after_term_live: u64 = match term_start <= terminator_uses.length && term_count <= terminator_uses.length - term_start {
+                            true ->
+                                add_terminator_uses_to_live(terminator_uses, term_start, term_start + term_count, fp_register_slots, live_words, initial_live),
+                            false -> initial_live
+                        };
+                        let start_acc: PeakScanAccumulator = PeakScanAccumulator {
+                            peak_live_fp: max_u64(peaks.peak_live_fp, after_term_live),
+                            peak_live_across_call: peaks.peak_live_across_call,
+                            live_count: after_term_live
+                        };
+                        let inst_start: u64 = live_block.instruction_start as u64;
+                        let inst_count: u64 = live_block.instruction_count as u64;
+                        let end_acc: PeakScanAccumulator = match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+                            true ->
+                                scan_block_insts_reverse_peaks(
+                                    liveness_instructions,
+                                    operands,
+                                    inst_start,
+                                    inst_count,
+                                    fp_register_slots,
+                                    live_words,
+                                    start_acc
+                                ),
+                            false -> start_acc
+                        };
+                        let next_peaks: MultiWordLivenessPeaks = MultiWordLivenessPeaks {
+                            peak_live_fp: end_acc.peak_live_fp,
+                            peak_live_across_call: end_acc.peak_live_across_call,
+                            word_count: word_count
+                        };
+                        scan_all_loop_blocks_for_peaks(
+                            loop_blocks,
+                            liveness_blocks,
+                            liveness_instructions,
+                            operands,
+                            terminator_uses,
+                            fp_register_slots,
+                            word_count,
+                            live_out_bits,
+                            edge_arg_bits,
+                            live_words,
+                            loop_position + 1u64,
+                            next_peaks
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Profitability budget, priority sort, deduplication, rewrite planning, and
+// linear block compaction (lines 691-845)
+// =========================================================================
+
+// Mirrors per-loop FP register headroom budget calculation (lines 691-702).
+public machine compute_float_hoist_budget(
+    loop_has_machine_call: bool,
+    callee_saved_fp_register_count: u64,
+    peak_live_fp: u64,
+    peak_live_across_call: u64
+) -> u64 {
+    match loop_has_machine_call {
+        true -> {
+            let after_scratch: u64 = saturating_sub_u64(callee_saved_fp_register_count, 1u64);
+            let headroom: u64 = saturating_sub_u64(after_scratch, peak_live_across_call);
+            min_u64(headroom, 4u64)
+        },
+        false -> {
+            let allocatable_fp_regs: u64 = match callee_saved_fp_register_count == 8u64 {
+                true -> 24u64,
+                false -> 12u64
+            };
+            let after_reserve: u64 = saturating_sub_u64(allocatable_fp_regs, 4u64);
+            let headroom: u64 = saturating_sub_u64(after_reserve, peak_live_fp);
+            min_u64(headroom, 4u64)
+        }
+    }
+}
+
+// Mirrors candidate priority ordering (lines 714-721):
+// 1. Two-instruction MaterializeI64 + BitsToFloat* pairs before single immediates.
+// 2. Higher use_count first.
+// 3. Earlier (block_index, conversion_position) first.
+public machine candidate_has_higher_priority(
+    left: FloatConstantCandidate,
+    right: FloatConstantCandidate
+) -> bool {
+    match left.has_materialize_pair != right.has_materialize_pair {
+        true -> left.has_materialize_pair,
+        false ->
+            match left.use_count != right.use_count {
+                true -> left.use_count > right.use_count,
+                false ->
+                    match left.block_index != right.block_index {
+                        true -> left.block_index < right.block_index,
+                        false -> left.conversion_position < right.conversion_position
+                    }
+            }
+    }
+}
+
+machine insertion_shift_candidate(
+    candidates: @mutable [FloatConstantCandidate],
+    cursor_index: u64,
+    key_candidate: FloatConstantCandidate
+) -> u64
+    requires cursor_index < candidates.length
+    ensures result <= cursor_index
+    terminates by cursor_index
+{
+    transition cursor_index > 0u64 {
+        false -> 0u64,
+        true -> {
+            let previous_candidate: FloatConstantCandidate = candidates[cursor_index - 1u64];
+            match candidate_has_higher_priority(key_candidate, previous_candidate) {
+                true -> {
+                    candidates[cursor_index] = previous_candidate;
+                    insertion_shift_candidate(candidates, cursor_index - 1u64, key_candidate)
+                },
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+machine sort_candidates_loop(
+    candidates: @mutable [FloatConstantCandidate],
+    candidate_count: u64,
+    candidate_index: u64
+)
+    requires candidate_count <= candidates.length && candidate_index <= candidate_count
+    terminates by candidate_count - candidate_index
+{
+    transition candidate_index < candidate_count {
+        false -> {},
+        true -> {
+            let key_candidate: FloatConstantCandidate = candidates[candidate_index];
+            let target_position: u64 = insertion_shift_candidate(candidates, candidate_index, key_candidate);
+            candidates[target_position] = key_candidate;
+            sort_candidates_loop(candidates, candidate_count, candidate_index + 1u64)
+        }
+    }
+}
+
+public machine sort_float_constant_candidates(
+    candidates: @mutable [FloatConstantCandidate],
+    candidate_count: u64
+)
+    requires candidate_count <= candidates.length
+{
+    match candidate_count > 1u64 {
+        true -> {
+            sort_candidates_loop(candidates, candidate_count, 1u64);
+        },
+        false -> {}
+    };
+}
+
+machine removal_position_lt(
+    left: RemovalPosition,
+    right: RemovalPosition
+) -> bool {
+    match left.block_index != right.block_index {
+        true -> left.block_index < right.block_index,
+        false -> left.instruction_position < right.instruction_position
+    }
+}
+
+machine removal_position_eq(
+    left: RemovalPosition,
+    right: RemovalPosition
+) -> bool {
+    left.block_index == right.block_index && left.instruction_position == right.instruction_position
+}
+
+machine insertion_shift_removal(
+    removals: @mutable [RemovalPosition],
+    cursor_index: u64,
+    key_removal: RemovalPosition
+) -> u64
+    requires cursor_index < removals.length
+    ensures result <= cursor_index
+    terminates by cursor_index
+{
+    transition cursor_index > 0u64 {
+        false -> 0u64,
+        true -> {
+            let previous_removal: RemovalPosition = removals[cursor_index - 1u64];
+            match removal_position_lt(key_removal, previous_removal) {
+                true -> {
+                    removals[cursor_index] = previous_removal;
+                    insertion_shift_removal(removals, cursor_index - 1u64, key_removal)
+                },
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+machine sort_removals_loop(
+    removals: @mutable [RemovalPosition],
+    removal_count: u64,
+    removal_index: u64
+)
+    requires removal_count <= removals.length && removal_index <= removal_count
+    terminates by removal_count - removal_index
+{
+    transition removal_index < removal_count {
+        false -> {},
+        true -> {
+            let key_removal: RemovalPosition = removals[removal_index];
+            let target_position: u64 = insertion_shift_removal(removals, removal_index, key_removal);
+            removals[target_position] = key_removal;
+            sort_removals_loop(removals, removal_count, removal_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_removals(
+    removals: @mutable [RemovalPosition],
+    removal_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires removal_count <= removals.length && read_index <= removal_count && write_index <= read_index
+    ensures result <= removal_count
+    terminates by removal_count - read_index
+{
+    transition read_index < removal_count {
+        false -> write_index,
+        true -> {
+            let current_removal: RemovalPosition = removals[read_index];
+            let is_duplicate: bool = write_index > 0u64 && removal_position_eq(removals[write_index - 1u64], current_removal);
+            match is_duplicate {
+                true -> dedup_sorted_removals(removals, removal_count, read_index + 1u64, write_index),
+                false -> {
+                    removals[write_index] = current_removal;
+                    dedup_sorted_removals(removals, removal_count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors candidate prioritization, budget-bounded hoisting, bit-pattern deduplication
+// (`f32`/`f64`/splat constants with class & scalar-type agreement), substitution
+// recording, and sorted/deduplicated removal planning (lines 713-815).
+public machine plan_float_constant_hoist_rewrites(
+    candidates: @mutable [FloatConstantCandidate],
+    candidate_count: u64,
+    budget: u64,
+    registers: @[RegisterMetadata],
+    actions_out: @mutable [FloatHoistRewriteAction],
+    removals_out: @mutable [RemovalPosition],
+    substitutions_out: @mutable [RegisterSubstitution]
+) -> HoistPlanSummary
+    requires candidate_count <= candidates.length
+{
+    sort_float_constant_candidates(candidates, candidate_count);
+    mutable hoisted_keys: [HoistedConstantKey; 4];
+    let capped_budget: u64 = min_u64(budget, 4u64);
+    let actions_capacity: u64 = actions_out.length;
+    let removals_capacity: u64 = removals_out.length;
+    let substitutions_capacity: u64 = substitutions_out.length;
+    let raw_summary: HoistPlanSummary = select_candidates(
+        @candidates[..],
+        candidate_count,
+        capped_budget,
+        registers,
+        @mutable hoisted_keys[..],
+        actions_out,
+        actions_capacity,
+        removals_out,
+        removals_capacity,
+        substitutions_out,
+        substitutions_capacity,
+        0u64,
+        HoistPlanSummary {
+            hoisted_distinct_count: 0u64,
+            action_count: 0u64,
+            removal_count: 0u64,
+            substitution_count: 0u64,
+            preheader_instruction_count: 0u64
+        }
+    );
+    match raw_summary.removal_count > 1u64 && raw_summary.removal_count <= removals_capacity {
+        false -> raw_summary,
+        true -> {
+            sort_removals_loop(removals_out, raw_summary.removal_count, 1u64);
+            let unique_removal_count: u64 = dedup_sorted_removals(removals_out, raw_summary.removal_count, 0u64, 0u64);
+            HoistPlanSummary {
+                hoisted_distinct_count: raw_summary.hoisted_distinct_count,
+                action_count: raw_summary.action_count,
+                removal_count: unique_removal_count,
+                substitution_count: raw_summary.substitution_count,
+                preheader_instruction_count: raw_summary.preheader_instruction_count
+            }
+        }
+    }
+
+    machine find_matching_hoisted_key(
+        hoisted_keys: @[HoistedConstantKey],
+        hoisted_count: u64,
+        candidate: FloatConstantCandidate,
+        registers: @[RegisterMetadata],
+        entry_index: u64
+    ) -> HoistedKeyLookup
+        requires hoisted_count <= hoisted_keys.length && entry_index <= hoisted_count
+        terminates by hoisted_count - entry_index
+    {
+        transition entry_index < hoisted_count {
+            false -> HoistedKeyLookup { found: false, destination_register: NO_REGISTER },
+            true -> {
+                let entry: HoistedConstantKey = hoisted_keys[entry_index];
+                let matches_key: bool = entry.format_tag == candidate.format_tag && entry.constant_bits == candidate.constant_bits && entry.register_class == candidate.register_class
+                    && entry.scalar_type_tag == candidate.scalar_type_tag && same_register_class_and_type(
+                    registers,
+                    entry.destination_register,
+                    candidate.destination_register
+                );
+                match matches_key {
+                    true -> HoistedKeyLookup {
+                            found: true,
+                            destination_register: entry.destination_register
+                        },
+                    false -> find_matching_hoisted_key(hoisted_keys, hoisted_count, candidate, registers, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine append_candidate_removals(
+        candidate: FloatConstantCandidate,
+        removals_out: @mutable [RemovalPosition],
+        removals_capacity: u64,
+        removal_count: u64
+    ) -> u64
+        requires removals_capacity == removals_out.length && removal_count <= removals_capacity
+        ensures result <= removals_capacity
+    {
+        let after_mat: u64 = match candidate.has_materialize_pair && removal_count < removals_capacity {
+            true -> write_removal(removals_out, removal_count, candidate.block_index, candidate.materialize_position),
+            false -> removal_count
+        };
+        match after_mat < removals_capacity {
+            true -> write_removal(removals_out, after_mat, candidate.block_index, candidate.conversion_position),
+            false -> after_mat
+        }
+    }
+
+    machine write_removal(
+        removals_out: @mutable [RemovalPosition],
+        write_index: u64,
+        block_index: u32,
+        instruction_position: u32
+    ) -> u64
+        requires write_index < removals_out.length
+        ensures result == write_index + 1u64
+    {
+        removals_out[write_index] = RemovalPosition {
+            block_index: block_index,
+            instruction_position: instruction_position
+        };
+        write_index + 1u64
+    }
+
+    machine select_candidates(
+        candidates: @[FloatConstantCandidate],
+        candidate_count: u64,
+        capped_budget: u64,
+        registers: @[RegisterMetadata],
+        hoisted_keys: @mutable [HoistedConstantKey],
+        actions_out: @mutable [FloatHoistRewriteAction],
+        actions_capacity: u64,
+        removals_out: @mutable [RemovalPosition],
+        removals_capacity: u64,
+        substitutions_out: @mutable [RegisterSubstitution],
+        substitutions_capacity: u64,
+        candidate_index: u64,
+        summary: HoistPlanSummary
+    ) -> HoistPlanSummary
+        requires candidate_count <= candidates.length && candidate_index <= candidate_count
+        requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && summary.hoisted_distinct_count <= 4u64
+        requires actions_capacity == actions_out.length && summary.action_count <= actions_capacity
+        requires removals_capacity == removals_out.length && summary.removal_count <= removals_capacity
+        requires substitutions_capacity == substitutions_out.length && summary.substitution_count <= substitutions_capacity
+        ensures result.removal_count <= removals_capacity
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            false -> summary,
+            true -> {
+                let candidate: FloatConstantCandidate = candidates[candidate_index];
+                let existing_lookup: HoistedKeyLookup = find_matching_hoisted_key(@hoisted_keys[..], summary.hoisted_distinct_count, candidate, registers, 0u64);
+                match existing_lookup.found {
+                    true -> {
+                        let next_action_count: u64 = match summary.action_count < actions_capacity {
+                            true ->
+                                write_rewrite_action(
+                                    actions_out,
+                                    summary.action_count,
+                                    HOIST_ACTION_REUSE_HOISTED,
+                                    candidate,
+                                    existing_lookup.destination_register
+                                ),
+                            false -> summary.action_count
+                        };
+                        let next_sub_count: u64 = match summary.substitution_count < substitutions_capacity {
+                            true ->
+                                write_substitution(
+                                    substitutions_out,
+                                    summary.substitution_count,
+                                    candidate.destination_register,
+                                    existing_lookup.destination_register
+                                ),
+                            false -> summary.substitution_count
+                        };
+                        let next_removal_count: u64 = append_candidate_removals(candidate, removals_out, removals_capacity, summary.removal_count);
+                        let next_summary: HoistPlanSummary = HoistPlanSummary {
+                            hoisted_distinct_count: summary.hoisted_distinct_count,
+                            action_count: next_action_count,
+                            removal_count: next_removal_count,
+                            substitution_count: next_sub_count,
+                            preheader_instruction_count: summary.preheader_instruction_count
+                        };
+                        select_candidates(
+                            candidates,
+                            candidate_count,
+                            capped_budget,
+                            registers,
+                            hoisted_keys,
+                            actions_out,
+                            actions_capacity,
+                            removals_out,
+                            removals_capacity,
+                            substitutions_out,
+                            substitutions_capacity,
+                            candidate_index + 1u64,
+                            next_summary
+                        )
+                    },
+                    false ->
+                        match summary.hoisted_distinct_count < capped_budget {
+                            true -> {
+                                hoisted_keys[summary.hoisted_distinct_count] = HoistedConstantKey {
+                                    format_tag: candidate.format_tag,
+                                    constant_bits: candidate.constant_bits,
+                                    register_class: candidate.register_class,
+                                    scalar_type_tag: candidate.scalar_type_tag,
+                                    destination_register: candidate.destination_register
+                                };
+                                let next_action_count: u64 = match summary.action_count < actions_capacity {
+                                    true -> write_rewrite_action(actions_out, summary.action_count, HOIST_ACTION_MOVE_TO_PREHEADER, candidate, NO_REGISTER),
+                                    false -> summary.action_count
+                                };
+                                let next_removal_count: u64 = append_candidate_removals(candidate, removals_out, removals_capacity, summary.removal_count);
+                                let added_preheader_insts: u64 = match candidate.has_materialize_pair {
+                                    true -> 2u64,
+                                    false -> 1u64
+                                };
+                                let next_summary: HoistPlanSummary = HoistPlanSummary {
+                                    hoisted_distinct_count: summary.hoisted_distinct_count + 1u64,
+                                    action_count: next_action_count,
+                                    removal_count: next_removal_count,
+                                    substitution_count: summary.substitution_count,
+                                    preheader_instruction_count: saturating_add_u64(summary.preheader_instruction_count, added_preheader_insts)
+                                };
+                                select_candidates(
+                                    candidates,
+                                    candidate_count,
+                                    capped_budget,
+                                    registers,
+                                    hoisted_keys,
+                                    actions_out,
+                                    actions_capacity,
+                                    removals_out,
+                                    removals_capacity,
+                                    substitutions_out,
+                                    substitutions_capacity,
+                                    candidate_index + 1u64,
+                                    next_summary
+                                )
+                            },
+                            false ->
+                                select_candidates(
+                                    candidates,
+                                    candidate_count,
+                                    capped_budget,
+                                    registers,
+                                    hoisted_keys,
+                                    actions_out,
+                                    actions_capacity,
+                                    removals_out,
+                                    removals_capacity,
+                                    substitutions_out,
+                                    substitutions_capacity,
+                                    candidate_index + 1u64,
+                                    summary
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine write_rewrite_action(
+        actions_out: @mutable [FloatHoistRewriteAction],
+        write_index: u64,
+        action_kind: u8,
+        candidate: FloatConstantCandidate,
+        reuse_register: u32
+    ) -> u64
+        requires write_index < actions_out.length
+        ensures result == write_index + 1u64
+    {
+        actions_out[write_index] = FloatHoistRewriteAction {
+            action_kind: action_kind,
+            block_index: candidate.block_index,
+            has_materialize_pair: candidate.has_materialize_pair,
+            materialize_position: candidate.materialize_position,
+            conversion_position: candidate.conversion_position,
+            destination_register: candidate.destination_register,
+            reuse_register: reuse_register
+        };
+        write_index + 1u64
+    }
+
+    machine write_substitution(
+        substitutions_out: @mutable [RegisterSubstitution],
+        write_index: u64,
+        original_register: u32,
+        replacement_register: u32
+    ) -> u64
+        requires write_index < substitutions_out.length
+        ensures result == write_index + 1u64
+    {
+        substitutions_out[write_index] = RegisterSubstitution {
+            original_register: original_register,
+            replacement_register: replacement_register
+        };
+        write_index + 1u64
+    }
+}
+
+// Mirrors linear instruction compaction per touched block (lines 816-835):
+// removes every position listed in `sorted_removals[0..removal_count]` for
+// `target_block_index` in a single linear pass and returns the retained count.
+public machine compact_block_instructions_excluding_removals(
+    instruction_ids: @mutable [u32],
+    instruction_count: u64,
+    target_block_index: u32,
+    sorted_removals: @[RemovalPosition],
+    removal_count: u64
+) -> u64
+    requires instruction_count <= instruction_ids.length
+    requires removal_count <= sorted_removals.length
+{
+    let group_start: u64 = find_block_removal_start(sorted_removals, removal_count, target_block_index, 0u64);
+    let group_end: u64 = find_block_removal_end(sorted_removals, removal_count, target_block_index, group_start);
+    compact_loop(instruction_ids, instruction_count, sorted_removals, group_start, group_end, 0u64, 0u64)
+
+    machine find_block_removal_start(
+        sorted_removals: @[RemovalPosition],
+        removal_count: u64,
+        target_block_index: u32,
+        removal_index: u64
+    ) -> u64
+        requires removal_count <= sorted_removals.length && removal_index <= removal_count
+        ensures result <= removal_count
+        terminates by removal_count - removal_index
+    {
+        transition removal_index < removal_count {
+            false -> removal_count,
+            true ->
+                match sorted_removals[removal_index].block_index >= target_block_index {
+                    true -> removal_index,
+                    false -> find_block_removal_start(sorted_removals, removal_count, target_block_index, removal_index + 1u64)
+                }
+        }
+    }
+
+    machine find_block_removal_end(
+        sorted_removals: @[RemovalPosition],
+        removal_count: u64,
+        target_block_index: u32,
+        removal_index: u64
+    ) -> u64
+        requires removal_count <= sorted_removals.length && removal_index <= removal_count
+        ensures removal_index <= result && result <= removal_count
+        terminates by removal_count - removal_index
+    {
+        transition removal_index < removal_count {
+            false -> removal_index,
+            true ->
+                match sorted_removals[removal_index].block_index == target_block_index {
+                    false -> removal_index,
+                    true -> find_block_removal_end(sorted_removals, removal_count, target_block_index, removal_index + 1u64)
+                }
+        }
+    }
+
+    machine compact_loop(
+        instruction_ids: @mutable [u32],
+        instruction_count: u64,
+        sorted_removals: @[RemovalPosition],
+        drop_cursor: u64,
+        group_end: u64,
+        read_position: u64,
+        write_position: u64
+    ) -> u64
+        requires instruction_count <= instruction_ids.length
+        requires drop_cursor <= group_end && group_end <= sorted_removals.length
+        requires read_position <= instruction_count && write_position <= read_position
+        ensures result <= instruction_count
+        terminates by instruction_count - read_position
+    {
+        transition read_position < instruction_count {
+            false -> write_position,
+            true -> {
+                match drop_cursor < group_end && (sorted_removals[drop_cursor].instruction_position as u64) == read_position {
+                    true ->
+                        compact_loop(instruction_ids, instruction_count, sorted_removals, drop_cursor + 1u64, group_end, read_position + 1u64, write_position),
+                    false -> {
+                        instruction_ids[write_position] = instruction_ids[read_position];
+                        compact_loop(instruction_ids, instruction_count, sorted_removals, drop_cursor, group_end, read_position + 1u64, write_position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
