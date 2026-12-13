@@ -1,5 +1,5 @@
 // Reviewed host package lock admission, BLAKE3 hex pin decoding, root role gating,
-// product occurrence collection, and flat sorted semantic-role deduplication.
+// product occurrence collection, and O(1) bitset + open-addressed role deduplication.
 // Mirrors `source-rust/subsystems/package-manager/dependencies/reviewed_host_packages.rs`.
 
 public const HEX_NIBBLE_INVALID: u8 = 255u8;
@@ -42,7 +42,11 @@ public data HostProvidersValidationOutcome [copy] {
     product_package_count: u64;
     native_binding_total: u64;
     root_grant_count: u64;
-    used_sorted_fallback: bool;
+    used_overflow_table: bool;
+}
+
+public data SeenRoleBitset [copy] {
+    words: [u64; 4];
 }
 
 // Decodes one ASCII hexadecimal digit (case-insensitive), matching `ascii_hex_nibble`.
@@ -179,139 +183,89 @@ machine package_in_product_scope(
     }
 }
 
-machine find_sorted_role_slot(
-    seen_roles: @[u64],
-    seen_count: u64,
-    target_role: u64,
-    low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
-) -> u64
-    requires seen_count <= seen_roles.length
-    requires low_index <= high_index
-    requires high_index <= seen_count
-    terminates by remaining_steps
-{
-    match remaining_steps == 0u64 || low_index == high_index {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-            let middle_role: u64 = seen_roles[middle_index];
-            match middle_role < target_role {
-                true -> find_sorted_role_slot(seen_roles, seen_count, target_role, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                false -> find_sorted_role_slot(seen_roles, seen_count, target_role, low_index, middle_index, remaining_steps - 1u64)
-            }
-        }
-    }
+public machine seen_role_bitset_new(
+) -> SeenRoleBitset {
+    SeenRoleBitset { words: [0u64, 0u64, 0u64, 0u64] }
 }
 
-machine find_sorted_role_slot_fast(
-    seen_roles: @[u64],
-    seen_count: u64,
-    target_role: u64
-) -> u64
-    requires seen_count <= seen_roles.length
-{
-    match seen_count == 0u64 {
-        true -> 0u64,
-        false -> {
-            let last_index: u64 = seen_count - 1u64;
-            let last_role: u64 = seen_roles[last_index];
-            match last_role < target_role {
-                true -> seen_count,
-                false -> {
-                    match last_role == target_role {
-                        true -> last_index,
-                        false -> {
-                            match last_index == 0u64 {
-                                true -> 0u64,
-                                false -> {
-                                    let first_role: u64 = seen_roles[0u64];
-                                    match first_role >= target_role {
-                                        true -> 0u64,
-                                        false -> {
-                                            match last_index == 1u64 {
-                                                true -> 1u64,
-                                                false -> find_sorted_role_slot(seen_roles, seen_count, target_role, 1u64, last_index, last_index - 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine shift_roles_right(
-    seen_roles: @mutable [u64],
-    insert_position: u64,
-    write_index: u64
-)
-    requires insert_position <= write_index
-    requires write_index < seen_roles.length
-    terminates by write_index - insert_position
-{
-    match write_index > insert_position {
-        false -> {
-        },
-        true -> {
-            seen_roles[write_index] = seen_roles[write_index - 1u64];
-            shift_roles_right(seen_roles, insert_position, write_index - 1u64)
-        }
-    }
-}
-
-// Inserts `role` into sorted prefix `seen_roles[0..seen_count]`, returning true if newly inserted
-// and false if duplicate.
-machine insert_sorted_role(
-    seen_roles: @mutable [u64],
-    seen_count: u64,
-    role: u64
+// Inserts a canonical u8 role tag (< 256) into the 256-bit inline bitset,
+// mirroring Rust's `SeenRoleBitset::insert_tag`.
+public machine seen_role_bitset_insert_tag(
+    seen_bitset: @mutable SeenRoleBitset,
+    canonical_tag: u64
 ) -> bool
-    requires seen_count < seen_roles.length
+    requires canonical_tag < 256u64
 {
-    let raw_slot: u64 = find_sorted_role_slot_fast(seen_roles, seen_count, role);
-    let insert_position: u64 = match raw_slot <= seen_count {
-        true -> raw_slot,
-        false -> seen_count
-    };
-    let is_duplicate: bool = match insert_position < seen_count {
-        true -> seen_roles[insert_position] == role,
-        false -> false
-    };
-    match is_duplicate {
+    let word_index: u64 = canonical_tag >> 6u64;
+    let bit_offset: u64 = canonical_tag & 63u64;
+    let bit_mask: u64 = 1u64 << bit_offset;
+    let existing_word: u64 = seen_bitset.words[word_index];
+    match (existing_word & bit_mask) != 0u64 {
         true -> false,
         false -> {
-            shift_roles_right(seen_roles, insert_position, seen_count);
-            seen_roles[insert_position] = role;
+            seen_bitset.words[word_index] = existing_word | bit_mask;
             true
         }
     }
 }
 
-machine seed_sorted_prior_roles(
-    grants: @[SemanticGrantRow],
-    grant_start: u64,
-    prior_count: u64,
-    seen_roles: @mutable [u64],
-    copy_index: u64
-) -> u64
-    requires grant_start <= grants.length
-    requires prior_count <= grants.length - grant_start
-    requires prior_count <= seen_roles.length
-    requires copy_index <= prior_count
-    terminates by prior_count - copy_index
+machine zero_overflow_slots(
+    overflow_slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= overflow_slots.length
+    terminates by overflow_slots.length - slot_index
 {
-    match copy_index < prior_count {
-        false -> prior_count,
+    match slot_index < overflow_slots.length {
+        false -> {},
         true -> {
-            // Prior prefix [0..prior_count) was strictly ascending, so direct copy preserves sorted order.
-            seen_roles[copy_index] = grants[grant_start + copy_index].semantic_role;
-            seed_sorted_prior_roles(grants, grant_start, prior_count, seen_roles, copy_index + 1u64)
+            overflow_slots[slot_index] = 0u64;
+            zero_overflow_slots(overflow_slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine hash_overflow_role(
+    role: u64
+) -> u64 {
+    let low_half: u64 = (role ^ (role >> 32u64)) & 4294967295u64;
+    let mixed: u64 = (low_half ^ (low_half >> 16u64)) & 4294967295u64;
+    mixed * 16777619u64
+}
+
+machine probe_overflow_role_loop(
+    overflow_slots: @mutable [u64],
+    role: u64,
+    start_slot: u64,
+    probe_step: u64
+) -> u8
+    requires role >= 256u64
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
+{
+    match probe_step < overflow_slots.length {
+        false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
+        true -> {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u64 = overflow_slots[slot_position];
+            match existing == 0u64 {
+                true -> {
+                    overflow_slots[slot_position] = role;
+                    PROVIDER_STATUS_OK
+                },
+                false ->
+                    match existing == role {
+                        true -> PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE,
+                        false -> probe_overflow_role_loop(overflow_slots, role, start_slot, probe_step + 1u64)
+                    }
+            }
         }
     }
 }
@@ -323,17 +277,15 @@ machine validate_root_grants_loop(
     grant_start: u64,
     grant_count: u64,
     grant_offset: u64,
-    has_previous_role: bool,
-    previous_role: u64,
-    seen_roles: @mutable [u64],
-    seen_count: u64,
-    used_fallback: @mutable bool
+    seen_bitset: @mutable SeenRoleBitset,
+    overflow_slots: @mutable [u64],
+    overflow_initialized: bool,
+    used_overflow_table: @mutable bool
 ) -> u8
     requires product_package_count <= product_packages.length
     requires grant_start <= grants.length
     requires grant_count <= grants.length - grant_start
     requires grant_offset <= grant_count
-    requires seen_count <= seen_roles.length
     terminates by grant_count - grant_offset
 {
     match grant_offset < grant_count {
@@ -344,31 +296,10 @@ machine validate_root_grants_loop(
                 false -> PROVIDER_STATUS_FOREIGN_GRANT_PACKAGE,
                 true -> {
                     let role: u64 = grant_row.semantic_role;
-                    match seen_count > 0u64 {
+                    match role < 256u64 {
                         true ->
-                            match seen_count < seen_roles.length {
-                                false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
-                                true ->
-                                    match insert_sorted_role(seen_roles, seen_count, role) {
-                                        false -> PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE,
-                                        true ->
-                                            validate_root_grants_loop(
-                                                product_packages,
-                                                product_package_count,
-                                                grants,
-                                                grant_start,
-                                                grant_count,
-                                                grant_offset + 1u64,
-                                                true,
-                                                role,
-                                                seen_roles,
-                                                seen_count + 1u64,
-                                                used_fallback
-                                            )
-                                    }
-                            },
-                        false ->
-                            match !has_previous_role || previous_role < role {
+                            match seen_role_bitset_insert_tag(seen_bitset, role) {
+                                false -> PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE,
                                 true ->
                                     validate_root_grants_loop(
                                         product_packages,
@@ -377,45 +308,42 @@ machine validate_root_grants_loop(
                                         grant_start,
                                         grant_count,
                                         grant_offset + 1u64,
-                                        true,
-                                        role,
-                                        seen_roles,
-                                        0u64,
-                                        used_fallback
-                                    ),
-                                false ->
-                                    match previous_role == role {
-                                        true -> PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE,
-                                        false ->
-                                            match grant_offset < seen_roles.length && grant_offset <= grants.length - grant_start {
-                                                false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
-                                                true -> {
-                                                    $used_fallback = true;
-                                                    let seeded_count: u64 = seed_sorted_prior_roles(grants, grant_start, grant_offset, seen_roles, 0u64);
-                                                    match seeded_count < seen_roles.length {
-                                                        false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
-                                                        true ->
-                                                            match insert_sorted_role(seen_roles, seeded_count, role) {
-                                                                false -> PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE,
-                                                                true ->
-                                                                    validate_root_grants_loop(
-                                                                        product_packages,
-                                                                        product_package_count,
-                                                                        grants,
-                                                                        grant_start,
-                                                                        grant_count,
-                                                                        grant_offset + 1u64,
-                                                                        true,
-                                                                        role,
-                                                                        seen_roles,
-                                                                        seeded_count + 1u64,
-                                                                        used_fallback
-                                                                    )
-                                                            }
-                                                    }
-                                                }
-                                            }
+                                        seen_bitset,
+                                        overflow_slots,
+                                        overflow_initialized,
+                                        used_overflow_table
+                                    )
+                            },
+                        false ->
+                            match overflow_slots.length == 0u64 {
+                                true -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
+                                false -> {
+                                    match !overflow_initialized {
+                                        true -> {
+                                            zero_overflow_slots(overflow_slots, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    $used_overflow_table = true;
+                                    let start_slot: u64 = hash_overflow_role(role) % overflow_slots.length;
+                                    let insert_status: u8 = probe_overflow_role_loop(overflow_slots, role, start_slot, 0u64);
+                                    match insert_status == PROVIDER_STATUS_OK {
+                                        false -> insert_status,
+                                        true ->
+                                            validate_root_grants_loop(
+                                                product_packages,
+                                                product_package_count,
+                                                grants,
+                                                grant_start,
+                                                grant_count,
+                                                grant_offset + 1u64,
+                                                seen_bitset,
+                                                overflow_slots,
+                                                true,
+                                                used_overflow_table
+                                            )
                                     }
+                                }
                             }
                     }
                 }
@@ -467,8 +395,7 @@ machine collect_product_occurrences_loop(
                                 true -> {
                                     $native_binding_total = current_bindings + row.native_binding_count;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match row.package_identity == root_package {
                                 true -> {
@@ -476,8 +403,7 @@ machine collect_product_occurrences_loop(
                                     $root_grant_start = row.semantic_grant_start;
                                     $root_grant_count = row.semantic_grant_count;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             collect_product_occurrences_loop(
                                 occurrences,
@@ -500,7 +426,7 @@ machine collect_product_occurrences_loop(
 
 // Validates reviewed host providers matching `ReviewedHostPackages::providers`:
 // checks target presence, admissible root role, product occurrence coverage,
-// product dependency membership for each root grant, and flat sorted role uniqueness.
+// product dependency membership for each root grant, and O(1) bitset / open-addressed role uniqueness.
 public machine validate_host_providers(
     has_target_profile: bool,
     root_role: u8,
@@ -517,7 +443,7 @@ public machine validate_host_providers(
                 product_package_count: 0u64,
                 native_binding_total: 0u64,
                 root_grant_count: 0u64,
-                used_sorted_fallback: false
+                used_overflow_table: false
             },
         false ->
             match !is_admissible_host_root_role(root_role) {
@@ -527,7 +453,7 @@ public machine validate_host_providers(
                         product_package_count: 0u64,
                         native_binding_total: 0u64,
                         root_grant_count: 0u64,
-                        used_sorted_fallback: false
+                        used_overflow_table: false
                     },
                 false -> {
                     mutable product_package_count: u64 = 0u64;
@@ -553,7 +479,7 @@ public machine validate_host_providers(
                                 product_package_count: product_package_count,
                                 native_binding_total: native_binding_total,
                                 root_grant_count: 0u64,
-                                used_sorted_fallback: false
+                                used_overflow_table: false
                             },
                         false ->
                             match !found_root {
@@ -563,7 +489,7 @@ public machine validate_host_providers(
                                         product_package_count: product_package_count,
                                         native_binding_total: native_binding_total,
                                         root_grant_count: 0u64,
-                                        used_sorted_fallback: false
+                                        used_overflow_table: false
                                     },
                                 false ->
                                     match product_package_count <= product_packages_scratch.length && root_grant_start <= grants.length && root_grant_count <= grants.length - root_grant_start {
@@ -573,10 +499,11 @@ public machine validate_host_providers(
                                                 product_package_count: product_package_count,
                                                 native_binding_total: native_binding_total,
                                                 root_grant_count: 0u64,
-                                                used_sorted_fallback: false
+                                                used_overflow_table: false
                                             },
                                         true -> {
-                                            mutable used_fallback: bool = false;
+                                            mutable seen_bitset: SeenRoleBitset = seen_role_bitset_new();
+                                            mutable used_overflow_table: bool = false;
                                             let grant_status: u8 = validate_root_grants_loop(
                                                 product_packages_scratch,
                                                 product_package_count,
@@ -584,18 +511,17 @@ public machine validate_host_providers(
                                                 root_grant_start,
                                                 root_grant_count,
                                                 0u64,
-                                                false,
-                                                0u64,
+                                                @mutable seen_bitset,
                                                 seen_roles_scratch,
-                                                0u64,
-                                                @mutable used_fallback
+                                                false,
+                                                @mutable used_overflow_table
                                             );
                                             HostProvidersValidationOutcome {
                                                 status: grant_status,
                                                 product_package_count: product_package_count,
                                                 native_binding_total: native_binding_total,
                                                 root_grant_count: root_grant_count,
-                                                used_sorted_fallback: used_fallback
+                                                used_overflow_table: used_overflow_table
                                             }
                                         }
                                     }
