@@ -5596,6 +5596,8 @@ machine check_optimized_guard_and_midpoint(
     require_true(check_decl_id(guarded_signed, 1, tokens, program, mono, ir, state));
     require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_LE, |cst|::CHK_NON_EXHAUSTIVE));
 
+    let repeated: @[u8] = "machine gap(bytes:@[u8;1],y:u8) -> u8 { let x:u8=bytes[0]; match {x == y -> x, x == y -> y} }";
+    require_true(!check_decl_id(repeated, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
     let other: @[u8] = "machine gap(x:u8,y:u8,z:u8) -> u8 { match {x == y -> x, !(x == z) -> y} }";
     require_true(!check_decl_id(other, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
 

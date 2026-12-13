@@ -8,6 +8,20 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 // retain the identity of its unique defining value across a store.
 public const VALUE_KEY_BASE: u64 = 32768;
 
+public machine val_key_of(
+    cs: @|cst|::CheckState,
+    v: u64
+) -> u16 {
+    transition v > 0 && v < |psi|::MAX_VALS {
+        true ->
+            match cs.val_key[v] != 0 {
+                true -> cs.val_key[v],
+                _ -> ((VALUE_KEY_BASE + v) as u16)
+            },
+        _ -> 0
+    }
+}
+
 machine current_scalar_key(
     body: @|psi|::TerminalMachine,
     state: @|cst|::CheckState,
@@ -2209,7 +2223,7 @@ public machine same_integer_value(
         let da: u64 = |psi|::defining_inst(ir, a, |psi|::MAX_INSTS);
         let db: u64 = |psi|::defining_inst(ir, b, |psi|::MAX_INSTS);
         transition {
-            a == b || (cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b]) -> true,
+            val_key_of(cs, a) == val_key_of(cs, b) -> true,
             da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS -> same_entry_read(ir, cs, ir.insts[da], ir.insts[db]),
             _ -> false
         }
