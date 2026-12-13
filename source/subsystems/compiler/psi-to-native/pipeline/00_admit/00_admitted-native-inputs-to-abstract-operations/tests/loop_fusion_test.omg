@@ -320,6 +320,12 @@ machine block_has_mul_using_val(
 //   3 = mismatched trip count `n2 != n1` (negative)
 //   4 = in-loop OP_CALL in B6 (negative)
 //   5 = trapping arithmetic `ARITH_TRAP` in B3 (negative)
+const BRIDGE_READ_PRODUCER: u8 = 6u8;
+const BRIDGE_READ_RESET: u8 = 7u8;
+const CONSUMER_READ_PRODUCER: u8 = 8u8;
+const CONSUMER_USE_PRODUCER_VALUE: u8 = 9u8;
+const BRIDGE_READ_INVARIANT: u8 = 10u8;
+
 data BuiltTwoLoops [copy] {
     p_tmp: u64;
     p_dst: u64;
@@ -382,6 +388,12 @@ machine build_two_loop_cfg(
     let f4: u64 = next_inst(ir);
     let c0_2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
     _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_j, arg0: c0_2, arg1: 0, imm: 0, src_tok: 0 });
+    let bridge_counter: u64 = match {
+        mode == BRIDGE_READ_PRODUCER -> emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_i, 0, 0),
+        mode == BRIDGE_READ_INVARIANT -> emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_n, 0, 0),
+        mode == BRIDGE_READ_RESET -> emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_j, 0, 0),
+        _ -> 0
+    };
     _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 4, f4);
 
@@ -418,7 +430,19 @@ machine build_two_loop_cfg(
         _ -> {}
     };
     let c2_u8: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 2);
-    let vd: u64 = emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U8, vt, c2_u8, |psi|::ARITH_WRAP);
+    // Make the stored byte depend on the value at the original read site.
+    let counter: u64 = match {
+        mode == CONSUMER_READ_PRODUCER -> emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_i, 0, 0),
+        mode == CONSUMER_USE_PRODUCER_VALUE -> iv1,
+        _ -> bridge_counter
+    };
+    let vd: u64 = match counter != 0 {
+        true -> {
+            let zero: u64 = emit_val(ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, counter, c0_2, 0);
+            emit_val(ir, |psi|::OP_SELECT, |psi|::TY_U8, zero, vt, c2_u8)
+        },
+        _ -> emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U8, vt, c2_u8, |psi|::ARITH_WRAP)
+    };
     _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: |psi|::TY_U8, dst: p_dst, arg0: iv2, arg1: vd, imm: 0, src_tok: 0 });
     let c1_2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
     let iv2_next: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv2, c1_2, |psi|::ARITH_WRAP);
@@ -711,4 +735,37 @@ machine test_unchecked_body_refuses_fusion(
     cs.ok = false;
     let stats: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(admitted, ir, cs, sc);
     require_unfused(ir, stats);
+}
+
+machine test_counter_reads_keep_their_original_iteration(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
+    check(ir, sc, BRIDGE_READ_PRODUCER);
+    check(ir, sc, BRIDGE_READ_RESET);
+    check(ir, sc, CONSUMER_READ_PRODUCER);
+    check(ir, sc, CONSUMER_USE_PRODUCER_VALUE);
+
+    _ = build_two_loop_cfg(ir, BRIDGE_READ_INVARIANT);
+    let invariant: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_true(invariant.fused_pairs == 1u32 && invariant.hoisted_bridge_ops == 2u32);
+
+    machine check(
+        ir: @mutable |psi|::TerminalMachine,
+        sc: @mutable |lf|::LoopFusionScratch,
+        mode: u8
+    )
+        crashes? Trap
+    {
+        _ = build_two_loop_cfg(ir, mode);
+        let stats: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+        require_unfused(ir, stats);
+    }
 }
