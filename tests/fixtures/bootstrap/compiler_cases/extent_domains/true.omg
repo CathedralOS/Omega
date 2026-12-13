@@ -1,0 +1,6 @@
+data Region [copy] { base: address; length: u64; spare: u64; }
+
+domain Region::Bounded
+requires true;
+
+machine main() -> u8 { let r: Region = Region { base: 2u64 as address, length: 18446744073709551615u64, spare: 0u64 }; 42 }

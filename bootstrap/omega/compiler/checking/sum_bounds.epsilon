@@ -197,15 +197,161 @@ machine OmegaScalarCompiler::retain_address_extent(@mutable self, source: @[u8],
         _ -> return 0
     }
     machine save() {
-        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::AddressExtent;
-        self.entry_bounds[self.bound_total].root = self.place_roots[base];
-        self.entry_bounds[self.bound_total].offset = self.place_offsets[base];
-        self.entry_bounds[self.bound_total].field = self.place_fields[base];
-        self.entry_bounds[self.bound_total].right = self.place_roots[length];
-        self.entry_bounds[self.bound_total].right_offset = self.place_offsets[length];
-        self.entry_bounds[self.bound_total].right_field = self.place_fields[length];
-        self.bound_total = self.bound_total + 1;
-        return 1;
+        return self.store_extent_bound(self.place_roots[base], self.place_offsets[base], self.place_fields[base],
+            self.place_roots[length], self.place_offsets[length], self.place_fields[length]);
+    }
+}
+
+machine OmegaScalarCompiler::store_extent_bound(@mutable self, left: i32, lo: i32, lf: i32,
+    right: i32, ro: i32, rf: i32) -> i32 {
+    self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::AddressExtent;
+    self.entry_bounds[self.bound_total].root = left;
+    self.entry_bounds[self.bound_total].offset = lo;
+    self.entry_bounds[self.bound_total].field = lf;
+    self.entry_bounds[self.bound_total].right = right;
+    self.entry_bounds[self.bound_total].right_offset = ro;
+    self.entry_bounds[self.bound_total].right_field = rf;
+    self.bound_total = self.bound_total + 1;
+    return 1;
+}
+
+// A domain predicate is conditional on the subject. Never add it to
+// the default requirements of every value of the underlying record.
+data OmegaExtentDomain {
+    case Absent;
+    case Range(owner: i32, base: i32, length: i32);
+}
+
+machine OmegaScalarCompiler::extent_domain_candidate(@mutable self, row: OmegaDomainSyntax) -> i32 {
+    transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 0) &&
+        (row.requirement_count == 1) && (row.carrier >= 0) {
+        true -> carrier(self.parser.type_references[row.carrier])
+        _ -> return 0
+    }
+    machine carrier(ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind { OmegaTypeReferenceKind::Named -> return 1 _ -> return 0 }
+    }
+}
+
+machine OmegaScalarCompiler::local_domain_row(@mutable self, unit: i32, index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> return index - self.construction.units[unit].domain_count
+        _ -> return index
+    }
+}
+
+// Demand already visited the carrier and formula. Resolve them after
+// layout in the original file and keep only permanent declaration IDs.
+machine OmegaScalarCompiler::check_extent_domains(@mutable self, source: @[u8]) -> i32 {
+    transition true { true -> scan(0, self.declaration_count(OmegaDeclarationKind::Domain)) }
+    machine scan(index: i32, end: i32) {
+        transition index < end {
+            true -> needed(index, end)
+            _ -> return 1
+        }
+    }
+    machine needed(index: i32, end: i32) {
+        transition self.demand.domains[index] {
+            1 -> load(index, end, self.declaration_unit(OmegaDeclarationKind::Domain, index))
+            _ -> scan(index + 1, end)
+        }
+    }
+    machine load(index: i32, end: i32, unit: i32) {
+        transition self.select_construction_unit(source, unit) {
+            1 -> candidate(index, end, unit, self.parser.domains[self.local_domain_row(unit, index)])
+            _ -> return 0
+        }
+    }
+    machine candidate(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax) {
+        transition self.extent_domain_candidate(row) {
+            1 -> resolved(index, end, unit, row, self.parser.requirements[row.first_requirement].expression,
+                self.parser.type_references[row.carrier])
+            _ -> scan(index + 1, end)
+        }
+    }
+    machine resolved(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, expression: i32, ref: OmegaTypeReferenceSyntax) {
+        transition (self.parser.reserved_namespace(source, row.name.start, row.name.end) == 0) &&
+            (self.resolve_declaration(source, row.name.start, row.name.end, OmegaDeclarationKind::Domain) == index) {
+            true -> carrier(index, end, unit, row, expression,
+                self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine carrier(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, expression: i32, owner: i32) {
+        transition (owner >= 0) && (self.declaration_unit(OmegaDeclarationKind::Data, owner) == unit) &&
+            ((row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1)) &&
+            (self.parser.data_items[owner].static_parameter_count == 0) &&
+            (self.parser.data_items[owner].field_count > 0) &&
+            (self.demand.types[owner] == 1) && (self.has_known_layout(owner) == 1) &&
+            (self.record_extent_requirement(source, owner, expression, index) == 1) {
+            true -> scan(index + 1, end)
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
+}
+
+// A selected carrier also determines the file in which the attached
+// domain must be visible. Check the actual carrier again after layout.
+machine OmegaScalarCompiler::membership_domain(@mutable self, source: @[u8], value: OmegaExpressionSyntax) -> i32 {
+    transition value.payload2 {
+        1 -> name(self.parser.members[value.payload1])
+        2 -> qualified(self.parser.members[value.payload1])
+        _ -> return -1
+    }
+    machine name(item: OmegaRelativeSpan) {
+        return self.resolve_declaration(source, item.start, item.end, OmegaDeclarationKind::Domain);
+    }
+    machine qualified(scope: OmegaRelativeSpan) {
+        let owner: i32 = self.resolve_declaration(source, scope.start, scope.end, OmegaDeclarationKind::Data);
+        transition owner >= 0 {
+            true -> scoped(owner, self.parser.members[value.payload1 + 1])
+            _ -> return -1
+        }
+    }
+    machine scoped(owner: i32, item: OmegaRelativeSpan) {
+        return self.unit_declaration(source, self.parser.sources.unit_at(item.start),
+            self.declaration_unit(OmegaDeclarationKind::Data, owner), item.start, item.end, OmegaDeclarationKind::Domain);
+    }
+}
+
+// An entry membership expands a checked predicate. It neither adds a
+// qualification to the parameter type nor authorizes a domain cast.
+machine OmegaScalarCompiler::extent_membership(@mutable self, source: @[u8], state: i32, value: OmegaExpressionSyntax) -> i32 {
+    let index: i32 = self.membership_domain(source, value);
+    transition (index >= 0) && (value.payload5 == 0) && (self.bound_total < 16384) {
+        true -> selected(self.extent_domains[index])
+        _ -> return 0
+    }
+    machine selected(item: OmegaExtentDomain) {
+        transition item {
+            OmegaExtentDomain::Range{owner, base, length} -> path(owner, base, length)
+            _ -> return 0
+        }
+    }
+    machine path(owner: i32, base: i32, length: i32) {
+        transition value.payload2 {
+            1 -> subject(owner, owner, base, length, self.extent_name(value.payload0))
+            2 -> qualified(owner, base, length, self.parser.members[value.payload1])
+            _ -> return 0
+        }
+    }
+    machine qualified(owner: i32, base: i32, length: i32, name: OmegaRelativeSpan) {
+        transition true { true -> subject(self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data),
+            owner, base, length, self.extent_name(value.payload0)) }
+    }
+    machine subject(scope: i32, owner: i32, base: i32, length: i32, member: i32) {
+        transition (scope == owner) && (member >= 0) {
+            true -> parameter(owner, base, length, self.slice_formal(source, state, 0, self.parser.members[member]))
+            _ -> return 0
+        }
+    }
+    machine parameter(owner: i32, base: i32, length: i32, slot: i32) {
+        transition (slot >= 0) && (self.parameter_types[slot] == 100000 + owner) &&
+            (self.immutable_aggregate_parameter(slot) == 1) {
+            true -> return self.store_extent_bound(slot, self.field_offsets[base], base, slot, self.field_offsets[length], length)
+            _ -> return 0
+        }
     }
 }
 
@@ -269,7 +415,7 @@ machine OmegaScalarCompiler::extent_call(@mutable self, source: @[u8], state: i3
 // A record extent pairs two direct fields of the same value. Validate
 // the pair at construction and keep both slots closed to unproved writes.
 machine OmegaScalarCompiler::record_extent_requirement(@mutable self, source: @[u8], owner: i32,
-    expression: i32) -> i32 {
+    expression: i32, domain: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Call -> named(self.parser.call_expressions[row.payload0])
@@ -293,8 +439,23 @@ machine OmegaScalarCompiler::record_extent_requirement(@mutable self, source: @[
     }
     machine slots(base: i32, length: i32) {
         transition (base >= 0) && (base < 16384) && (length >= 0) && (length < 16384) &&
-            (self.field_types[base] == omega_address_carrier()) && (self.field_types[length] == 64) &&
-            (self.extent_peers[base] < 0) && (self.extent_peers[length] < 0) {
+            (self.field_types[base] == omega_address_carrier()) && (self.field_types[length] == 64) {
+            true -> role(base, length)
+            _ -> return 0
+        }
+    }
+    machine role(base: i32, length: i32) {
+        transition domain >= 0 {
+            true -> conditional(base, length)
+            _ -> unconditional(base, length)
+        }
+    }
+    machine conditional(base: i32, length: i32) {
+        self.extent_domains[domain] = OmegaExtentDomain::Range(owner, base, length);
+        return 1;
+    }
+    machine unconditional(base: i32, length: i32) {
+        transition (self.extent_peers[base] < 0) && (self.extent_peers[length] < 0) {
             true -> retain(base, length)
             _ -> return 0
         }

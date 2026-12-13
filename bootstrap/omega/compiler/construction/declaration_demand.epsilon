@@ -10,6 +10,7 @@ data OmegaDemandedDeclaration {
     case Data(index: i32);
     case Const(index: i32);
     case Alias(index: i32);
+    case Domain(index: i32);
 }
 
 data OmegaDeclarationDemand {
@@ -18,9 +19,10 @@ data OmegaDeclarationDemand {
     types: [i32; 4096];
     consts: [i32; 8192];
     aliases: [i32; 4096];
+    domains: [i32; 4096];
     // Each row enters the queue once, on its first zero-to-one change.
-    // Reserve the sum of all four declaration capacities.
-    queue: [OmegaDemandedDeclaration; 32768];
+    // Reserve the sum of all five declaration capacities.
+    queue: [OmegaDemandedDeclaration; 36864];
     head: i32;
     tail: i32;
     expr_stack: [i32; 2048];
@@ -122,6 +124,19 @@ machine OmegaScalarCompiler::demand_const(@mutable self, index: i32) {
     machine add() {
         self.demand.consts[index] = 1;
         self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Const(index);
+        self.demand.tail = self.demand.tail + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_domain(@mutable self, index: i32) {
+    transition (index >= 0) && (index < self.declaration_count(OmegaDeclarationKind::Domain)) &&
+        (self.demand.domains[index] == 0) {
+        true -> add()
+        _ -> return
+    }
+    machine add() {
+        self.demand.domains[index] = 1;
+        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Domain(index);
         self.demand.tail = self.demand.tail + 1;
     }
 }
@@ -241,7 +256,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             OmegaExpressionKind::Range -> expr_range(self.parser.range_expressions[row.payload0])
             OmegaExpressionKind::Cast -> expr_cast(row.payload0, self.parser.cast_expressions[row.payload0])
             OmegaExpressionKind::Borrow -> expr_one(row.payload0)
-            OmegaExpressionKind::Membership -> expr_one(row.payload0)
+            OmegaExpressionKind::Membership -> expr_membership(row)
             OmegaExpressionKind::Projection -> expr_one(row.payload0)
             OmegaExpressionKind::ValueCall{callee} -> expr_value_call(callee, row.payload0, row.payload1)
             OmegaExpressionKind::ArrayLiteral -> expr_arg_list(row.payload0, row.payload1)
@@ -325,6 +340,10 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     }
     machine next_attached_const(unit: i32, member: OmegaRelativeSpan, group: i32, index: i32) {
         transition true { true -> scan_attached_const(unit, member, group, self.next_candidate(group, index)) }
+    }
+    machine expr_membership(row: OmegaExpressionSyntax) {
+        self.demand_domain(self.membership_domain(source, row));
+        transition true { true -> expr_one(row.payload0) }
     }
     machine expr_call(call: OmegaCallExpressionSyntax) {
         let target: i32 = self.resolve_call_machine(source, call);
@@ -660,8 +679,23 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine clear_aliases(index: i32) {
         transition index < self.parser.type_alias_count {
             true -> zero_alias(index)
-            _ -> seed_machines(0)
+            _ -> domains(0, self.declaration_count(OmegaDeclarationKind::Domain))
         }
+    }
+    machine domains(index: i32, end: i32) {
+        transition index < end { true -> domain(index, end) _ -> seed_machines(0) }
+    }
+    machine domain(index: i32, end: i32) {
+        self.demand.domains[index] = 0;
+        self.extent_domains[index] = OmegaExtentDomain::Absent;
+        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Domain, index)) {
+            1 -> seed_domain(index, end)
+            _ -> domains(index + 1, end)
+        }
+    }
+    machine seed_domain(index: i32, end: i32) {
+        self.demand_domain(index);
+        transition true { true -> domains(index + 1, end) }
     }
     machine zero_alias(index: i32) {
         self.demand.aliases[index] = 0;
@@ -750,7 +784,27 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
             OmegaDemandedDeclaration::Data{index} -> load_data(index)
             OmegaDemandedDeclaration::Const{index} -> load_const(index)
             OmegaDemandedDeclaration::Alias{index} -> load_alias(index)
+            OmegaDemandedDeclaration::Domain{index} -> load_domain(index)
         }
+    }
+    machine load_domain(index: i32) {
+        let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Domain, index);
+        transition self.select_construction_unit(source, unit) {
+            1 -> domain_body(self.parser.domains[self.local_domain_row(unit, index)])
+            _ -> return 0
+        }
+    }
+    machine domain_body(row: OmegaDomainSyntax) {
+        transition self.extent_domain_candidate(row) {
+            1 -> predicate(row)
+            _ -> pop()
+        }
+    }
+    machine predicate(row: OmegaDomainSyntax) {
+        self.demand_push_type(row.carrier);
+        self.demand_push_expr(self.parser.requirements[row.first_requirement].expression);
+        self.demand_drain_stacks(source);
+        transition true { true -> pop() }
     }
     machine load_machine(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
