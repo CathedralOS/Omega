@@ -784,50 +784,101 @@ machine memberships_sorted_loop(
     }
 }
 
-machine insert_membership_shift_loop(
+machine sift_down_memberships(
     items: @mutable [u64],
-    key: u64,
-    pos: u64
-) -> bool
-    requires pos < items.length
-    terminates by pos
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= items.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            items[0u64] = key;
-            true
-        },
-        false -> {
-            let prev: u64 = items[pos - 1u64];
-            match key < prev {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < items.length {
+                false -> {},
                 true -> {
-                    items[pos] = prev;
-                    insert_membership_shift_loop(items, key, pos - 1u64)
-                },
-                false -> {
-                    items[pos] = key;
-                    true
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match items[root_index] < items[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < items.length {
+                        true ->
+                            match items[largest_with_left] < items[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = items[root_index];
+                            items[root_index] = items[largest_index];
+                            items[largest_index] = saved_root;
+                            sift_down_memberships(items, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_memberships_loop(
+machine build_memberships_heap(
     items: @mutable [u64],
-    count: u64,
-    pos: u64
-) -> bool
-    requires count <= items.length
-    requires pos <= count
-    terminates by count - pos
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= items.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match pos == count {
-        true -> true,
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-            let key: u64 = items[pos];
-            _ = insert_membership_shift_loop(items, key, pos);
-            sort_memberships_loop(items, count, pos + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_memberships(items, heap_length, root_index, 64u64);
+            build_memberships_heap(items, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_memberships_heap(
+    items: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= items.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_item: u64 = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = top_item;
+            sift_down_memberships(items, last_index, 0u64, 64u64);
+            extract_memberships_heap(items, last_index)
+        }
+    }
+}
+
+machine sort_memberships_heapsort(
+    items: @mutable [u64],
+    item_count: u64
+)
+    requires item_count <= items.length
+{
+    match item_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_memberships_heap(items, item_count, item_count / 2u64);
+            extract_memberships_heap(items, item_count);
         }
     }
 }
@@ -880,7 +931,7 @@ public machine dedup_sorted_memberships(
             match memberships_sorted_loop(@items[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    _ = sort_memberships_loop(items, count, 1u64);
+                    sort_memberships_heapsort(items, count);
                 }
             };
             dedup_memberships_loop(items, count, 1u64, 1u64)

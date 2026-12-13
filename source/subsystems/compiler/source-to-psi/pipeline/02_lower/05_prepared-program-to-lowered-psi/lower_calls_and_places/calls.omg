@@ -543,53 +543,111 @@ public machine lower_call(
     }
 }
 
-machine insert_service_in_tail_loop(
+machine sift_down_service_slice(
     services: @mutable [u64],
-    tail_start: u64,
-    cursor: u64,
-    key_service: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires tail_start <= cursor && cursor < services.length
-    terminates by cursor - tail_start
+    requires heap_length <= services.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    transition cursor <= tail_start {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            services[cursor] = key_service;
-        },
-        false -> {
-            let prev_index: u64 = cursor - 1u64;
-            let prev_service: u64 = services[prev_index];
-            match prev_service > key_service {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < services.length {
+                false -> {},
                 true -> {
-                    services[cursor] = prev_service;
-                    insert_service_in_tail_loop(services, tail_start, prev_index, key_service)
-                },
-                false -> {
-                    services[cursor] = key_service;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match services[root_index] < services[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < services.length {
+                        true ->
+                            match services[largest_with_left] < services[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = services[root_index];
+                            services[root_index] = services[largest_index];
+                            services[largest_index] = saved_root;
+                            sift_down_service_slice(services, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_service_tail_loop(
+machine build_service_slice_heap(
     services: @mutable [u64],
-    tail_start: u64,
-    tail_end: u64,
-    scan_index: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires tail_start <= scan_index && scan_index <= tail_end && tail_end <= services.length
-    terminates by tail_end - scan_index
+    requires heap_length <= services.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    transition scan_index >= tail_end {
-        true -> {
-        },
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-            let key_service: u64 = services[scan_index];
-            insert_service_in_tail_loop(services, tail_start, scan_index, key_service);
-            sort_service_tail_loop(services, tail_start, tail_end, scan_index + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_service_slice(services, heap_length, root_index, 64u64);
+            build_service_slice_heap(services, heap_length, root_index)
         }
     }
+}
+
+machine extract_service_slice_heap(
+    services: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= services.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_service: u64 = services[0u64];
+            services[0u64] = services[last_index];
+            services[last_index] = top_service;
+            sift_down_service_slice(services, last_index, 0u64, 64u64);
+            extract_service_slice_heap(services, last_index)
+        }
+    }
+}
+
+machine sort_service_slice_heapsort(
+    services: @mutable [u64]
+) {
+    let service_count: u64 = services.length;
+    match service_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_service_slice_heap(services, service_count, service_count / 2u64);
+            extract_service_slice_heap(services, service_count);
+        }
+    }
+}
+
+machine sort_service_tail_heapsort(
+    services: @mutable [u64],
+    tail_start: u64,
+    tail_end: u64
+)
+    requires tail_start <= tail_end && tail_end <= services.length
+{
+    sort_service_slice_heapsort(@mutable services[tail_start..tail_end]);
 }
 
 machine dedup_sorted_tail_loop(
@@ -627,7 +685,7 @@ public machine sort_and_dedup_service_tail(
     match tail_end - tail_start <= 1u64 {
         true -> tail_end,
         false -> {
-            sort_service_tail_loop(services, tail_start, tail_end, tail_start + 1u64);
+            sort_service_tail_heapsort(services, tail_start, tail_end);
             dedup_sorted_tail_loop(services, tail_end, tail_start + 1u64, tail_start + 1u64)
         }
     }
@@ -642,8 +700,7 @@ machine zero_callback_offsets_loop(
     terminates by limit - slot_index
 {
     transition slot_index >= limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[slot_index] = 0u64;
             zero_callback_offsets_loop(buf, limit, slot_index + 1u64)
@@ -662,16 +719,14 @@ machine count_owner_callbacks_loop(
     terminates by raw_count - row_index
 {
     transition row_index >= raw_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let owner_slot: u64 = raw_owners[row_index];
             match owner_slot < owner_count && owner_slot + 1u64 < callback_offsets.length {
                 true -> {
                     callback_offsets[owner_slot + 1u64] = callback_offsets[owner_slot + 1u64] +% 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_owner_callbacks_loop(owner_count, raw_owners, raw_count, callback_offsets, row_index + 1u64)
         }
@@ -719,8 +774,7 @@ machine scatter_callbacks_loop(
     terminates by raw_count - row_index
 {
     transition row_index >= raw_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let owner_slot: u64 = raw_owners[row_index];
             match owner_slot < owner_count && owner_slot < write_cursors.length {
@@ -733,12 +787,10 @@ machine scatter_callbacks_loop(
                             flat_callees[write_index] = raw_callees[row_index];
                             write_cursors[owner_slot] = write_index +% 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_callbacks_loop(
                 owner_count,
