@@ -132,8 +132,14 @@ public machine edge_register_escapes(
     }
 }
 
-// Mirrors the 8-round `FrameAddress -> CopyI64 / AddressOffset` fixpoint propagation
-// (lines 217-259 of `slot_analysis.rs`). Returns the updated bitmask of escaped slots.
+data RelaxStepResult [copy] {
+    tail_index: u64;
+    escaped_mask: u64;
+}
+
+// Mirrors `slot_analysis.rs::propagate_local_ptr_edges_worklist`:
+// CSR outgoing-edge BFS propagation of `FrameAddress -> CopyI64 / AddressOffset`,
+// returning the updated bitmask of escaped slots.
 public machine propagate_local_ptrs(
     derives: @[PtrDeriveInst],
     derive_count: u64,
@@ -146,7 +152,313 @@ public machine propagate_local_ptrs(
 ) -> u64
     requires derive_count <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
 {
-    rounds(derives, derive_count, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, escaped_mask, 8u64)
+    match derive_count <= 64u64 {
+        false -> rounds(derives, derive_count, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, escaped_mask, 8u64),
+        true -> {
+            mutable worklist: [u64; 64];
+            let root_count: u64 = seed_roots(@origins[..], num_vregs, num_slots, 0u64, @mutable worklist, 0u64);
+            match root_count == 0u64 || derive_count == 0u64 {
+                true -> escaped_mask,
+                false -> {
+                    mutable edge_counts: [u64; 64];
+                    count_edges(derives, derive_count, num_vregs, 0u64, @mutable edge_counts);
+                    mutable edge_offsets: [u64; 65];
+                    mutable write_cursors: [u64; 64];
+                    prefix_sum_edges(@edge_counts, num_vregs, 0u64, 0u64, @mutable edge_offsets, @mutable write_cursors);
+                    mutable edge_dsts: [u64; 64];
+                    mutable edge_offsets_add: [u64; 64];
+                    fill_edges(derives, derive_count, num_vregs, 0u64, @mutable write_cursors, @mutable edge_dsts, @mutable edge_offsets_add);
+                    bfs_propagate(
+                        @edge_offsets,
+                        @edge_dsts,
+                        @edge_offsets_add,
+                        slot_sizes,
+                        num_slots,
+                        multi_def_mask,
+                        origins,
+                        num_vregs,
+                        @mutable worklist,
+                        0u64,
+                        root_count,
+                        escaped_mask,
+                        num_vregs
+                    )
+                }
+            }
+        }
+    }
+
+    machine seed_roots(
+        entries: @[PtrOriginEntry],
+        vreg_count: u64,
+        slot_count: u64,
+        vreg_index: u64,
+        worklist: @mutable [u64; 64],
+        root_count: u64
+    ) -> u64
+        requires vreg_count <= 64u64 && vreg_count <= entries.length && vreg_index <= vreg_count && root_count <= 64u64
+        ensures result <= 64u64
+        terminates by vreg_count - vreg_index
+    {
+        transition vreg_index < vreg_count {
+            false -> root_count,
+            true -> {
+                let next_roots: u64 = match entries[vreg_index].slot < slot_count && root_count < 64u64 {
+                    true -> {
+                        worklist[root_count] = vreg_index;
+                        root_count + 1u64
+                    },
+                    false -> root_count
+                };
+                seed_roots(entries, vreg_count, slot_count, vreg_index + 1u64, worklist, next_roots)
+            }
+        }
+    }
+
+    machine count_edges(
+        rows: @[PtrDeriveInst],
+        count: u64,
+        vreg_count: u64,
+        inst_index: u64,
+        edge_counts: @mutable [u64; 64]
+    )
+        requires count <= rows.length && inst_index <= count && vreg_count <= 64u64
+        terminates by count - inst_index
+    {
+        transition inst_index < count {
+            false -> {},
+            true -> {
+                let row: PtrDeriveInst = rows[inst_index];
+                match row.src_vreg < vreg_count && row.dst_vreg < vreg_count {
+                    true -> {
+                        let cur_count: u64 = edge_counts[row.src_vreg];
+                        match cur_count < 64u64 {
+                            true -> {
+                                edge_counts[row.src_vreg] = cur_count + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_edges(rows, count, vreg_count, inst_index + 1u64, edge_counts)
+            }
+        }
+    }
+
+    machine prefix_sum_edges(
+        edge_counts: @[u64; 64],
+        vreg_count: u64,
+        vreg_index: u64,
+        running_offset: u64,
+        edge_offsets: @mutable [u64; 65],
+        write_cursors: @mutable [u64; 64]
+    )
+        requires vreg_count <= 64u64 && vreg_index <= vreg_count && running_offset <= 64u64
+        terminates by vreg_count - vreg_index
+    {
+        transition vreg_index < vreg_count {
+            false -> {
+                edge_offsets[vreg_index] = running_offset;
+            },
+            true -> {
+                edge_offsets[vreg_index] = running_offset;
+                write_cursors[vreg_index] = running_offset;
+                let count: u64 = edge_counts[vreg_index];
+                let next_offset: u64 = match count <= 64u64 - running_offset {
+                    true -> running_offset + count,
+                    false -> 64u64
+                };
+                prefix_sum_edges(edge_counts, vreg_count, vreg_index + 1u64, next_offset, edge_offsets, write_cursors)
+            }
+        }
+    }
+
+    machine fill_edges(
+        rows: @[PtrDeriveInst],
+        count: u64,
+        vreg_count: u64,
+        inst_index: u64,
+        write_cursors: @mutable [u64; 64],
+        edge_dsts: @mutable [u64; 64],
+        edge_adds: @mutable [u64; 64]
+    )
+        requires count <= rows.length && inst_index <= count && vreg_count <= 64u64
+        terminates by count - inst_index
+    {
+        transition inst_index < count {
+            false -> {},
+            true -> {
+                let row: PtrDeriveInst = rows[inst_index];
+                match row.src_vreg < vreg_count && row.dst_vreg < vreg_count {
+                    true -> {
+                        let cursor: u64 = write_cursors[row.src_vreg];
+                        match cursor < 64u64 {
+                            true -> {
+                                edge_dsts[cursor] = row.dst_vreg;
+                                edge_adds[cursor] = row.add_offset;
+                                write_cursors[row.src_vreg] = cursor + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_edges(rows, count, vreg_count, inst_index + 1u64, write_cursors, edge_dsts, edge_adds)
+            }
+        }
+    }
+
+    machine relax_edges(
+        edge_dsts: @[u64; 64],
+        edge_adds: @[u64; 64],
+        edge_index: u64,
+        edge_end: u64,
+        src_origin: PtrOriginEntry,
+        slot_sizes: @[u64],
+        num_slots: u64,
+        multi_def_mask: u64,
+        origins: @mutable [PtrOriginEntry],
+        num_vregs: u64,
+        worklist: @mutable [u64; 64],
+        tail_index: u64,
+        escaped: u64
+    ) -> RelaxStepResult
+        requires edge_end <= 64u64
+            && edge_index <= edge_end
+            && num_slots <= slot_sizes.length
+            && num_slots <= 64u64
+            && src_origin.slot < num_slots
+            && num_vregs <= origins.length
+            && num_vregs <= 64u64
+            && tail_index <= 64u64
+        ensures result.tail_index <= 64u64
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+            true -> {
+                let dst_vreg: u64 = edge_dsts[edge_index];
+                let add_offset: u64 = edge_adds[edge_index];
+                let step: RelaxStepResult = match dst_vreg < num_vregs {
+                    false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+                    true -> {
+                        let dst_multi: bool = (multi_def_mask & bit_u64(dst_vreg)) != 0u64;
+                        let sz: u64 = slot_sizes[src_origin.slot];
+                        match !dst_multi && src_origin.offset <= MAX_TRACKED_SLOT_BYTES && add_offset <= MAX_TRACKED_SLOT_BYTES && src_origin.offset + add_offset <= sz {
+                            false -> RelaxStepResult {
+                                    tail_index: tail_index,
+                                    escaped_mask: escaped | bit_u64(src_origin.slot)
+                                },
+                            true -> {
+                                let existing: PtrOriginEntry = origins[dst_vreg];
+                                let next_tail: u64 = match existing.slot == NO_SLOT && tail_index < 64u64 {
+                                    true -> {
+                                        origins[dst_vreg] = PtrOriginEntry {
+                                            slot: src_origin.slot,
+                                            offset: src_origin.offset + add_offset
+                                        };
+                                        worklist[tail_index] = dst_vreg;
+                                        tail_index + 1u64
+                                    },
+                                    false -> tail_index
+                                };
+                                RelaxStepResult { tail_index: next_tail, escaped_mask: escaped }
+                            }
+                        }
+                    }
+                };
+                relax_edges(
+                    edge_dsts,
+                    edge_adds,
+                    edge_index + 1u64,
+                    edge_end,
+                    src_origin,
+                    slot_sizes,
+                    num_slots,
+                    multi_def_mask,
+                    origins,
+                    num_vregs,
+                    worklist,
+                    step.tail_index,
+                    step.escaped_mask
+                )
+            }
+        }
+    }
+
+    machine bfs_propagate(
+        edge_offsets: @[u64; 65],
+        edge_dsts: @[u64; 64],
+        edge_adds: @[u64; 64],
+        slot_sizes: @[u64],
+        num_slots: u64,
+        multi_def_mask: u64,
+        origins: @mutable [PtrOriginEntry],
+        num_vregs: u64,
+        worklist: @mutable [u64; 64],
+        head_index: u64,
+        tail_index: u64,
+        escaped: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires num_slots <= slot_sizes.length
+            && num_slots <= 64u64
+            && num_vregs <= origins.length
+            && num_vregs <= 64u64
+            && head_index <= 64u64
+            && tail_index <= 64u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
+            false -> escaped,
+            true -> {
+                let src_vreg: u64 = worklist[head_index];
+                let step: RelaxStepResult = match src_vreg < num_vregs {
+                    false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+                    true -> {
+                        let src_origin: PtrOriginEntry = origins[src_vreg];
+                        let edge_start: u64 = edge_offsets[src_vreg];
+                        let edge_end: u64 = edge_offsets[src_vreg + 1u64];
+                        match src_origin.slot < num_slots && edge_start <= edge_end && edge_end <= 64u64 {
+                            true ->
+                                relax_edges(
+                                    edge_dsts,
+                                    edge_adds,
+                                    edge_start,
+                                    edge_end,
+                                    src_origin,
+                                    slot_sizes,
+                                    num_slots,
+                                    multi_def_mask,
+                                    origins,
+                                    num_vregs,
+                                    worklist,
+                                    tail_index,
+                                    escaped
+                                ),
+                            false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped }
+                        }
+                    }
+                };
+                bfs_propagate(
+                    edge_offsets,
+                    edge_dsts,
+                    edge_adds,
+                    slot_sizes,
+                    num_slots,
+                    multi_def_mask,
+                    origins,
+                    num_vregs,
+                    worklist,
+                    head_index + 1u64,
+                    step.tail_index,
+                    step.escaped_mask,
+                    remaining_steps - 1u64
+                )
+            }
+        }
+    }
 
     machine sweep(
         derives: @[PtrDeriveInst],
@@ -384,8 +696,7 @@ public machine flat_set_insert(
         terminates by cursor - pos
     {
         transition cursor > pos {
-            false -> {
-            },
+            false -> {},
             _ -> {
                 entries[cursor] = entries[cursor - 1u64];
                 shift_right(entries, pos, cursor - 1u64)

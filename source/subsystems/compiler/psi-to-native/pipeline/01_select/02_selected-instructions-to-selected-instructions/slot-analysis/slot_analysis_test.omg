@@ -125,3 +125,50 @@ public machine test_overlap_mask_16_flat_set_and_dead_edge_binding()
     assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(1u64, 3u64, 2u64), false);
     assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(2u64, 3u64, 2u64), false);
 }
+
+public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
+    satisfies SlotAnalysisTests::run
+    crashes? Trap
+{
+    let slot_sizes: [u64; 3] = [64u64, 16u64, 32u64];
+    let empty: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
+    mutable origins: [|sa|::PtrOriginEntry; 14] = [
+        |sa|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        |sa|::PtrOriginEntry { slot: 1u64, offset: 8u64 },
+        empty,
+        |sa|::PtrOriginEntry { slot: 2u64, offset: 0u64 },
+        empty
+    ];
+    // Reverse-ordered 9-hop chain 0 -> 1 -> ... -> 9 (+4 each = 36 <= 64),
+    // plus OOB 10 -> 11 (+16 = 24 > 16 => slot 1 escapes) and multi-def 12 -> 13 (slot 2 escapes).
+    let derives: [|sa|::PtrDeriveInst; 11] = [
+        |sa|::PtrDeriveInst { src_vreg: 8u64, dst_vreg: 9u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 7u64, dst_vreg: 8u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 6u64, dst_vreg: 7u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 5u64, dst_vreg: 6u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 4u64, dst_vreg: 5u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 3u64, dst_vreg: 4u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 2u64, dst_vreg: 3u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 1u64, dst_vreg: 2u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 0u64, dst_vreg: 1u64, add_offset: 4u64 },
+        |sa|::PtrDeriveInst { src_vreg: 10u64, dst_vreg: 11u64, add_offset: 16u64 },
+        |sa|::PtrDeriveInst { src_vreg: 12u64, dst_vreg: 13u64, add_offset: 0u64 }
+    ];
+    // multi_def_mask marks vreg 13 (1 << 13 = 8192).
+    let escaped: u64 = |sa|::propagate_local_ptrs(@derives[..], 11u64, @slot_sizes[..], 3u64, 8192u64, @mutable origins[..], 14u64, 0u64);
+    // Slots 1 and 2 escape (bit 1 | bit 2 = 6); slot 0 survives with v9 at offset 36.
+    assert_eq_u64(escaped, 6u64);
+    assert_eq_u64(origins[9u64].slot, 0u64);
+    assert_eq_u64(origins[9u64].offset, 36u64);
+    assert_eq_u64(origins[11u64].slot, |sa|::NO_SLOT);
+    assert_eq_u64(origins[13u64].slot, |sa|::NO_SLOT);
+}
