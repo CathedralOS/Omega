@@ -1,0 +1,9 @@
+boundary trait Power {}
+boundary trait Query { machine first() -> u8 reaches Power; }
+Backend satisfies Query {
+    machine first() -> u8 {
+        helper()
+        machine helper() -> u8 reaches Power { 42 }
+    }
+}
+machine main() -> u8 { 42 }

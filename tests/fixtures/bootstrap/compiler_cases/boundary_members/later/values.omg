@@ -1,0 +1,2 @@
+public data Session { handle: u64; }
+public data Locator { id: u64; }

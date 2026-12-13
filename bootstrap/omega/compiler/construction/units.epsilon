@@ -93,8 +93,13 @@ data OmegaConstructionDirectory {
     arrays: [OmegaConstructionArray; 73728];
     element_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 4096];
+    // A positive tag names an ordinary trait, a negative tag names a
+    // boundary operation signature. Both count from one, zero means free.
     member_traits: [i32; 4096];
+    // Positive slots are callable by name. A checked boundary block has
+    // -1 because calls must go through a separately selected service.
     member_slots: [i32; 4096];
+    collected_blocks: i32;
     pooled_inline_count: i32;
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
@@ -185,7 +190,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     }
     machine members() {
         let free_count: i32 = self.parser.machine_count;
-        self.collect_ordinary_members(source, 0, 0, 0, 0);
+        self.collect_inline_members(source, 0, 0, 0, 0, 0);
         self.construction.pooled_inline_count = self.parser.machine_count - free_count;
     }
     machine retry_multi_unit() {
@@ -282,10 +287,10 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         transition true { true -> units(unit + 1, 0) }
     }
     machine index_unit(unit: i32, eligible: i32) {
-        // Every supported subject block adds one machine for its existing
-        // implementation root. Any uncollected block still fails the root sum.
-        self.collect_ordinary_members(source, self.construction.total.machine_count,
-            self.construction.total.implementation_count, 0, 0);
+        // Count roots before a provider contributes its executable bodies.
+        let free_count: i32 = self.parser.machine_count;
+        self.collect_inline_members(source, self.construction.total.machine_count,
+            self.construction.total.implementation_count, 0, 0, 0);
         self.construction.pooled_expressions = self.construction.pooled_expressions + self.parser.expression_count;
         self.construction.pooled_members = self.construction.pooled_members + self.parser.member_count;
         self.retain_import_prefix(unit);
@@ -296,7 +301,8 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         transition (eligible == 1) && (self.construction.syntax.count < 512) &&
             ((is_subject == 0) ||
                 ((self.parser.first_scoped_data_type < 0) &&
-                (self.parser.root_count == self.parser.machine_count + self.parser.use_count +
+                (self.construction.collected_blocks == self.parser.implementation_count) &&
+                (self.parser.root_count == free_count + self.parser.implementation_count + self.parser.use_count +
                     self.parser.data_count + self.parser.boundary_trait_count + self.parser.const_count +
                     self.parser.type_alias_count + self.parser.domain_count + self.parser.ordinary_trait_count))) &&
             (self.parser.type_alias_count <= 4096 - self.construction.total.alias_count) &&
@@ -817,8 +823,8 @@ machine OmegaScalarCompiler::parse_construction_unit(@mutable self, source: @[u8
         _ -> return
     }
     machine members() {
-        self.collect_ordinary_members(source, 0, 0, self.construction.units[unit].implementation_count,
-            self.construction.units[unit].machine_count);
+        self.collect_inline_members(source, 0, 0, self.construction.units[unit].implementation_count,
+            self.construction.units[unit].machine_count, self.construction.units[unit].service_count);
         self.finish_construction_unit(unit);
     }
 }

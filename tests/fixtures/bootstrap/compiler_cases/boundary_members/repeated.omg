@@ -1,0 +1,9 @@
+boundary trait Query {
+    machine first() -> u8 reaches none;
+    machine second() -> u8 reaches none;
+}
+Backend satisfies Query {
+    machine first() -> u8 reaches none { 42 }
+    machine first() -> u8 reaches none { 10 }
+}
+machine main() -> u8 { 42 }
