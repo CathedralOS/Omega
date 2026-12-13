@@ -1,0 +1,14 @@
+shared-return	refuse	2
+exclusive-return	refuse	2
+alias-return	refuse	2
+reference-left	refuse	2
+reference-right	refuse	2
+alias-right	refuse	2
+reference-cast	refuse	2
+reference-field-store	refuse	2
+reference-through-sum	refuse	2
+reference-under-negation	refuse	1
+reference-index	refuse	2
+grouped-argument	exit	42
+grouped-implicit	exit	42
+exclusive-write	exit	42

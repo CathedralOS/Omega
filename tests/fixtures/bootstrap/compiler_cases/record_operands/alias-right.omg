@@ -1,0 +1,8 @@
+data Cell { x: u8; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.x = 42;
+    let alias: @Cell = @cell;
+    1 + alias
+}

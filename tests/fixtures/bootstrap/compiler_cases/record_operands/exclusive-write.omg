@@ -1,0 +1,12 @@
+data Cell { x: u8; }
+
+machine write(input: @mutable Cell) -> u8 {
+    input.x = 42;
+    input.x
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.x = 7;
+    write(@mutable cell)
+}

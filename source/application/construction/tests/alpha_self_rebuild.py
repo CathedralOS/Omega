@@ -20,6 +20,7 @@ import authored_build_sources as abs_mod  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 import compiled  # noqa: E402
+from independent.compiler_cases import fixture_rows  # noqa: E402
 
 alpha_observe = runpy.run_path(
     str(ROOT / "tests/bootstrap/interpreted/alpha/reference/alpha_ref.py")
@@ -265,6 +266,37 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     )
 
 
+def verify_record_operands(binary: Path, gen2: Path) -> None:
+    # The bootstrap stages share source inputs. The construction application
+    # reports a type error directly and must never publish a partial tape.
+    cases = fixture_rows(ROOT / "tests/fixtures/bootstrap/compiler_cases/record_operands")
+    for name, packet, outcome, expected in cases:
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert not result.stderr, (name, compiler, result.stderr)
+            if outcome == "refuse":
+                assert (result.returncode, result.stdout) == (249, b""), (name, compiler)
+            else:
+                assert result.returncode == 0 and result.stdout, (name, compiler)
+                assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+
+    # A named reference can still be projected and forwarded after binding.
+    source = b"""
+data Cell { x: u8; }
+machine read(input: @Cell) -> u8 { input.x }
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.x = 42;
+    let alias: @Cell = (@cell);
+    transition alias.x == 42 { true -> read(alias), _ -> 0 }
+}
+"""
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    for compiler in (binary, gen2):
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30, check=True)
+        assert not result.stderr and run_alpha_native(result.stdout) == (42, b"")
+
+
 def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
     construction_dir = ROOT / "source/application/construction"
     src = (construction_dir / "alpha_compiler.omg").read_bytes()
@@ -336,6 +368,8 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
             assert (ref_code & 0xFF) == val and ref_out == b""
             nat_code, nat_out = run_alpha_native(comp.stdout, b"")
             assert nat_code == val and nat_out == b""
+
+        verify_record_operands(binary, gen2_exe)
 
         bad_type_pkt = encode_packet(
             [("app", 0)], [], [(0, "main.omg", b"machine main() -> u8 { true }\n")], 0, "main"
