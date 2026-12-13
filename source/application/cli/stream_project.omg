@@ -426,7 +426,15 @@ machine emit_machine(
         },
         _ -> {
             let ed: |ptab|::Decl = prog.decls[did];
-            |lr_pol|::fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, |loader|::STREAM_FAIL_EMIT, 6, ed.name_start)
+            let failure: |obuf|::EmissionFailure = match mid_ok {
+                true -> out.failure,
+                _ -> |obuf|::EmissionFailure { .. }
+            };
+            let position: u64 = match failure.operation != 0 && failure.position > 0 && failure.position < src.length {
+                true -> failure.position,
+                _ -> ed.name_start
+            };
+            |lr_pol|::fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, |loader|::STREAM_FAIL_EMIT, failure.operation, position)
         }
     }
 }

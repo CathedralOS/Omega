@@ -5708,7 +5708,7 @@ public machine emit_arm64_with_ready_plan(
         };
         transition ok && idx + step_n <= 1025 {
             true -> walk_insts(prog, ir, plan, cs_base, abi, bi, idx + step_n, end_i, out),
-            _ -> false
+            _ -> |obuf|::reject_instruction(out, ir.insts[idx].op, ir.insts[idx].src_tok)
         }
     }
     machine finish_fn(

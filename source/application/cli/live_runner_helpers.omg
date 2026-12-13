@@ -512,6 +512,14 @@ machine write_stream_failure_message(
 {
     transition {
         stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> |stderr_svc|::ErrorConsole::write_line(lowering_detail(code)),
+        stage == |loader|::STREAM_FAIL_EMIT -> {
+            let explanation: @[u8] = match code {
+                |psi|::OP_IO_CALL -> "could not emit the I/O operation for the selected target",
+                0 -> "could not emit the machine for the selected target",
+                _ -> "could not emit the operation for the selected target"
+            };
+            |stderr_svc|::ErrorConsole::write_line(explanation)
+        },
         code != 0 -> {
             let checked_evidence: |diag|::CheckEvidence = match stage == |loader|::STREAM_FAIL_CHECK {
                 true -> evidence,

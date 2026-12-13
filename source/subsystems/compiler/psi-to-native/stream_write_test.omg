@@ -146,5 +146,15 @@ machine arm64_stream_writes(
     body.insts[4].imm = |psi|::IO_CONSOLE_WRITE_LINE;
     require_true(!|native|::emit_body(2, program, body, checked, output));
     body.insts[4].imm = 255;
+    body.insts[4].src_tok = 91;
+    |buffer|::reset_output(output);
     require_true(!|native|::emit_body(2, program, body, checked, output));
+    require_true(output.failure.operation == |psi|::OP_IO_CALL && output.failure.position == 91);
+    |buffer|::reset_output(output);
+    require_true(output.failure.operation == 0 && output.failure.position == 0);
+    body.insts[4].src_tok = 137;
+    require_true(!|native|::emit_body(1, program, body, checked, output));
+    require_true(output.failure.operation == |psi|::OP_IO_CALL && output.failure.position == 137);
+    require_true(!|native|::emit_body(0, program, body, checked, output));
+    require_true(output.failure.operation == 0 && output.failure.position == 0);
 }
