@@ -212,9 +212,9 @@ public machine render(
             append(report, ",\"native\":{\"executable\":\"", false);
             append(report, output, true);
             append(report, "\",\"process_exit\":\"", false);
-            match native.process_exit {
-                EXCLUDED -> append(report, "excluded", false),
-                POSSIBLE -> append(report, "possible", false),
+            match {
+                native.process_exit == EXCLUDED -> append(report, "excluded", false),
+                native.process_exit == POSSIBLE -> append(report, "possible", false),
                 _ -> append(report, "unknown", false)
             };
             append(report, "\",\"trap\":\"", false);
