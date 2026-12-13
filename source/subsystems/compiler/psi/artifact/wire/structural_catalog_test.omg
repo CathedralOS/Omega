@@ -2,6 +2,7 @@ use semantic_prefix.omg as prefix;
 use structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/structural_fields.omg as paths;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
 
 public trait StructuralCatalogTests {
     machine run()
@@ -651,6 +652,57 @@ public machine test_authored_record_storage_limits()
     check_status(@bytes[..69], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[27] = 15; // accessors have no physical field mappings
     check_status(@bytes[..69], |codec|::CODEC_OK);
+}
+
+public machine test_authored_scalar_extents()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 88];
+    single_header(@mutable bytes[..], 10);
+    bytes[28] = 16;
+    bytes[36] = 8;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[56] = 3;
+    bytes[64] = 1;
+    bytes[66] = 1;
+    bytes[67] = 2;
+    bytes[68] = 2;
+    bytes[69] = 64; // logical u64
+    bytes[71] = 1; // implicit scalar
+    bytes[72] = 8;
+    check_status(@bytes[..80], |codec|::CODEC_OK);
+    bytes[72] = 9;
+    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[71] = 4; // direct
+    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[68] = 3; // address has no target-independent width
+    check_status(@bytes[..80], |codec|::CODEC_OK);
+    bytes[68] = 2;
+    bytes[71] = 2; // explicit u64
+    bytes[80] = 2;
+    bytes[81] = 2;
+    bytes[82] = 64;
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[72] = 8;
+    check_status(@bytes[..84], |codec|::CODEC_OK);
+    bytes[71] = 3; // even a nonzero stride needs an array field
+    bytes[80] = 8;
+    bytes[81] = 0;
+    bytes[82] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // The last legal offset must fit even when adding one would wrap.
+    bytes[71] = 4;
+    mutable writer: |wire|::WireWriter;
+    writer.offset = 28;
+    require_true(|wire|::write_u64(@mutable writer, @mutable bytes[..], 18446744073709551615u64) == |codec|::CODEC_OK);
+    writer.offset = 72;
+    require_true(|wire|::write_u64(@mutable writer, @mutable bytes[..], 18446744073709551607u64) == |codec|::CODEC_OK);
+    check_status(@bytes[..80], |codec|::CODEC_OK);
+    bytes[72] = 248; // u64::MAX - 7
+    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_authored_storage_follows_relevance_in_field_order()
