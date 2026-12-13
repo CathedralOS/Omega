@@ -118,13 +118,11 @@ public machine static_contract_substitution(
                         bindings.arg_kinds[slot] = 0;
                         bindings.arg_consts[slot] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_runtime_keys(bindings, slot + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -354,8 +352,7 @@ machine lower_contract_atom(
                 true -> {
                     ir.val_elem_types[rv] = dst_ty;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let tmp_p: u64 = match rv > 0 {
                 true ->
@@ -2270,8 +2267,7 @@ machine bind_contract_arguments(
                         true -> {
                             ir.val_elem_types[vid] = prog.members[fi.member_slot].type_id;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match vid > 0 {
                         true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: dot_i + 2 },
@@ -3443,8 +3439,7 @@ machine lower_predicate_atom(
                     true -> {
                         ir.inst_flags[instruction] = ir.inst_flags[instruction] | |psi|::INST_ADDRESS_ENDPOINT_PREDICATE;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match vid > 0 {
                     true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_BOOL, next_tok: rp + 1 },
@@ -3982,8 +3977,7 @@ machine lower_predicate_atom(
             true -> {
                 tokens.count = tokens.count - 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         mutable groups: |lcor|::ContractBooleanGroups;
         let value: |lcor|::ExprResult = match ok && scalar_comparisons(@tokens, 2) {
@@ -4281,8 +4275,7 @@ machine emit_domain_conjuncts(
                     true -> {
                         _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let n: u64 = pending.count;
                 transition {
@@ -4525,8 +4518,7 @@ machine emit_one_contract_imm(
             true -> {
                 _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         emitted
     }
@@ -4660,8 +4652,7 @@ machine emit_one_contract_imm(
                             true -> {
                                 _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         emitted
                     }
@@ -4988,8 +4979,7 @@ public machine emit_mask_domain_preds(
             let ok: bool = walk(src, prog, mask, emit_op, self_vid, err_pos, 4, ir);
             match ok {
                 true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, emit_op == |psi|::OP_DOMAIN_ASSERT),
-                _ -> {
-                }
+                _ -> {}
             };
             ok
         }
@@ -5345,8 +5335,7 @@ public machine emit_decl_contracts_imm_sub(
                 );
                 match ok {
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ir.sequential_contract = saved_sequential;
                 ok
@@ -5410,8 +5399,7 @@ public machine emit_decl_contracts_imm_sub(
                 );
                 match ok {
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ir.sequential_contract = saved_sequential;
                 ok
@@ -5491,8 +5479,7 @@ public machine emit_decl_contracts_imm_sub(
         let after: u64 = ir.inst_count;
         match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS) {
             true -> attribute(ir, before, after, slot, emit_op),
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> walk(src, prog, fc, cc, first_conj, k + 1, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
@@ -5532,13 +5519,11 @@ public machine emit_decl_contracts_imm_sub(
                     true -> {
                         ir.inst_contract[last] = slot;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 attribute(ir, before, last - 1, slot, assertion)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

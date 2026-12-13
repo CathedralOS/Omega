@@ -681,8 +681,7 @@ public machine eval_simple_op(
             let eq: bool = (prior & wmask) == (exp & wmask);
             match eq {
                 true -> |pw_cod|::mem_write_le(st, addr, width, des),
-                _ -> {
-                }
+                _ -> {}
             };
             do_set(
                 st,
@@ -1035,8 +1034,7 @@ public machine eval_simple_op(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, src_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1084,8 +1082,7 @@ public machine eval_simple_op(
     {
         transition k < fc && k < |pw_cod|::PSI_MAX_CALL_ARGS && first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step_cf(m, st, f, base, first_ca, fc, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cf(
@@ -2828,8 +2825,7 @@ public machine eval_simple_op(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, vec_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }

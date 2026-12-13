@@ -1328,8 +1328,7 @@ public machine emit_decoded_bytes(
             true -> {
                 cache[bv] = vid as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let iid2: u64 = match iid1 > 0 {
             true ->
@@ -1705,8 +1704,7 @@ public machine emit_val_inst_local(
             true -> {
                 ir.has_borrow = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         vid
     }
@@ -2300,8 +2298,7 @@ public machine mark_field_assumptions(
                     ir.insts[i].arg1 = anchor;
                     ir.inst_flags[i] = ir.inst_flags[i] | |psi|::INST_FIELD_ASSUMPTION;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mark_field_assumptions(ir, i + 1, anchor)
         },
@@ -2487,8 +2484,7 @@ public machine set_inst_contract(
 {
     transition iid > 0 && iid < |psi|::MAX_INSTS && contract_id > 0 {
         true -> do_set(ir, iid, contract_id),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_set(
         ir: @mutable |psi|::TerminalMachine,
@@ -3354,8 +3350,7 @@ public machine stamp_inst_invoke(
 {
     transition inv_bit > 0 && vid > 0 && vid < |psi|::MAX_VALS {
         true -> do_stamp(ir, vid, inv_bit),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_stamp(
         ir: @mutable |psi|::TerminalMachine,
@@ -3370,8 +3365,7 @@ public machine stamp_inst_invoke(
             true -> {
                 ir.inst_invoke_bit[iid] = inv_bit;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -4086,8 +4080,7 @@ public machine stamp_inst_field(
             ir.inst_field_valid[iid] = 1;
             ir.inst_acc_op[iid] = acc_op;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -4107,8 +4100,7 @@ public machine stamp_val_accessor(
             ir.val_acc_field[vid] = fidx as u16;
             ir.val_acc_plan[vid] = plan_id as u16;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -4255,8 +4247,7 @@ public machine emit_ls_bits_read_val(
             true -> {
                 ir.inst_flags[riid] = ir.inst_flags[riid] | |psi|::INST_BITS_FIELD_READ;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         stamp_inst_field(ir, riid, fidx, |psi|::ACC_OP_READ);
         let c64: u64 = match cv > 0 && cty != |psi|::TY_U64 {
@@ -4741,8 +4732,7 @@ public machine emit_val_inst(
             true -> {
                 ir.has_borrow = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         vid
     }
@@ -4772,8 +4762,7 @@ public machine stamp_call_ack(
 {
     transition ack_flags != 0 && vid > 0 && vid < |psi|::MAX_VALS {
         true -> do_s(ir, vid, ack_flags),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_s(
         ir: @mutable |psi|::TerminalMachine,
@@ -4788,8 +4777,7 @@ public machine stamp_call_ack(
             true -> {
                 ir.inst_flags[iid] = ir.inst_flags[iid] | ack_flags;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -5009,8 +4997,7 @@ public machine hide_scoped_places(
 {
     transition saved_pc < 128 {
         true -> walk(saved_pc + 1, ir),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         k: u64,
@@ -5020,8 +5007,7 @@ public machine hide_scoped_places(
     {
         transition k <= ir.place_count && k < 128 {
             true -> step(k, ir),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(

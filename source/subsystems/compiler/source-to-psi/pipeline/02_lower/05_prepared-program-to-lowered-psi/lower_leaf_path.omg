@@ -443,8 +443,7 @@ public machine ensure_data_field_qual_types(
             walk(src, prog, start_slot + 1);
             prog.qual_fields_ensured = prog.member_count;
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         src: @[u8],
@@ -455,8 +454,7 @@ public machine ensure_data_field_qual_types(
     {
         transition slot <= prog.member_count && slot < |arena|::MAX_MEMBERS {
             true -> step(src, prog, slot),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -477,12 +475,10 @@ public machine ensure_data_field_qual_types(
                 let p_s: u64 = |lcor|::skip_borrow_prefix(src, m.type_start, in_off);
                 match p_s < in_off {
                     true -> intern_one(src, prog, m.type_id, p_s, in_off, m.type_start + m.type_len),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(src, prog, slot + 1)
@@ -533,16 +529,13 @@ public machine ensure_data_field_qual_types(
                             true -> {
                                 _ = |psi|::intern_qual_type(prog, |psi|::TY_ARRAY, mask, acl);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -3005,8 +2998,7 @@ public machine lower_leaf_slice(
             true -> {
                 ir.inst_acc_op[iid] = |psi|::ACC_OP_TAKE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition iid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
@@ -3125,8 +3117,7 @@ public machine lower_leaf_slice(
                         ir.place_ssa_val[pid] = (nv & 65535) as u16;
                         ir.place_ssa_blk[pid] = (ir.cur_blk & 65535) as u16;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         |lcor|::ExprResult { val_id: nv, type_id: ty, next_tok: next_i }
@@ -3651,8 +3642,7 @@ public machine stamp_call_arg_expectations(
                         ir.val_elem_types[call_vid] = r_pti.elem_type;
                         ir.call_ret_expected_elem[ciid] = r_pti.elem_type;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(src, prog, mono, callee_id, ciid, ir.insts[ciid].arg1, ir.insts[ciid].imm, 0, ir)
             },
@@ -6102,8 +6092,7 @@ public machine lower_atomic_member(
             true -> {
                 ir.val_elem_types[bv] = carrier;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let bp: u64 = |psi|::push_place(
             ir,
@@ -7397,8 +7386,7 @@ public machine finish_assignment(
         true -> {
             ir.place_recast_data_did[pid] = rdi_did;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition {
         rhs.val_id > 0 && !dom_ok -> {

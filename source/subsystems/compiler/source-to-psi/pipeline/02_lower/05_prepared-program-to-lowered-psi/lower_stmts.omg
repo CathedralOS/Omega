@@ -1170,12 +1170,10 @@ machine schedule_transition_arguments(
                     previous + 1
                 ) && pure_arguments(prog, ts, base, ir, previous + 2, call, pid, loan.dst, 0, 0) {
                 true -> delay(ir, previous + 1, call),
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     machine movable(
         ir: @|psi|::TerminalMachine,
@@ -1325,12 +1323,10 @@ machine schedule_transition_arguments(
                         ir.vals[loan_value].def_inst = index + 1;
                         delay(ir, index + 1, call)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1358,8 +1354,7 @@ machine lower_transition_arm_expr(
             let result: |lcor|::ExprResult = lower_expr_top(src, prog, mono, prov, ts, arm_i, base, exp_ty, ir);
             match result.val_id != 0 && arm_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arm_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arm_i + 1) == |lex|::TOK_LPAREN {
                 true -> schedule_transition_arguments(prog, ts, base, ir, block, previous, result.val_id),
-                _ -> {
-                }
+                _ -> {}
             };
             result
         }
@@ -1519,8 +1514,7 @@ machine lower_one_guard_arm(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(
             src,
@@ -1959,8 +1953,7 @@ machine lower_multi_transition(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(
             src,
@@ -2254,8 +2247,7 @@ public machine lower_transition(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, v1, pos, ir)
             && |lcst|::emit_param_data_asserts(src, prog, pos, ir));
@@ -2416,8 +2408,7 @@ public machine lower_transition(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ret_ok: bool = is_nev || (dom_ok && |lcst|::retire_arm_locals(src, prog, pos, ir) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, v2, pos, ir)
             && |lcst|::emit_param_data_asserts(src, prog, pos, ir));
@@ -2657,8 +2648,7 @@ machine lower_nonempty_array_field(
                     true -> {
                         ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let ok_w: bool = iid > 0;
                 let has_c: bool = er.next_tok < 4094 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA;
@@ -2737,8 +2727,7 @@ machine lower_nonempty_array_field(
                         true -> {
                             ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match iid > 0 {
                         true -> write_rep(val_id, k + 1, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, ir),
@@ -2819,8 +2808,7 @@ machine lower_nested_field_init(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let exp_f_ty: u16 = |lcor|::normalize_array_qual_type(prog, f_ty);
         let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, exp_f_ty, ir);
@@ -3173,8 +3161,7 @@ machine lower_one_field_init(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let exp_f_ty: u16 = |lcor|::normalize_array_qual_type(prog, f_ty);
         let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, exp_f_ty, ir);
@@ -3407,8 +3394,7 @@ machine alloc_row_array(
                     let next: u64 = copy_rows(src, ts, first, 0, rows, cols, ety, size, pid, pos, base, ir);
                     match next > 0 && name_len > 0 {
                         true -> |psi|::index_place(src, ir, pid),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     RowArrayInit { place_id: pid, next_tok: next }
                 },
@@ -4009,8 +3995,7 @@ machine lower_let_array(
                 ir.place_inner_arr_len[pid] = in_len;
                 ir.place_inner_elem_ty[pid] = in_ety;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let rhs: |lcor|::ExprResult = match pid > 0 {
             true -> lower_expr_top(src, prog, mono, prov, ts, expr_i, base, arr_ty, ir),
@@ -4362,8 +4347,7 @@ machine lower_let_array(
             true -> {
                 ir.place_inner_elem_ty[pid] = referent;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let after: u64 = match pid > 0 {
             true -> walk_lit(src, prog, mono, prov, ts, cur, pid, ety, arr_len, esz, 0, n_pos, base, ir),
@@ -4432,8 +4416,7 @@ machine lower_let_array(
                 ir.place_inner_arr_len[pid] = in_len;
                 ir.place_inner_elem_ty[pid] = in_ety;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let zii_ok: bool = pid > 0 && emit_arr_zii(src, prog, pid, arr_ty, sz_ty, ack, n_pos, ir);
         transition zii_ok {
@@ -4916,15 +4899,13 @@ machine lower_let_borrow(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match pid > 0 && pid < |psi|::MAX_PLACES && is_br_arr {
             true -> {
                 ir.borrowed_array_params[pid] = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let eb_rc: u16 = |psi|::strip_domains(prog, elem_ty);
         let rc_did: u64 = |lcor|::data_or_ls_decl_id(prog, eb_rc);
@@ -4933,8 +4914,7 @@ machine lower_let_borrow(
             true -> {
                 ir.place_recast_data_did[pid] = rdi_did;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match pid > 0 && pid < |psi|::MAX_PLACES && res.val_id > 0 && res.val_id < |psi|::MAX_VALS && (|psi|::is_accessor_type(elem_ty) || ir.val_is_accessor[res.val_id] != 0) {
             true -> {
@@ -4943,8 +4923,7 @@ machine lower_let_borrow(
                 ir.place_acc_field[pid] = ir.val_acc_field[res.val_id];
                 ir.place_acc_plan[pid] = ir.val_acc_plan[res.val_id];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let iid: u64 = match pid > 0 {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: pid, arg0: res.val_id, arg1: 0, imm: 0, src_tok: n_pos }, n_pos),
@@ -5203,8 +5182,7 @@ public machine lower_let(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
             },
-            false -> {
-            }
+            false -> {}
         };
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = |psi|::INST_ERASED;
@@ -6230,8 +6208,7 @@ public machine lower_let(
             true -> {
                 ir.inst_flags[store] = ir.inst_flags[store] | |psi|::INST_INDEXED_RETURN_STORE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let bty: u16 = |psi|::strip_domains(prog, ty);
         let did: u64 = match |psi|::is_data_type(bty) {
@@ -6373,8 +6350,7 @@ public machine lower_let(
             true -> {
                 ir.place_recast_data_did[pid] = rdi_did;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match pid > 0 && pid < |psi|::MAX_PLACES && val_id > 0 && val_id < |psi|::MAX_VALS && (atid > 0 || ir.val_is_accessor[val_id] != 0) {
             true -> {
@@ -6383,8 +6359,7 @@ public machine lower_let(
                 ir.place_acc_field[pid] = ir.val_acc_field[val_id];
                 ir.place_acc_plan[pid] = ir.val_acc_plan[val_id];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition pid > 0 {
             true -> emit_store(next_i, pid, val_id, eff_ty, n_pos, ir),

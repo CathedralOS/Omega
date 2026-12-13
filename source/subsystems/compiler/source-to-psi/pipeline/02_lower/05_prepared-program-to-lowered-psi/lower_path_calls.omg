@@ -1432,8 +1432,7 @@ machine lower_act_claim_call(
             true -> {
                 ir.val_elem_types[sl_v] = |psi|::TY_U8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition sl_v > 0 {
             true -> |lcor|::ExprResult {

@@ -92,8 +92,7 @@ public machine scan_one_paren_field(
             true -> {
                 prog.member_flags[mc_now] = mfl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> next_i,
@@ -1623,8 +1622,7 @@ public machine scan_const(
                                 prog.const_eval.dirty = 1;
                                 prog.const_eval.eval_flags[did] = |arena|::CONSTF_EVALUATED | |arena|::CONSTF_MATERIALIZABLE;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         result
                     },
@@ -2089,8 +2087,7 @@ public machine scan_one_param(
             true -> {
                 prog.param_flags[pc_now] = pfl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> end_i,
@@ -4276,8 +4273,7 @@ machine tarjan_record_popped(
             true -> {
                 prog.term.scc_size[sid_u] = (ssz + 1) as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine push_topo(
@@ -4292,8 +4288,7 @@ machine tarjan_record_popped(
                 prog.term.topo_order[tc] = w as u16;
                 prog.term.topo_count = (tc + 1) as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -4324,17 +4319,14 @@ public machine tarjan_pop_scc(
                 let sid_u: u64 = sid as u64;
                 match w > 0 && w < |arena|::MAX_DECLS && sid_u > 0 && sid_u < |arena|::MAX_DECLS {
                     true -> tarjan_record_popped(prog, sc, w, sid, sid_u),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition w == root_u {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> walk_pop(prog, sc, root_u, sid, steps + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -5285,8 +5277,7 @@ public machine resolve_stream_const_expr(
     let did: u64 = prog.decl_count;
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> check_d(src, ts, prog, sidx, did),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine check_d(
@@ -5304,8 +5295,7 @@ public machine resolve_stream_const_expr(
         transition d.kind == |arena|::DECL_CONST && (prog.const_eval.eval_flags[did] & |arena|::CONSTF_EVALUATED) == 0 && d.const_val == 0 && el > 0
                 && es <= src.length && el <= src.length - es {
             true -> eval_it(src, ts, prog, sidx, did, es, es + el),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -5336,12 +5326,10 @@ public machine resolve_stream_const_expr(
                                 prog.decls[did].alias_type_start = 0;
                                 prog.decls[did].alias_type_len = 0;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |lex|::reset_tokens(ts);
             },

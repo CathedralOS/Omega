@@ -1884,12 +1884,10 @@ machine resolve_file_qualifier(
                 true -> {
                     tokens[end - 2].kind = TOK_IDENT;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1952,8 +1950,7 @@ machine scan(
                             true -> {
                                 tokens[count].kind = TOK_IDENT;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         tokens[next].kind = st.kind;
                         tokens[next].start = st.start;
@@ -1962,8 +1959,7 @@ machine scan(
                             true -> {
                                 resolve_file_qualifier(src, tokens, next);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         next_tok(src, end_pos, tokens, next)
                     },

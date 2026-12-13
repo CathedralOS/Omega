@@ -445,8 +445,7 @@ public machine check_native_upgrade_mut_inst(
             true -> {
                 cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_loan_id[dst] = clid;
         cs.val_lo[dst] = 0;
@@ -1491,12 +1490,10 @@ public machine check_recast_inst(
                     true -> {
                         cs.loan_field_written[lid as u64] = 3;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         // Recasts keep the incoming extent. Index bounds alone do not establish a root-relative byte range.
         match lid > 0 && lid < 32 {
@@ -1504,8 +1501,7 @@ public machine check_recast_inst(
                 cs.val_recast_lo[dst] = cs.loan_byte_lo[lid as u64];
                 cs.val_recast_hi[dst] = cs.loan_byte_hi[lid as u64];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 0 }, cs)
     }
@@ -1644,8 +1640,7 @@ public machine check_byte_view_inst(
                     true -> {
                         cs.slice_len_val[hdr_pid] = dst;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: view_lo }, |cint|::SmInt { neg: 0, mag: view_hi }, cs)
             }
@@ -2034,8 +2029,7 @@ public machine check_float_bin_inst(
             true -> {
                 cs.derived_crashes = cs.derived_crashes | |arena|::CRASH_TRAP;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_lo[dst] = 0;
         cs.val_hi[dst] = 0;
@@ -2687,8 +2681,7 @@ public machine check_fcvt_inst(
                     true -> {
                         cs.val_alias[dst] = pv as u16;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ok_b
             }
@@ -2913,17 +2906,13 @@ public machine update_byte_inputs(
 {
     transition {
         ins.op == |psi|::OP_ASSUME && idx > 1 && (ir.inst_flags[idx] & |psi|::INST_FIELD_ASSUMPTION) == 0 -> remember(prog, ir, ins.arg0, idx - 1, cs),
-        cs.ascii_inputs == 0 && cs.nonul_inputs == 0 -> {
-        },
+        cs.ascii_inputs == 0 && cs.nonul_inputs == 0 -> {},
         ins.op == |psi|::OP_INDEX_WRITE && ins.imm == 0 && ins.type_id == |psi|::TY_U8 && ins.dst > 0 && ins.dst < 64 && ir.borrowed_array_params[ins.dst] ->
             write_byte(ins, cs),
         // An ordinary non-asm call with only read-only arguments has no route to mutate an exclusively lent input.
-        |cint|::read_only_call(prog, ir, cs, ins) -> {
-        },
-        ins.op == |psi|::OP_STORE && ins.dst < |psi|::MAX_PLACES && ir.places[ins.dst].kind == |psi|::PLACE_LOCAL -> {
-        },
-        ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_NOP || |psi|::observed_place_unchanged(ir, idx, idx + 1) -> {
-        },
+        |cint|::read_only_call(prog, ir, cs, ins) -> {},
+        ins.op == |psi|::OP_STORE && ins.dst < |psi|::MAX_PLACES && ir.places[ins.dst].kind == |psi|::PLACE_LOCAL -> {},
+        ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_NOP || |psi|::observed_place_unchanged(ir, idx, idx + 1) -> {},
         _ -> {
             cs.ascii_inputs = 0;
             cs.nonul_inputs = 0;
@@ -2965,15 +2954,13 @@ public machine update_byte_inputs(
             true -> {
                 cs.ascii_inputs = cs.ascii_inputs & (~bit);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match !(known && v < |psi|::MAX_VALS && cs.val_lo[v] > 0) {
             true -> {
                 cs.nonul_inputs = cs.nonul_inputs & (~bit);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }

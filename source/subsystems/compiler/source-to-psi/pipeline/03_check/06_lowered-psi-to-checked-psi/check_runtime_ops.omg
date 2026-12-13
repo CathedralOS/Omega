@@ -356,8 +356,7 @@ public machine check_call_indirect_inst(
                     true -> {
                         |ccal|::release_call_loans(prog, ir, idx, 0, ins.arg1, argc, 0, cs);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 finish_ci(prog, ins, req_reach, req_crash, req_susp, req_blk, req_must, c_term, cs)
             }
@@ -439,8 +438,7 @@ public machine check_call_indirect_inst(
             true -> {
                 cs.term_called_nonterm = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
             true ->
@@ -741,8 +739,7 @@ public machine publish_write_frame(
             let preserves_tags: bool = cs.param_write_mask != 0 && preserves_argument_tags(prog, ir, 1);
             write_wf(prog, did, cs.param_write_mask, preserves_tags)
         },
-        _ -> {
-        }
+        _ -> {}
     };
     machine write_wf(
         prog: @mutable |pops|::ProgramArena,
@@ -915,8 +912,7 @@ public machine check_m17_park(
                 cs.val_hi_neg[dst] = 0;
                 cs.val_known[dst] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -966,8 +962,7 @@ public machine check_m17_task_start(
     ) -> bool {
         match dst > 0 && dst <= ir.place_count && dst < 128 {
             true -> set_t(dst, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1029,8 +1024,7 @@ public machine check_m17_task_control(
                 cs.val_hi[dst] = 18446744073709551615;
                 cs.val_known[dst] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1090,8 +1084,7 @@ public machine check_m17_act_op(
                 cs.val_hi[dst] = 18446744073709551615;
                 cs.val_known[dst] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1172,8 +1165,7 @@ public machine check_m17_act_claim(
             true -> {
                 cs.aux.act_claim_wcsu = new_sum as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1304,8 +1296,7 @@ public machine check_m17_run_op(
                 cs.val_hi[dst] = 18446744073709551615;
                 cs.val_known[dst] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1503,8 +1494,7 @@ public machine check_m17_dma_loan(
                 cs.val_hi[dst] = next;
                 cs.val_known[dst] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1960,8 +1950,7 @@ public machine check_m17_read_line(
             true -> {
                 cs.aux.place_write_ver[p] = cs.aux.place_write_ver[p] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match dst > 0 && dst < |psi|::MAX_VALS {
             true -> {
@@ -1969,8 +1958,7 @@ public machine check_m17_read_line(
                 cs.val_hi[dst] = 4;
                 cs.val_known[dst] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -2107,15 +2095,13 @@ public machine check_m17_crit_sec(
                 true -> {
                     cs.aux.crit_sec_depth = cs.aux.crit_sec_depth + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match aff != 0 {
                 true -> {
                     cs.aux.crit_sec_affinity = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
         _ -> {
@@ -2123,15 +2109,13 @@ public machine check_m17_crit_sec(
                 true -> {
                     cs.aux.crit_sec_depth = cs.aux.crit_sec_depth - 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match aff != 0 {
                 true -> {
                     cs.aux.crit_sec_affinity = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -2180,15 +2164,13 @@ public machine check_m18_asm_inst(
                 true -> {
                     cs.asm_mxcsr_dirty = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (ins.imm & 2) != 0 {
                 true -> {
                     cs.asm_mxcsr_dirty = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -2371,8 +2353,7 @@ public machine check_m18_foreign_call(
                         cs.val_lo[ins.dst] = 0;
                         cs.val_hi[ins.dst] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             }
@@ -2540,8 +2521,7 @@ public machine check_m18_ptr_marshal(
                     cs.val_lo[ins.dst] = 0;
                     cs.val_hi[ins.dst] = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },

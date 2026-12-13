@@ -1636,8 +1636,7 @@ public machine check_io_inst(
                             |crel|::invalidate_elem_cache_place(root, cs);
                             |cown|::invalidate_place_keys(ir, root, cs);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     true
                 },

@@ -4515,8 +4515,7 @@ public machine bind_read_place(
                 tighten_val_pair(ir, vid, source, cs);
                 resolve_slot(ir, source, place, 0, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine resolve_deref_read_slot(

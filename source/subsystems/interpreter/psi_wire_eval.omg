@@ -2307,8 +2307,7 @@ public machine reserve_frame(
                     let end: u64 = st.frame_mem_end[f] as u64;
                     clear_frame_bytes(st, mem_base, end);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             allocated
         },
@@ -2327,8 +2326,7 @@ public machine reserve_frame(
                 st.mem[pos] = 0;
                 clear_frame_bytes(st, pos + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine alloc_places(
