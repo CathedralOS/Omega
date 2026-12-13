@@ -5,94 +5,86 @@
 //! delete all `must_unmask` edges and all proved strictly-consumed wake-claim
 //! self-edges, then require the remaining reachable masked subgraph to be a DAG.
 
-/// A single reachable CFG edge classified for masked-cycle checking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use super::predicates::ValuePredicate;
+use crate::storage::synchronization::lock_order::{ConflictCheck, LockResource};
+use std::ops::Range;
+
+/// The source block owns a range in the feasible successor table.
+#[derive(Default)]
 pub(in crate::storage::synchronization) struct MaskedCfgEdge {
-    pub from: usize,
-    pub to: usize,
-    /// `true` iff every execution along this edge definitely unmasks interrupts
-    /// (`sti` or a `definitely_enables_interrupts` callee without a trailing
-    /// `cli`).
+    pub target: Option<usize>,
     pub must_unmask: bool,
-    /// `true` iff this edge is guarded by a strictly consumed wake claim (e.g.
-    /// `fetch_and(0)` clearing the wake cell so the edge cannot fire twice
-    /// without an unmasking interrupt handler re-arming the cell) and the
-    /// machine never writes a non-zero value to that cell.
-    pub consumed_wake_edge: bool,
+    /// Index of a wait predicate whose claim clears the wake cell. A
+    /// conflicting non-zero write can re-arm the cell within the machine.
+    pub consumed_wake: Option<usize>,
 }
 
-/// Returns `true` iff deleting all `must_unmask` edges and proved
-/// `consumed_wake_edge` edges leaves the reachable CFG acyclic.
+/// Walk each reachable row once. An active block retains its own continuation
+/// so a deep chain needs neither a recursive call nor a growing stack.
 pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
-    block_count: usize,
     reachable: &[bool],
-    edges: &[MaskedCfgEdge],
+    successor_ranges: &[Range<usize>],
+    successors: &[MaskedCfgEdge],
+    wait_predicates: &[(LockResource, ValuePredicate)],
+    non_zero_writes: &[LockResource],
 ) -> bool {
-    if block_count == 0 || edges.is_empty() {
-        return true;
-    }
-    let mut offsets = vec![0usize; block_count + 1];
-    let mut edge_total = 0usize;
-    for edge in edges {
-        if edge.from >= block_count || edge.to >= block_count {
-            continue;
-        }
-        if !reachable[edge.from] || !reachable[edge.to] {
-            continue;
-        }
-        if edge.must_unmask || edge.consumed_wake_edge {
-            continue;
-        }
-        offsets[edge.from + 1] += 1;
-        edge_total += 1;
-    }
-    if edge_total == 0 {
-        return true;
-    }
-    for i in 0..block_count {
-        offsets[i + 1] += offsets[i];
-    }
-    let mut cursor = offsets[..block_count].to_vec();
-    let mut targets = vec![0usize; edge_total];
-    for edge in edges {
-        if edge.from >= block_count || edge.to >= block_count {
-            continue;
-        }
-        if !reachable[edge.from] || !reachable[edge.to] {
-            continue;
-        }
-        if edge.must_unmask || edge.consumed_wake_edge {
-            continue;
-        }
-        targets[cursor[edge.from]] = edge.to;
-        cursor[edge.from] += 1;
+    #[derive(Clone, Copy)]
+    enum Visit {
+        Unseen,
+        Active { parent: usize, next_edge: usize },
+        Complete,
     }
 
-    // Standard 3-color iterative DFS: 0 = unvisited, 1 = on stack, 2 = done.
-    let mut color = vec![0u8; block_count];
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    for start in 0..block_count {
-        if !reachable[start] || color[start] != 0 {
+    let mut inline = [Visit::Unseen; 64];
+    let mut large;
+    let visits = if reachable.len() <= inline.len() {
+        &mut inline[..reachable.len()]
+    } else {
+        large = vec![Visit::Unseen; reachable.len()];
+        &mut large[..]
+    };
+    for root in 0..reachable.len() {
+        if !reachable[root] || !matches!(visits[root], Visit::Unseen) {
             continue;
         }
-        color[start] = 1;
-        stack.push((start, offsets[start]));
-        while let Some((node, next_idx)) = stack.last_mut() {
-            let u = *node;
-            if *next_idx < offsets[u + 1] {
-                let v = targets[*next_idx];
-                *next_idx += 1;
-                match color[v] {
-                    0 => {
-                        color[v] = 1;
-                        stack.push((v, offsets[v]));
-                    }
-                    1 => return false,
-                    _ => {}
+        // Finishing the root resumes at its own completed slot.
+        let mut source = root;
+        visits[root] = Visit::Active {
+            parent: root,
+            next_edge: successor_ranges[root].start,
+        };
+        while let Visit::Active { parent, next_edge } = &mut visits[source] {
+            if *next_edge == successor_ranges[source].end {
+                let finished = source;
+                source = *parent;
+                visits[finished] = Visit::Complete;
+                continue;
+            }
+            let edge = &successors[*next_edge];
+            *next_edge += 1;
+            let Some(target) = edge.target else { continue };
+            if edge.must_unmask || reachable.get(target) != Some(&true) {
+                continue;
+            }
+            if let Some(predicate_index) = edge.consumed_wake {
+                let (subject, _) = &wait_predicates[predicate_index];
+                if !non_zero_writes
+                    .iter()
+                    .any(|written| written.conflicts_with(subject))
+                {
+                    continue;
                 }
-            } else {
-                color[u] = 2;
-                stack.pop();
+            }
+            match visits[target] {
+                Visit::Complete => continue,
+                Visit::Active { .. } => return false,
+                Visit::Unseen => {
+                    visits[target] = Visit::Active {
+                        parent: source,
+                        next_edge: successor_ranges[target].start,
+                    };
+                    source = target;
+                }
             }
         }
     }
@@ -103,185 +95,140 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
 mod tests {
     use super::*;
 
+    fn masked(target: usize) -> MaskedCfgEdge {
+        MaskedCfgEdge {
+            target: Some(target),
+            ..Default::default()
+        }
+    }
+
+    fn unmask(target: usize) -> MaskedCfgEdge {
+        MaskedCfgEdge {
+            must_unmask: true,
+            ..masked(target)
+        }
+    }
+
+    fn acyclic(reachable: &[bool], ranges: &[Range<usize>], edges: &[MaskedCfgEdge]) -> bool {
+        masked_subgraph_is_acyclic(reachable, ranges, edges, &[], &[])
+    }
+
     #[test]
     fn valid_interrupt_wait_loop_with_consumed_claim_self_edge_is_acyclic() {
-        // 0: entry -> 1: wait
-        // 1: wait -> 2: sleep (Idle)
-        // 1: wait -> 1: wait (Claimed, consumed wake self-edge)
-        // 2: sleep -> 1: wait (must_unmask: sti; hlt)
-        let reachable = [true, true, true];
+        // The claim clears the cell. Only the idle path unmasks interrupts.
         let edges = [
+            masked(1),
+            masked(2),
             MaskedCfgEdge {
-                from: 0,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
+                consumed_wake: Some(0),
+                ..masked(1)
             },
-            MaskedCfgEdge {
-                from: 1,
-                to: 2,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 1,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: true,
-            },
-            MaskedCfgEdge {
-                from: 2,
-                to: 1,
-                must_unmask: true,
-                consumed_wake_edge: false,
-            },
+            unmask(1),
         ];
-        assert!(masked_subgraph_is_acyclic(3, &reachable, &edges));
+        let predicates = [(LockResource::formal(0, vec![]), ValuePredicate::Ne(0))];
+        let check = |writes: &[LockResource]| {
+            masked_subgraph_is_acyclic(&[true; 3], &[0..1, 1..3, 3..4], &edges, &predicates, writes)
+        };
+        assert!(check(&[]));
+        assert!(check(&[LockResource::formal(1, vec![])]));
+        assert!(!check(&[LockResource::formal(0, vec![])]));
     }
 
     #[test]
     fn r11_02_masked_inner_sub_cycle_is_rejected() {
-        // 0: entry -> 1: wait
-        // 1: wait -> 2: choose
-        // 2: choose -> 3: sleep (must_unmask) -> 1: wait
-        // 2: choose -> 4: masked_spin (no sti) -> 1: wait
-        let reachable = [true, true, true, true, true];
+        // The sleep path through 3 unmasks interrupts. The spin through 4 does not.
         let edges = [
-            MaskedCfgEdge {
-                from: 0,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 1,
-                to: 2,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 2,
-                to: 3,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 3,
-                to: 1,
-                must_unmask: true,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 2,
-                to: 4,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 4,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
+            masked(1),
+            masked(2),
+            masked(3),
+            masked(4),
+            unmask(1),
+            masked(1),
         ];
-        assert!(!masked_subgraph_is_acyclic(5, &reachable, &edges));
+        assert!(!acyclic(
+            &[true; 5],
+            &[0..1, 1..2, 2..4, 4..5, 5..6],
+            &edges
+        ));
     }
 
     #[test]
     fn unconsumed_masked_self_edge_is_rejected() {
-        let reachable = [true, true];
-        let edges = [
-            MaskedCfgEdge {
-                from: 0,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 1,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-        ];
-        assert!(!masked_subgraph_is_acyclic(2, &reachable, &edges));
+        assert!(!acyclic(&[true; 2], &[0..1, 1..2], &[masked(1), masked(1)]));
     }
 
     #[test]
     fn multi_hop_masked_cycle_inside_unmasked_scc_is_rejected() {
-        // 0 -> 1 -> 2 -> 3 -> 1 (3-hop masked cycle) alongside unmasked 1 -> 4 -> 1.
-        let reachable = [true, true, true, true, true];
         let edges = [
-            MaskedCfgEdge {
-                from: 0,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 1,
-                to: 2,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 2,
-                to: 3,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 3,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 1,
-                to: 4,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 4,
-                to: 1,
-                must_unmask: true,
-                consumed_wake_edge: false,
-            },
+            masked(1),
+            masked(2),
+            masked(4),
+            masked(3),
+            masked(1),
+            unmask(1),
         ];
-        assert!(!masked_subgraph_is_acyclic(5, &reachable, &edges));
+        assert!(!acyclic(
+            &[true; 5],
+            &[0..1, 1..3, 3..4, 4..5, 5..6],
+            &edges
+        ));
     }
 
     #[test]
     fn unreachable_masked_cycle_does_not_reject_acyclic_reachable_graph() {
-        // Nodes 2 <-> 3 form a masked cycle, but are unreachable from entry 0.
-        let reachable = [true, true, false, false];
-        let edges = [
-            MaskedCfgEdge {
-                from: 0,
-                to: 1,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 1,
-                to: 0,
-                must_unmask: true,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 2,
-                to: 3,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-            MaskedCfgEdge {
-                from: 3,
-                to: 2,
-                must_unmask: false,
-                consumed_wake_edge: false,
-            },
-        ];
-        assert!(masked_subgraph_is_acyclic(4, &reachable, &edges));
+        let edges = [masked(1), unmask(0), masked(3), masked(2)];
+        assert!(acyclic(
+            &[true, true, false, false],
+            &[0..1, 1..2, 2..3, 3..4],
+            &edges
+        ));
+    }
+
+    #[test]
+    fn three_block_graphs_agree_with_explicit_cycle_enumeration() {
+        for edge_mask in 0..512 {
+            let edges: Vec<_> = (0..9)
+                .map(|slot| {
+                    if edge_mask & (1 << slot) == 0 {
+                        unmask(slot % 3)
+                    } else {
+                        masked(slot % 3)
+                    }
+                })
+                .collect();
+            for reachable_mask in 0..8 {
+                let reachable = [0, 1, 2].map(|block| reachable_mask & (1 << block) != 0);
+                let linked = |source: usize, target: usize| {
+                    reachable[source]
+                        && reachable[target]
+                        && !edges[source * 3 + target].must_unmask
+                };
+                let cycle = (0..3).any(|source| {
+                    let next = (source + 1) % 3;
+                    linked(source, source) || (linked(source, next) && linked(next, source))
+                }) || (linked(0, 1) && linked(1, 2) && linked(2, 0))
+                    || (linked(0, 2) && linked(2, 1) && linked(1, 0));
+                assert_eq!(
+                    acyclic(&reachable, &[0..3, 3..6, 6..9], &edges),
+                    !cycle,
+                    "edge mask {edge_mask}, reachable mask {reachable_mask}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn masked_parallel_edge_survives_at_inline_boundary_and_on_deep_chains() {
+        for count in [64, 65, 16384] {
+            let reachable = vec![true; count];
+            let mut ranges: Vec<_> = (0..count).map(|source| source..source + 1).collect();
+            let mut edges: Vec<_> = (1..count).map(masked).collect();
+            edges.extend([unmask(0), masked(count), MaskedCfgEdge::default()]);
+            ranges[count - 1].end = edges.len();
+            assert!(acyclic(&reachable, &ranges, &edges));
+            edges.push(masked(0));
+            ranges[count - 1].end = edges.len();
+            assert!(!acyclic(&reachable, &ranges, &edges));
+        }
     }
 }

@@ -1,5 +1,5 @@
-// 1:1 Omega port of universal masked-subgraph acyclicity checking from
-// `psi/semantics/src/storage/synchronization/sync_model/masked_cycles.rs`.
+// Universal masked-subgraph acyclicity for the 64-block Omega graph.
+// Rust uses an iterative depth-first walk for arbitrary block counts.
 
 public const MAX_BLOCKS: u64 = 64u64;
 
@@ -11,17 +11,72 @@ public data MaskedCfgEdge [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         _ -> 0u64
     }
 }
 
-/// 1:1 port of `masked_cycles::masked_subgraph_is_acyclic`.
-/// Deletes all `must_unmask` and `consumed_wake_edge` edges and returns `true`
-/// iff the remaining reachable subgraph has no directed cycle.
+/// Remove sinks from the pending nodes of a lock or control-flow graph.
+/// Each nonempty round either removes a layer or leaves a cycle.
+public machine successor_masks_are_acyclic(
+    targets: @[u64],
+    count: u64,
+    pending: u64
+) -> bool
+    requires count <= MAX_BLOCKS && count <= targets.length
+{
+    rank_layers(targets, count, pending, count)
+
+    machine rank_layers(
+        targets: @[u64],
+        count: u64,
+        pending: u64,
+        remaining_layers: u64
+    ) -> bool
+        requires count <= targets.length
+        terminates by remaining_layers
+    {
+        transition {
+            pending == 0 || count == 0 -> true,
+            remaining_layers == 0 -> false,
+            _ -> {
+                let next: u64 = unresolved(targets, count, pending, 0);
+                transition next == pending {
+                    true -> false,
+                    _ -> rank_layers(targets, count, next, remaining_layers - 1)
+                }
+            }
+        }
+    }
+
+    machine unresolved(
+        targets: @[u64],
+        remaining: u64,
+        pending: u64,
+        accumulated: u64
+    ) -> u64
+        requires remaining <= targets.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            true -> {
+                let node: u64 = remaining - 1;
+                let blocked: u64 = match (targets[node] & pending) != 0 {
+                    true -> pending & bit_u64(node),
+                    _ -> 0
+                };
+                unresolved(targets, node, pending, accumulated | blocked)
+            },
+            _ -> accumulated
+        }
+    }
+}
+
+/// Keep reachable edges that neither unmask interrupts nor consume a wake
+/// claim. Parallel arms are filtered before combining their targets.
 public machine masked_subgraph_is_acyclic(
     block_count: u64,
     reachable_mask: u64,
@@ -30,180 +85,33 @@ public machine masked_subgraph_is_acyclic(
 ) -> bool
     requires block_count <= MAX_BLOCKS && edge_count <= edges.length
 {
-    mutable adj_masks: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    build_adj(block_count, reachable_mask, edges, edge_count, @mutable adj_masks[..], 0u64);
-    check_acyclic(block_count, reachable_mask, @adj_masks[..], 0u64)
+    mutable targets: [u64; 64] = zero_value::<[u64; 64]>();
+    collect_targets(block_count, reachable_mask, edges, edge_count, @mutable targets[..]);
+    successor_masks_are_acyclic(@targets[..], block_count, reachable_mask)
 
-    machine build_adj(
+    machine collect_targets(
         block_count: u64,
         reachable_mask: u64,
         edges: @[MaskedCfgEdge],
-        edge_count: u64,
-        adj_masks: @mutable [u64],
-        i: u64
+        remaining: u64,
+        targets: @mutable [u64]
     )
-        requires block_count <= MAX_BLOCKS && edge_count <= edges.length && adj_masks.length == MAX_BLOCKS && i <= edge_count
-        terminates by edge_count - i
+        requires block_count <= targets.length && remaining <= edges.length
+        terminates by remaining
     {
-        transition i < edge_count {
+        transition remaining > 0 {
             true -> {
-                let e: MaskedCfgEdge = edges[i];
-                let keep: bool = e.from < block_count && e.to < block_count && (reachable_mask & bit_u64(e.from)) != 0u64 && (reachable_mask & bit_u64(e.to)) != 0u64
-                    && !e.must_unmask && !e.consumed_wake_edge;
-                match keep {
+                let edge: MaskedCfgEdge = edges[remaining - 1];
+                match edge.from < block_count && edge.to < block_count && (reachable_mask & bit_u64(edge.from)) != 0 && (reachable_mask & bit_u64(edge.to)) != 0
+                        && !edge.must_unmask && !edge.consumed_wake_edge {
                     true -> {
-                        adj_masks[e.from] = adj_masks[e.from] | bit_u64(e.to);
+                        targets[edge.from] = targets[edge.from] | bit_u64(edge.to);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
-                build_adj(block_count, reachable_mask, edges, edge_count, adj_masks, i + 1u64)
+                collect_targets(block_count, reachable_mask, edges, remaining - 1, targets)
             },
-            _ -> {
-            }
-        }
-    }
-
-    machine reach_from(
-        adj_masks: @[u64],
-        block_count: u64,
-        start_mask: u64
-    ) -> u64
-        requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS
-    {
-        rounds(adj_masks, block_count, start_mask, 0u64)
-
-        machine expand(
-            adj_masks: @[u64],
-            block_count: u64,
-            visited: u64,
-            i: u64,
-            acc: u64
-        ) -> u64
-            requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS && i <= block_count
-            terminates by block_count - i
-        {
-            transition i < block_count {
-                true -> {
-                    let next_acc: u64 = match (visited & bit_u64(i)) != 0u64 {
-                        true -> acc | adj_masks[i],
-                        _ -> acc
-                    };
-                    expand(adj_masks, block_count, visited, i + 1u64, next_acc)
-                },
-                _ -> acc
-            }
-        }
-
-        machine rounds(
-            adj_masks: @[u64],
-            block_count: u64,
-            visited: u64,
-            iter: u64
-        ) -> u64
-            requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS && iter <= block_count
-            terminates by block_count - iter
-        {
-            transition iter < block_count {
-                true -> {
-                    let next: u64 = visited | expand(adj_masks, block_count, visited, 0u64, 0u64);
-                    match next == visited {
-                        true -> visited,
-                        _ -> rounds(adj_masks, block_count, next, iter + 1u64)
-                    }
-                },
-                _ -> visited
-            }
-        }
-    }
-
-    machine check_acyclic(
-        block_count: u64,
-        reachable_mask: u64,
-        adj_masks: @[u64],
-        b: u64
-    ) -> bool
-        requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS && b <= block_count
-        terminates by block_count - b
-    {
-        transition b < block_count {
-            true ->
-                match (reachable_mask & bit_u64(b)) == 0u64 {
-                    true -> check_acyclic(block_count, reachable_mask, adj_masks, b + 1u64),
-                    _ -> {
-                        let fwd: u64 = reach_from(adj_masks, block_count, adj_masks[b]);
-                        match (fwd & bit_u64(b)) != 0u64 {
-                            true -> false,
-                            _ -> check_acyclic(block_count, reachable_mask, adj_masks, b + 1u64)
-                        }
-                    }
-                },
-            _ -> true
+            _ -> {}
         }
     }
 }
