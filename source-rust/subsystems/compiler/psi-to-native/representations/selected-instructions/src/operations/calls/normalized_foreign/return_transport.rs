@@ -387,6 +387,7 @@ pub fn save_position(
     block: &SelectedBlock,
     record: &SelectedNormalizedForeignCall,
     call_position: usize,
+    load64_frame: Option<&register_model::RegisterInstructionConstraint>,
 ) -> Option<usize> {
     let operation = record.invocation_site.operation()?;
     let slot = LocalStorageSlotId::Boundary { operation };
@@ -413,7 +414,13 @@ pub fn save_position(
         .enumerate()
     {
         if !instruction.provenance.operations.contains(&operation)
-            && !private_transport(function, block, position + 1 + index, instruction)
+            && !private_transport(
+                function,
+                block,
+                position + 1 + index,
+                instruction,
+                load64_frame,
+            )
         {
             return None;
         }
@@ -426,6 +433,7 @@ fn private_transport(
     block: &SelectedBlock,
     position: usize,
     instruction: &SelectedInstruction,
+    load64_frame: Option<&register_model::RegisterInstructionConstraint>,
 ) -> bool {
     let provenance = &instruction.provenance;
     if !provenance.operations.is_empty()
@@ -460,10 +468,7 @@ fn private_transport(
                 })
         }
         SelectedInstructionKind::Store64 {
-            slot:
-                Local(LocalStorageSlotId::Spill {
-                    register: slot_register,
-                }),
+            slot: Local(slot @ LocalStorageSlotId::Spill { .. }),
             byte_offset: 0,
         } => {
             let [input, scratch] = instruction.operands.as_slice() else {
@@ -473,20 +478,10 @@ fn private_transport(
                 && input.access == RegisterOperandAccess::Use
                 && scratch.access == RegisterOperandAccess::Def
                 && instruction.implicit_defs.is_empty()
-                && function.local_storage_slots.iter().any(|home| {
-                    home.id
-                        == LocalStorageSlotId::Spill {
-                            register: slot_register,
-                        }
-                        && home.byte_size == 8
-                        && home.alignment == 8
-                })
+                && word_spill(function, slot)
         }
         SelectedInstructionKind::FrameAddress {
-            slot:
-                Local(LocalStorageSlotId::Spill {
-                    register: slot_register,
-                }),
+            slot: Local(slot @ LocalStorageSlotId::Spill { .. }),
             byte_offset: 0,
         } => {
             let [output] = instruction.operands.as_slice() else {
@@ -501,14 +496,58 @@ fn private_transport(
                             instruction: address_instruction, ..
                         } if address_instruction == instruction.id)
                     })
-                && function.local_storage_slots.iter().any(|home| {
-                    home.id
-                        == LocalStorageSlotId::Spill {
-                            register: slot_register,
-                        }
-                        && home.byte_size == 8
-                        && home.alignment == 8
-                })
+                && word_spill(function, slot)
+        }
+        SelectedInstructionKind::Load64Frame {
+            slot: Local(slot @ LocalStorageSlotId::Spill { register }),
+            byte_offset: 0,
+        } => {
+            let [output] = instruction.operands.as_slice() else {
+                return false;
+            };
+            let Some(row) = load64_frame else {
+                return false;
+            };
+            let [def] = row.operands.as_slice() else {
+                return false;
+            };
+            let (Some(victim), Some(reloaded)) = (
+                function.virtual_register(register),
+                function.virtual_register(output.virtual_register),
+            ) else {
+                return false;
+            };
+            // Frame loads can read the stack pointer and clobber flags.
+            // Only the target's exact direct-load row authorizes those effects.
+            provenance.values.is_empty()
+                && instruction.constraint == row.key
+                && instruction.implicit_uses == row.implicit_uses
+                && instruction.implicit_defs.is_empty()
+                && row.implicit_defs.is_empty()
+                && instruction.clobbers == row.clobbers
+                && def.operand == 0
+                && def.access == RegisterOperandAccess::Def
+                && def.fixed_view.is_none()
+                && def.tied_to.is_none()
+                && !def.early_clobber
+                && output.class == def.class
+                && output.operand == 0
+                && output.access == RegisterOperandAccess::Def
+                && output.fixed_view.is_none()
+                && output.tied_to.is_none()
+                && !output.early_clobber
+                && output.class == reloaded.class
+                && victim.id != reloaded.id
+                && victim.class == reloaded.class
+                && victim.scalar_type == reloaded.scalar_type
+                && victim.definition_site == reloaded.definition_site
+                && reloaded.origin.origin_instruction() == Some(instruction.id)
+                && restates_spill(victim.origin, reloaded.origin)
+                && !function
+                    .memory_accesses
+                    .iter()
+                    .any(|access| access.instruction == instruction.id)
+                && word_spill(function, slot)
         }
         SelectedInstructionKind::Load64 { byte_offset: 0 } => {
             let [address, output] = instruction.operands.as_slice() else {
@@ -543,8 +582,56 @@ fn private_transport(
                     block,
                     address_position,
                     &block.instructions[address_position],
+                    load64_frame,
                 )
         }
+        _ => false,
+    }
+}
+
+fn word_spill(function: &crate::SelectedFunctionContracts, slot: LocalStorageSlotId) -> bool {
+    function
+        .local_storage_slots
+        .iter()
+        .any(|home| home.id == slot && home.byte_size == 8 && home.alignment == 8)
+}
+
+// Direct reloads have no separate SpillAddress instruction. The selected
+// result must restate the value, place or scratch stored in this spill.
+fn restates_spill(victim: VirtualRegisterOrigin, reload: VirtualRegisterOrigin) -> bool {
+    use VirtualRegisterOrigin as Origin;
+    match (victim, reload) {
+        (
+            Origin::EntryParameter { source_value, .. }
+            | Origin::BlockParameter { source_value, .. }
+            | Origin::InstructionResult { source_value, .. },
+            Origin::InstructionResult {
+                source_value: value,
+                ..
+            },
+        ) => source_value == value,
+        (
+            Origin::StructuralObservation {
+                place, byte_offset, ..
+            }
+            | Origin::AbiTransport {
+                place, byte_offset, ..
+            },
+            Origin::StructuralObservation {
+                place: observed,
+                byte_offset: offset,
+                ..
+            },
+        ) => place == observed && byte_offset == offset,
+        (
+            Origin::StructuralParameter { place, .. },
+            Origin::StructuralObservation {
+                place: observed,
+                byte_offset: 0,
+                ..
+            },
+        ) => place == observed,
+        (Origin::InstructionScratch { .. }, Origin::InstructionScratch { operand: 0, .. }) => true,
         _ => false,
     }
 }

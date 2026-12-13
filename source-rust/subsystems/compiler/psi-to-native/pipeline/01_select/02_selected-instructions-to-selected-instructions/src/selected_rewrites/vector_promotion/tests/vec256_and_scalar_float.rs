@@ -937,6 +937,7 @@ fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_a
             &function.blocks[0],
             record,
             transport.call_position,
+            None,
         )
         .expect("return_transport::save_position must succeed after late VZeroUpper insertion");
     assert_eq!(save_position, 3);

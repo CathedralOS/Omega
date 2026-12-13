@@ -154,7 +154,7 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     assert!(record.call.binding.same_stack_contribution().is_none());
     let transport = resolve(&function, &block, &record).unwrap();
     assert_eq!(
-        save_position(&function, &block, &record, transport.call_position),
+        save_position(&function, &block, &record, transport.call_position, None),
         Some(0)
     );
     assert_eq!(transport.restore_position, Some(2));
@@ -163,6 +163,159 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     assert!(resolve(&function, &block, &record).is_none());
     block.instructions.pop();
     assert!(resolve(&function, &block, &record).is_none());
+}
+
+#[test]
+fn hosted_save_accepts_only_a_private_direct_spill_reload() {
+    let (mut function, mut block, record) = hosted_return();
+    let operation = record.invocation_site.operation().unwrap();
+    let victim = VirtualRegisterId(0);
+    let reload = VirtualRegisterId(1);
+    let slot = LocalStorageSlotId::Spill { register: victim };
+    let source_value = ValueId::new(17).unwrap();
+    let mut load = control_instruction(
+        4,
+        SelectedInstructionKind::Load64Frame {
+            slot: Local(slot),
+            byte_offset: 0,
+        },
+        operation,
+    );
+    load.provenance = Default::default();
+    let row = register_model::RegisterInstructionConstraint {
+        id: register_model::RegisterConstraintId(1),
+        key: RegisterConstraintKey::instruction(7),
+        operands: vec![register_model::RegisterOperandConstraint {
+            operand: 0,
+            access: RegisterOperandAccess::Def,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: vec![register_model::RegisterUnitId(4)],
+        implicit_defs: Vec::new(),
+        clobbers: vec![register_model::RegisterUnitId(5)],
+    };
+    load.constraint = row.key;
+    load.implicit_uses.clone_from(&row.implicit_uses);
+    load.clobbers.clone_from(&row.clobbers);
+    load.operands.push(SelectedOperand {
+        operand: 0,
+        virtual_register: reload,
+        access: RegisterOperandAccess::Def,
+        class: RegisterClassId(0),
+        fixed_view: None,
+        tied_to: None,
+        early_clobber: false,
+    });
+    let source = VirtualRegister {
+        id: victim,
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        class: RegisterClassId(0),
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value,
+            parameter_index: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let output = VirtualRegister {
+        id: reload,
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: load.id,
+            source_value,
+        },
+        ..source.clone()
+    };
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+    contracts.virtual_registers = vec![source, output];
+    contracts
+        .local_storage_slots
+        .push(crate::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 8,
+            alignment: 8,
+        });
+    block.instructions.insert(1, load.clone());
+    let position = |function: &SelectedFunction, block: &SelectedBlock| {
+        save_position(function, block, &record, 2, Some(&row))
+    };
+    assert_eq!(position(&function, &block), Some(0));
+    assert_eq!(save_position(&function, &block, &record, 2, None), None);
+    block.instructions[1]
+        .clobbers
+        .push(register_model::RegisterUnitId(6));
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
+    block.instructions[1].implicit_uses.clear();
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
+    block.instructions[1].constraint = RegisterConstraintKey::instruction(8);
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
+
+    for (slot, byte_offset) in [
+        (LocalStorageSlotId::Boundary { operation }, 0),
+        (slot, 1),
+        (LocalStorageSlotId::Spill { register: reload }, 0),
+    ] {
+        block.instructions[1].kind = SelectedInstructionKind::Load64Frame {
+            slot: Local(slot),
+            byte_offset,
+        };
+        assert_eq!(position(&function, &block), None);
+    }
+    block.instructions[1] = load.clone();
+    block.instructions[1]
+        .provenance
+        .operations
+        .push(OperationId::new(8).unwrap());
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
+    block.instructions[1].operands[0].access = RegisterOperandAccess::Use;
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load;
+    let origin = function.virtual_registers[1].origin;
+    std::sync::Arc::make_mut(&mut function.contracts).virtual_registers[1].origin =
+        VirtualRegisterOrigin::InstructionResult {
+            instruction: block.instructions[1].id,
+            source_value: ValueId::new(18).unwrap(),
+        };
+    assert_eq!(position(&function, &block), None);
+    std::sync::Arc::make_mut(&mut function.contracts).virtual_registers[1].origin = origin;
+    std::sync::Arc::make_mut(&mut function.contracts).local_storage_slots[1].byte_size = 4;
+    assert_eq!(position(&function, &block), None);
+}
+
+#[test]
+fn private_spills_preserve_structural_offsets_and_scratch_origins() {
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let observed = |byte_offset| VirtualRegisterOrigin::StructuralObservation {
+        instruction: SelectedInstructionId(9),
+        place,
+        byte_offset,
+    };
+    let parameter = VirtualRegisterOrigin::StructuralParameter {
+        place,
+        parameter_index: 0,
+    };
+    let transport = VirtualRegisterOrigin::AbiTransport {
+        instruction: SelectedInstructionId(6),
+        place,
+        byte_offset: 8,
+    };
+    assert!(restates_spill(parameter, observed(0)));
+    assert!(!restates_spill(parameter, observed(8)));
+    assert!(restates_spill(transport, observed(8)));
+    assert!(!restates_spill(transport, observed(0)));
+    let scratch = |operand| VirtualRegisterOrigin::InstructionScratch {
+        instruction: SelectedInstructionId(12),
+        operand,
+    };
+    assert!(restates_spill(scratch(1), scratch(0)));
+    assert!(!restates_spill(scratch(0), scratch(1)));
+    assert!(!restates_spill(parameter, scratch(0)));
 }
 
 #[test]

@@ -11,6 +11,7 @@ pub(super) fn derive(
     block: &SelectedBlock,
     frame: &FunctionTargetFrameLayout,
     record: &SelectedNormalizedForeignCall,
+    load64_frame: Option<&register_model::RegisterInstructionConstraint>,
     spans: &mut Vec<InstructionSpanObligation>,
 ) -> Result<ForeignFloatingControlPlan, &'static str> {
     let operation = record
@@ -32,6 +33,7 @@ pub(super) fn derive(
             block,
             record,
             call_position,
+            load64_frame,
         )
         .ok_or(
             "foreign control save envelope contains unrelated effects or invalid private transport",
