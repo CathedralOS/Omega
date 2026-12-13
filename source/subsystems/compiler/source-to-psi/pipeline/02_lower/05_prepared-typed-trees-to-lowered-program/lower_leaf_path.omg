@@ -3591,6 +3591,31 @@ public machine alloc_named_local_place(
     }
 }
 
+// Reads borrow their existing descriptor. Constructed views store a new one.
+public machine slice_place_from_val(
+    body: @|psi|::TerminalMachine,
+    value: u64
+) -> u64 {
+    slice_header(body, |psi|::defining_inst(body, value, |psi|::MAX_INSTS))
+}
+
+machine slice_header(
+    body: @|psi|::TerminalMachine,
+    definition: u64
+) -> u64 {
+    transition definition > 0 && definition <= body.inst_count && definition < |psi|::MAX_INSTS {
+        true -> {
+            let op: u8 = body.insts[definition].op;
+            match {
+                op == |psi|::OP_READ || op == |psi|::OP_MOVE -> body.insts[definition].arg0,
+                op == |psi|::OP_MAKE_SLICE || op == |psi|::OP_MAKE_SUBSLICE -> body.insts[definition].arg1,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine fixed_array_shape(
     element: u16,
     count: u64
@@ -3792,7 +3817,13 @@ public machine stamp_call_arg_expectations(
             true -> prog.params[fp + k],
             _ -> |ptab|::Param { .. }
         };
-        let mismatched_slice: bool = |psi|::strip_domains(prog, pti.type_id) == |psi|::TY_SLICE && subslice_argument_mismatch(ir, ir.call_args[slot], pti, ciid);
+        let mismatched_slice: bool = |psi|::strip_domains(prog, pti.type_id) == |psi|::TY_SLICE && slice_argument_mismatch(
+            prog,
+            ir,
+            ir.call_args[slot],
+            pti,
+            ciid
+        );
         let mismatched_array: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id)) && |psi|::strip_domains(prog, pti.elem_type) == |psi|::TY_ARRAY
             && fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp && !borrowed_array_matches(
             src,
@@ -3819,22 +3850,29 @@ public machine stamp_call_arg_expectations(
             _ -> walk(src, prog, mono, callee_id, ciid, first_ca, p_cnt, k + 1, ir)
         }
     }
-    // A subslice carries its actual element and access in the new header.
-    // Check the concrete parameter after specialization, on every call path.
-    machine subslice_argument_mismatch(
+    // Specialization has selected a concrete formal by the time we compare
+    // it with the actual descriptor. Shared calls can reborrow a mutable input.
+    machine slice_argument_mismatch(
+        program: @|pops|::ProgramArena,
         body: @|psi|::TerminalMachine,
         value: u64,
         parameter: |lcor|::ParamTypeInfo,
         before: u64
     ) -> bool {
         let definition: u64 = |psi|::defining_inst(body, value, before);
-        transition definition > 0 && definition < before && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_MAKE_SUBSLICE {
+        let header: u64 = slice_header(body, definition);
+        let range: bool = definition > 0 && definition < before && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_MAKE_SUBSLICE;
+        transition header > 0 && header <= body.place_count && header < |psi|::MAX_PLACES && |psi|::strip_domains(program, body.places[header].type_id) == |psi|::TY_SLICE {
             true -> {
-                let header: u64 = body.insts[definition].arg1;
-                !(header > 0 && header <= body.place_count && header < |psi|::MAX_PLACES && body.places[header].type_id == |psi|::TY_SLICE && parameter.elem_type != |psi|::TY_NONE
-                    && body.places[header].elem_type == parameter.elem_type && body.places[header].mutable_flag == parameter.is_mut)
+                let actual: u16 = body.places[header].elem_type;
+                let mode: u8 = body.places[header].mutable_flag;
+                match {
+                    range -> parameter.elem_type == |psi|::TY_NONE || actual != parameter.elem_type || mode != parameter.is_mut,
+                    parameter.is_mut != 0 && mode == 0 -> true,
+                    _ -> parameter.elem_type != |psi|::TY_NONE && actual != |psi|::TY_NONE && actual != parameter.elem_type
+                }
             },
-            _ -> false
+            _ -> range
         }
     }
 

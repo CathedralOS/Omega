@@ -5511,6 +5511,25 @@ machine check_fieldless_sum_equalities(
     }
 }
 
+machine check_slice_parameter_identity(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let same: @[u8] = "data Slot [copy] { value:u64; } machine consume(a:@[Slot])->u64{a.length} machine run(a:@[Slot])->u64{consume(a)}";
+    let other: @[u8] = "data Slot [copy] { value:u64; } data Other [copy] { value:u64; } machine consume(a:@[Slot])->u64{a.length} machine run(a:@[Other])->u64{consume(a)}";
+    let scalar: @[u8] = "machine consume(a:@[u8])->u64{a.length} machine run(a:@[u64])->u64{consume(a)}";
+    require_true(compile_and_check_mono(same, tokens, program, mono, ir, state));
+    require_true(!compile_and_check_mono(other, tokens, program, mono, ir, state) && ir.err_kind == |cst|::CHK_DOMAIN_MISMATCH);
+    require_true(!compile_and_check_mono(scalar, tokens, program, mono, ir, state) && ir.err_kind == |cst|::CHK_DOMAIN_MISMATCH);
+}
+
 machine check_projected_slice_ranges(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

@@ -890,7 +890,7 @@ public machine lower_byte_obs_word_call(
     };
     let sl: |lcor|::ExprResult = |lidx|::lower_slice_arg(src, prog, ts, arg_i, |psi|::TY_U8, is_store, base, ir);
     let spid: u64 = match sl.val_id > 0 && sl.type_id == |psi|::TY_SLICE {
-        true -> |cursor|::slice_place_from_val(ir, sl.val_id),
+        true -> |llfp|::slice_place_from_val(ir, sl.val_id),
         _ -> 0
     };
     let sp_ok: bool = spid > 0 && spid <= ir.place_count && spid < |psi|::MAX_PLACES && |psi|::strip_domains(prog, ir.places[spid].type_id) == |psi|::TY_SLICE
