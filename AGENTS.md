@@ -10,6 +10,8 @@ Canonical instructions for every coding agent in this repository. Agent-specific
 
 **Stop runaway runs.** Never wait while a build or test balloons in memory or hangs. Kill it, diagnose the cause, and iterate on a small reproducer before re-running large suites.
 
+**Never run recursive scans over build or worktree trees.** Never run `Get-ChildItem -Recurse`, `find`, or `rg --no-ignore` over `target/`, `.agents/worktree/`, or the repository root — those trees hold dozens of worktrees and gigabytes of build outputs and stall for minutes. Probe exact paths or single-level globs (`target/release/omega*`, `.agents/worktree/worker-*/target/release/omega*`), use `git ls-files` for tracked files, and set a short timeout / `NotificationTimeoutSeconds` (30–60 s) so stalled commands surface immediately.
+
 ## Repository map and authority
 
 Omega is a proof-checked systems language whose programs are data-oriented state machines:
@@ -83,6 +85,7 @@ Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (sh
 `mbx` (version pinned in `tools/mbx-version`) is mandatory for all Rust builds, Clippy checks, and tests; never fall back to direct `cargo build/test/clippy/run`. For first-time setup or Linux cloud baselines, see [wiki/development/testing.md](wiki/development/testing.md) (`bash tools/agent_setup.sh && mbx xtask doctor` on POSIX; `tools/xtask/bootstrap-mbx.sh` on Windows; `bash tools/cloud_baseline.sh <cmd>` in Linux cloud).
 - Never run `lldb` or `gdb` in headless shells on macOS (`debugserver` hangs silently waiting for TTY/authorization); inspect crashes with `otool -tV` / `objdump -d` and exit-code probes instead.
 - Always redirect `< /dev/null` and set a bounded timeout on test and benchmark commands so no background job can hang silently.
+- On Windows, if `mbx xtask ...` fails with `os error 5` (`Access is denied` removing `target\debug\xtask.exe`) because another running `xtask` holds the binary open, invoke the already-built `.\target\debug\xtask.exe <subcommand>` directly instead of retrying the relink.
 - **Batch edits before compiling or testing:** Apply all planned related edits across files before running a build or test pass rather than rebuilding after every small edit.
 - **Batch verification runs:** Group independent tests and pre-push checks instead of running single-edit build loops.
 - **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `mbx build --release -p omega` Rust builds.
