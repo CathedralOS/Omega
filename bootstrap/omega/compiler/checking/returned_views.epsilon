@@ -99,7 +99,7 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
         transition (self.place_types[expression] == expected) &&
             (self.place_indirect[expression] == 0) &&
             (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) &&
-            (self.place_roots[expression] >= 16384) && (self.place_roots[expression] < 32768) {
+            (self.place_roots[expression] >= 65536) && (self.place_roots[expression] < 81920) {
             true -> owned_move_available(floor)
             _ -> ordinary(floor)
         }
@@ -173,8 +173,8 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         transition self.place_indirect[base] { 1 -> incoming(self.place_roots[base]) _ -> return 0 }
     }
     machine incoming(input: i32) {
-        transition (input >= 16384) && (input < 32768) {
-            true -> local_origin(input, self.parser.local_data_statements[input - 16384])
+        transition (input >= 65536) && (input < 81920) {
+            true -> local_origin(input, self.parser.local_data_statements[input - 65536])
             _ -> formal(input)
         }
     }
@@ -189,7 +189,7 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
             OmegaViewOrigin::Image -> return 0
             OmegaViewOrigin::Input{slot} -> return input == slot
             OmegaViewOrigin::AnyIncoming -> return 1
-            OmegaViewOrigin::SharedIncoming -> return (input >= 0) && (input < 16384) && (self.parameter_types[input] / 100000 == 4)
+            OmegaViewOrigin::SharedIncoming -> return (input >= 0) && (input < 65536) && (self.parameter_types[input] / 100000 == 4)
         }
     }
 }

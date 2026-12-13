@@ -731,8 +731,8 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine left_place_kind(root: i32) {
-        transition (root >= 16384) && (root < 32768) && (self.place_fields[left] < 0) && (self.place_offsets[left] == 0) {
-            true -> left_local(root - 16384, self.parser.local_data_statements[root - 16384])
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[left] < 0) && (self.place_offsets[left] == 0) {
+            true -> left_local(root - 65536, self.parser.local_data_statements[root - 65536])
             _ -> left_place_bounds(root)
         }
     }
@@ -749,13 +749,13 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine left_local_place(slot: i32, init: i32, init_root: i32) {
-        transition (init_root >= 0) && (init_root < 16384) {
+        transition (init_root >= 0) && (init_root < 65536) {
             true -> resolve_right(init_root, self.place_offsets[init], self.place_fields[init], self.local_befores[slot])
             _ -> return 0
         }
     }
     machine left_place_bounds(root: i32) {
-        transition (root >= 0) && (root < 16384) &&
+        transition (root >= 0) && (root < 65536) &&
             (((self.place_fields[left] < 0) &&
               ((self.place_offsets[left] == 0) || (self.place_offsets[left] == 8)) &&
               ((left_off <= 0) || (self.place_offsets[left] == left_off))) ||
@@ -799,8 +799,8 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine right_place_kind(a: i32, a_off: i32, a_fld: i32, a_before: i32, root: i32) {
-        transition (root >= 16384) && (root < 32768) && (self.place_fields[right] < 0) && (self.place_offsets[right] == 0) {
-            true -> right_local(a, a_off, a_fld, a_before, root - 16384, self.parser.local_data_statements[root - 16384])
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[right] < 0) && (self.place_offsets[right] == 0) {
+            true -> right_local(a, a_off, a_fld, a_before, root - 65536, self.parser.local_data_statements[root - 65536])
             _ -> right_place_bounds(a, a_off, a_fld, a_before, root)
         }
     }
@@ -817,13 +817,13 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine right_local_place(a: i32, a_off: i32, a_fld: i32, a_before: i32, slot: i32, init: i32, init_root: i32) {
-        transition (init_root >= 0) && (init_root < 16384) {
+        transition (init_root >= 0) && (init_root < 65536) {
             true -> places(a, a_off, a_fld, a_before, init_root, self.place_offsets[init], self.place_fields[init], self.local_befores[slot])
             _ -> return 0
         }
     }
     machine right_place_bounds(a: i32, a_off: i32, a_fld: i32, a_before: i32, root: i32) {
-        transition (root >= 0) && (root < 16384) &&
+        transition (root >= 0) && (root < 65536) &&
             (((self.place_fields[right] < 0) &&
               ((self.place_offsets[right] == 0) || (self.place_offsets[right] == 8)) &&
               ((right_off <= 0) || (self.place_offsets[right] == right_off))) ||
@@ -833,7 +833,7 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine places(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32) {
-        transition (a >= 0) && (b >= 0) && (a < 16384) && (b < 16384) {
+        transition (a >= 0) && (b >= 0) && (a < 65536) && (b < 65536) {
             true -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, 0)
             _ -> return 0
         }
@@ -1034,8 +1034,8 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     machine try_pair(add_expr: i32, sub_expr: i32, retry: i32) {
         let a: i32 = self.immutable_value_source(add_expr);
         let b: i32 = self.immutable_value_source(sub_expr);
-        transition (omega_unsigned_width(self.cell_types[49152 + a]) > 0) &&
-            (omega_unsigned_width(self.cell_types[49152 + b]) > 0) {
+        transition (omega_unsigned_width(self.cell_types[98304 + a]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + b]) > 0) {
             true -> check_sub(add_expr, sub_expr, a, b, retry)
             _ -> fallback(retry)
         }

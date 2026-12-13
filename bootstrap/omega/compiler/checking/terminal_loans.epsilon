@@ -4,7 +4,7 @@
 data OmegaTerminalLoanUses {
     first_invocation: i32;
     unknown: [i32; 32768];
-    forwarded: [i32; 16384];
+    forwarded: [i32; 65536];
 }
 
 machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32) {
@@ -93,7 +93,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
         }
     }
     machine local(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32, place: i32) {
-        transition (self.place_roots[place] >= 16384) && (self.place_roots[place] < 32768) &&
+        transition (self.place_roots[place] >= 65536) && (self.place_roots[place] < 81920) &&
             (self.place_indirect[place] == 0) && (self.terminal_loans.unknown[row.target] == 0) && (self.terminal_loans.forwarded[slot] == 0) {
             true -> arguments(index, row, offset + 1)
             _ -> edge(index + 1)

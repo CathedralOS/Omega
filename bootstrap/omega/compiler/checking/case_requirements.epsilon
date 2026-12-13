@@ -246,8 +246,8 @@ machine OmegaScalarCompiler::check_case_subject(
         }
     }
     machine local() {
-        transition (self.place_types[subject] == kind) && (self.place_roots[subject] >= 16384) &&
-            (self.place_roots[subject] < 32768) && (self.place_fields[subject] < 0) {
+        transition (self.place_types[subject] == kind) && (self.place_roots[subject] >= 65536) &&
+            (self.place_roots[subject] < 81920) && (self.place_fields[subject] < 0) {
             true -> available()
             _ -> value()
         }
@@ -259,7 +259,7 @@ machine OmegaScalarCompiler::check_case_subject(
         self.value_states[subject] = state_index;
         self.value_befores[subject] = before;
         self.value_kinds[subject] = OmegaCheckedValueKind::Place;
-        return self.require_cell(source, state_index, 49152 + subject, kind);
+        return self.require_cell(source, state_index, 98304 + subject, kind);
     }
     machine value() { return self.check_value(source, owner, state_index, before, subject, kind); }
 }

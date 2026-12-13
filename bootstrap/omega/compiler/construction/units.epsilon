@@ -85,14 +85,15 @@ data OmegaConstructionDirectory {
     compact_parameters: i32;
     unit_root_parameters: i32;
     max_nested_parameters: i32;
-    parameter_rows: [i32; 16384];
-    parameter_states: [i32; 16384];
+    parameter_rows: [i32; 65536];
+    parameter_states: [i32; 65536];
     // Persistent array shapes by owner: 32768 field and payload rows, then
     // 16384 parameters, 8192 constants and 16384 state results.
     // The last 4096 rows intern plain scalar arrays used as elements.
     arrays: [OmegaConstructionArray; 77824];
     element_shape_count: i32;
     result_shape_count: i32;
+    parameter_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 16384];
     // A positive tag names an ordinary trait, a negative tag names a
     // boundary operation signature. Both count from one, zero means free.
@@ -687,7 +688,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
     machine finish(eligible: i32) {
         transition (eligible == 1) && (self.construction.total.machine_count > 0) &&
             (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) &&
-            (self.construction.total.root_parameters <= 16384 - self.construction.max_nested_parameters) {
+            (self.construction.total.root_parameters <= 65536 - self.construction.max_nested_parameters) {
             true -> install()
             _ -> streaming_incomplete()
         }

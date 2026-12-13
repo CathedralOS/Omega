@@ -1966,7 +1966,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
         _ -> check_depth(origin)
     }
     machine check_depth(origin: i32) {
-        transition (depth < 16) && (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) {
+        transition (depth < 16) && (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) {
             true -> kind(origin)
             _ -> return 0
         }

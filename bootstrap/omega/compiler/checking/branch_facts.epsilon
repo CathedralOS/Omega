@@ -38,7 +38,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             (self.stable_predicate(state, index) == 1);
     }
     machine path() {
-        transition self.cell_types[49152 + expression] == 1 {
+        transition self.cell_types[98304 + expression] == 1 {
             true -> return self.stable_boolean_initializer(state, expression) >= 0
             _ -> scalar()
         }
@@ -68,7 +68,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
 // is immutable. Equality of the stored Boolean alone cannot establish that.
 machine OmegaScalarCompiler::stable_boolean_initializer(@mutable self, state: i32, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
-    transition (origin != expression) && (self.cell_types[49152 + origin] == 1) &&
+    transition (origin != expression) && (self.cell_types[98304 + origin] == 1) &&
         (self.stable_predicate(state, origin) == 1) {
         true -> return origin
         _ -> return -1
@@ -134,7 +134,7 @@ machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, e
     }
     machine snapshot() {
         let origin: i32 = self.immutable_value_source(expression);
-        transition (origin != expression) && (self.cell_types[49152 + origin] == 1) {
+        transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
             true -> unfold(origin)
             _ -> return
         }
@@ -419,8 +419,8 @@ machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, r
         }
     }
     machine local() {
-        transition (root >= 16384) && (root < 32768) {
-            true -> return (self.cell_types[root] == kind) && (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+        transition (root >= 65536) && (root < 81920) {
+            true -> return (self.cell_types[root] == kind) && (self.parser.local_data_statements[root - 65536].is_mutable == 0)
             _ -> return 0
         }
     }
@@ -487,9 +487,9 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
         }
     }
     machine local(root: i32) {
-        transition (root >= 16384) && (root < 32768) {
+        transition (root >= 65536) && (root < 81920) {
             true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
-                (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+                (self.parser.local_data_statements[root - 65536].is_mutable == 0)
             _ -> return 0
         }
     }
@@ -636,9 +636,9 @@ machine OmegaScalarCompiler::immutable_record_field_cell(
         }
     }
     machine local() {
-        transition (root >= 16384) && (root < 32768) {
+        transition (root >= 65536) && (root < 81920) {
             true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
-                (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+                (self.parser.local_data_statements[root - 65536].is_mutable == 0)
             _ -> return 0
         }
     }
@@ -1114,8 +1114,8 @@ machine OmegaScalarCompiler::match_bound_eval(
     machine call_slice_len(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) &&
             ((self.immutable_slice_length_cell(state, slot, 8, -1) == 1) ||
-             ((slot >= 16384) && (slot < 32768) &&
-              (self.parser.local_data_statements[slot - 16384].is_mutable == 0) &&
+             ((slot >= 65536) && (slot < 81920) &&
+              (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
               (omega_slice_element(self.view_cell_type(slot)) > 0))) {
             true -> call_slice_scan(callee, slot, strict, crow, 0)
             _ -> return 0

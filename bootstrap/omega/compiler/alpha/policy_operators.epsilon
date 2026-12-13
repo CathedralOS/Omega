@@ -18,7 +18,7 @@ machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: 
     }
     machine shift() {
         let width: i32 = self.value_payloads[expression];
-        transition (self.emit_shift_residue(width, self.cell_types[49152 + row.right]) == 1) &&
+        transition (self.emit_shift_residue(width, self.cell_types[98304 + row.right]) == 1) &&
             (self.emit_word_helper(row.operator) == 1) { true -> narrow(width) _ -> return 0 }
     }
     machine result(opcode: i32) {

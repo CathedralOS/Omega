@@ -95,7 +95,7 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
 
 machine OmegaScalarCompiler::entry_field_pair_order(@mutable self, state: i32, before: i32,
     lroot: i32, loff: i32, lfield: i32, rroot: i32, roff: i32, rfield: i32, strict: i32) -> i32 {
-    transition (lroot >= 0) && (lroot < 16384) && (rroot >= 0) && (rroot < 16384) &&
+    transition (lroot >= 0) && (lroot < 65536) && (rroot >= 0) && (rroot < 65536) &&
         (self.preserve_entry_place(state, before, lroot, loff) == 1) &&
         (self.preserve_entry_place(state, before, rroot, roff) == 1) {
         true -> scan(0)
@@ -184,7 +184,7 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         }
     }
     machine preserved(need: i32, index: i32) {
-        transition (index < 16384) && (root < 16384) &&
+        transition (index < 65536) && (root < 65536) &&
             (self.preserve_entry_place(state, before, index, 0) == 1) &&
             (self.preserve_entry_place(state, before, root, offset) == 1) {
             true -> row(need, index, 0)
@@ -223,8 +223,8 @@ machine OmegaScalarCompiler::guard_scalar_field(@mutable self, value: i32, root:
         _ -> direct()
     }
     machine widened(inner: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[49152 + inner]);
-        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + value]) >= width) {
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[98304 + value]) >= width) {
             true -> return self.guard_scalar_field(inner, root, offset, field)
             _ -> return 0
         }
@@ -252,8 +252,8 @@ machine OmegaScalarCompiler::unsigned_place_read(@mutable self, expression: i32)
         }
     }
     machine cast(value: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
-        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) >= width) {
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= width) {
             true -> return self.unsigned_place_read(value)
             _ -> return -1
         }
@@ -311,14 +311,14 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
         }
     }
     machine parameter() {
-        transition (root >= 0) && (root < 16384) {
+        transition (root >= 0) && (root < 65536) {
             true -> carrier(self.parameter_types[root])
             _ -> local_slice()
         }
     }
     machine local_slice() {
-        transition (root >= 16384) && (root < 32768) &&
-            (self.parser.local_data_statements[root - 16384].is_mutable == 0) &&
+        transition (root >= 65536) && (root < 81920) &&
+            (self.parser.local_data_statements[root - 65536].is_mutable == 0) &&
             (omega_slice_element(self.cell_types[root]) > 0) {
             true -> slice_snapshot(self.immutable_value_source(value))
             _ -> return -1

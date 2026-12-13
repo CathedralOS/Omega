@@ -450,10 +450,17 @@ The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
 loaded. The root parameters across the request plus the largest nested
-parameter count in any one file must fit in 16,384 slots. Emitted code gives
+parameter count in any one file must fit in 65,536 slots. Emitted code gives
 different nested machines distinct argument storage so a call preserves the
 caller's values. Parameter ranges, source coordinates and declared effect
 bounds survive the release of the file.
+The [parameter directory control](../../../tests/bootstrap/independent/product_parameter_rows.epsilon)
+checks both ends of the split at capacity. An array parameter keeps a
+handle based on the resolved element and length, so two checks of a
+signature share one shape even when the slot is reused in a later file.
+The checker addresses locals from 65,536, staged arguments from 81,920
+and expression cells from 98,304. The emitter uses the same ranges.
+
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
