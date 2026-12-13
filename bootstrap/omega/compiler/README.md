@@ -665,6 +665,16 @@ narrowing and signed conversions remain outside this subset.
 [Address controls](../../../tests/fixtures/bootstrap/compiler_cases/address_values/cases.tsv)
 exercise these boundaries.
 
+For immutable `address` and `u64` parameters the entry checker retains
+`embed(base) + embed(length) <= address::Bound` as a mathematical bound.
+An exact endpoint of 2^64 fits the contract even though it cannot be stored
+in either parameter. For nonzero literal lengths the checker compares
+the base with 2^64 minus the length. It can also forward the same ordered
+pair of parameters, including through immutable copies. This proves the
+[geometry](../../../wiki/spec/resources/extents.md#qualified-geometry)
+alone. It cannot grant memory, admit a provider or establish a domain.
+[Extent checks](../../../tests/fixtures/bootstrap/compiler_cases/address_extents/cases.tsv)
+
 The emitted subset retains a nullary `u8` program entry. Free and nested
 machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,

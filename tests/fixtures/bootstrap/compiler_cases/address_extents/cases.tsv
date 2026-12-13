@@ -1,0 +1,37 @@
+small	exit	42
+zero	exit	42
+max	exit	42
+one-past	exit	42
+over	refuse	2	0	use_range(18446744073709551615u64 as address, 2u64)
+wide	exit	42
+wide-over	refuse	2	0	use_range(2u64 as address, 18446744073709551615u64)
+carry	exit	42
+carry-over	refuse	2	0	use_range(18446744069414584321u64 as address, 4294967296u64)
+cross	exit	42
+cross-over	refuse	2	0	use_range(18446744071562067969u64 as address, 2147483648u64)
+both	exit	42
+both-over	refuse	2	0	use_range(9223372036854775808u64 as address, 9223372036854775809u64)
+bad-type	refuse	2	0	<= address::Bound
+not-bound	refuse	2	0	<= address::Maximum
+strict	refuse	2	0	< address::Bound
+shadow	refuse	2	0	<= address::Bound
+omitted	refuse	2	0	<= address::Bound
+double	refuse	2	0	<= address::Bound
+forward	exit	42
+copy	exit	42
+miss	refuse	2	0	use_range(b, n)
+wrong	refuse	2	0	use_range(b, k)
+mut	refuse	2	0	use_range(b, m)
+swap	refuse	2	0	use_range(n as address, b as u64)
+extra	refuse	2	0	use_range(b, 18446744073709551615u64)
+execute	exit	42
+plain	exit	42
+plain-max	exit	42
+plain-past	refuse	2	0	use_range(18446744073709551615, 2)
+generic	refuse	2	0	<= address::Bound
+fake	refuse	2	0	<= address::Bound
+foreign	refuse	2	0	<= address::Bound
+spaced	exit	42
+endpoint	refuse	2	0	<= address::Bound + 1
+field	refuse	2	0	<= address::Bound
+wrong-call	refuse	2	0	<= address::Bound

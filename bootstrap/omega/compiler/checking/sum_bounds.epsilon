@@ -1,3 +1,115 @@
+// Mathematical embedding preserves an immutable scalar parameter. Neither
+// an ordinary call nor a projection establishes the identity of that slot.
+machine OmegaScalarCompiler::embedded_formal(@mutable self, source: @[u8], state: i32,
+    expression: i32, kind: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Call -> embed_call(self.parser.call_expressions[row.payload0])
+        _ -> return -1
+    }
+    machine embed_call(call: OmegaCallExpressionSyntax) {
+        transition (call.has_receiver == 0) && (call.name_member_count == 1) && (call.start == call.target.start) &&
+            (call.acknowledgements == 0) && (call.argument_count == 1) &&
+            (call.machine_argument_count == 0) && (self.span_equals(source, call.target.start, call.target.end, "embed") == 1) &&
+            (self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Machine) == -1) &&
+            (self.resolve_state(source, state, call.target.start, call.target.end) == -1) &&
+            (self.value_cell(source, state, 0, call.target.start, call.target.end) < 0) {
+            true -> suffix(call)
+            _ -> return -1
+        }
+    }
+    // A static application can retain the same final target name.
+    machine suffix(call: OmegaCallExpressionSyntax) {
+        self.parser.cursor = call.target.end;
+        transition self.parser.scan_significant_token(source[0..call.end]) {
+            OmegaParserScanResult::Token -> opening(call)
+            _ -> return -1
+        }
+    }
+    machine opening(call: OmegaCallExpressionSyntax) {
+        transition self.span_equals(source, self.parser.scan.token_start, self.parser.scan.token_end, "(") {
+            1 -> operand(self.parser.expressions[self.parser.call_arguments[call.first_argument]])
+            _ -> return -1
+        }
+    }
+    machine operand(item: OmegaExpressionSyntax) {
+        transition item.kind {
+            OmegaExpressionKind::Path -> path(item)
+            _ -> return -1
+        }
+    }
+    machine path(item: OmegaExpressionSyntax) {
+        transition (item.payload1 == 1) && (item.payload2 == 0) && (item.payload3 == 1) {
+            true -> parameter(self.slice_formal(source, state, 0, self.parser.members[item.payload0]))
+            _ -> return -1
+        }
+    }
+    machine parameter(slot: i32) {
+        transition (slot >= 0) && (self.parameter_types[slot] == kind) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
+            true -> return slot
+            _ -> return -1
+        }
+    }
+}
+
+// address::Bound is one beyond the last Alpha address. For a nonzero
+// length compare the base with (~length + 1) in two unsigned limbs.
+// This admits an endpoint of 2^64 without ever materializing it in u64.
+machine OmegaScalarCompiler::prove_address_extent(@mutable self, state: i32, base: i32, length: i32) -> i32 {
+    transition self.value_kinds[base] {
+        OmegaCheckedValueKind::Literal -> literal(base)
+        OmegaCheckedValueKind::WideLiteral -> literal(base)
+        OmegaCheckedValueKind::RepresentationCast -> literal(self.immutable_value_source(self.value_payloads[base]))
+        OmegaCheckedValueKind::Place -> count_place()
+        _ -> return 0
+    }
+    machine literal(value: i32) {
+        transition self.value_kinds[length] {
+            OmegaCheckedValueKind::Literal -> capacity(value, self.value_payloads[length], 0)
+            OmegaCheckedValueKind::WideLiteral -> capacity(value, self.value_payloads[length], self.wide_literal_highs[length])
+            _ -> return 0
+        }
+    }
+    machine capacity(value: i32, low: i32, high: i32) {
+        transition (low == 0) && (high == 0) {
+            true -> return 1
+            _ -> return self.literal_below_ceiling(value, omega_next_limb(low ^ -1), omega_next_high(low ^ -1, high ^ -1), 0)
+        }
+    }
+    machine count_place() {
+        transition self.value_kinds[length] {
+            OmegaCheckedValueKind::Place -> pair()
+            _ -> return 0
+        }
+    }
+    machine pair() {
+        transition (self.place_fields[base] < 0) && (self.place_offsets[base] == 0) && (self.place_indirect[base] == 0) &&
+            (self.place_fields[length] < 0) && (self.place_offsets[length] == 0) && (self.place_indirect[length] == 0) {
+            true -> entry(0)
+            _ -> return 0
+        }
+    }
+    machine entry(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> bound(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine bound(index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::AddressExtent -> same(index, row)
+            _ -> entry(index + 1)
+        }
+    }
+    machine same(index: i32, row: OmegaEntryBound) {
+        transition (self.place_roots[base] == row.root) && (self.place_roots[length] == row.right) {
+            true -> return 1
+            _ -> entry(index + 1)
+        }
+    }
+}
+
 // A bound on an Exact sum relates the mathematical values of both unsigned
 // operands. It is carried between files by formal parameter identity.
 machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], state: i32,
@@ -29,7 +141,34 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine add(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[operation.left].kind {
             OmegaExpressionKind::Path -> add_right(low, high, strict, operation)
+            OmegaExpressionKind::Call -> address_limit(high, strict, operation, self.parser.expressions[high])
             _ -> tree(low, high, strict)
+        }
+    }
+    machine address_limit(high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
+        transition limit.kind {
+            OmegaExpressionKind::Path -> address_path(strict, operation, limit)
+            _ -> unsupported()
+        }
+    }
+    machine address_path(strict: i32, operation: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
+        transition (strict == 0) && (limit.payload1 == 2) && (limit.payload2 == 0) && (limit.payload3 == 2) &&
+            (self.bound_total < 16384) {
+            true -> address_names(operation, self.parser.members[limit.payload0], self.parser.members[limit.payload0 + 1])
+            _ -> unsupported()
+        }
+    }
+    machine address_names(operation: OmegaBinaryExpressionSyntax, first: OmegaRelativeSpan, last: OmegaRelativeSpan) {
+        transition self.span_equals(source, first.start, last.end, "address::Bound") {
+            1 -> extent(self.embedded_formal(source, state, operation.left, omega_address_carrier()),
+                self.embedded_formal(source, state, operation.right, 64))
+            _ -> unsupported()
+        }
+    }
+    machine extent(base: i32, length: i32) {
+        transition (base >= 0) && (length >= 0) {
+            true -> save(base, 0, -1, length, 0, -1, 0, 0, OmegaEntryBoundKind::AddressExtent)
+            _ -> unsupported()
         }
     }
     machine add_right(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
@@ -389,7 +528,10 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine retain(left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, maximum: i32, cap_high: i32) {
-        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SumCeiling;
+        transition true { true -> save(left, loff, lfield, right, roff, rfield, maximum, cap_high, OmegaEntryBoundKind::SumCeiling) }
+    }
+    machine save(left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, maximum: i32, cap_high: i32, kind: OmegaEntryBoundKind) {
+        self.entry_bounds[self.bound_total].kind = kind;
         self.entry_bounds[self.bound_total].root = left;
         self.entry_bounds[self.bound_total].offset = loff;
         self.entry_bounds[self.bound_total].field = lfield;

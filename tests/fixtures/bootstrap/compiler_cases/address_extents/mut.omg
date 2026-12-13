@@ -1,0 +1,11 @@
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{
+    42
+}
+
+machine caller(b: address, n: u64) -> u8
+requires embed(b) + embed(n) <= address::Bound
+{ mutable m: u64 = n; m = 7; use_range(b, m) }
+
+machine main() -> u8 { 42 }
