@@ -108,15 +108,16 @@ pub(crate) fn find_conditional_cold_call_blocks(
     let mut latches: Vec<usize> = Vec::new();
     let mut backedges: Vec<(usize, usize)> = Vec::new();
     let mut pred_counts = vec![0usize; block_count];
-    let mut seen_succs: Vec<usize> = Vec::new();
+    let mut seen_stamp = vec![0u32; block_count];
+    let mut stamp = 0u32;
     for (src_idx, block) in body.blocks.iter().enumerate() {
-        seen_succs.clear();
+        stamp += 1;
         let mut is_latch = false;
         for succ in terminator_successors(&block.terminator) {
             if let Some(dst_idx) = body.block_index(succ.block)
-                && !seen_succs.contains(&dst_idx)
+                && seen_stamp[dst_idx] != stamp
             {
-                seen_succs.push(dst_idx);
+                seen_stamp[dst_idx] = stamp;
                 pred_counts[dst_idx] += 1;
                 if dominance.dominates(dst_idx, src_idx) {
                     backedges.push((dst_idx, src_idx));
@@ -143,12 +144,12 @@ pub(crate) fn find_conditional_cold_call_blocks(
     let mut pred_write = pred_offsets[..block_count].to_vec();
     let mut pred_sources = vec![0usize; total_preds];
     for (src_idx, block) in body.blocks.iter().enumerate() {
-        seen_succs.clear();
+        stamp += 1;
         for succ in terminator_successors(&block.terminator) {
             if let Some(dst_idx) = body.block_index(succ.block)
-                && !seen_succs.contains(&dst_idx)
+                && seen_stamp[dst_idx] != stamp
             {
-                seen_succs.push(dst_idx);
+                seen_stamp[dst_idx] = stamp;
                 let slot = pred_write[dst_idx];
                 pred_sources[slot] = src_idx;
                 pred_write[dst_idx] = slot + 1;
@@ -161,8 +162,6 @@ pub(crate) fn find_conditional_cold_call_blocks(
     }
 
     let mut in_natural_loop = vec![false; block_count];
-    let mut seen_stamp = vec![0u32; block_count];
-    let mut stamp = 0u32;
     let mut stack: Vec<usize> = Vec::new();
     let mut edge_cursor = 0usize;
     while edge_cursor < backedges.len() {
