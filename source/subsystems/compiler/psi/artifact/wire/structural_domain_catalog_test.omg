@@ -766,3 +766,219 @@ public machine test_domain_access_policy_and_observations()
         }
     }
 }
+
+public machine test_encode_structural_domain_minimal_roundtrip_and_refusals()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let reqs: [u64; 2] = [100u64, 102u64];
+    let routes: [|domain_catalog|::EstablishmentRouteWire; 2] = [
+        |domain_catalog|::EstablishmentRouteWire {
+            tag: |domain_catalog|::ROUTE_CHECKED_REQUIREMENT,
+            declaration_identity: 11u32,
+            target_identity: 12u32
+        },
+        |domain_catalog|::EstablishmentRouteWire {
+            tag: |domain_catalog|::ROUTE_EXACT_MACHINE,
+            declaration_identity: 13u32,
+            target_identity: 14u32
+        }
+    ];
+    let empty_reqs: @[u64] = @reqs[0u64..0u64];
+    let empty_routes: @[|domain_catalog|::EstablishmentRouteWire] = @routes[0u64..0u64];
+
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    // Domain 0: bare domain (39 bytes).
+    require_ok(|domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        10u64,
+        100u64,
+        false,
+        empty_reqs,
+        7u32,
+        200u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        false,
+        empty_routes
+    ));
+    require_true(writer.offset == 43u64);
+    // Domain 1: prerequisite-bearing domain with subject identity and byte predicate (59 bytes).
+    require_ok(|domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        20u64,
+        101u64,
+        true,
+        @reqs[..],
+        8u32,
+        200u64,
+        15u32,
+        |domain_catalog|::BYTE_PREDICATE_VALID_UTF8,
+        false,
+        empty_routes
+    ));
+    require_true(writer.offset == 102u64);
+    // Domain 2: empty required_memberships + 2 establishment routes (65 bytes).
+    require_ok(|domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        30u64,
+        102u64,
+        true,
+        empty_reqs,
+        9u32,
+        201u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NO_NUL,
+        true,
+        @routes[..]
+    ));
+    require_true(writer.offset == 167u64);
+
+    mutable rows: [|domain_catalog|::StructuralDomainRow; 3];
+    mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
+    let decoded: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        @buffer[0u64..167u64],
+        0u64,
+        @mutable rows[..],
+        @mutable scratch[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.domain_count == 3u64 && decoded.next == 167u64);
+    require_true(rows[0u64].start == 4u64 && rows[0u64].end == 43u64 && rows[0u64].id == 10u64 && rows[0u64].semantic_domain == 100u64);
+    require_true(!rows[0u64].has_required_memberships && rows[0u64].required_membership_count == 0u64 && !rows[0u64].complete_predicate_theory);
+    require_true(rows[0u64].identity == 7u32 && rows[0u64].carrier == 200u64 && rows[0u64].subject_identity == 0u32);
+    require_true(!rows[0u64].has_predicate && rows[0u64].byte_predicate_mask == |domain_catalog|::BYTE_PREDICATE_NONE);
+    require_true(!rows[0u64].has_content_projection && !rows[0u64].has_establishment_routes && rows[0u64].route_count == 0u64 && !rows[0u64].has_access_policy);
+
+    require_true(rows[1u64].start == 43u64 && rows[1u64].end == 102u64 && rows[1u64].id == 20u64 && rows[1u64].semantic_domain == 101u64);
+    require_true(rows[1u64].has_required_memberships && rows[1u64].required_membership_count == 2u64 && !rows[1u64].complete_predicate_theory);
+    require_true(rows[1u64].identity == 8u32 && rows[1u64].carrier == 200u64 && rows[1u64].subject_identity == 15u32);
+    require_true(rows[1u64].byte_predicate_mask == |domain_catalog|::BYTE_PREDICATE_VALID_UTF8 && !rows[1u64].has_establishment_routes);
+
+    require_true(rows[2u64].start == 102u64 && rows[2u64].end == 167u64 && rows[2u64].id == 30u64 && rows[2u64].semantic_domain == 102u64);
+    require_true(rows[2u64].has_required_memberships && rows[2u64].required_membership_count == 0u64 && !rows[2u64].complete_predicate_theory);
+    require_true(rows[2u64].identity == 9u32 && rows[2u64].carrier == 201u64 && rows[2u64].byte_predicate_mask == |domain_catalog|::BYTE_PREDICATE_NO_NUL);
+    require_true(rows[2u64].has_establishment_routes && rows[2u64].route_count == 2u64 && !rows[2u64].has_access_policy);
+
+    // Negative twins: zero IDs, invalid byte_predicate_mask, invalid route tag, short buffer.
+    let saved_offset: u64 = writer.offset;
+    let zero_id: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        0u64,
+        100u64,
+        false,
+        empty_reqs,
+        7u32,
+        200u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        false,
+        empty_routes
+    );
+    require_true(zero_id == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == saved_offset);
+
+    let zero_sem: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        10u64,
+        0u64,
+        false,
+        empty_reqs,
+        7u32,
+        200u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        false,
+        empty_routes
+    );
+    require_true(zero_sem == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == saved_offset);
+
+    let zero_carrier: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        10u64,
+        100u64,
+        false,
+        empty_reqs,
+        7u32,
+        0u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        false,
+        empty_routes
+    );
+    require_true(zero_carrier == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == saved_offset);
+
+    let bad_reqs: [u64; 2] = [100u64, 0u64];
+    let zero_prereq: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        10u64,
+        100u64,
+        true,
+        @bad_reqs[..],
+        7u32,
+        200u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        false,
+        empty_routes
+    );
+    require_true(zero_prereq == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == saved_offset);
+
+    let bad_mask: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        10u64,
+        100u64,
+        false,
+        empty_reqs,
+        7u32,
+        200u64,
+        0u32,
+        3u8,
+        false,
+        empty_routes
+    );
+    require_true(bad_mask == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == saved_offset);
+
+    let bad_routes: [|domain_catalog|::EstablishmentRouteWire; 1] = [|domain_catalog|::EstablishmentRouteWire { tag: 7u8, declaration_identity: 11u32, target_identity: 12u32 }];
+    let bad_route: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        10u64,
+        100u64,
+        false,
+        empty_reqs,
+        7u32,
+        200u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        true,
+        @bad_routes[..]
+    );
+    require_true(bad_route == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == saved_offset);
+
+    mutable short_buf: [u8; 20];
+    mutable short_writer: |wire|::WireWriter = |wire|::writer_new();
+    let short_status: u8 = |domain_catalog|::encode_structural_domain_minimal(
+        @mutable short_writer,
+        @mutable short_buf[..],
+        10u64,
+        100u64,
+        false,
+        empty_reqs,
+        7u32,
+        200u64,
+        0u32,
+        |domain_catalog|::BYTE_PREDICATE_NONE,
+        false,
+        empty_routes
+    );
+    require_true(short_status == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
+}

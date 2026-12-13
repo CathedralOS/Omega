@@ -9,9 +9,11 @@ use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/places.omg;
+use {psi_artifact_wire}/structural_domain_catalog.omg as sdomain;
 use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
 use inspection_records.omg as records;
+use module_inspection.omg as mi;
 use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
@@ -2367,4 +2369,444 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs.input.structural_types[2].target_type = 10u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_types[2].target_type = 2u64;
+}
+
+public machine test_canonical_publish_domains_and_services(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let unit: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() };
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: unit
+    };
+    bufs.input.machine_count = 1u64;
+
+    // Structural types: PrimU32 (id=1), RecordCarrier (id=2), RefToOpaque (id=3 -> referent 10).
+    let n_u32: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::PrimU32");
+    let n_rec: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::RecordCarrier");
+    let n_ref_ty: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::RefToOpaque");
+    let n_referent: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::OpaqueReferent");
+    let n_f_x: u64 = |canon|::push_name_bytes(@mutable bufs.input, "x");
+
+    let wire_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_f_x,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
+    };
+    bufs.input.structural_field_count = 1u64;
+
+    bufs.input.structural_referents[0] = |canon|::PublishedStructuralReferentSpec {
+        id: 10u64,
+        name_start: n_referent,
+        name_len: 19u64,
+        foreign_descriptor: true,
+        abstract_opaque: false
+    };
+    bufs.input.structural_referent_count = 1u64;
+
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: n_u32,
+        name_len: 12u64,
+        multiplicity: 1u8,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
+        first_field: 0u64,
+        field_count: 0u64,
+        first_case: 0u64,
+        case_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        has_target_access: false,
+        array_length: 0u64,
+        primitive_scalar: wire_u32
+    };
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: n_rec,
+        name_len: 18u64,
+        multiplicity: 1u8,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 1u64,
+        first_case: 0u64,
+        case_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        has_target_access: false,
+        array_length: 0u64,
+        primitive_scalar: wire_u32
+    };
+    bufs.input.structural_types[2] = |canon|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        name_start: n_ref_ty,
+        name_len: 16u64,
+        multiplicity: 2u8,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        shape_tag: |stype|::TAG_REFERENCE,
+        first_field: 0u64,
+        field_count: 0u64,
+        first_case: 0u64,
+        case_count: 0u64,
+        target_type: 10u64,
+        target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        array_length: 0u64,
+        primitive_scalar: wire_u32
+    };
+    bufs.input.structural_type_count = 3u64;
+
+    // Stage 5 structural_domains:
+    //   0: bare (id=1, sem=100, carrier=2, subject="pkg::RecordCarrier")
+    //   1: prerequisite-bearing (id=2, sem=101, carrier=2, prereqs=[100], BYTE_PREDICATE_VALID_UTF8)
+    //   2: routed (id=3, sem=102, carrier=1, BYTE_PREDICATE_NO_NUL, routes=[CheckedRequirement, ExactMachine])
+    let n_dom_base: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::DomBase");
+    let n_dom_derived: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::DomDerived");
+    let n_dom_routed: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::DomRouted");
+    let n_issuer_trait: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::IssuerTrait");
+    let n_issuer_req: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::IssuerTrait::check");
+    let n_issuer_mach: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::IssuerMachine");
+    let n_issuer_mint: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::IssuerMachine::mint");
+
+    bufs.input.domain_prereqs[0] = 100u64;
+    bufs.input.domain_prereq_count = 1u64;
+
+    bufs.input.domain_routes[0] = |canon|::PublishedStructuralDomainRoute {
+        tag: |sdomain|::ROUTE_CHECKED_REQUIREMENT,
+        decl_name_start: n_issuer_trait,
+        decl_name_len: 16u64,
+        target_name_start: n_issuer_req,
+        target_name_len: 23u64
+    };
+    bufs.input.domain_routes[1] = |canon|::PublishedStructuralDomainRoute {
+        tag: |sdomain|::ROUTE_EXACT_MACHINE,
+        decl_name_start: n_issuer_mach,
+        decl_name_len: 18u64,
+        target_name_start: n_issuer_mint,
+        target_name_len: 24u64
+    };
+    bufs.input.domain_route_count = 2u64;
+
+    bufs.input.structural_domains[0] = |canon|::PublishedStructuralDomainSpec {
+        id: 1u64,
+        semantic_domain: 100u64,
+        name_start: n_dom_base,
+        name_len: 12u64,
+        carrier: 2u64,
+        has_subject_identity: true,
+        subject_name_start: n_rec,
+        subject_name_len: 18u64,
+        has_required_memberships: false,
+        first_prereq: 0u64,
+        prereq_count: 0u64,
+        byte_predicate_mask: |sdomain|::BYTE_PREDICATE_NONE,
+        has_establishment_routes: false,
+        first_route: 0u64,
+        route_count: 0u64
+    };
+    bufs.input.structural_domains[1] = |canon|::PublishedStructuralDomainSpec {
+        id: 2u64,
+        semantic_domain: 101u64,
+        name_start: n_dom_derived,
+        name_len: 15u64,
+        carrier: 2u64,
+        has_subject_identity: false,
+        subject_name_start: 0u64,
+        subject_name_len: 0u64,
+        has_required_memberships: true,
+        first_prereq: 0u64,
+        prereq_count: 1u64,
+        byte_predicate_mask: |sdomain|::BYTE_PREDICATE_VALID_UTF8,
+        has_establishment_routes: false,
+        first_route: 0u64,
+        route_count: 0u64
+    };
+    bufs.input.structural_domains[2] = |canon|::PublishedStructuralDomainSpec {
+        id: 3u64,
+        semantic_domain: 102u64,
+        name_start: n_dom_routed,
+        name_len: 14u64,
+        carrier: 1u64,
+        has_subject_identity: false,
+        subject_name_start: 0u64,
+        subject_name_len: 0u64,
+        has_required_memberships: false,
+        first_prereq: 0u64,
+        prereq_count: 0u64,
+        byte_predicate_mask: |sdomain|::BYTE_PREDICATE_NO_NUL,
+        has_establishment_routes: true,
+        first_route: 0u64,
+        route_count: 2u64
+    };
+    bufs.input.structural_domain_count = 3u64;
+
+    // Stage 6 services (transitively closed chain 1 <- 2 <- 3) + root_service_reach.concrete = [1, 3].
+    let n_svc_root: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcRoot");
+    let n_svc_child: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcChild");
+    let n_svc_grand: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcGrandchild");
+
+    bufs.input.service_parents[0] = 1u64;
+    bufs.input.service_parents[1] = 1u64;
+    bufs.input.service_parents[2] = 2u64;
+    bufs.input.service_parent_count = 3u64;
+
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: n_svc_root,
+        name_len: 12u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec {
+        id: 2u64,
+        name_start: n_svc_child,
+        name_len: 13u64,
+        first_parent: 0u64,
+        parent_count: 1u64
+    };
+    bufs.input.services[2] = |canon|::PublishedServiceSpec {
+        id: 3u64,
+        name_start: n_svc_grand,
+        name_len: 18u64,
+        first_parent: 1u64,
+        parent_count: 2u64
+    };
+    bufs.input.service_count = 3u64;
+
+    bufs.input.root_service_reach_concrete[0] = 1u64;
+    bufs.input.root_service_reach_concrete[1] = 3u64;
+    bufs.input.root_service_reach_concrete_count = 2u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 8192u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK && decoded_env.slices.marker == 4u16 && decoded_env.slices.has_publication);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    // Verify full wire catalog decode via module_catalog::decode_semantic_module.
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(module.counts.structural_type_count == 3u64 && module.counts.structural_referent_count == 1u64 && module.counts.structural_domain_count == 3u64
+        && module.counts.qualification_change_count == 0u64 && module.counts.service_count == 3u64 && module.counts.service_parent_count == 3u64
+        && module.counts.concrete_reach_count == 2u64 && module.counts.reach_dependency_count == 0u64 && module.counts.native_layout_record_count == 1u64
+        && module.counts.machine_count == 1u64);
+
+    require_ok(tables.structural_domains[0].id == 1u64 && tables.structural_domains[0].semantic_domain == 100u64 && tables.structural_domains[0].carrier == 2u64
+        && tables.structural_domains[0].subject_identity != 0u32 && !tables.structural_domains[0].has_required_memberships && !tables.structural_domains[0].complete_predicate_theory
+        && tables.structural_domains[0].byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NONE && !tables.structural_domains[0].has_establishment_routes);
+    require_ok(tables.structural_domains[1].id == 2u64 && tables.structural_domains[1].semantic_domain == 101u64 && tables.structural_domains[1].carrier == 2u64
+        && tables.structural_domains[1].subject_identity == 0u32 && tables.structural_domains[1].has_required_memberships && tables.structural_domains[1].required_membership_count == 1u64
+        && !tables.structural_domains[1].complete_predicate_theory && tables.structural_domains[1].byte_predicate_mask == |sdomain|::BYTE_PREDICATE_VALID_UTF8);
+    require_ok(tables.structural_domains[2].id == 3u64 && tables.structural_domains[2].semantic_domain == 102u64 && tables.structural_domains[2].carrier == 1u64
+        && !tables.structural_domains[2].has_required_memberships && tables.structural_domains[2].byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NO_NUL
+        && tables.structural_domains[2].has_establishment_routes && tables.structural_domains[2].route_count == 2u64);
+
+    require_ok(tables.services[0].service_id == 1u64 && tables.services[0].parents_count == 0u64);
+    require_ok(tables.services[1].service_id == 2u64 && tables.services[1].parents_start == 0u64 && tables.services[1].parents_count == 1u64);
+    require_ok(tables.services[2].service_id == 3u64 && tables.services[2].parents_start == 1u64 && tables.services[2].parents_count == 2u64);
+    require_ok(tables.service_parents[0] == 1u64 && tables.service_parents[1] == 1u64 && tables.service_parents[2] == 2u64);
+    require_ok(tables.concrete_reach[0] == 1u64 && tables.concrete_reach[1] == 3u64);
+
+    // Verify full end-to-end admission through module_inspection::read (validates envelope,
+    // publication metadata, evidence seal, service parent DAG, root reach, and portable entry).
+    require_ok(
+        match |mi|::read(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.scratch.identity_slots[..],
+                @mutable bufs.scratch.pub_bytes[..],
+                @mutable bufs.scratch.metadata,
+                @mutable tables
+            ) {
+            |mi|::ModuleInspection::Module { summary } ->
+                summary.counts.structural_domain_count == 3u64 && summary.counts.service_count == 3u64 && summary.counts.service_parent_count == 3u64
+                    && summary.counts.concrete_reach_count == 2u64 && summary.counts.machine_count == 1u64,
+            _ -> false
+        }
+    );
+
+    // Scalar-only inspector cleanly refuses non-empty domain/service sections.
+    require_ok(
+        match |si|::read_with_arguments(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            ) {
+            |si|::Inspection::UnsupportedShape -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 1a: unknown carrier on structural domain refuses.
+    bufs.input.structural_domains[2].carrier = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    // Negative twin 1b: structural referent carrier (10) on structural domain refuses.
+    bufs.input.structural_domains[2].carrier = 10u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_domains[2].carrier = 1u64;
+
+    // Negative twin 2a: wrong-carrier required_memberships (102 has carrier 1, not carrier 2) refuses.
+    bufs.input.domain_prereqs[0] = 102u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    // Negative twin 2b: self-cyclic required_memberships (101 -> [101]) refuses.
+    bufs.input.domain_prereqs[0] = 101u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.domain_prereqs[0] = 100u64;
+    // Negative twin 2c: 2-cycle in required_memberships (100 -> [101], 101 -> [100]) refuses.
+    bufs.input.domain_prereqs[1] = 101u64;
+    bufs.input.domain_prereq_count = 2u64;
+    bufs.input.structural_domains[0].has_required_memberships = true;
+    bufs.input.structural_domains[0].first_prereq = 1u64;
+    bufs.input.structural_domains[0].prereq_count = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_domains[0].has_required_memberships = false;
+    bufs.input.structural_domains[0].first_prereq = 0u64;
+    bufs.input.structural_domains[0].prereq_count = 0u64;
+    bufs.input.domain_prereq_count = 1u64;
+
+    // Negative twin 3a: duplicate (carrier, semantic_domain) refuses.
+    bufs.input.structural_domains[1].has_required_memberships = false;
+    bufs.input.structural_domains[1].semantic_domain = 100u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_domains[1].semantic_domain = 101u64;
+    bufs.input.structural_domains[1].has_required_memberships = true;
+
+    // Negative twin 3b: duplicate domain name refuses.
+    bufs.input.structural_domains[1].name_start = n_dom_base;
+    bufs.input.structural_domains[1].name_len = 12u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_domains[1].name_start = n_dom_derived;
+    bufs.input.structural_domains[1].name_len = 15u64;
+
+    // Negative twin 4a: unordered establishment_routes (tag 5 before tag 4) refuses.
+    bufs.input.domain_routes[0].tag = |sdomain|::ROUTE_EXACT_MACHINE;
+    bufs.input.domain_routes[1].tag = |sdomain|::ROUTE_CHECKED_REQUIREMENT;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.domain_routes[0].tag = |sdomain|::ROUTE_CHECKED_REQUIREMENT;
+    bufs.input.domain_routes[1].tag = |sdomain|::ROUTE_EXACT_MACHINE;
+
+    // Negative twin 4b: duplicate establishment_routes refuses.
+    let saved_route_1: |canon|::PublishedStructuralDomainRoute = bufs.input.domain_routes[1];
+    bufs.input.domain_routes[1] = bufs.input.domain_routes[0];
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.domain_routes[1] = saved_route_1;
+
+    // Negative twin 4c: invalid route tag refuses.
+    bufs.input.domain_routes[0].tag = 7u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.domain_routes[0].tag = |sdomain|::ROUTE_CHECKED_REQUIREMENT;
+
+    // Negative twin 4d: empty route declaration identity refuses.
+    bufs.input.domain_routes[0].decl_name_len = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.domain_routes[0].decl_name_len = 16u64;
+
+    // Negative twin 4e: invalid byte_predicate_mask refuses.
+    bufs.input.structural_domains[2].byte_predicate_mask = 3u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_domains[2].byte_predicate_mask = |sdomain|::BYTE_PREDICATE_NO_NUL;
+
+    // Negative twin 5a: service self-parent refuses.
+    bufs.input.service_parents[0] = 2u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    // Negative twin 5b: unknown service parent refuses.
+    bufs.input.service_parents[0] = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.service_parents[0] = 1u64;
+
+    // Negative twin 5c: duplicate service name refuses.
+    bufs.input.services[1].name_start = n_svc_root;
+    bufs.input.services[1].name_len = 12u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.services[1].name_start = n_svc_child;
+    bufs.input.services[1].name_len = 13u64;
+
+    // Negative twin 6: service parent cycle (1 -> [2], 2 -> [1]) refuses.
+    bufs.input.service_parents[3] = 2u64;
+    bufs.input.service_parent_count = 4u64;
+    bufs.input.services[0].first_parent = 3u64;
+    bufs.input.services[0].parent_count = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.services[0].first_parent = 0u64;
+    bufs.input.services[0].parent_count = 0u64;
+    bufs.input.service_parent_count = 3u64;
+
+    // Negative twin 7: incomplete transitive service parent closure (3 -> [2] where 2 -> [1]) refuses.
+    bufs.input.services[2].first_parent = 2u64;
+    bufs.input.services[2].parent_count = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.services[2].first_parent = 1u64;
+    bufs.input.services[2].parent_count = 2u64;
+
+    // Negative twin 8a: root_service_reach referencing undeclared service ID refuses.
+    bufs.input.root_service_reach_concrete[1] = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    // Negative twin 8b: root_service_reach non-increasing order ([3, 1] and [1, 1]) refuses.
+    bufs.input.root_service_reach_concrete[0] = 3u64;
+    bufs.input.root_service_reach_concrete[1] = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.root_service_reach_concrete[0] = 1u64;
+    bufs.input.root_service_reach_concrete[1] = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.root_service_reach_concrete[1] = 3u64;
+
+    // Negative twin 8c: non-empty root_service_reach with CallableEntry::None refuses.
+    bufs.input.entry = |prefix|::CallableEntry::None;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+
+    // Restored fixture still publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
