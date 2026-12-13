@@ -227,6 +227,43 @@ fn extend_path<Field: Clone>(
     Some((formal, fields))
 }
 
+// Compare a projected write against the canonical output before allocating
+// its joined field list. Only the preceding path can cover a new entry.
+fn record_evaluated_write<Field: Ord + Clone>(
+    paths: &mut Vec<(u32, Vec<Field>)>,
+    formal: u32,
+    prefix: &[Field],
+    suffix: &[Field],
+) {
+    let fields = || prefix.iter().chain(suffix);
+    let position = paths.partition_point(|(owner, existing)| {
+        *owner < formal || (*owner == formal && existing.iter().cmp(fields()).is_le())
+    });
+    if let Some((owner, existing)) = paths[..position].last()
+        && *owner == formal
+        && fields().take(existing.len()).eq(existing)
+    {
+        return;
+    }
+
+    // Descendants form a contiguous run. A shorter write can reuse the
+    // first descendant's field buffer and release the rest of the run.
+    let descendants = paths[position..].partition_point(|(owner, existing)| {
+        *owner == formal
+            && existing.starts_with(prefix)
+            && existing[prefix.len()..].starts_with(suffix)
+    });
+    if descendants > 0 {
+        paths[position].1.truncate(prefix.len() + suffix.len());
+        paths.drain(position + 1..position + descendants);
+    } else {
+        let mut combined = Vec::with_capacity(prefix.len() + suffix.len());
+        combined.extend_from_slice(prefix);
+        combined.extend_from_slice(suffix);
+        paths.insert(position, (formal, combined));
+    }
+}
+
 /// Evaluate a write-frame dependency term by substituting each static callback
 /// binder's selected published write frame.
 pub fn evaluate_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
@@ -236,44 +273,37 @@ pub fn evaluate_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
     let Some(term) = dependency.as_ref() else {
         return Ok(None);
     };
-    let mut out = term.concrete.clone();
+    let mut paths = term.concrete.clone();
+    normalize_write_frame_paths(&mut paths);
     for projection in &term.parameters {
-        match projection {
-            WriteFrameBinderMapping::Invoked { binder } => {
-                if selected(*binder)?.is_none() {
-                    return Ok(None);
-                }
+        let Some(callee_paths) = selected(projection.binder())? else {
+            return Ok(None);
+        };
+        let WriteFrameBinderMapping::Formal {
+            callee_formal,
+            target,
+            ..
+        } = projection
+        else {
+            continue;
+        };
+        for (formal, suffix) in callee_paths {
+            if formal != callee_formal {
+                continue;
             }
-            WriteFrameBinderMapping::Formal {
-                binder,
-                callee_formal,
-                target,
-            } => {
-                let Some(callee_paths) = selected(*binder)? else {
-                    return Ok(None);
-                };
-                for (formal, suffix) in callee_paths {
-                    if *formal != *callee_formal {
-                        continue;
-                    }
-                    match target {
-                        WriteFrameTarget::Opaque => return Ok(None),
-                        WriteFrameTarget::Whole { formal, fields } => {
-                            out.push((*formal, fields.clone()));
-                        }
-                        WriteFrameTarget::Exact { formal, fields } => {
-                            let mut combined = Vec::with_capacity(fields.len() + suffix.len());
-                            combined.extend_from_slice(fields);
-                            combined.extend_from_slice(suffix);
-                            out.push((*formal, combined));
-                        }
-                    }
+            match target {
+                WriteFrameTarget::Opaque => return Ok(None),
+                WriteFrameTarget::Whole { formal, fields } => {
+                    record_evaluated_write(&mut paths, *formal, fields, &[]);
+                    break;
+                }
+                WriteFrameTarget::Exact { formal, fields } => {
+                    record_evaluated_write(&mut paths, *formal, fields, suffix);
                 }
             }
         }
     }
-    normalize_write_frame_paths(&mut out);
-    Ok(Some(out))
+    Ok(Some(paths))
 }
 
 fn compose_target<Field: Clone>(

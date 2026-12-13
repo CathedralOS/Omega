@@ -292,7 +292,7 @@ machine test_write_frame_evaluate_and_published_validation(
         @bufs.binder_start[..],
         @bufs.binder_end[..],
         @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..]
+        @mutable bufs.out_paths[..2u64]
     );
     require_true(!ev1.is_opaque && ev1.out_count == 2u64);
     require_true(bufs.out_paths[0u64].formal == 0u32 && bufs.out_paths[0u64].f0 == 1u32);
@@ -447,6 +447,135 @@ machine test_join_reclaims_covered_paths_before_inserting(
         1u64
     );
     require_true(mapping_full.is_opaque && mapping_full.concrete_count == 0u64 && mapping_full.mapping_count == 0u64)
+}
+
+machine test_concrete_writes_do_not_truncate(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    bufs.paths[0u64] = mk_path1(0u32, 3u32);
+    bufs.paths[1u64] = mk_path1(1u32, 4u32);
+    let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        2u64,
+        @bufs.mappings[..],
+        0u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..1u64]
+    );
+    require_true(result.is_opaque && result.out_count == 0u64);
+    let empty: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        0u64,
+        @bufs.mappings[..],
+        0u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..0u64]
+    );
+    require_true(!empty.is_opaque && empty.out_count == 0u64)
+}
+
+machine test_whole_target_is_emitted_once(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_FORMAL,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 7u32) },
+        ..
+    };
+    bufs.binder_opaque[0u64] = 0u8;
+    bufs.binder_start[0u64] = 0u64;
+    bufs.binder_end[0u64] = 2u64;
+    bufs.callee_paths[0u64] = mk_path1(0u32, 5u32);
+    bufs.callee_paths[1u64] = mk_path1(0u32, 6u32);
+    let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        0u64,
+        @bufs.mappings[..],
+        1u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..1u64]
+    );
+    require_true(!result.is_opaque && result.out_count == 1u64);
+    require_true(bufs.out_paths[0u64].formal == 2u32 && bufs.out_paths[0u64].f0 == 7u32)
+}
+
+machine test_later_callback_prefix_reclaims_concrete_slots(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
+    bufs.paths[1u64] = mk_path2(0u32, 1u32, 3u32);
+    bufs.paths[2u64] = mk_path2(1u32, 1u32, 2u32);
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_FORMAL,
+        callee_formal: 1u32,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: |wf|::empty_path(0u32) },
+        ..
+    };
+    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_FORMAL,
+        binder: 1u32,
+        callee_formal: 2u32,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, .. },
+        ..
+    };
+    bufs.binder_opaque[0u64] = 0u8;
+    bufs.binder_opaque[1u64] = 0u8;
+    bufs.binder_start[0u64] = 0u64;
+    bufs.binder_start[1u64] = 0u64;
+    bufs.binder_end[0u64] = 2u64;
+    bufs.binder_end[1u64] = 2u64;
+    bufs.callee_paths[0u64] = mk_path1(0u32, 9u32);
+    bufs.callee_paths[1u64] = mk_path1(1u32, 1u32);
+    let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        3u64,
+        @bufs.mappings[..],
+        2u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..2u64]
+    );
+    require_true(!result.is_opaque && result.out_count == 2u64);
+    require_true(bufs.out_paths[0u64].formal == 0u32 && bufs.out_paths[0u64].depth == 1u8 && bufs.out_paths[0u64].f0 == 1u32);
+    require_true(bufs.out_paths[1u64].formal == 1u32 && bufs.out_paths[1u64].depth == 2u8 && bufs.out_paths[1u64].f1 == 2u32);
+    bufs.binder_opaque[1u64] = 1u8;
+    let opaque: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        3u64,
+        @bufs.mappings[..],
+        2u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..2u64]
+    );
+    require_true(opaque.is_opaque && opaque.out_count == 0u64)
 }
 
 machine fill_digest32(

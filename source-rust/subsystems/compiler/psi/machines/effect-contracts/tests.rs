@@ -280,6 +280,93 @@ fn write_frame_dependency_evaluates_composes_and_absorbs_ceiling() {
 }
 
 #[test]
+fn evaluated_writes_skip_covered_suffixes_and_repeated_whole_targets() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameTarget,
+        evaluate_write_frame_dependency,
+    };
+
+    // A clone corresponds to copying a field into an owned result path.
+    #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+    struct Field<'a>(u32, &'a std::cell::Cell<usize>);
+    impl Clone for Field<'_> {
+        fn clone(&self) -> Self {
+            self.1.set(self.1.get() + 1);
+            Self(self.0, self.1)
+        }
+    }
+
+    let copies = std::cell::Cell::new(0);
+    let field = |value| Field(value, &copies);
+    let selected: Vec<_> = (0..64).map(|index| (0, vec![field(index)])).collect();
+    let dependency = Some(ContractDependency {
+        concrete: vec![(0, vec![field(1)])],
+        parameters: vec![
+            WriteFrameBinderMapping::Formal {
+                binder: 0,
+                callee_formal: 0,
+                target: WriteFrameTarget::Exact {
+                    formal: 0,
+                    fields: vec![field(1)],
+                },
+            },
+            WriteFrameBinderMapping::Formal {
+                binder: 0,
+                callee_formal: 0,
+                target: WriteFrameTarget::Whole {
+                    formal: 2,
+                    fields: vec![field(7)],
+                },
+            },
+        ],
+    });
+    let result = evaluate_write_frame_dependency(&dependency, |_| Ok::<_, ()>(Some(&selected[..])))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result, [(0, vec![field(1)]), (2, vec![field(7)])]);
+    assert_eq!(copies.get(), 2);
+}
+
+#[test]
+fn evaluated_writes_replace_descendants_without_crossing_formals() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameTarget,
+        evaluate_write_frame_dependency,
+    };
+
+    let dependency = Some(ContractDependency {
+        concrete: vec![(0, vec![1, 2]), (0, vec![1, 3]), (1, vec![1, 2])],
+        parameters: vec![
+            WriteFrameBinderMapping::Formal {
+                binder: 0,
+                callee_formal: 1,
+                target: WriteFrameTarget::Exact {
+                    formal: 0,
+                    fields: vec![],
+                },
+            },
+            WriteFrameBinderMapping::Formal {
+                binder: 1,
+                callee_formal: 2,
+                target: WriteFrameTarget::Opaque,
+            },
+        ],
+    });
+    let selected = [(0, vec![9]), (1, vec![1])];
+    let result =
+        evaluate_write_frame_dependency(&dependency, |_| Ok::<_, ()>(Some(&selected[..]))).unwrap();
+    assert_eq!(result, Some(vec![(0, vec![1]), (1, vec![1, 2])]));
+    let error = evaluate_write_frame_dependency(&dependency, |binder| {
+        if binder == 0 {
+            Ok(Some(&selected[..]))
+        } else {
+            Err("unresolved callback")
+        }
+    });
+    assert_eq!(error, Err("unresolved callback"));
+}
+
+#[test]
 fn write_frame_joins_reuse_slots_for_prefixes_and_mappings() {
     use super::{
         ContractDependency, WriteFrameBinderMapping, WriteFrameTarget, join_write_frame_dependency,
@@ -328,8 +415,11 @@ fn write_frame_joins_reuse_slots_for_prefixes_and_mappings() {
 }
 
 #[test]
-fn write_frame_joins_match_combined_normalization() {
-    use super::{ContractDependency, join_write_frame_dependency, normalize_write_frame_paths};
+fn write_frame_joins_and_evaluation_match_combined_normalization() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameTarget,
+        evaluate_write_frame_dependency, join_write_frame_dependency, normalize_write_frame_paths,
+    };
 
     let rows = [
         (0, vec![]),
@@ -358,6 +448,27 @@ fn write_frame_joins_match_combined_normalization() {
             normalize_write_frame_paths(&mut expected);
             join_write_frame_dependency(&mut target, &term(right));
             assert_eq!(target.unwrap().concrete, expected);
+
+            // Identity mappings must produce the same frame even if the
+            // selected callback provides descendants before their prefix.
+            let mut dependency = term(left).unwrap();
+            dependency
+                .parameters
+                .extend([0, 1].map(|formal| WriteFrameBinderMapping::Formal {
+                    binder: 0,
+                    callee_formal: formal,
+                    target: WriteFrameTarget::Exact {
+                        formal,
+                        fields: Vec::new(),
+                    },
+                }));
+            let mut selected = term(right).unwrap().concrete;
+            selected.reverse();
+            let evaluated = evaluate_write_frame_dependency(&Some(dependency), |_| {
+                Ok::<_, ()>(Some(&selected[..]))
+            })
+            .unwrap();
+            assert_eq!(evaluated.unwrap(), expected);
         }
     }
 }
