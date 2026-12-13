@@ -1,6 +1,7 @@
 use runtime_spill_uses.omg as u;
 use dominance.omg as dom;
 use snapshot_and_case_payload.omg as scp;
+use unit_effects_and_constraints.omg as uec;
 
 public trait RuntimeSpillUsesTests {
     machine run()
@@ -546,4 +547,219 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
     ));
     // If borrowed root pointer v10 IS redefined inside the block (full slice starting at 0), must reject!
     require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_borrowed, fa_spec, 99u64, 16u32, 8u32, 8u32));
+}
+
+public machine test_unit_effects_deferral_and_spill_constraints()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. Live-flag spill-store deferral (`unit_effects.rs`):
+    //    Block 0 has 3 insts: inst 0 defines victim while flags (bit 0) are live out,
+    //    inst 1 (SelectI64) keeps flags live out and does not touch victim,
+    //    inst 2 (last SelectI64) ends the flag span (live_out == 0) and does not touch victim.
+    let blocks: [|uec|::UnitBlockLiveness; 1] = [|uec|::UnitBlockLiveness { inst_start: 0u32, inst_len: 3u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 0u64, term_live_out_mask: 0u64 }];
+    let insts_defer_ok: [|uec|::UnitInstLiveness; 3] = [
+        |uec|::UnitInstLiveness {
+            inst_id: 10u32,
+            unit_live_in_mask: 1u64,
+            unit_live_out_mask: 1u64,
+            touches_victim_reg: true
+        },
+        |uec|::UnitInstLiveness {
+            inst_id: 11u32,
+            unit_live_in_mask: 1u64,
+            unit_live_out_mask: 1u64,
+            touches_victim_reg: false
+        },
+        |uec|::UnitInstLiveness {
+            inst_id: 12u32,
+            unit_live_in_mask: 1u64,
+            unit_live_out_mask: 0u64,
+            touches_victim_reg: false
+        }
+    ];
+    let defs: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: |uec|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
+    let uses_ok: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
+    mutable defers: [|uec|::DeferredDefUpdate; 4] = [
+        |uec|::DeferredDefUpdate {
+            def_ordinal: 0u64,
+            deferred_inst_id: 0u32,
+            anchor_index: 0u64
+        },
+        |uec|::DeferredDefUpdate {
+            def_ordinal: 0u64,
+            deferred_inst_id: 0u32,
+            anchor_index: 0u64
+        },
+        |uec|::DeferredDefUpdate {
+            def_ordinal: 0u64,
+            deferred_inst_id: 0u32,
+            anchor_index: 0u64
+        },
+        |uec|::DeferredDefUpdate {
+            def_ordinal: 0u64,
+            deferred_inst_id: 0u32,
+            anchor_index: 0u64
+        }
+    ];
+    mutable defer_count: u64 = 0u64;
+
+    // Without deferral -> UNSUPPORTED_USE; with deferral -> defers to inst 12 (anchor 2).
+    require_ok(|uec|::preserve_or_defer_live_units(
+        false,
+        @blocks[..],
+        @insts_defer_ok[..],
+        @defs[..],
+        @uses_ok[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE);
+    require_ok(|uec|::preserve_or_defer_live_units(
+        true,
+        @blocks[..],
+        @insts_defer_ok[..],
+        @defs[..],
+        @uses_ok[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_OK);
+    require_ok(defer_count == 1u64 && defers[0u64].def_ordinal == 0u64 && defers[0u64].deferred_inst_id == 12u32 && defers[0u64].anchor_index == 2u64);
+
+    // Intervening instruction touching victim register blocks deferral -> UNSUPPORTED_USE.
+    let insts_touch_victim: [|uec|::UnitInstLiveness; 3] = [
+        insts_defer_ok[0u64],
+        |uec|::UnitInstLiveness {
+            inst_id: 11u32,
+            unit_live_in_mask: 1u64,
+            unit_live_out_mask: 1u64,
+            touches_victim_reg: true
+        },
+        insts_defer_ok[2u64]
+    ];
+    require_ok(|uec|::preserve_or_defer_live_units(
+        true,
+        @blocks[..],
+        @insts_touch_victim[..],
+        @defs[..],
+        @uses_ok[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE);
+
+    // Reload clobber at a use where flags are live in -> UNSUPPORTED_USE.
+    let uses_clob: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 1u64, is_end_of_block: false }];
+    require_ok(|uec|::preserve_or_defer_live_units(
+        true,
+        @blocks[..],
+        @insts_defer_ok[..],
+        @defs[..],
+        @uses_clob[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE);
+
+    // 2. Spill transfer kind, descriptor, x86_64 flags elision, and store cost (`derivation/constraints.rs`):
+    //    x86_64 GPR Word direct frame: flags-only clobber (bit 0) elided when alignment <= 16.
+    let plan_x86: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_X86_64,
+        |uec|::SPILL_WIDTH_WORD,
+        0u16,
+        false,
+        0u16,
+        false,
+        true,
+        false,
+        false,
+        4u64,
+        1u64,
+        4u64,
+        1u64,
+        1u64,
+        4u64,
+        1u64,
+        1u64,
+        1u64
+    );
+    require_ok(plan_x86.status == |uec|::CONSTRAINT_STATUS_OK && plan_x86.transfer_kind == |uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME && plan_x86.descriptor.byte_size == 8u32
+        && plan_x86.descriptor.alignment == 8u16 && !plan_x86.has_access_clobbers && plan_x86.store_cost == 1u64);
+
+    //    AArch64 indirect Packed128: keeps flags clobber from FrameAddress and store_cost == 3.
+    let plan_arm_p128: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_PACKED128,
+        2u16,
+        false,
+        0u16,
+        false,
+        false,
+        false,
+        false,
+        4u64,
+        1u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64,
+        2u64,
+        1u64
+    );
+    require_ok(plan_arm_p128.status == |uec|::CONSTRAINT_STATUS_OK && plan_arm_p128.transfer_kind == |uec|::SPILL_TRANSFER_PACKED128_INDIRECT
+        && plan_arm_p128.descriptor.byte_size == 16u32 && plan_arm_p128.descriptor.alignment == 16u16 && plan_arm_p128.reload_clobbers_mask == 1u64
+        && plan_arm_p128.store_clobbers_mask == 1u64 && plan_arm_p128.has_access_clobbers && plan_arm_p128.store_cost == 3u64);
+
+    //    Float via GPR carrier direct frame: needs_bits_conversion == true, store_cost == 3 + (2 - 1) = 4.
+    let plan_float_carrier: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_WORD,
+        1u16,
+        true,
+        0u16,
+        false,
+        true,
+        false,
+        false,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        2u64,
+        1u64
+    );
+    require_ok(plan_float_carrier.status == |uec|::CONSTRAINT_STATUS_OK && plan_float_carrier.transfer_kind == |uec|::SPILL_TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME
+        && plan_float_carrier.needs_bits_conversion && plan_float_carrier.store_cost == 4u64);
+
+    //    Clobber colliding with implicit use (both bit 2 = mask 4) -> CONSTRAINT_STATUS_MISMATCH.
+    let plan_bad: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_X86_64,
+        |uec|::SPILL_WIDTH_WORD,
+        0u16,
+        false,
+        0u16,
+        false,
+        true,
+        false,
+        false,
+        4u64,
+        4u64,
+        4u64,
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        1u64,
+        1u64
+    );
+    require_ok(plan_bad.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
 }
