@@ -265,6 +265,41 @@ that test input reproduced all 750 reference rows on the frozen tree.
 The [hosted import inventory](../../../tests/bootstrap/independent/hosted-imports.sources)
 lists these individual files. Nested packages keep their own Build scopes.
 
+### Native image package in the hosted graph
+
+When the native compiler started using the PE unwind encoder, its
+[Build](../../../source/subsystems/compiler/psi-to-native/build.omg)
+registered `image_pe`. The frozen graph omitted the package. The Epsilon
+probe at `edafc666a4d0` reached byte 33,395,188 in the deployment from
+`b8cb0da05a5a`, the start of the application Build. The reference planner
+reported the missing directory at dependency row 6 of
+`compiler_psi_to_native`. Supplying just the package directory in a copy
+of the frozen tree reproduced all 763 reference plan rows.
+
+The [capture](../../../tests/bootstrap/independent/construct.py) now
+includes the package, its nine Product files and its own
+[Build](../../../source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/build.omg).
+That Build requests `backend_target` and `wire`. Both have independent
+package entries. At `c0e6af55cfb0ceac4a657dee622d30f623a54ea5`, the complete
+packet contained 988 Product and 43 Build files, 42 packages and 85 edges.
+Its 33,921,955 bytes hashed to
+`27896a1262f664b6e74689919f2a1750b23362579bc5ff880efad28e330320fb`.
+
+The [native planner replay](../../../tests/bootstrap/independent/replay_hosted_build.py)
+used the Omega source-row reader and planner executable with SHA-256
+`2a11d31905c0cd460eb6abe3dcb9ec2c04ab898e2c48ca339620329817ee3d10`.
+The reference and frozen trees produced identical bytes for all 765 plan
+rows, 18 test-group requests and 104 dependency reach rows.
+
+After the native compiler added `allocate_ipra`, repeat the same procedure
+with revision `1b2331915c1217243a72efa140d75cf736286ecb`. The graph held
+43 packages, 86 edges, 992 Product files and 44 Build files. Its
+34,014,682-byte packet had SHA-256
+`0f244e6dafb1d3c646044e62185c0f57d0fa65e4094257a04f67fbfde7d6a1f3`.
+The reference and frozen trees agreed on all 768 plan rows, 18 test-group
+requests and 105 dependency reach rows. The planner selected 591 Product
+units. Compiling and running that Product is a separate check.
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
