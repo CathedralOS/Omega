@@ -1548,6 +1548,67 @@ machine index_large_field_layout(
     require_true(prog.decls[1].byte_size == 4000024 && prog.decls[1].align == 8);
 }
 
+machine index_qualified_unsigned_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let renamed: @[u8] = "a.omgb.omgpublic const CAP: u64 = 256; use a.omg as src; const CAP: u64 = 3; public const LIMIT: u64 = |src|::CAP;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(renamed, |arena|::PKG_ROOT, 0, 0, 5, 10, 29, ts, prog));
+    require_true(|index|::scan_file_in_pkg(renamed, |arena|::PKG_ROOT, 0, 5, 5, 39, 75, ts, prog));
+    require_true(prog.decl_count == 3 && prog.decls[3].alias_type_len == 0 && prog.decls[3].const_val == 256);
+    // The second file of a streamed batch sees the imported constant as
+    // a typed stub, without the original spelling of its carrier.
+    prog.decls[1].byte_size = |psi|::TY_U64 as u64;
+    prog.decls[1].ret_type_len = 0;
+    prog.decls[3].alias_type_start = 103;
+    prog.decls[3].alias_type_len = 10;
+    prog.decls[3].const_val = 0;
+    prog.decls[3].flags = prog.decls[3].flags | |tables|::FLAG_CONST_DEFERRED;
+    require_true(|index|::resolve_batch_layouts(renamed, prog) && prog.decls[3].const_val == 256 && prog.decls[3].alias_type_len == 0);
+    require_true((prog.decls[3].flags & |tables|::FLAG_CONST_DEFERRED) == 0);
+    prog.decls[1].flags = prog.decls[1].flags | |tables|::FLAG_CONST_DEFERRED;
+    prog.decls[1].const_val = 0;
+    prog.decls[3].alias_type_start = 103;
+    prog.decls[3].alias_type_len = 10;
+    require_true(!|index|::resolve_batch_layouts(renamed, prog));
+
+    let zero: @[u8] = "a.omgb.omgpublic const ZERO: u8 = 0;use a.omg as src; public const Z: u8 = |src|::ZERO;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(zero, |arena|::PKG_ROOT, 0, 0, 5, 10, 26, ts, prog));
+    require_true(|index|::scan_file_in_pkg(zero, |arena|::PKG_ROOT, 0, 5, 5, 36, 51, ts, prog));
+    require_true(prog.decls[2].alias_type_len == 0 && prog.decls[2].const_val == 0);
+
+    let bad_type: @[u8] = "a.omgb.omgpublic const CAP: u64 = 256; use a.omg as src; public const N: u32 = |src|::CAP;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(bad_type, |arena|::PKG_ROOT, 0, 0, 5, 10, 29, ts, prog));
+    require_true(!|index|::scan_file_in_pkg(bad_type, |arena|::PKG_ROOT, 0, 5, 5, 39, 51, ts, prog));
+    require_true(prog.err_kind == |tables|::CHK_CONST_NOT_MATERIALIZABLE);
+
+    let bad_name: @[u8] = "a.omgb.omgpublic const CAP: u64 = 256; use a.omg as src; public const N: u64 = |src|::NONE;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(bad_name, |arena|::PKG_ROOT, 0, 0, 5, 10, 29, ts, prog));
+    require_true(!|index|::scan_file_in_pkg(bad_name, |arena|::PKG_ROOT, 0, 5, 5, 39, 52, ts, prog));
+    require_true(prog.err_kind == |tables|::CHK_CONST_NOT_MATERIALIZABLE);
+
+    let pending: @[u8] = "a.omgb.omgpublic const CAP: u64 = 4 / 0;use a.omg as src; public const LIMIT: u64 = |src|::CAP;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(pending, |arena|::PKG_ROOT, 0, 0, 5, 10, 30, ts, prog));
+    require_true(!|index|::scan_file_in_pkg(pending, |arena|::PKG_ROOT, 0, 5, 5, 40, 55, ts, prog));
+    require_true(prog.err_kind == |tables|::CHK_CONST_NOT_MATERIALIZABLE);
+
+    let expression: @[u8] = "a.omgb.omgpublic const CAP: u64 = 256; use a.omg as src; public const N: u64 = |src|::CAP + 1;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(expression, |arena|::PKG_ROOT, 0, 0, 5, 10, 29, ts, prog));
+    require_true(|index|::scan_file_in_pkg(expression, |arena|::PKG_ROOT, 0, 5, 5, 39, 55, ts, prog));
+    // Forwarding must never discard the addition, even when the evaluator can fold it.
+    require_true(prog.decls[2].alias_type_len > 0 || prog.decls[2].const_val == 257);
+}
+
 machine index_qualified_array_extent(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1843,9 +1904,17 @@ machine index_integer_expression_values(
 
     mutable declarations: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(pending, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 3 && (declarations.entries[1].flags & |tables|::FLAG_CONST_DEFERRED) != 0);
+    require_true((prog.decls[1].flags & |tables|::FLAG_CONST_DEFERRED) == 0);
+    |arena|::reset_stream_decl_index(@mutable declarations);
     let earlier: @[u8] = "const SIZE: u64 = 8;";
     require_true(|index|::scan_file(earlier, ts, prog));
     |arena|::stream_decl_record_batch(earlier, prog, 0, 1, true, @mutable declarations);
+    let duplicate: @[u8] = "const SIZE: u64 = 4 / 0;";
+    require_true(|index|::scan_file(duplicate, ts, prog) && prog.decls[1].alias_type_len > 0);
+    |arena|::stream_decl_record_batch(duplicate, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.entries[1].const_val == 8 && (declarations.entries[1].flags & |tables|::FLAG_CONST_DEFERRED) == 0);
     declarations.cur_pkg_id = 0;
     declarations.cur_file_hash = 1;
     let later: @[u8] = "const MASK: u64 = 1 + SIZE * (SIZE - 7);";

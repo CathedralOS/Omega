@@ -1026,7 +1026,7 @@ public machine resolve_layouts(
 ) -> bool
     terminates?
 {
-    resolve_layouts_ex(src, prog, false)
+    |ityp|::bind_unsigned_exports(src, prog, 1) && resolve_layouts_ex(src, prog, false)
 }
 
 machine resolve_layouts_ex(
@@ -1958,7 +1958,7 @@ public machine resolve_batch_layouts(
 ) -> bool
     terminates?
 {
-    resolve_layouts_ex(src, prog, true)
+    |ityp|::bind_unsigned_exports(src, prog, 1) && resolve_layouts_ex(src, prog, true)
 }
 
 public machine finish_stream_file_batch(

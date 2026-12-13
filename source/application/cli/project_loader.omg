@@ -1161,12 +1161,21 @@ machine do_stream_scan(
                 let inc_priv: bool = true;
                 let orig_decls: u64 = prog.decl_count;
                 |pl_deps|::materialize_stream_stubs_for_file_ex(pool, @pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog, sidx, ts, pkg_id, fhash, false);
-                let _lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog);
-                prog.ok = true;
-                prog.err_kind = 0;
-                prog.err_pos = 0;
-                transition |pl_stm|::retain_stream_declarations(pool, prog, |pl_pool|::STREAM_BASE + win_len, orig_decls, 1) {
+                let layout_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog);
+                match layout_ok {
                     true -> {
+                        prog.ok = true;
+                        prog.err_kind = 0;
+                        prog.err_pos = 0;
+                    },
+                    _ -> {}
+                };
+                transition {
+                    !layout_ok -> {
+                        pool.err_file_idx = scan.file_index;
+                        |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INDEX)
+                    },
+                    |pl_stm|::retain_stream_declarations(pool, prog, |pl_pool|::STREAM_BASE + win_len, orig_decls, 1) -> {
                         |arena|::stream_decl_record_batch(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog, pkg_id, fhash, inc_priv, sidx);
                         transition sidx.overflow_count == 0 {
                             true -> {
