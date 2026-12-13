@@ -775,22 +775,14 @@ public machine os_handle_run_psi_file(
     terminates?
 {
     mutable workspace: |saved|::Workspace;
-    transition |bytes|::no_nul(path) {
-        true -> {
-            match blocks? |saved|::read(path as + |fshost|::Path, av, plan, @mutable workspace) {
-                |saved|::SavedInput::InterpreterModule { used as _, digest as _ } ->
-                    blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @workspace.interpreter),
-                |saved|::SavedInput::Portable { program as _ } -> {
-                    |lr_hlp|::report_err_simple("run", path, "portable Psi execution is not supported by this interpreter");
-                    1
-                },
-                |saved|::SavedInput::Refused { reason } -> |saved|::report("run", path, reason)
-            }
-        },
-        _ -> {
-            |lr_hlp|::report_err_simple("run", path, "path contains NUL");
+    match blocks? |saved|::read(path, av, plan, @mutable workspace) {
+        |saved|::SavedInput::InterpreterModule { used as _, digest as _ } ->
+            blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @workspace.interpreter),
+        |saved|::SavedInput::Portable { program as _ } -> {
+            |lr_hlp|::report_err_simple("run", path, "portable Psi execution is not supported by this interpreter");
             1
-        }
+        },
+        |saved|::SavedInput::Refused { reason } -> |saved|::report("run", path, reason)
     }
 }
 

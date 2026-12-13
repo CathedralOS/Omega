@@ -2841,40 +2841,22 @@ public machine os_handle_psi_inspect_artifact(
     crashes? Trap
     crashes? Abort
 {
-    transition |bytes|::no_nul(art_path) {
-        true -> blocks? read_art(art_path, arguments, plan),
-        _ -> reject(art_path, "artifact path contains NUL")
-    }
-
-    machine read_art(
-        art_path: @[u8],
-        argv: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan
-    ) -> i32
-        requires |bytes|::no_nul(art_path)
-        blocks?
-        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
-        terminates?
-        crashes? Trap
-        crashes? Abort
-    {
-        mutable workspace: |saved|::Workspace;
-        match blocks? |saved|::read(art_path as + |fshost|::Path, argv, plan, @mutable workspace) {
-            |saved|::SavedInput::InterpreterModule { used, digest } ->
-                match plan.profile_len == 0 {
-                    true -> print_art(art_path, used, @workspace.interpreter, digest),
-                    _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
-                },
-            |saved|::SavedInput::Portable { program } -> {
-                let profile_ok: bool = blocks? |profile|::apply(argv, plan, @program, @workspace.parameters[..]);
-                transition {
-                    !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
-                    |report|::write_program("artifact", @program, @workspace.parameters[..], @workspace.operations[..], @workspace.arguments[..]) -> 0,
-                    _ -> reject(art_path, "saved Psi exceeds inspector resources")
-                }
+    mutable workspace: |saved|::Workspace;
+    match blocks? |saved|::read(art_path, arguments, plan, @mutable workspace) {
+        |saved|::SavedInput::InterpreterModule { used, digest } ->
+            match plan.profile_len == 0 {
+                true -> print_art(art_path, used, @workspace.interpreter, digest),
+                _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
             },
-            |saved|::SavedInput::Refused { reason } -> |saved|::report("psi inspect", art_path, reason)
-        }
+        |saved|::SavedInput::Portable { program } -> {
+            let profile_ok: bool = blocks? |profile|::apply(arguments, plan, @program, @workspace.parameters[..]);
+            transition {
+                !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
+                |report|::write_program("artifact", @program, @workspace.parameters[..], @workspace.operations[..], @workspace.arguments[..]) -> 0,
+                _ -> reject(art_path, "saved Psi exceeds inspector resources")
+            }
+        },
+        |saved|::SavedInput::Refused { reason } -> |saved|::report("psi inspect", art_path, reason)
     }
     machine reject(
         path: @[u8],

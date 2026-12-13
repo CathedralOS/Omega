@@ -33,6 +33,7 @@ public data SavedInput {
 }
 
 public data Refusal {
+    case InvalidPath;
     case ReadError;
     case TooLarge;
     case NoMemory;
@@ -43,7 +44,7 @@ public data Refusal {
 }
 
 public machine read(
-    path: @[u8] in |paths|::Path,
+    path: @[u8],
     argv: @|cli|::CliArgv,
     plan: @|cli|::SpecCliPlan,
     workspace: @mutable Workspace
@@ -53,7 +54,25 @@ public machine read(
     crashes? Abort
     reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
 {
-    match blocks? |input|::read_file(path, plan.has_max_psi_in, plan.max_psi_input_bytes) {
+    transition |observation|::no_nul(path) {
+        true -> blocks? read_path(path, argv, plan, workspace),
+        _ -> SavedInput::Refused { reason: Refusal::InvalidPath }
+    }
+}
+
+machine read_path(
+    path: @[u8],
+    argv: @|cli|::CliArgv,
+    plan: @|cli|::SpecCliPlan,
+    workspace: @mutable Workspace
+) -> SavedInput
+    requires |observation|::no_nul(path)
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+{
+    match blocks? |input|::read_file(path as + |paths|::Path, plan.has_max_psi_in, plan.max_psi_input_bytes) {
         |input|::ReadResult::Loaded { buffer, used } -> {
             let data: @[u8] = |run|::Run::as_slice::<u8 in |input|::FileBytes, u8>(@buffer);
             let result: SavedInput = match used <=
@@ -129,6 +148,7 @@ public machine report(
     terminates?
 {
     match reason {
+        Refusal::InvalidPath -> reject(command, path, "artifact path contains NUL"),
         Refusal::ReadError -> reject(command, path, "cannot read .psi artifact"),
         Refusal::TooLarge -> reject(command, path, ".psi artifact exceeds --max-psi-input-bytes"),
         Refusal::NoMemory -> reject(command, path, "cannot allocate saved Psi input"),
