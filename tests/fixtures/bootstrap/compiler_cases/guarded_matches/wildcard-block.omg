@@ -1,0 +1,11 @@
+machine main() -> u8 {
+    let value: u8 = 4;
+    match false {
+        true -> 7,
+        _ if value == 3 -> 8,
+        _ -> {
+            let answer: u8 = 42;
+            answer
+        }
+    }
+}
