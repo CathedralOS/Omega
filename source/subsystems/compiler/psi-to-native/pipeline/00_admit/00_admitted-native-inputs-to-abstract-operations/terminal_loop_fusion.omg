@@ -29,6 +29,9 @@ use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusi
 
 const IDX_IV: u8 = 1u8;
 const IDX_OTHER: u8 = 2u8;
+const PRODUCER_COUNTER: u8 = 1u8;
+const PRODUCER_DEPENDENT: u8 = 2u8;
+const CONSUMER_COUNTER: u8 = 3u8;
 
 const ACCESS_READ: u8 = 1u8;
 const ACCESS_WRITE: u8 = 2u8;
@@ -67,16 +70,13 @@ public data LoopFusionScratch {
     loop_exit: [u16; 512];
     loop_iv_place: [u16; 512];
     loop_iv_hdr_val: [u16; 512];
-    loop_iv_next_val: [u16; 512];
     loop_iv_store_inst: [u16; 512];
     loop_iv_inc_inst: [u16; 512];
     loop_iv_type: [u16; 512];
     loop_bound_val: [u16; 512];
-    loop_cond_val: [u16; 512];
     loop_has_preheader_zero: [u8; 512];
 
-    b1_is_iv: [u8; 1024];
-    b2_is_iv: [u8; 1024];
+    value_kind: [u8; 1024];
 
     b1_acc_count: u16;
     b1_acc_place: [u16; 128];
@@ -564,7 +564,7 @@ machine recognize_counted_loop(
     {
         let cdi: u64 = ir.vals[cond].def_inst;
         transition cdi > 0 && cdi <= ir.inst_count && cdi < |psi|::MAX_INSTS && (sc.val_def_blk[cond] as u64) == h {
-            true -> inspect_cmp(ir, sc, h, pre, b, e, cond, cdi),
+            true -> inspect_cmp(ir, sc, h, pre, b, e, cdi),
             _ -> {}
         }
     }
@@ -576,7 +576,6 @@ machine recognize_counted_loop(
         pre: u64,
         b: u64,
         e: u64,
-        cond: u64,
         cdi: u64
     )
         requires h < |psi|::MAX_BLOCKS && b < |psi|::MAX_BLOCKS && cdi < |psi|::MAX_INSTS
@@ -587,7 +586,7 @@ machine recognize_counted_loop(
         transition cins.op == |psi|::OP_CMP_LT && iv_hdr_val > 0 && iv_hdr_val <= ir.val_count && iv_hdr_val < |psi|::MAX_VALS && bound_val > 0
                 && bound_val <= ir.val_count && bound_val < |psi|::MAX_VALS && iv_hdr_val != bound_val && (sc.val_def_blk[iv_hdr_val] as u64) == h
                 && (sc.val_def_blk[bound_val] as u64) != b {
-            true -> inspect_iv_read(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val),
+            true -> inspect_iv_read(ir, sc, h, pre, b, e, iv_hdr_val, bound_val),
             _ -> {}
         }
     }
@@ -599,7 +598,6 @@ machine recognize_counted_loop(
         pre: u64,
         b: u64,
         e: u64,
-        cond: u64,
         iv_hdr_val: u64,
         bound_val: u64
     )
@@ -607,7 +605,7 @@ machine recognize_counted_loop(
     {
         let rdi: u64 = ir.vals[iv_hdr_val].def_inst;
         transition rdi > 0 && rdi <= ir.inst_count && rdi < |psi|::MAX_INSTS {
-            true -> inspect_iv_place(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val, rdi),
+            true -> inspect_iv_place(ir, sc, h, pre, b, e, iv_hdr_val, bound_val, rdi),
             _ -> {}
         }
     }
@@ -619,7 +617,6 @@ machine recognize_counted_loop(
         pre: u64,
         b: u64,
         e: u64,
-        cond: u64,
         iv_hdr_val: u64,
         bound_val: u64,
         rdi: u64
@@ -629,7 +626,7 @@ machine recognize_counted_loop(
         let rins: |psi|::Inst = ir.insts[rdi];
         let iv_place: u64 = rins.arg0;
         transition rins.op == |psi|::OP_READ && iv_place > 0 && iv_place <= ir.place_count && iv_place < |psi|::MAX_PLACES {
-            true -> inspect_body(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val, iv_place),
+            true -> inspect_body(ir, sc, h, pre, b, e, iv_hdr_val, bound_val, iv_place),
             _ -> {}
         }
     }
@@ -641,7 +638,6 @@ machine recognize_counted_loop(
         pre: u64,
         b: u64,
         e: u64,
-        cond: u64,
         iv_hdr_val: u64,
         bound_val: u64,
         iv_place: u64
@@ -650,7 +646,7 @@ machine recognize_counted_loop(
     {
         let iv_ty: u16 = ir.places[iv_place].type_id;
         transition |lfo|::is_int_iv_type(iv_ty) {
-            true -> scan_body(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val, iv_place, iv_ty),
+            true -> scan_body(ir, sc, h, pre, b, e, iv_hdr_val, bound_val, iv_place, iv_ty),
             _ -> {}
         }
     }
@@ -662,7 +658,6 @@ machine recognize_counted_loop(
         pre: u64,
         b: u64,
         e: u64,
-        cond: u64,
         iv_hdr_val: u64,
         bound_val: u64,
         iv_place: u64,
@@ -685,12 +680,10 @@ machine recognize_counted_loop(
                 sc.loop_exit[h] = |lfo|::to_u16(e);
                 sc.loop_iv_place[h] = |lfo|::to_u16(iv_place);
                 sc.loop_iv_hdr_val[h] = |lfo|::to_u16(iv_hdr_val);
-                sc.loop_iv_next_val[h] = |lfo|::to_u16(res.iv_next);
                 sc.loop_iv_store_inst[h] = |lfo|::to_u16(res.store_inst);
                 sc.loop_iv_inc_inst[h] = |lfo|::to_u16(res.inc_inst);
                 sc.loop_iv_type[h] = iv_ty;
                 sc.loop_bound_val[h] = |lfo|::to_u16(bound_val);
-                sc.loop_cond_val[h] = |lfo|::to_u16(cond);
                 sc.loop_has_preheader_zero[h] = match pre_zero {
                     true -> 1u8,
                     _ -> 0u8
@@ -984,14 +977,93 @@ machine bounds_provably_equal(
     }
 }
 
-// A use may only outlive its definition when fusion rewrites that operand.
-// Check the consumer body and its exit with the planned counter substitution.
+// The producer header is in SSA order. Propagate dependence there, then
+// identify exact counter reads in each body for the memory index checks.
+machine mark_counter_values(
+    ir: @|psi|::TerminalMachine,
+    kinds: @mutable [u8; 1024],
+    block: u64,
+    end: u64,
+    counter_place: u64,
+    counter_kind: u8,
+    track_dependencies: bool
+)
+    requires block < |psi|::MAX_BLOCKS
+{
+    let start: u64 = ir.blocks[block].first_inst;
+    transition start < |psi|::MAX_INSTS {
+        true -> scan(ir, kinds, start, end, counter_place, counter_kind, track_dependencies),
+        _ -> {}
+    }
+
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        kinds: @mutable [u8; 1024],
+        position: u64,
+        end: u64,
+        counter_place: u64,
+        counter_kind: u8,
+        track_dependencies: bool
+    )
+        requires position <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - position
+    {
+        transition position < end && position < |psi|::MAX_INSTS {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[position];
+                let result: u64 = instruction.dst;
+                match (ir.inst_flags[position] & |psi|::INST_ERASED) == 0 && result > 0 && result < |psi|::MAX_VALS {
+                    true -> {
+                        match {
+                            instruction.op == |psi|::OP_READ && instruction.arg0 == counter_place -> {
+                                kinds[result] = counter_kind;
+                            },
+                            track_dependencies -> {
+                                let kind: u8 = derived_kind(instruction, kinds);
+                                kinds[result] = kind;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                scan(ir, kinds, position + 1, end, counter_place, counter_kind, track_dependencies)
+            },
+            _ -> {}
+        }
+    }
+    machine derived_kind(
+        instruction: |psi|::Inst,
+        kinds: @[u8; 1024]
+    ) -> u8 {
+        let operands: |intr|::InstOperands = |intr|::extract_operands(instruction);
+        let first_pair: bool = varies(kinds, operands.vals[0] as u64) || varies(kinds, operands.vals[1] as u64);
+        match first_pair || varies(kinds, operands.vals[2] as u64) || varies(kinds, operands.vals[3] as u64) {
+            true -> PRODUCER_DEPENDENT,
+            _ -> 0u8
+        }
+    }
+    machine varies(
+        kinds: @[u8; 1024],
+        value: u64
+    ) -> bool {
+        match {
+            value == 0 -> false,
+            value < |psi|::MAX_VALS -> kinds[value] != 0u8,
+            _ -> true
+        }
+    }
+}
+
+// Only the consumer counter is substituted in its body. The exit is checked
+// separately after applying the proposed counter substitution.
 data ValueScope [copy] {
     first_header: u64;
     first_body: u64;
     bridge: u64;
     second_header: u64;
     second_body: u64;
+    second_counter: u64;
     second_exit: u64;
 }
 
@@ -1017,8 +1089,8 @@ machine value_escapes(
         let definition: u64 = sc.val_def_blk[value] as u64;
         match {
             definition == 0 || definition == user -> false,
-            definition == scope.first_header -> user == scope.bridge,
-            definition == scope.second_header -> true,
+            definition == scope.first_header -> user == scope.bridge || (user == scope.second_body && sc.value_kind[value] != 0u8),
+            definition == scope.second_header -> user != scope.second_body || value != scope.second_counter,
             _ -> definition == scope.first_body || definition == scope.second_body
         }
     }
@@ -1032,7 +1104,7 @@ machine instruction_uses_escaping_value(
     ins: |psi|::Inst
 ) -> bool {
     // Packed operands and call arguments stay visible unless we can actually rewrite them.
-    let planned: |psi|::Inst = match user == scope.second_body || user == scope.second_exit {
+    let planned: |psi|::Inst = match user == scope.second_exit {
         true -> |lfo|::remap_inst_vals(ins, @sc.val_remap),
         _ -> ins
     };
@@ -1342,8 +1414,7 @@ machine clear_pair_scratch(
         )
             requires v < |psi|::MAX_VALS
         {
-            sc.b1_is_iv[v] = 0u8;
-            sc.b2_is_iv[v] = 0u8;
+            sc.value_kind[v] = 0u8;
             sc.val_remap[v] = 0u16;
         }
     }
@@ -1395,85 +1466,6 @@ machine clear_pair_scratch(
             sc.last_write_val[p] = 0u16;
             sc.last_write_ty[p] = 0u16;
         }
-    }
-}
-
-machine mark_body_iv_vals(
-    ir: @|psi|::TerminalMachine,
-    blk_id: u64,
-    iv_hdr_val: u64,
-    iv_place: u64,
-    store_inst: u64,
-    is_iv: @mutable [u8; 1024]
-) {
-    match iv_hdr_val > 0 && iv_hdr_val < |psi|::MAX_VALS {
-        true -> {
-            set_iv(is_iv, iv_hdr_val);
-        },
-        _ -> {}
-    };
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
-        true -> run(ir, blk_id, iv_place, store_inst, is_iv),
-        _ -> {}
-    }
-
-    machine set_iv(
-        is_iv: @mutable [u8; 1024],
-        v: u64
-    )
-        requires v < |psi|::MAX_VALS
-    {
-        is_iv[v] = 1u8;
-    }
-    machine run(
-        ir: @|psi|::TerminalMachine,
-        blk_id: u64,
-        iv_place: u64,
-        store_inst: u64,
-        is_iv: @mutable [u8; 1024]
-    )
-        requires blk_id < |psi|::MAX_BLOCKS
-    {
-        let start_i: u64 = ir.blocks[blk_id].first_inst;
-        transition start_i <= |psi|::MAX_INSTS {
-            true -> scan(ir, start_i, store_inst, iv_place, is_iv),
-            _ -> {}
-        }
-    }
-    machine scan(
-        ir: @|psi|::TerminalMachine,
-        i: u64,
-        end_excl: u64,
-        iv_place: u64,
-        is_iv: @mutable [u8; 1024]
-    )
-        requires i <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - i
-    {
-        transition i < end_excl && i < |psi|::MAX_INSTS {
-            true -> {
-                step(ir, i, iv_place, is_iv);
-                scan(ir, i + 1, end_excl, iv_place, is_iv)
-            },
-            _ -> {}
-        }
-    }
-    machine step(
-        ir: @|psi|::TerminalMachine,
-        i: u64,
-        iv_place: u64,
-        is_iv: @mutable [u8; 1024]
-    )
-        requires i < |psi|::MAX_INSTS
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let ins: |psi|::Inst = ir.insts[i];
-        match !erased && ins.op == |psi|::OP_READ && ins.arg0 == iv_place && ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
-            true -> {
-                set_iv(is_iv, ins.dst);
-            },
-            _ -> {}
-        };
     }
 }
 
@@ -1544,7 +1536,7 @@ machine collect_b1_accesses(
         requires c < MAX_ACC_PER_BODY && p < |psi|::MAX_PLACES && idx_v < |psi|::MAX_VALS
     {
         sc.b1_acc_place[c] = sc.place_root[p];
-        sc.b1_acc_index[c] = match sc.b1_is_iv[idx_v] != 0u8 {
+        sc.b1_acc_index[c] = match sc.value_kind[idx_v] == PRODUCER_COUNTER {
             true -> IDX_IV,
             _ -> IDX_OTHER
         };
@@ -1575,7 +1567,7 @@ machine collect_b1_accesses(
         requires c < MAX_ACC_PER_BODY && p < |psi|::MAX_PLACES && idx_v < |psi|::MAX_VALS && val_v < |psi|::MAX_VALS
     {
         let root_u64: u64 = sc.place_root[p] as u64;
-        let ik: u8 = match sc.b1_is_iv[idx_v] != 0u8 {
+        let ik: u8 = match sc.value_kind[idx_v] == PRODUCER_COUNTER {
             true -> IDX_IV,
             _ -> IDX_OTHER
         };
@@ -1617,21 +1609,19 @@ machine collect_b2_accesses(
     ir: @|psi|::TerminalMachine,
     sc: @mutable LoopFusionScratch,
     b2: u64,
-    producer_counter: u64,
     producer_place: u64
 ) -> bool
     requires b2 < |psi|::MAX_BLOCKS
 {
     let blk: |psi|::Block = ir.blocks[b2];
     transition blk.first_inst <= |psi|::MAX_INSTS {
-        true -> scan(ir, sc, producer_counter, producer_place, blk.first_inst, blk.term_inst),
+        true -> scan(ir, sc, producer_place, blk.first_inst, blk.term_inst),
         _ -> true
     }
 
     machine scan(
         ir: @|psi|::TerminalMachine,
         sc: @mutable LoopFusionScratch,
-        producer_counter: u64,
         producer_place: u64,
         i: u64,
         end_excl: u64
@@ -1641,8 +1631,8 @@ machine collect_b2_accesses(
     {
         transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> {
-                transition step(ir, sc, producer_counter, producer_place, i) {
-                    true -> scan(ir, sc, producer_counter, producer_place, i + 1, end_excl),
+                transition step(ir, sc, producer_place, i) {
+                    true -> scan(ir, sc, producer_place, i + 1, end_excl),
                     _ -> false
                 }
             },
@@ -1652,7 +1642,6 @@ machine collect_b2_accesses(
     machine step(
         ir: @|psi|::TerminalMachine,
         sc: @mutable LoopFusionScratch,
-        producer_counter: u64,
         producer_place: u64,
         i: u64
     ) -> bool
@@ -1664,7 +1653,6 @@ machine collect_b2_accesses(
             erased -> true,
             // The consumer sees the producer's final count. A fused body sees the current iteration.
             ins.op == |psi|::OP_READ && ins.arg0 == producer_place -> false,
-            |lfo|::inst_uses_val(ins, producer_counter) -> false,
             |lfo|::is_indexed_mem_read(ins.op) -> rec_read(sc, ins),
             |lfo|::is_indexed_mem_write(ins.op) -> rec_write(sc, ins),
             _ -> true
@@ -1700,7 +1688,7 @@ machine collect_b2_accesses(
         requires c < MAX_ACC_PER_BODY && p < |psi|::MAX_PLACES && idx_v < |psi|::MAX_VALS
     {
         sc.b2_acc_place[c] = sc.place_root[p];
-        sc.b2_acc_index[c] = match sc.b2_is_iv[idx_v] != 0u8 {
+        sc.b2_acc_index[c] = match sc.value_kind[idx_v] == CONSUMER_COUNTER {
             true -> IDX_IV,
             _ -> IDX_OTHER
         };
@@ -1904,7 +1892,7 @@ machine plan_b2_forwarding(
         requires p < |psi|::MAX_PLACES && idx_v < |psi|::MAX_VALS
     {
         let root: u64 = sc.place_root[p] as u64;
-        transition sc.b2_is_iv[idx_v] != 0u8 && root > 0 && root < |psi|::MAX_PLACES {
+        transition sc.value_kind[idx_v] == CONSUMER_COUNTER && root > 0 && root < |psi|::MAX_PLACES {
             true -> chk_lw(sc, root, read_ty),
             _ -> false
         }
@@ -2028,9 +2016,11 @@ machine check_pair_legal(
         requires p1 < |psi|::MAX_BLOCKS && h1 < |psi|::MAX_BLOCKS && b1 < |psi|::MAX_BLOCKS && h2 < |psi|::MAX_BLOCKS && b2 < |psi|::MAX_BLOCKS
     {
         clear_pair_scratch(ir, sc);
+        mark_counter_values(ir, @mutable sc.value_kind, h1, ir.blocks[h1].term_inst, iv1_place, PRODUCER_COUNTER, true);
         match iv2_hdr > 0 && iv2_hdr < |psi|::MAX_VALS {
             true -> {
                 set_remap(sc, iv2_hdr, iv1_hdr);
+                sc.value_kind[iv2_hdr] = CONSUMER_COUNTER;
             },
             _ -> {}
         };
@@ -2040,11 +2030,12 @@ machine check_pair_legal(
             bridge: bridge,
             second_header: h2,
             second_body: b2,
+            second_counter: iv2_hdr,
             second_exit: sc.loop_exit[h2] as u64
         };
         transition loop_values_escape(ir, sc, scope) {
             true -> false,
-            _ -> plan_body(ir, sc, p1, h1, b1, h2, b2, bridge, iv1_place, iv2_place, iv1_hdr, iv2_hdr, iv1_store, iv2_store)
+            _ -> plan_body(ir, sc, p1, h1, b1, h2, b2, bridge, iv1_place, iv2_place, iv1_store, iv2_store)
         }
     }
 
@@ -2059,8 +2050,6 @@ machine check_pair_legal(
         bridge: u64,
         iv1_place: u64,
         iv2_place: u64,
-        iv1_hdr: u64,
-        iv2_hdr: u64,
         iv1_store: u64,
         iv2_store: u64
     ) -> bool
@@ -2068,14 +2057,14 @@ machine check_pair_legal(
     {
         transition check_and_plan_bridge(ir, sc, bridge, iv1_place, iv2_place) {
             true -> {
-                mark_body_iv_vals(ir, b1, iv1_hdr, iv1_place, iv1_store, @mutable sc.b1_is_iv);
-                mark_body_iv_vals(ir, b2, iv2_hdr, iv2_place, iv2_store, @mutable sc.b2_is_iv);
+                mark_counter_values(ir, @mutable sc.value_kind, b1, iv1_store, iv1_place, PRODUCER_COUNTER, false);
+                mark_counter_values(ir, @mutable sc.value_kind, b2, iv2_store, iv2_place, CONSUMER_COUNTER, false);
                 // A shared place has already been reset and denotes the consumer's own counter.
                 let producer_place: u64 = match iv1_place == iv2_place {
                     true -> 0,
                     _ -> iv1_place
                 };
-                let ok: bool = collect_b1_accesses(ir, sc, b1) && collect_b2_accesses(ir, sc, b2, iv1_hdr, producer_place) && check_cross_loop_deps(sc);
+                let ok: bool = collect_b1_accesses(ir, sc, b1) && collect_b2_accesses(ir, sc, b2, producer_place) && check_cross_loop_deps(sc);
                 transition ok {
                     true -> check_capacity(ir, sc, p1, h1, b1, h2),
                     _ -> false
