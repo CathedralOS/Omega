@@ -538,3 +538,142 @@ public machine solve_monotone_bound_drops_worklist(
         false -> 0u64
     }
 }
+
+// 1:1 mirror of Stage 06 `control_flow/joins/description.rs::DominanceRowIndex`:
+// separates append-only O(1) `block_entry_rows` (`pos == 0`) from sorted
+// `block_op_rows` (`pos > 0`), eliminating O(R) vector shifts when join
+// inference appends new `BlockInvariant` rows at block entries.
+
+public data BlockOpRow [copy] {
+    op_position: u64;
+    row_index: u64;
+}
+
+public data DominanceBlockCounts [copy] {
+    entry_count: u64;
+    op_count: u64;
+}
+
+public machine push_dominance_entry_row(
+    counts: @mutable DominanceBlockCounts,
+    entry_rows: @mutable [u64],
+    row_index: u64
+) -> bool {
+    let cursor: u64 = counts.entry_count;
+    match cursor < entry_rows.length {
+        false -> false,
+        true -> {
+            entry_rows[cursor] = row_index;
+            counts.entry_count = cursor + 1u64;
+            true
+        }
+    }
+}
+
+machine copy_entry_rows_step(
+    cursor: u64,
+    entry_limit: u64,
+    entry_rows: @[u64],
+    out_rows: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires entry_limit <= entry_rows.length
+    requires cursor <= entry_limit
+    requires out_len <= out_rows.length
+    ensures result <= out_rows.length
+    terminates by entry_limit - cursor
+{
+    transition cursor == entry_limit {
+        true -> out_len,
+        false ->
+            match out_len < out_rows.length {
+                false -> out_len,
+                true -> {
+                    out_rows[out_len] = entry_rows[cursor];
+                    copy_entry_rows_step(cursor + 1u64, entry_limit, entry_rows, out_rows, out_len + 1u64)
+                }
+            }
+    }
+}
+
+machine partition_op_rows_step(
+    low_index: u64,
+    high_index: u64,
+    op_rows: @[BlockOpRow],
+    used_position: u64,
+    steps_remaining: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= op_rows.length
+    ensures result <= op_rows.length
+    terminates by steps_remaining
+{
+    transition low_index == high_index || steps_remaining == 0u64 {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match low_index <= mid_index && mid_index < high_index {
+                false -> low_index,
+                true ->
+                    match op_rows[mid_index].op_position <= used_position {
+                        true -> partition_op_rows_step(mid_index + 1u64, high_index, op_rows, used_position, steps_remaining - 1u64),
+                        false -> partition_op_rows_step(low_index, mid_index, op_rows, used_position, steps_remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine copy_op_rows_step(
+    cursor: u64,
+    op_limit: u64,
+    op_rows: @[BlockOpRow],
+    out_rows: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires op_limit <= op_rows.length
+    requires cursor <= op_limit
+    requires out_len <= out_rows.length
+    ensures result <= out_rows.length
+    terminates by op_limit - cursor
+{
+    transition cursor == op_limit {
+        true -> out_len,
+        false ->
+            match out_len < out_rows.length {
+                false -> out_len,
+                true -> {
+                    out_rows[out_len] = op_rows[cursor].row_index;
+                    copy_op_rows_step(cursor + 1u64, op_limit, op_rows, out_rows, out_len + 1u64)
+                }
+            }
+    }
+}
+
+public machine collect_block_dominating_rows(
+    counts: DominanceBlockCounts,
+    entry_rows: @[u64],
+    op_rows: @[BlockOpRow],
+    is_used_block: bool,
+    used_position: u64,
+    out_rows: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires out_len <= out_rows.length
+    ensures result <= out_rows.length
+{
+    let entry_limit: u64 = match counts.entry_count <= entry_rows.length {
+        true -> counts.entry_count,
+        false -> entry_rows.length
+    };
+    let after_entries: u64 = copy_entry_rows_step(0u64, entry_limit, entry_rows, out_rows, out_len);
+    let op_total: u64 = match counts.op_count <= op_rows.length {
+        true -> counts.op_count,
+        false -> op_rows.length
+    };
+    let op_limit: u64 = match is_used_block {
+        true -> partition_op_rows_step(0u64, op_total, op_rows, used_position, op_total),
+        false -> op_total
+    };
+    copy_op_rows_step(0u64, op_limit, op_rows, out_rows, after_entries)
+}
