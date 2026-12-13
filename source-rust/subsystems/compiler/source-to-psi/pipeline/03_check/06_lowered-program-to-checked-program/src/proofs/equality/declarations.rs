@@ -336,6 +336,7 @@ pub(super) struct Declarations<'a> {
     pub(super) contents: Vec<ScalarTerm>,
     /// Builtin same-type integer comparisons appearing in terms, for the identity bridge.
     pub(super) integer_comparisons: Vec<(IntegerType, TermHandle, TermHandle, TermHandle)>,
+    integer_comparison_slots: Vec<Option<usize>>,
     pub(super) arena: TermArena,
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) entry_index: NamedEntryIndex,
@@ -344,6 +345,7 @@ pub(super) struct Declarations<'a> {
     pub(super) sums: RecordDeclarationTable<FiniteSum>,
     /// Storage observation and the case test it denotes on its sum value.
     pub(super) case_values: Vec<(semantic_vocabulary::ValueId, TermHandle)>,
+    case_value_slots: Vec<Option<usize>>,
     /// Records currently being declared, to reject self-referential records.
     pub(super) declaring: Vec<StructuralTypeId>,
     /// Const record parameters of the generic check form's Identity table.
@@ -586,6 +588,7 @@ impl<'a> Declarations<'a> {
             entry,
             contents: Vec::new(),
             integer_comparisons: Vec::new(),
+            integer_comparison_slots: Vec::new(),
             arena: TermArena::default(),
             entries: Vec::new(),
             entry_index: NamedEntryIndex::default(),
@@ -593,6 +596,7 @@ impl<'a> Declarations<'a> {
             products: RecordDeclarationTable::default(),
             sums: RecordDeclarationTable::default(),
             case_values: Vec::new(),
+            case_value_slots: Vec::new(),
             declaring: Vec::new(),
             suppliers: None,
         }
@@ -612,6 +616,7 @@ impl<'a> Declarations<'a> {
             entry: Some(entry),
             contents: Vec::new(),
             integer_comparisons: Vec::new(),
+            integer_comparison_slots: Vec::new(),
             arena: table.arena.clone(),
             entries: table
                 .entries
@@ -623,6 +628,7 @@ impl<'a> Declarations<'a> {
             products: table.products.clone(),
             sums: table.sums.clone(),
             case_values: Vec::new(),
+            case_value_slots: Vec::new(),
             declaring: Vec::new(),
             suppliers: Some(table.suppliers.clone()),
         }
@@ -1081,10 +1087,7 @@ impl<'a> Declarations<'a> {
             let value = self.entry(key, ty)?;
             for (id, test) in named {
                 let tested = self.arena.apply_arguments(test, &[value]);
-                if !self.case_values.iter().any(|&(seen, observation)| {
-                    seen == id && self.arena.structurally_equal(observation, tested)
-                }) {
-                    self.case_values.push((id, tested));
+                if self.record_case_value(id, tested) {
                     self.contents
                         .push(ScalarTerm::value(id, ScalarType::Boolean));
                 }
@@ -1168,9 +1171,7 @@ impl<'a> Declarations<'a> {
                 let equality = self.integer_equality(*scalar_type)?;
                 let applied = self.arena.apply_arguments(equality, &[left, right]);
                 let compared = (*scalar_type, left, right, applied);
-                if !self.integer_comparisons.contains(&compared) {
-                    self.integer_comparisons.push(compared);
-                }
+                self.record_integer_comparison(compared);
                 Ok(applied)
             }
             ScalarTerm::Value { id, .. } if !binders.is_empty() => {
@@ -1191,14 +1192,13 @@ impl<'a> Declarations<'a> {
             ScalarTerm::Value {
                 id,
                 scalar_type: ScalarType::Boolean,
-            } => {
-                let mut observations = self.case_values.iter().filter(|(known, _)| known == id);
-                match (observations.next(), observations.next()) {
-                    (Some((_, test)), None) => Ok(*test),
-                    (None, _) => self.entry(Named::Scalar(term.clone()), ty),
-                    _ => Err("a Boolean observation names more than one sum case test"),
+            } => match self.unique_case_value(*id) {
+                CaseValueMatch::Unique(test) => Ok(test),
+                CaseValueMatch::None => self.entry(Named::Scalar(term.clone()), ty),
+                CaseValueMatch::Ambiguous => {
+                    Err("a Boolean observation names more than one sum case test")
                 }
-            }
+            },
             semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::IeeeFloatLiteral(_) => {
                 self.entry(Named::Scalar(term.clone()), ty)
             }
@@ -1239,13 +1239,12 @@ impl<'a> Declarations<'a> {
         budget: &mut Budget,
     ) -> Result<Vec<TermHandle>, &'static str> {
         let mut bridged = Vec::new();
+        let mut bridged_slots: Vec<Option<usize>> = Vec::new();
         for (scalar_type, left, right, applied) in self.integer_comparisons.clone() {
             let reflexivity = self.integer_reflexivity(scalar_type)?;
             for subject in [left, right] {
                 let evidence = self.arena.apply_arguments(reflexivity, &[subject]);
-                if !bridged.contains(&evidence) {
-                    bridged.push(evidence);
-                }
+                record_unique_term_handle(&mut bridged, &mut bridged_slots, evidence);
             }
             let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
             let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
@@ -1259,9 +1258,138 @@ impl<'a> Declarations<'a> {
                 continue;
             };
             let identity = self.integer_identity(scalar_type)?;
-            bridged.push(self.arena.apply_arguments(identity, &[left, right, proof]));
+            let identity_term = self.arena.apply_arguments(identity, &[left, right, proof]);
+            let entry_index = bridged.len();
+            bridged.push(identity_term);
+            sync_pushed_term_handle_slot(&bridged, &mut bridged_slots, identity_term, entry_index);
         }
         Ok(bridged)
+    }
+
+    fn record_case_value(&mut self, id: semantic_vocabulary::ValueId, tested: TermHandle) -> bool {
+        let already_seen = if self.case_value_slots.is_empty() {
+            self.case_values.iter().any(|&(seen, observation)| {
+                seen == id && self.arena.structurally_equal(observation, tested)
+            })
+        } else {
+            let mask = self.case_value_slots.len() - 1;
+            let mut slot_position = decl_key_hash(&id) & mask;
+            let mut matched = false;
+            while let Some(entry_index) = self.case_value_slots[slot_position] {
+                let (seen, observation) = self.case_values[entry_index];
+                if seen == id && self.arena.structurally_equal(observation, tested) {
+                    matched = true;
+                    break;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+            matched
+        };
+        if already_seen {
+            return false;
+        }
+        let entry_index = self.case_values.len();
+        self.case_values.push((id, tested));
+        let count = self.case_values.len();
+        if count <= RECORD_DECLARATION_INLINE_THRESHOLD {
+            return true;
+        }
+        if self.case_value_slots.is_empty() {
+            let capacity = count
+                .saturating_mul(2)
+                .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            let mut slots = vec![None; capacity];
+            for (existing_index, &(existing_id, _)) in self.case_values.iter().enumerate() {
+                place_decl_slot(&mut slots, decl_key_hash(&existing_id), existing_index);
+            }
+            self.case_value_slots = slots;
+        } else if count.saturating_mul(4) >= self.case_value_slots.len().saturating_mul(3) {
+            let capacity = self.case_value_slots.len().saturating_mul(2);
+            let mut slots = vec![None; capacity];
+            for (existing_index, &(existing_id, _)) in self.case_values.iter().enumerate() {
+                place_decl_slot(&mut slots, decl_key_hash(&existing_id), existing_index);
+            }
+            self.case_value_slots = slots;
+        } else {
+            place_decl_slot(&mut self.case_value_slots, decl_key_hash(&id), entry_index);
+        }
+        true
+    }
+
+    fn unique_case_value(&self, id: semantic_vocabulary::ValueId) -> CaseValueMatch {
+        if self.case_value_slots.is_empty() {
+            let mut observations = self.case_values.iter().filter(|(known, _)| *known == id);
+            return match (observations.next(), observations.next()) {
+                (Some(&(_, test)), None) => CaseValueMatch::Unique(test),
+                (None, _) => CaseValueMatch::None,
+                _ => CaseValueMatch::Ambiguous,
+            };
+        }
+        let mask = self.case_value_slots.len() - 1;
+        let mut slot_position = decl_key_hash(&id) & mask;
+        let mut found = None;
+        while let Some(entry_index) = self.case_value_slots[slot_position] {
+            let (known, test) = self.case_values[entry_index];
+            if known == id {
+                if found.is_some() {
+                    return CaseValueMatch::Ambiguous;
+                }
+                found = Some(test);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        match found {
+            Some(test) => CaseValueMatch::Unique(test),
+            None => CaseValueMatch::None,
+        }
+    }
+
+    fn record_integer_comparison(
+        &mut self,
+        compared: (IntegerType, TermHandle, TermHandle, TermHandle),
+    ) {
+        let target_hash = decl_key_hash(&compared);
+        if self.integer_comparison_slots.is_empty() {
+            if self.integer_comparisons.contains(&compared) {
+                return;
+            }
+        } else {
+            let mask = self.integer_comparison_slots.len() - 1;
+            let mut slot_position = target_hash & mask;
+            while let Some(entry_index) = self.integer_comparison_slots[slot_position] {
+                if self.integer_comparisons[entry_index] == compared {
+                    return;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        let entry_index = self.integer_comparisons.len();
+        self.integer_comparisons.push(compared);
+        let count = self.integer_comparisons.len();
+        if count <= RECORD_DECLARATION_INLINE_THRESHOLD {
+            return;
+        }
+        if self.integer_comparison_slots.is_empty() {
+            let capacity = count
+                .saturating_mul(2)
+                .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            let mut slots = vec![None; capacity];
+            for (existing_index, existing) in self.integer_comparisons.iter().enumerate() {
+                place_decl_slot(&mut slots, decl_key_hash(existing), existing_index);
+            }
+            self.integer_comparison_slots = slots;
+        } else if count.saturating_mul(4) >= self.integer_comparison_slots.len().saturating_mul(3) {
+            let capacity = self.integer_comparison_slots.len().saturating_mul(2);
+            let mut slots = vec![None; capacity];
+            for (existing_index, existing) in self.integer_comparisons.iter().enumerate() {
+                place_decl_slot(&mut slots, decl_key_hash(existing), existing_index);
+            }
+            self.integer_comparison_slots = slots;
+        } else {
+            place_decl_slot(&mut self.integer_comparison_slots, target_hash, entry_index);
+        }
     }
 
     /// The bridge at each integer type a comparison names, declared before
@@ -1751,6 +1879,82 @@ impl<'a> Declarations<'a> {
     }
 }
 
+enum CaseValueMatch {
+    None,
+    Unique(TermHandle),
+    Ambiguous,
+}
+
+fn decl_key_hash<K: Hash>(key: &K) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key) as usize
+}
+
+fn place_decl_slot(slots: &mut [Option<usize>], key_hash: usize, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = key_hash & mask;
+    while slots[slot_position].is_some() {
+        slot_position = (slot_position + 1) & mask;
+    }
+    slots[slot_position] = Some(entry_index);
+}
+
+fn sync_pushed_term_handle_slot(
+    handles: &[TermHandle],
+    slots: &mut Vec<Option<usize>>,
+    pushed: TermHandle,
+    entry_index: usize,
+) {
+    let count = handles.len();
+    if count <= RECORD_DECLARATION_INLINE_THRESHOLD {
+        return;
+    }
+    if slots.is_empty() {
+        let capacity = count
+            .saturating_mul(2)
+            .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
+            .next_power_of_two();
+        let mut next_slots = vec![None; capacity];
+        for (existing_index, existing) in handles.iter().enumerate() {
+            place_decl_slot(&mut next_slots, decl_key_hash(existing), existing_index);
+        }
+        *slots = next_slots;
+    } else if count.saturating_mul(4) >= slots.len().saturating_mul(3) {
+        let capacity = slots.len().saturating_mul(2);
+        let mut next_slots = vec![None; capacity];
+        for (existing_index, existing) in handles.iter().enumerate() {
+            place_decl_slot(&mut next_slots, decl_key_hash(existing), existing_index);
+        }
+        *slots = next_slots;
+    } else {
+        place_decl_slot(slots, decl_key_hash(&pushed), entry_index);
+    }
+}
+
+fn record_unique_term_handle(
+    handles: &mut Vec<TermHandle>,
+    slots: &mut Vec<Option<usize>>,
+    handle: TermHandle,
+) {
+    if slots.is_empty() {
+        if handles.contains(&handle) {
+            return;
+        }
+    } else {
+        let mask = slots.len() - 1;
+        let mut slot_position = decl_key_hash(&handle) & mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if handles[entry_index] == handle {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+    let entry_index = handles.len();
+    handles.push(handle);
+    sync_pushed_term_handle_slot(handles, slots, handle, entry_index);
+}
+
 #[cfg(test)]
 mod entry_index_tests {
     use super::*;
@@ -1837,5 +2041,27 @@ mod entry_index_tests {
             table.get(StructuralTypeId::new(999).expect("nonzero structural type id")),
             None
         );
+    }
+
+    #[test]
+    fn unique_term_handle_dedup_promotes_past_inline_threshold() {
+        let mut arena = TermArena::default();
+        let mut handles = Vec::new();
+        let mut slots = Vec::new();
+        let mut created = Vec::new();
+        for declaration in 0..40u32 {
+            let term = arena.insert(Term::Constant {
+                declaration,
+                levels: Vec::new(),
+            });
+            created.push(term);
+            record_unique_term_handle(&mut handles, &mut slots, term);
+        }
+        assert!(!slots.is_empty());
+        assert_eq!(handles.len(), 40);
+        for &term in &created {
+            record_unique_term_handle(&mut handles, &mut slots, term);
+        }
+        assert_eq!(handles, created);
     }
 }

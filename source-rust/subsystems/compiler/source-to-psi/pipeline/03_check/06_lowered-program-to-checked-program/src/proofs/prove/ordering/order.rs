@@ -40,7 +40,8 @@ impl<'a> Prover<'a> {
                 continue;
             };
             let scalar = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
-            for index in 0..self.facts.len() {
+            let mut cursor = BoundFactCursor::default();
+            while let Some(index) = self.bound_facts.next(*value, &mut cursor) {
                 let fact = &self.facts[index];
                 let Proposition::LessThan(low, high) = fact.proposition() else {
                     continue;
@@ -382,8 +383,12 @@ impl<'a> Prover<'a> {
             return None;
         };
         for (part, other) in [(a.as_ref(), b.as_ref()), (b.as_ref(), a.as_ref())] {
+            let IntegerMathTerm::MathValue { source_type, value } = part else {
+                continue;
+            };
             let mut other_bound = None;
-            for index in 0..self.facts.len() {
+            let mut cursor = BoundFactCursor::default();
+            while let Some(index) = self.bound_facts.next(*value, &mut cursor) {
                 let premise = self.facts[index].proposition();
                 let Proposition::LessOrEqual(left, right) = premise else {
                     continue;
@@ -395,13 +400,7 @@ impl<'a> Prover<'a> {
                 else {
                     continue;
                 };
-                if is_bare_scalar(right)
-                    || !matches!(
-                        part,
-                        IntegerMathTerm::MathValue { source_type, value }
-                            if value == left_id && source_type == left_ty
-                    )
-                {
+                if is_bare_scalar(right) || left_id != value || left_ty != source_type {
                     continue;
                 }
                 let Some(lifted) = proof_admission::lift_fixed_integer_relation(premise) else {
@@ -905,6 +904,9 @@ impl<'a> Prover<'a> {
             prover.mathematical_bound_order(low, high, false)
         };
 
+        if !self.bound_facts.has_mixed_or_shifted_order {
+            return None;
+        }
         for index in 0..self.facts.len() {
             let (mid_l, mid_r) = match self.facts[index].proposition() {
                 Proposition::IntegerMathLessOrEqual(l, r) => (l.clone(), r.clone()),
