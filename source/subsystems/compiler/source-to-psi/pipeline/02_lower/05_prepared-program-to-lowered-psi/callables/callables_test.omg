@@ -13,8 +13,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -451,7 +449,7 @@ public machine test_static_contracts_index_and_invocations()
     assert_true(!miss_conf.found);
     assert_eq_u64(miss_conf.position, 2u64);
 
-    // Two-level record binding insert + lookup + duplicate/missing-schema rejection.
+    // Two-level record binding insert + lookup + duplicate/missing-schema rejection + open-table spill.
     mutable schemas: [|fs|::SchemaHeaderRow; 2] = [
         |fs|::SchemaHeaderRow {
             declaration: |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 },
@@ -462,54 +460,216 @@ public machine test_static_contracts_index_and_invocations()
             binding_count: 0u64
         }
     ];
-    mutable bindings: [|fs|::RecordBindingLocation; 4] = [
-        |fs|::RecordBindingLocation {
-            parameter: |fs|::empty_symbol_key(),
-            schema: |fs|::empty_symbol_key(),
-            binding_ordinal: 0u64
-        },
-        |fs|::RecordBindingLocation {
-            parameter: |fs|::empty_symbol_key(),
-            schema: |fs|::empty_symbol_key(),
-            binding_ordinal: 0u64
-        },
-        |fs|::RecordBindingLocation {
-            parameter: |fs|::empty_symbol_key(),
-            schema: |fs|::empty_symbol_key(),
-            binding_ordinal: 0u64
-        },
-        |fs|::RecordBindingLocation {
-            parameter: |fs|::empty_symbol_key(),
-            schema: |fs|::empty_symbol_key(),
-            binding_ordinal: 0u64
-        }
+    let empty_loc: |fs|::RecordBindingLocation = |fs|::RecordBindingLocation {
+        parameter: |fs|::empty_symbol_key(),
+        schema: |fs|::empty_symbol_key(),
+        binding_ordinal: 0u64
+    };
+    mutable bindings: [|fs|::RecordBindingLocation; 48] = [
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc,
+        empty_loc
     ];
+    let e: u64 = |fs|::RECORD_BINDING_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |fs|::RecordBindingTable = |fs|::new_record_binding_table();
     let p_hi: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 30u64, generation: 1u64 };
     let p_lo: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 5u64, generation: 1u64 };
     let s10: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 };
     let s20: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 20u64, generation: 1u64 };
     let s99: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 99u64, generation: 1u64 };
 
-    let ins1: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 0u64, s20, p_hi);
+    let ins1: |fs|::InsertBindingResult = |fs|::insert_record_binding(
+        @mutable schemas[..],
+        2u64,
+        @mutable table,
+        @mutable bindings[..],
+        @mutable slots[..],
+        s20,
+        p_hi
+    );
     assert_eq_u64(ins1.status, |fs|::BINDING_STATUS_OK);
     assert_eq_u64(ins1.new_binding_count, 1u64);
     assert_eq_u64(ins1.assigned_ordinal, 0u64);
 
-    let ins2: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 1u64, s10, p_lo);
+    let ins2: |fs|::InsertBindingResult = |fs|::insert_record_binding(
+        @mutable schemas[..],
+        2u64,
+        @mutable table,
+        @mutable bindings[..],
+        @mutable slots[..],
+        s10,
+        p_lo
+    );
     assert_eq_u64(ins2.status, |fs|::BINDING_STATUS_OK);
     assert_eq_u64(ins2.new_binding_count, 2u64);
     assert_eq_u64(ins2.assigned_ordinal, 0u64);
+    assert_true(!table.using_open_slots);
 
-    let dup_ins: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 2u64, s20, p_lo);
+    let dup_ins: |fs|::InsertBindingResult = |fs|::insert_record_binding(
+        @mutable schemas[..],
+        2u64,
+        @mutable table,
+        @mutable bindings[..],
+        @mutable slots[..],
+        s20,
+        p_lo
+    );
     assert_eq_u64(dup_ins.status, |fs|::BINDING_STATUS_DUPLICATE_PARAMETER);
 
-    let miss_schema: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 2u64, s99, p_lo);
+    let miss_schema: |fs|::InsertBindingResult = |fs|::insert_record_binding(
+        @mutable schemas[..],
+        2u64,
+        @mutable table,
+        @mutable bindings[..],
+        @mutable slots[..],
+        s99,
+        p_lo
+    );
     assert_eq_u64(miss_schema.status, |fs|::BINDING_STATUS_MISSING_SCHEMA);
 
-    let look: |fs|::RecordBindingLookup = |fs|::record_binding_position(@schemas[..], 2u64, @bindings[..], 2u64, p_hi);
+    let look: |fs|::RecordBindingLookup = |fs|::record_binding_position(@schemas[..], 2u64, table, @bindings[..], @slots[..], p_hi);
     assert_true(look.found);
     assert_eq_u64(look.schema_position, 1u64);
     assert_eq_u64(look.binding_ordinal, 0u64);
+
+    // Spill past 16 bindings in descending order, then verify duplicate rejection and lookup.
+    _ = insert_reverse_record_bindings_step(25u64, @mutable schemas[..], 2u64, @mutable table, @mutable bindings[..], @mutable slots[..], s10);
+    assert_true(table.using_open_slots && table.binding_count == 27u64);
+    let spilled_key: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 115u64, generation: 1u64 };
+    let dup_spilled: |fs|::InsertBindingResult = |fs|::insert_record_binding(
+        @mutable schemas[..],
+        2u64,
+        @mutable table,
+        @mutable bindings[..],
+        @mutable slots[..],
+        s20,
+        spilled_key
+    );
+    assert_eq_u64(dup_spilled.status, |fs|::BINDING_STATUS_DUPLICATE_PARAMETER);
+    let look_spilled: |fs|::RecordBindingLookup = |fs|::record_binding_position(@schemas[..], 2u64, table, @bindings[..], @slots[..], spilled_key);
+    let look_hi_after: |fs|::RecordBindingLookup = |fs|::record_binding_position(@schemas[..], 2u64, table, @bindings[..], @slots[..], p_hi);
+    let look_miss: |fs|::RecordBindingLookup = |fs|::record_binding_position(
+        @schemas[..],
+        2u64,
+        table,
+        @bindings[..],
+        @slots[..],
+        |fs|::SymbolKey { arena_index: 999u64, generation: 1u64 }
+    );
+    assert_true(look_spilled.found && look_spilled.schema_position == 0u64);
+    assert_true(look_hi_after.found && look_hi_after.schema_position == 1u64);
+    assert_true(!look_miss.found);
 
     // Static invocations map, sort-if-unsorted, and deduplicate.
     let service_map: [u64; 5] = [10u64, 40u64, 20u64, 20u64, 30u64];
@@ -523,14 +683,32 @@ public machine test_static_contracts_index_and_invocations()
     assert_eq_u64(out_inv[2u64], 30u64);
     assert_eq_u64(out_inv[3u64], 40u64);
 
-    // Monotonic-tail binding insert classification and empty-table publish gate.
-    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 0u64, p_lo), |fs|::BINDING_INSERT_TAIL_APPEND);
-    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 2u64, p_hi), |fs|::BINDING_INSERT_TAIL_DUPLICATE);
-    let p_higher: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 40u64, generation: 1u64 };
-    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 2u64, p_higher), |fs|::BINDING_INSERT_TAIL_APPEND);
-    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 2u64, p_lo), |fs|::BINDING_INSERT_BINARY_SEARCH);
-
+    // Empty-table publish gate.
     assert_true(!|fs|::should_publish_static_contracts(0u64, 0u64));
     assert_true(|fs|::should_publish_static_contracts(1u64, 0u64));
     assert_true(|fs|::should_publish_static_contracts(0u64, 2u64));
+}
+
+machine insert_reverse_record_bindings_step(
+    remaining: u64,
+    schemas: @mutable [|fs|::SchemaHeaderRow],
+    schema_count: u64,
+    table: @mutable |fs|::RecordBindingTable,
+    record_bindings: @mutable [|fs|::RecordBindingLocation],
+    slots: @mutable [u64],
+    declaration: |fs|::SymbolKey
+) -> u64
+    requires remaining <= 40u64
+    requires schema_count <= schemas.length
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let param: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: remaining + 100u64, generation: 1u64 };
+            _ = |fs|::insert_record_binding(schemas, schema_count, table, record_bindings, slots, declaration, param);
+            insert_reverse_record_bindings_step(remaining - 1u64, schemas, schema_count, table, record_bindings, slots, declaration)
+        }
+    }
 }

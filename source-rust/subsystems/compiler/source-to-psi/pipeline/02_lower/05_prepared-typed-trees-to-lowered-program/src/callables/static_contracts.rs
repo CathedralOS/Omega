@@ -132,6 +132,7 @@ pub(crate) struct StaticContracts {
     pub formed: Vec<FormedConformance>,
     /// Only prepared record binders are indexed; scalar formals need no rows.
     record_bindings: Vec<RecordBindingLocation>,
+    record_binding_slots: Vec<Option<usize>>,
 }
 
 #[derive(Debug, Clone)]
@@ -167,14 +168,52 @@ fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
+fn symbol_key_hash(key: (u32, u32)) -> usize {
+    let arena_bits = u64::from(key.0);
+    let generation_bits = u64::from(key.1);
+    let mut mixed = arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11);
+    mixed ^= mixed >> 30;
+    mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+    mixed ^= mixed >> 31;
+    mixed as usize
+}
+
 impl StaticContracts {
+    const RECORD_BINDING_INLINE_LIMIT: usize = 16;
+
+    fn rebuild_record_binding_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (binding_index, location) in self.record_bindings.iter().enumerate() {
+            let mut slot_index = symbol_key_hash(symbol_key(location.parameter)) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(binding_index);
+        }
+        self.record_binding_slots = next_slots;
+    }
+
+    fn find_record_binding_index(&self, parameter_key: (u32, u32)) -> Option<usize> {
+        if self.record_binding_slots.is_empty() {
+            return self
+                .record_bindings
+                .iter()
+                .position(|binding| symbol_key(binding.parameter) == parameter_key);
+        }
+        let slot_mask = self.record_binding_slots.len() - 1;
+        let mut slot_index = symbol_key_hash(parameter_key) & slot_mask;
+        loop {
+            let binding_index = self.record_binding_slots[slot_index]?;
+            if symbol_key(self.record_bindings[binding_index].parameter) == parameter_key {
+                return Some(binding_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
     fn record_binding_position(&self, parameter: SymbolHandle) -> Option<(usize, usize)> {
-        let position = self
-            .record_bindings
-            .binary_search_by_key(&symbol_key(parameter), |binding| {
-                symbol_key(binding.parameter)
-            })
-            .ok()?;
+        let position = self.find_record_binding_index(symbol_key(parameter))?;
         let location = &self.record_bindings[position];
         let schema = self
             .schemas
@@ -211,22 +250,9 @@ impl StaticContracts {
             .map_err(|_| "static record lost its formed complete schema")?;
         let parameter = binding.account.parameter;
         let parameter_key = symbol_key(parameter);
-        let position = match self.record_bindings.last() {
-            Some(last) => match symbol_key(last.parameter).cmp(&parameter_key) {
-                std::cmp::Ordering::Less => self.record_bindings.len(),
-                std::cmp::Ordering::Equal => {
-                    return Err("static record binder already has its prepared schema");
-                }
-                std::cmp::Ordering::Greater => match self
-                    .record_bindings
-                    .binary_search_by_key(&parameter_key, |binding| symbol_key(binding.parameter))
-                {
-                    Ok(_) => return Err("static record binder already has its prepared schema"),
-                    Err(position) => position,
-                },
-            },
-            None => 0,
-        };
+        if self.find_record_binding_index(parameter_key).is_some() {
+            return Err("static record binder already has its prepared schema");
+        }
         // Schema insertion can move its row; its full handle stays stable. Binding
         // rows are append-only, so their ordinal stays valid as instances are added.
         let location = RecordBindingLocation {
@@ -235,11 +261,24 @@ impl StaticContracts {
             binding: self.schemas[schema].bindings.len(),
         };
         self.schemas[schema].bindings.push(binding);
-        if position == self.record_bindings.len() {
-            self.record_bindings.push(location);
-        } else {
-            self.record_bindings.insert(position, location);
+        let binding_index = self.record_bindings.len();
+        self.record_bindings.push(location);
+        if self.record_binding_slots.is_empty() {
+            if self.record_bindings.len() > Self::RECORD_BINDING_INLINE_LIMIT {
+                self.rebuild_record_binding_slots(64);
+            }
+            return Ok(());
         }
+        if self.record_bindings.len() * 10 >= self.record_binding_slots.len() * 7 {
+            self.rebuild_record_binding_slots(self.record_binding_slots.len() * 2);
+            return Ok(());
+        }
+        let slot_mask = self.record_binding_slots.len() - 1;
+        let mut slot_index = symbol_key_hash(parameter_key) & slot_mask;
+        while self.record_binding_slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+        self.record_binding_slots[slot_index] = Some(binding_index);
         Ok(())
     }
 
@@ -479,5 +518,138 @@ impl StaticContracts {
         }
         module.identities = std::mem::take(&mut qualifications.identities).build();
         Ok((schemas, conformances))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SourceRecordBinding, SourceSchema, StaticContracts};
+    use symbols::SymbolHandle;
+    use terminal_check_tables::contracts::StaticRecordBinding;
+
+    fn sample_binding(
+        parameter: SymbolHandle,
+        owner: SymbolHandle,
+        application: &str,
+    ) -> SourceRecordBinding {
+        SourceRecordBinding {
+            account: StaticRecordBinding {
+                parameter,
+                owner,
+                application: application.to_owned(),
+                members: Vec::new(),
+                applied: Vec::new(),
+            },
+            signatures: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn static_contracts_record_bindings_handle_inline_and_open_spill() {
+        let schema_a = SymbolHandle::from_parts(10, 1);
+        let schema_b = SymbolHandle::from_parts(20, 1);
+        let mut contracts = StaticContracts::default();
+        contracts.schemas.push(SourceSchema {
+            declaration: schema_a,
+            requirements: Vec::new(),
+            bindings: Vec::new(),
+        });
+        contracts.schemas.push(SourceSchema {
+            declaration: schema_b,
+            requirements: Vec::new(),
+            bindings: Vec::new(),
+        });
+
+        let param_hi = SymbolHandle::from_parts(30, 1);
+        let param_lo = SymbolHandle::from_parts(5, 1);
+        contracts
+            .insert_record_binding(schema_b, sample_binding(param_hi, schema_b, "AppHi"))
+            .unwrap();
+        contracts
+            .insert_record_binding(schema_a, sample_binding(param_lo, schema_a, "AppLo"))
+            .unwrap();
+        assert!(contracts.record_binding_slots.is_empty());
+        assert!(
+            contracts
+                .insert_record_binding(schema_b, sample_binding(param_lo, schema_b, "Dup"))
+                .is_err()
+        );
+        assert!(
+            contracts
+                .insert_record_binding(
+                    SymbolHandle::from_parts(99, 1),
+                    sample_binding(SymbolHandle::from_parts(98, 1), schema_a, "Missing"),
+                )
+                .is_err()
+        );
+
+        // Spill past 16 bindings in descending order and trigger open-table growth.
+        for arena_index in (100u32..=180u32).rev() {
+            let param = SymbolHandle::from_parts(arena_index, 1);
+            let owner = if arena_index % 2 == 0 {
+                schema_a
+            } else {
+                schema_b
+            };
+            contracts
+                .insert_record_binding(
+                    owner,
+                    sample_binding(param, owner, &format!("App{arena_index}")),
+                )
+                .unwrap();
+        }
+        assert!(!contracts.record_binding_slots.is_empty());
+
+        // Duplicate rejection after spill & distinct generation succeeds.
+        assert!(
+            contracts
+                .insert_record_binding(
+                    schema_a,
+                    sample_binding(SymbolHandle::from_parts(142, 1), schema_a, "DupSpilled"),
+                )
+                .is_err()
+        );
+        let param_142_gen2 = SymbolHandle::from_parts(142, 2);
+        contracts
+            .insert_record_binding(schema_b, sample_binding(param_142_gen2, schema_b, "Gen2"))
+            .unwrap();
+
+        assert_eq!(
+            contracts
+                .record_binding(param_hi)
+                .unwrap()
+                .account
+                .application,
+            "AppHi"
+        );
+        assert_eq!(
+            contracts
+                .record_binding(param_lo)
+                .unwrap()
+                .account
+                .application,
+            "AppLo"
+        );
+        assert_eq!(
+            contracts
+                .record_binding(SymbolHandle::from_parts(142, 1))
+                .unwrap()
+                .account
+                .application,
+            "App142"
+        );
+        assert_eq!(
+            contracts
+                .record_binding(param_142_gen2)
+                .unwrap()
+                .account
+                .application,
+            "Gen2"
+        );
+        assert!(
+            contracts
+                .record_binding(SymbolHandle::from_parts(999, 1))
+                .is_none()
+        );
     }
 }
