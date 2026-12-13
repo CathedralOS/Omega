@@ -128,8 +128,7 @@ public machine scope_clear(
                 scope.allow_mask[package_index] = 0u64;
                 zero_loop(scope, package_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -216,41 +215,84 @@ machine scope_insert_package(
     scope: @mutable PackageDeclarationScope,
     key: |prov|::PackageKeyIdentity
 ) -> bool {
-    let existing: u64 = scope_find_package(scope, key);
-    match existing < SCOPE_MAX_PACKAGES {
-        true -> true,
-        _ ->
-            match scope.count >= 64u64 {
-                true -> false,
-                _ -> {
-                    let n: u64 = scope.count;
-                    let ins: u64 = find_insert_pos(scope, key, 0u64, n);
-                    shift_right(scope, n, ins);
-                    scope.packages[ins] = key;
-                    scope.allow_mask[ins] = 0u64;
-                    scope.count = n + 1u64;
-                    true
-                }
+    let n: u64 = match scope.count <= 64u64 {
+        true -> scope.count,
+        _ -> 64u64
+    };
+    match n == 0u64 {
+        true -> {
+            scope.packages[0u64] = key;
+            scope.allow_mask[0u64] = 0u64;
+            scope.count = 1u64;
+            true
+        },
+        _ -> {
+            let last_ord: i8 = |prov|::package_key_cmp(scope.packages[n - 1u64], key);
+            match last_ord == 0i8 {
+                true -> true,
+                _ ->
+                    match last_ord < 0i8 {
+                        true ->
+                            match n >= 64u64 {
+                                true -> false,
+                                _ -> {
+                                    scope.packages[n] = key;
+                                    scope.allow_mask[n] = 0u64;
+                                    scope.count = n + 1u64;
+                                    true
+                                }
+                            },
+                        _ -> {
+                            let ins: u64 = lower_bound_package(scope, key, 0u64, n);
+                            match ins < n && |prov|::package_key_cmp(scope.packages[ins], key) == 0i8 {
+                                true -> true,
+                                _ ->
+                                    match n >= 64u64 {
+                                        true -> false,
+                                        _ -> {
+                                            shift_right(scope, n, ins);
+                                            scope.packages[ins] = key;
+                                            scope.allow_mask[ins] = 0u64;
+                                            scope.count = n + 1u64;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 
-    machine find_insert_pos(
+    machine lower_bound_package(
         scope: @PackageDeclarationScope,
         key: |prov|::PackageKeyIdentity,
-        package_index: u64,
-        n: u64
+        low_index: u64,
+        high_index: u64
     ) -> u64
-        requires package_index <= n && n < 64u64
-        ensures result <= n
-        terminates by n - package_index
+        requires low_index <= high_index && high_index <= 64u64
+        ensures result <= high_index
+        terminates by high_index - low_index
     {
-        transition package_index < n {
-            true ->
-                match |prov|::package_key_cmp(scope.packages[package_index], key) < 0i8 {
-                    true -> find_insert_pos(scope, key, package_index + 1u64, n),
-                    _ -> package_index
-                },
-            _ -> n
+        transition low_index < high_index {
+            true -> {
+                let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+                match |prov|::package_key_cmp(scope.packages[middle_index], key) < 0i8 {
+                    true -> {
+                        let next_low_index: u64 = middle_index + 1u64;
+                        match next_low_index <= high_index && high_index - next_low_index < high_index - low_index {
+                            true -> lower_bound_package(scope, key, next_low_index, high_index),
+                            _ -> high_index
+                        }
+                    },
+                    _ ->
+                        match middle_index - low_index < high_index - low_index {
+                            true -> lower_bound_package(scope, key, low_index, middle_index),
+                            _ -> low_index
+                        }
+                }
+            },
+            _ -> low_index
         }
     }
 
@@ -268,8 +310,7 @@ machine scope_insert_package(
                 scope.allow_mask[slot_index] = scope.allow_mask[slot_index - 1u64];
                 shift_right(scope, slot_index - 1u64, stop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -328,8 +369,7 @@ public machine scope_from_direct_dependencies(
                 scope.allow_mask[package_index] = 1u64 << package_index;
                 grant_self(scope, package_index + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -350,13 +390,11 @@ public machine scope_from_direct_dependencies(
                     true -> {
                         scope.allow_mask[ri] = scope.allow_mask[ri] | (1u64 << oi);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 add_edges(scope, reqs, owners, edge_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -386,20 +424,14 @@ public machine scope_owner_count(
 
     machine popcount_loop(
         mask: u64,
-        bit_index: u64,
+        step_index: u64,
         acc: u64
     ) -> u64
-        requires bit_index <= 64u64 && acc <= bit_index
-        terminates by 64u64 - bit_index
+        requires step_index <= 64u64 && acc <= step_index
+        terminates by 64u64 - step_index
     {
-        transition bit_index < 64u64 {
-            true -> {
-                let next_acc: u64 = match (mask & (1u64 << bit_index)) != 0u64 {
-                    true -> acc + 1u64,
-                    _ -> acc
-                };
-                popcount_loop(mask, bit_index + 1u64, next_acc)
-            },
+        transition mask != 0u64 && step_index < 64u64 {
+            true -> popcount_loop(mask & (mask - 1u64), step_index + 1u64, acc + 1u64),
             _ -> acc
         }
     }
@@ -453,7 +485,7 @@ public machine scope_require_current(
                                             true -> prev.count,
                                             _ -> 64u64
                                         };
-                                        match check_prev_grants(prev, curr, req, prev.allow_mask[pi], 0u64, pn) {
+                                        match check_prev_grants(prev, curr, curr.allow_mask[ci], prev.allow_mask[pi], 0u64, pn) {
                                             true -> check_requesters(has_prev, prev, curr, reqs, requester_index + 1u64),
                                             _ -> REUSE_ERR_LOST_GRANT
                                         }
@@ -470,7 +502,7 @@ public machine scope_require_current(
     machine check_prev_grants(
         prev: @PackageDeclarationScope,
         curr: @PackageDeclarationScope,
-        req: |prov|::PackageKeyIdentity,
+        curr_mask: u64,
         prev_mask: u64,
         grant_index: u64,
         pn: u64
@@ -481,12 +513,14 @@ public machine scope_require_current(
         transition grant_index < pn {
             true ->
                 match (prev_mask & (1u64 << grant_index)) != 0u64 {
-                    true ->
-                        match scope_allows_declaration_selection(curr, req, prev.packages[grant_index]) {
-                            true -> check_prev_grants(prev, curr, req, prev_mask, grant_index + 1u64, pn),
+                    true -> {
+                        let oi: u64 = scope_find_package(curr, prev.packages[grant_index]);
+                        match oi < 64u64 && (curr_mask & (1u64 << oi)) != 0u64 {
+                            true -> check_prev_grants(prev, curr, curr_mask, prev_mask, grant_index + 1u64, pn),
                             _ -> false
-                        },
-                    _ -> check_prev_grants(prev, curr, req, prev_mask, grant_index + 1u64, pn)
+                        }
+                    },
+                    _ -> check_prev_grants(prev, curr, curr_mask, prev_mask, grant_index + 1u64, pn)
                 },
             _ -> true
         }
@@ -697,29 +731,69 @@ public machine name_table_insert(
     match byte_len <= NAME_TABLE_BYTE_CAP && name.length <= NAME_TABLE_BYTE_CAP - byte_len {
         false -> false,
         _ -> {
-            let existing: u64 = name_table_find(table, key);
-            match existing < NAME_TABLE_MAX_ENTRIES {
+            let n: u64 = match table.count <= NAME_TABLE_MAX_ENTRIES {
+                true -> table.count,
+                _ -> NAME_TABLE_MAX_ENTRIES
+            };
+            match n == 0u64 {
                 true -> {
                     copy_name_bytes(table, byte_len, name, 0u64);
-                    table.entries[existing].name_offset = byte_len;
-                    table.entries[existing].name_len = name.length;
+                    table.entries[0u64] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                    table.count = 1u64;
                     table.byte_len = byte_len + name.length;
                     true
                 },
-                _ ->
-                    match table.count >= NAME_TABLE_MAX_ENTRIES {
-                        true -> false,
-                        _ -> {
-                            let n: u64 = table.count;
-                            let ins: u64 = find_insert_pos(table, key, 0u64, n);
-                            shift_right(table, n, ins);
+                _ -> {
+                    let last_index: u64 = n - 1u64;
+                    let last_ord: i8 = |prov|::package_key_cmp(table.entries[last_index].id, key);
+                    match last_ord == 0i8 {
+                        true -> {
                             copy_name_bytes(table, byte_len, name, 0u64);
-                            table.entries[ins] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
-                            table.count = n + 1u64;
+                            table.entries[last_index].name_offset = byte_len;
+                            table.entries[last_index].name_len = name.length;
                             table.byte_len = byte_len + name.length;
                             true
-                        }
+                        },
+                        _ ->
+                            match last_ord < 0i8 {
+                                true ->
+                                    match n >= NAME_TABLE_MAX_ENTRIES {
+                                        true -> false,
+                                        _ -> {
+                                            copy_name_bytes(table, byte_len, name, 0u64);
+                                            table.entries[n] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                                            table.count = n + 1u64;
+                                            table.byte_len = byte_len + name.length;
+                                            true
+                                        }
+                                    },
+                                _ -> {
+                                    let ins: u64 = lower_bound_entry(table, key, 0u64, n);
+                                    match ins < n && |prov|::package_key_cmp(table.entries[ins].id, key) == 0i8 {
+                                        true -> {
+                                            copy_name_bytes(table, byte_len, name, 0u64);
+                                            table.entries[ins].name_offset = byte_len;
+                                            table.entries[ins].name_len = name.length;
+                                            table.byte_len = byte_len + name.length;
+                                            true
+                                        },
+                                        _ ->
+                                            match n >= NAME_TABLE_MAX_ENTRIES {
+                                                true -> false,
+                                                _ -> {
+                                                    shift_right(table, n, ins);
+                                                    copy_name_bytes(table, byte_len, name, 0u64);
+                                                    table.entries[ins] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                                                    table.count = n + 1u64;
+                                                    table.byte_len = byte_len + name.length;
+                                                    true
+                                                }
+                                            }
+                                    }
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -738,28 +812,39 @@ public machine name_table_insert(
                 table.bytes[base + byte_index] = src[byte_index];
                 copy_name_bytes(table, base, src, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
-    machine find_insert_pos(
+    machine lower_bound_entry(
         table: @PackageNameTable,
         key: |prov|::PackageKeyIdentity,
-        entry_index: u64,
-        n: u64
+        low_index: u64,
+        high_index: u64
     ) -> u64
-        requires entry_index <= n && n < 64u64
-        ensures result <= n
-        terminates by n - entry_index
+        requires low_index <= high_index && high_index <= 64u64
+        ensures result <= high_index
+        terminates by high_index - low_index
     {
-        transition entry_index < n {
-            true ->
-                match |prov|::package_key_cmp(table.entries[entry_index].id, key) < 0i8 {
-                    true -> find_insert_pos(table, key, entry_index + 1u64, n),
-                    _ -> entry_index
-                },
-            _ -> n
+        transition low_index < high_index {
+            true -> {
+                let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+                match |prov|::package_key_cmp(table.entries[middle_index].id, key) < 0i8 {
+                    true -> {
+                        let next_low_index: u64 = middle_index + 1u64;
+                        match next_low_index <= high_index && high_index - next_low_index < high_index - low_index {
+                            true -> lower_bound_entry(table, key, next_low_index, high_index),
+                            _ -> high_index
+                        }
+                    },
+                    _ ->
+                        match middle_index - low_index < high_index - low_index {
+                            true -> lower_bound_entry(table, key, low_index, middle_index),
+                            _ -> low_index
+                        }
+                }
+            },
+            _ -> low_index
         }
     }
 
@@ -776,8 +861,7 @@ public machine name_table_insert(
                 table.entries[slot_index] = table.entries[slot_index - 1u64];
                 shift_right(table, slot_index - 1u64, stop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
