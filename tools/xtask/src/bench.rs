@@ -532,10 +532,10 @@ fn host_artifact_store_base() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        return std::env::var_os("HOME")
+        std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
-            .map(|home| home.join("Library").join("Caches"));
+            .map(|home| home.join("Library").join("Caches"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
