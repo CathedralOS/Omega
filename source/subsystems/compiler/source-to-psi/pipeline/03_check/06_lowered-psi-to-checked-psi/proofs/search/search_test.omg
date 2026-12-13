@@ -544,3 +544,45 @@ public machine test_earliest_literal_landing_index()
     // Subject 4 landed at 4.
     assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 4u64, 5u64) == 4u64);
 }
+
+public machine test_build_bound_facts_csr_and_merge()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // 3 values (0, 1, 2); pairs in ascending fact order:
+    //   v0 -> [0, 5], v1 -> [1, 4, 7], v2 -> [] (empty)
+    let pairs: [|ft|::ValueFactPair; 5] = [
+        |ft|::ValueFactPair { value_id: 0u64, fact_index: 0u64 },
+        |ft|::ValueFactPair { value_id: 1u64, fact_index: 1u64 },
+        |ft|::ValueFactPair { value_id: 1u64, fact_index: 4u64 },
+        |ft|::ValueFactPair { value_id: 0u64, fact_index: 5u64 },
+        |ft|::ValueFactPair { value_id: 1u64, fact_index: 7u64 }
+    ];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable facts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let written: u64 = |ft|::build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
+    assert_true(written == 5u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 5u64 && offsets[3u64] == 5u64);
+
+    // Merge v1's CSR slice [1, 4, 7] with fallback [2, 4, 9] -> [1, 2, 4, 7, 9].
+    let fallback: [u64; 3] = [2u64, 4u64, 9u64];
+    let c0: |ft|::BoundFactCursor = |ft|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
+    let r0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, c0);
+    assert_true(r0.present && r0.fact_index == 1u64);
+    let r1: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r0.cursor);
+    assert_true(r1.present && r1.fact_index == 2u64);
+    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r1.cursor);
+    assert_true(r2.present && r2.fact_index == 4u64);
+    let r3: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r2.cursor);
+    assert_true(r3.present && r3.fact_index == 7u64);
+    let r4: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r3.cursor);
+    assert_true(r4.present && r4.fact_index == 9u64);
+    let r5: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r4.cursor);
+    assert_true(!r5.present);
+
+    // Empty v2 yields only fallback [2, 4, 9].
+    let e0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 2u64, 3u64, c0);
+    assert_true(e0.present && e0.fact_index == 2u64);
+}

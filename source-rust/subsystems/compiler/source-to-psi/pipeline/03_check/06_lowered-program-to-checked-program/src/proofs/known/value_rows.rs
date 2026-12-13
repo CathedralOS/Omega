@@ -74,7 +74,7 @@ impl ValueFamily {
     }
 
     #[inline]
-    fn index(&self, value: ValueId) -> Option<usize> {
+    pub(crate) fn index(&self, value: ValueId) -> Option<usize> {
         if let Some(base) = self.contiguous_base {
             let offset = value.get().checked_sub(base)?;
             return usize::try_from(offset)
@@ -82,6 +82,21 @@ impl ValueFamily {
                 .filter(|&idx| idx < self.members.len());
         }
         self.members.binary_search(&value).ok()
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.members.len()
+    }
+
+    #[inline]
+    pub(crate) fn member(&self, position: usize) -> ValueId {
+        self.members[position]
+    }
+
+    #[inline]
+    pub(crate) fn contains_in_namespace(&self, value: ValueId) -> bool {
+        self.namespace.contains(&value.get())
     }
 
     pub(crate) fn rows<T: Clone>(&self, default: T) -> ValueRows<T> {

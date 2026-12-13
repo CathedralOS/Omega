@@ -281,20 +281,17 @@ machine sort_key_ords(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             match pos > 0u64 {
                 true -> {
                     let val: KeyOrdinal = buf[pos];
                     match key_ord_less(val, buf[pos - 1u64]) {
                         true -> insert_key_ord(buf, pos, val),
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_key_ords(buf, pos + 1u64, len)
         }
@@ -427,8 +424,7 @@ public machine build_implication_conclusions(
     let n: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
     match n > 1u64 {
         true -> sort_key_ords(out, 1u64, n),
-        false -> {
-        }
+        false -> {}
     };
     n
 }
@@ -478,8 +474,7 @@ machine fill_exact_facts(
     terminates by fact_count - pos
 {
     match pos < fact_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let nid: u64 = fact_nodes[pos];
             let entry: KeyOrdinal = match nid < nodes.length {
@@ -508,8 +503,7 @@ public machine build_exact_facts(
     fill_exact_facts(nodes, fact_nodes, fact_count, 0u64, out);
     match fact_count > 1u64 {
         true -> sort_key_ords(out, 1u64, fact_count),
-        false -> {
-        }
+        false -> {}
     };
     fact_count
 }
@@ -1212,4 +1206,165 @@ public machine activity_finish_continuation(
         },
         crossed_threshold: was_full != is_full
     }
+}
+
+public data ValueFactPair [copy] {
+    value_id: u64;
+    fact_index: u64;
+}
+
+machine zero_bound_offsets(
+    i: u64,
+    count: u64,
+    buf: @mutable [u64]
+)
+    requires i <= count
+    requires count <= buf.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            buf[i] = 0u64;
+            zero_bound_offsets(i + 1u64, count, buf)
+        }
+    }
+}
+
+machine count_value_fact_degrees(
+    pair_index: u64,
+    pair_count: u64,
+    value_count: u64,
+    pairs: @[ValueFactPair],
+    offsets: @mutable [u64]
+)
+    requires pair_index <= pair_count
+    requires pair_count <= pairs.length
+    requires value_count < offsets.length
+    terminates by pair_count - pair_index
+{
+    match pair_index >= pair_count {
+        true -> {},
+        false -> {
+            let vid: u64 = pairs[pair_index].value_id;
+            match vid < value_count && vid + 1u64 < offsets.length {
+                true -> {
+                    let deg: u64 = offsets[vid + 1u64];
+                    match deg < 1048576u64 {
+                        true -> {
+                            offsets[vid + 1u64] = deg + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            count_value_fact_degrees(pair_index + 1u64, pair_count, value_count, pairs, offsets)
+        }
+    }
+}
+
+machine prefix_sum_bound_offsets(
+    slot_index: u64,
+    value_count: u64,
+    offsets: @mutable [u64]
+) -> u64
+    requires slot_index <= value_count
+    requires value_count < offsets.length
+    terminates by value_count - slot_index
+{
+    match slot_index >= value_count {
+        true -> offsets[value_count],
+        false -> {
+            let prev: u64 = offsets[slot_index];
+            let deg: u64 = offsets[slot_index + 1u64];
+            match prev <= 1048576u64 && deg <= 1048576u64 {
+                true -> {
+                    offsets[slot_index + 1u64] = prev + deg;
+                },
+                false -> {}
+            };
+            prefix_sum_bound_offsets(slot_index + 1u64, value_count, offsets)
+        }
+    }
+}
+
+machine copy_bound_cursors(
+    i: u64,
+    count: u64,
+    src: @[u64],
+    dst: @mutable [u64]
+)
+    requires i <= count
+    requires count <= src.length
+    requires count <= dst.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            dst[i] = src[i];
+            copy_bound_cursors(i + 1u64, count, src, dst)
+        }
+    }
+}
+
+machine scatter_value_fact_pairs(
+    pair_index: u64,
+    pair_count: u64,
+    value_count: u64,
+    written: u64,
+    pairs: @[ValueFactPair],
+    write_cursors: @mutable [u64],
+    by_value_facts: @mutable [u64]
+) -> u64
+    requires pair_index <= pair_count
+    requires pair_count <= pairs.length
+    requires value_count <= write_cursors.length
+    requires written <= 1048576u64
+    terminates by pair_count - pair_index
+{
+    match pair_index >= pair_count {
+        true -> written,
+        false -> {
+            let pair: ValueFactPair = pairs[pair_index];
+            let next_written: u64 = match pair.value_id < value_count && pair.value_id < write_cursors.length {
+                true -> {
+                    let pos: u64 = write_cursors[pair.value_id];
+                    match pos < by_value_facts.length && pos < 1048576u64 && written < 1048576u64 {
+                        true -> {
+                            by_value_facts[pos] = pair.fact_index;
+                            write_cursors[pair.value_id] = pos + 1u64;
+                            written + 1u64
+                        },
+                        false -> written
+                    }
+                },
+                false -> written
+            };
+            scatter_value_fact_pairs(pair_index + 1u64, pair_count, value_count, next_written, pairs, write_cursors, by_value_facts)
+        }
+    }
+}
+
+// Build flat two-pass CSR `by_value_offsets`/`by_value_facts` from deduplicated
+// `(value_id, fact_index)` pairs in ascending `fact_index` order, mirroring Rust
+// `ValueFactCsr::from_member_pairs` 1:1.
+public machine build_bound_facts_csr(
+    value_count: u64,
+    pair_count: u64,
+    pairs: @[ValueFactPair],
+    by_value_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    by_value_facts: @mutable [u64]
+) -> u64
+    requires pair_count <= pairs.length
+    requires value_count < by_value_offsets.length
+    requires value_count <= write_cursors.length
+{
+    zero_bound_offsets(0u64, value_count + 1u64, by_value_offsets);
+    count_value_fact_degrees(0u64, pair_count, value_count, pairs, by_value_offsets);
+    let _total: u64 = prefix_sum_bound_offsets(0u64, value_count, by_value_offsets);
+    copy_bound_cursors(0u64, value_count, by_value_offsets, write_cursors);
+    scatter_value_fact_pairs(0u64, pair_count, value_count, 0u64, pairs, write_cursors, by_value_facts)
 }
