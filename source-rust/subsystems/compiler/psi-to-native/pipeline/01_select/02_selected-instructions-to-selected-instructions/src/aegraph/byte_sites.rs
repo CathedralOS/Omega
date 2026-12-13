@@ -72,6 +72,8 @@ fn bindings(
                         | super::SelectedInstructionKind::CompareI64Immediate { .. }
                         | super::SelectedInstructionKind::ConditionalBranchI64LessThan
                         | super::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+                        | super::SelectedInstructionKind::ConditionalBranchU64LessThan
+                        | super::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
                 ) && control
             {
                 write!(result, "{:?}", instruction.kind).unwrap();
@@ -110,40 +112,45 @@ fn bindings(
     // Emit all successors, including edges through settled blocks. A
     // conditional branch's first successor is its taken edge.
     if control {
-        use selected_instructions::SelectedTerminator as End;
+        use selected_instructions::{SelectedSuccessor, SelectedTerminator as End};
         write!(
             result,
             "!flow2~{};",
             function.block_index(function.entry_block).unwrap()
         )
         .unwrap();
+        let ordered = |sense: &str, less: &SelectedSuccessor, other: &SelectedSuccessor| {
+            format!(
+                "{sense},{},{}",
+                function.block_index(less.block).unwrap(),
+                function.block_index(other.block).unwrap()
+            )
+        };
         for block in &function.blocks {
             let branch = terminator_instruction(&block.terminator);
             // Read the terminator itself independently of the successor
-            // walker. Keep signed targets in semantic (less, other) order.
+            // walker. Keep targets in semantic (less, other) order.
             let shape = match &block.terminator {
                 End::ConditionalBranchI64LessThan {
                     when_less,
                     when_not_less,
                     ..
-                }
-                | End::ConditionalBranchI64GreaterOrEqual {
+                } => ordered("lt", when_less, when_not_less),
+                End::ConditionalBranchI64GreaterOrEqual {
                     when_less,
                     when_not_less,
                     ..
-                } => {
-                    let test =
-                        if matches!(block.terminator, End::ConditionalBranchI64LessThan { .. }) {
-                            "lt"
-                        } else {
-                            "ge"
-                        };
-                    format!(
-                        "{test},{},{}",
-                        function.block_index(when_less.block).unwrap(),
-                        function.block_index(when_not_less.block).unwrap()
-                    )
-                }
+                } => ordered("ge", when_less, when_not_less),
+                End::ConditionalBranchU64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                } => ordered("ult", when_less, when_not_less),
+                End::ConditionalBranchU64GreaterOrEqual {
+                    when_less,
+                    when_not_less,
+                    ..
+                } => ordered("uge", when_less, when_not_less),
                 End::Jump { successor, .. } => {
                     format!("jump,{}", function.block_index(successor.block).unwrap())
                 }
@@ -155,16 +162,6 @@ fn bindings(
                 | End::ConditionalBranchZero {
                     when_zero: first,
                     when_nonzero: second,
-                    ..
-                }
-                | End::ConditionalBranchU64LessThan {
-                    when_less: first,
-                    when_not_less: second,
-                    ..
-                }
-                | End::ConditionalBranchU64GreaterOrEqual {
-                    when_not_less: first,
-                    when_less: second,
                     ..
                 }
                 | End::ConditionalBranchU64LessOrEqual {
