@@ -4,7 +4,8 @@ use super::*;
 pub(crate) struct Carry<'a> {
     pub(super) specialization: MachineId,
     pub(super) instantiation: Instantiation,
-    pub(super) generic: &'a Elaboration,
+    requirements: crate::effects::ceilings::MachineIdLookup<'a>,
+    applications: crate::effects::ceilings::MachineIdLookup<'a>,
     /// The generic body's tables and its verdicts.
     pub(super) template: &'a MachineTables,
     pub(super) found: &'a IdTable<ObligationId, Checked<Discharged>>,
@@ -62,7 +63,8 @@ impl<'a> Carry<'a> {
         let carry = Carry {
             specialization,
             instantiation,
-            generic,
+            requirements: crate::effects::ceilings::MachineIdLookup::new(&generic.requirements),
+            applications: crate::effects::ceilings::MachineIdLookup::new(&generic.applications),
             template: generic_tables,
             found: &terminal_check_tables::row(
                 &found.machines,
@@ -232,9 +234,7 @@ impl Carry<'_> {
         };
         // Applied generic machines keep their own contracts, so no implementation is
         // selected; proofs cite their facts directly from the specialization.
-        if !self.generic.requirements.contains(&callee)
-            || self.generic.applications.contains(&callee)
-        {
+        if !self.requirements.contains(callee) || self.applications.contains(callee) {
             return Ok(None);
         }
         self.selections

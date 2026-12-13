@@ -522,6 +522,9 @@ fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> 
             ))
             .is_some_and(|(left, right)| left == right)
     };
+    let witness_requirements =
+        crate::effects::ceilings::MachineIdLookup::new(&witness.requirements);
+    let root_requirements = crate::effects::ceilings::MachineIdLookup::new(&root.requirements);
     for link in &witness.root_witness_callees {
         let (requirement, body) = (link.requirement, link.body);
         let matches = witness
@@ -543,9 +546,9 @@ fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> 
                             same_proposition(&claimed.proposition, &proved.proposition)
                         })
                     })
-                    && witness.requirements.contains(&requirement)
+                    && witness_requirements.contains(requirement)
                     && !concrete.blocks.is_empty()
-                    && !root.requirements.contains(&body)
+                    && !root_requirements.contains(body)
                     && witness
                         .machines
                         .get(requirement)

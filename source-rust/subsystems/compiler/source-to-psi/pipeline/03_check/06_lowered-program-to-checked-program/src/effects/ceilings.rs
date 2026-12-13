@@ -57,20 +57,20 @@ impl<'a> EntriesRef<'a> {
     }
 }
 
-struct RequirementsLookup<'a>(Cow<'a, [MachineId]>);
+pub(crate) struct MachineIdLookup<'a>(Cow<'a, [MachineId]>);
 
-impl<'a> RequirementsLookup<'a> {
-    fn new(requirements: &'a [MachineId]) -> Self {
-        if requirements.len() <= 1 || requirements.is_sorted() {
-            Self(Cow::Borrowed(requirements))
+impl<'a> MachineIdLookup<'a> {
+    pub(crate) fn new(machines: &'a [MachineId]) -> Self {
+        if machines.len() <= 1 || machines.is_sorted() {
+            Self(Cow::Borrowed(machines))
         } else {
-            let mut sorted = requirements.to_vec();
+            let mut sorted = machines.to_vec();
             sorted.sort_unstable();
             Self(Cow::Owned(sorted))
         }
     }
 
-    fn contains(&self, machine: MachineId) -> bool {
+    pub(crate) fn contains(&self, machine: MachineId) -> bool {
         self.0.binary_search(&machine).is_ok()
     }
 }
@@ -456,7 +456,7 @@ struct Calls<'a> {
     module: &'a TerminalModule,
     type_index:
         &'a std::cell::OnceCell<terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
-    requirements: &'a RequirementsLookup<'a>,
+    requirements: &'a MachineIdLookup<'a>,
     values: Option<&'a CallableValueProgram<'a>>,
     caller: &'a TerminalMachine,
     ceiling: Envelope<'a>,
@@ -998,7 +998,7 @@ fn validate_check_form_envelopes(
     if undeclared.len() > 1 && !undeclared.is_sorted() {
         undeclared.sort_unstable();
     }
-    let requirements = RequirementsLookup::new(&elaboration.requirements);
+    let requirements = MachineIdLookup::new(&elaboration.requirements);
     let module = &elaboration.module;
     for row in rows {
         let machine = module
@@ -1508,7 +1508,7 @@ fn judge_axes(
         .transpose()
         .map_err(|reason| fault(first, &reason))?;
     let type_index = std::cell::OnceCell::new();
-    let requirements = RequirementsLookup::new(&elaboration.requirements);
+    let requirements = MachineIdLookup::new(&elaboration.requirements);
     for caller in &module.machines {
         let rows = tables
             .machines
@@ -2071,7 +2071,7 @@ fn fixed_refinement_reach(
 /// losing any direct service call or locally selected descriptor reach.
 fn direct_reach_excluding_parameters(
     elaboration: &terminal_check_tables::program::Elaboration,
-    requirements: &RequirementsLookup<'_>,
+    requirements: &MachineIdLookup<'_>,
     values: Option<&CallableValueProgram<'_>>,
     root: MachineId,
     from: MachineId,
