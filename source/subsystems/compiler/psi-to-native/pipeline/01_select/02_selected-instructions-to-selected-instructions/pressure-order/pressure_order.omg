@@ -1,0 +1,2321 @@
+// 1:1 Omega port of:
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/pressure_order.rs
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/pressure_order/certificate.rs
+//
+// Pre-allocation pressure-aware reduction scheduler, live-pressure cost model,
+// bounded experiment budget gate, and independent equivalence certificate checker.
+
+public const MAX_ROWS: u64 = 64u64;
+public const MAX_REGISTERS: u64 = 64u64;
+public const NO_REGISTER: u32 = 4294967295u32;
+public const NO_POSITION: u32 = 4294967295u32;
+
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_CALL_SCALAR: u8 = 1u8;
+public const KIND_COPY_I64: u8 = 2u8;
+public const KIND_MATERIALIZE_I64: u8 = 3u8;
+public const KIND_BITWISE_XOR_I64: u8 = 4u8;
+public const KIND_BITWISE_OR_I64: u8 = 5u8;
+public const KIND_BITWISE_AND_I64: u8 = 6u8;
+public const KIND_WRAPPING_ADD_I64: u8 = 7u8;
+public const KIND_WRAPPING_MULTIPLY_I64: u8 = 8u8;
+public const KIND_RETURN_SCALAR: u8 = 9u8;
+
+public data ScheduleMode [copy] {
+    schedule: bool;
+    reassociate: bool;
+}
+
+public data SelectedRow [copy] {
+    instruction_id: u32;
+    kind: u8;
+    left_use: u32;
+    right_use: u32;
+    defined_register: u32;
+    clobber_mask: u64;
+    implicit_use_mask: u64;
+    is_movable_reduction: bool;
+    is_direct_scalar_call: bool;
+}
+
+public data PressureCost [copy] {
+    peak_live: u64;
+    call_crossings: u64;
+}
+
+public data LeafInput [copy] {
+    producer_position: u32;
+    leaf_register: u32;
+}
+
+public data SchedulePlanResult [copy] {
+    admitted: bool;
+    chain_start: u64;
+    leaf_count: u64;
+    regrouped: bool;
+    moved_count: u64;
+    output_count: u64;
+}
+
+public data ExperimentBudget [copy] {
+    remaining_commits: u64;
+    remaining_visits: u64;
+    remaining_candidates: u64;
+    remaining_checks: u64;
+}
+
+public data ExperimentDecision [copy] {
+    accepted: bool;
+    next_budget: ExperimentBudget;
+}
+
+public machine mode_ready(
+) -> ScheduleMode {
+    ScheduleMode { schedule: true, reassociate: false }
+}
+
+public machine mode_algebra(
+) -> ScheduleMode {
+    ScheduleMode { schedule: false, reassociate: true }
+}
+
+public machine mode_combined(
+) -> ScheduleMode {
+    ScheduleMode { schedule: true, reassociate: true }
+}
+
+public machine is_reduction_kind(
+    kind: u8
+) -> bool {
+    kind == KIND_BITWISE_XOR_I64 || kind == KIND_BITWISE_OR_I64 || kind == KIND_BITWISE_AND_I64 || kind == KIND_WRAPPING_ADD_I64 || kind == KIND_WRAPPING_MULTIPLY_I64
+}
+
+machine rows_equal_exact(
+    left_row: SelectedRow,
+    right_row: SelectedRow
+) -> bool {
+    left_row.instruction_id == right_row.instruction_id && left_row.kind == right_row.kind && left_row.left_use == right_row.left_use && left_row.right_use == right_row.right_use
+        && left_row.defined_register == right_row.defined_register && left_row.clobber_mask == right_row.clobber_mask && left_row.implicit_use_mask == right_row.implicit_use_mask
+        && left_row.is_movable_reduction == right_row.is_movable_reduction && left_row.is_direct_scalar_call == right_row.is_direct_scalar_call
+}
+
+machine rows_equal_ignoring_inputs(
+    left_row: SelectedRow,
+    right_row: SelectedRow
+) -> bool {
+    left_row.instruction_id == right_row.instruction_id && left_row.kind == right_row.kind && left_row.defined_register == right_row.defined_register
+        && left_row.clobber_mask == right_row.clobber_mask && left_row.implicit_use_mask == right_row.implicit_use_mask && left_row.is_movable_reduction == right_row.is_movable_reduction
+        && left_row.is_direct_scalar_call == right_row.is_direct_scalar_call
+}
+
+// 1:1 port of `pressure_order::cost`:
+// measures peak live scalar registers and total live values crossing scalar
+// calls, excluding dying arguments and newly defined results at each call.
+public machine measure_live_pressure_cost(
+    rows: @[SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64
+) -> PressureCost
+    requires row_count <= rows.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS
+{
+    mutable use_counts: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable defined_flags: [bool; 64] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    count_uses_loop(rows, row_count, register_count, 0u64, @mutable use_counts[..], @mutable defined_flags[..]);
+    increment_register_use(terminator_use, register_count, @mutable use_counts[..]);
+    let initial_live: u64 = count_entry_live(register_count, 0u64, @use_counts[..], @defined_flags[..], 0u64);
+    walk_cost_loop(rows, row_count, register_count, 0u64, @mutable use_counts[..], initial_live, initial_live, 0u64)
+
+    machine increment_register_use(
+        register_id: u32,
+        register_count: u64,
+        use_counts: @mutable [u64]
+    )
+        requires register_count <= use_counts.length
+    {
+        match register_id != NO_REGISTER {
+            false -> {},
+            true -> {
+                let register_index: u64 = register_id as u64;
+                match register_index < register_count {
+                    false -> {},
+                    true -> {
+                        let current: u64 = use_counts[register_index];
+                        match current < 1048576u64 {
+                            true -> {
+                                use_counts[register_index] = current + 1u64;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+            }
+        }
+    }
+
+    machine count_uses_loop(
+        rows: @[SelectedRow],
+        row_count: u64,
+        register_count: u64,
+        row_index: u64,
+        use_counts: @mutable [u64],
+        defined_flags: @mutable [bool]
+    )
+        requires row_count <= rows.length && row_index <= row_count && register_count <= use_counts.length && register_count <= defined_flags.length
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> {},
+            true -> {
+                let row: SelectedRow = rows[row_index];
+                increment_register_use(row.left_use, register_count, use_counts);
+                increment_register_use(row.right_use, register_count, use_counts);
+                match row.defined_register != NO_REGISTER {
+                    false -> {},
+                    true -> {
+                        let def_index: u64 = row.defined_register as u64;
+                        match def_index < register_count {
+                            true -> {
+                                defined_flags[def_index] = true;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                count_uses_loop(rows, row_count, register_count, row_index + 1u64, use_counts, defined_flags)
+            }
+        }
+    }
+
+    machine count_entry_live(
+        register_count: u64,
+        register_index: u64,
+        use_counts: @[u64],
+        defined_flags: @[bool],
+        acc_live: u64
+    ) -> u64
+        requires register_count <= MAX_REGISTERS
+            && register_count <= use_counts.length
+            && register_count <= defined_flags.length
+            && register_index <= register_count
+            && acc_live <= register_index
+        ensures result <= MAX_REGISTERS
+        terminates by register_count - register_index
+    {
+        transition register_index < register_count {
+            false -> acc_live,
+            true -> {
+                let add_one: u64 = match use_counts[register_index] > 0u64 && !defined_flags[register_index] {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                count_entry_live(register_count, register_index + 1u64, use_counts, defined_flags, acc_live + add_one)
+            }
+        }
+    }
+
+    machine consume_use(
+        register_id: u32,
+        register_count: u64,
+        use_counts: @mutable [u64],
+        live: u64
+    ) -> u64
+        requires register_count <= use_counts.length
+    {
+        match register_id != NO_REGISTER {
+            false -> live,
+            true -> {
+                let register_index: u64 = register_id as u64;
+                match register_index < register_count {
+                    false -> live,
+                    true -> {
+                        let current: u64 = use_counts[register_index];
+                        match current > 0u64 {
+                            false -> live,
+                            true -> {
+                                let remaining: u64 = current - 1u64;
+                                use_counts[register_index] = remaining;
+                                match remaining == 0u64 && live > 0u64 {
+                                    true -> live - 1u64,
+                                    false -> live
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_cost_loop(
+        rows: @[SelectedRow],
+        row_count: u64,
+        register_count: u64,
+        row_index: u64,
+        use_counts: @mutable [u64],
+        live: u64,
+        peak_live: u64,
+        call_crossings: u64
+    ) -> PressureCost
+        requires row_count <= rows.length
+            && row_count <= MAX_ROWS
+            && row_index <= row_count
+            && register_count <= use_counts.length
+            && live <= 1048576u64
+            && peak_live <= 1048576u64
+            && call_crossings <= 1048576u64 * MAX_ROWS
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> PressureCost { peak_live: peak_live, call_crossings: call_crossings },
+            true -> {
+                let row: SelectedRow = rows[row_index];
+                let live_after_left: u64 = consume_use(row.left_use, register_count, use_counts, live);
+                let live_after_uses: u64 = consume_use(row.right_use, register_count, use_counts, live_after_left);
+                let next_crossings: u64 = match row.kind == KIND_CALL_SCALAR && live_after_uses <= 1048576u64 && call_crossings <= 1048576u64 * (MAX_ROWS - 1u64) {
+                    true -> call_crossings + live_after_uses,
+                    false -> call_crossings
+                };
+                let live_after_def: u64 = match row.defined_register != NO_REGISTER {
+                    false -> live_after_uses,
+                    true -> {
+                        let def_index: u64 = row.defined_register as u64;
+                        match def_index < register_count && use_counts[def_index] > 0u64 && live_after_uses < 1048576u64 {
+                            true -> live_after_uses + 1u64,
+                            false -> live_after_uses
+                        }
+                    }
+                };
+                let next_peak: u64 = match live_after_def > peak_live {
+                    true -> live_after_def,
+                    false -> peak_live
+                };
+                let clamped_live: u64 = match live_after_def <= 1048576u64 {
+                    true -> live_after_def,
+                    false -> 1048576u64
+                };
+                let clamped_peak: u64 = match next_peak <= 1048576u64 {
+                    true -> next_peak,
+                    false -> 1048576u64
+                };
+                walk_cost_loop(rows, row_count, register_count, row_index + 1u64, use_counts, clamped_live, clamped_peak, next_crossings)
+            }
+        }
+    }
+}
+
+machine find_first_reduction(
+    rows: @[SelectedRow],
+    row_count: u64,
+    row_index: u64
+) -> u64
+    requires row_count <= rows.length && row_index <= row_count
+    ensures result <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> row_count,
+        true ->
+            match is_reduction_kind(rows[row_index].kind) {
+                true -> row_index,
+                false -> find_first_reduction(rows, row_count, row_index + 1u64)
+            }
+    }
+}
+
+machine find_chain_end(
+    rows: @[SelectedRow],
+    row_count: u64,
+    reduction_kind: u8,
+    row_index: u64
+) -> u64
+    requires row_count <= rows.length && row_index <= row_count
+    ensures result >= row_index && result <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> row_index,
+        true ->
+            match rows[row_index].kind == reduction_kind {
+                true -> find_chain_end(rows, row_count, reduction_kind, row_index + 1u64),
+                false -> row_index
+            }
+    }
+}
+
+machine prefix_rows_allowed(
+    rows: @[SelectedRow],
+    chain_start: u64,
+    row_index: u64
+) -> bool
+    requires chain_start <= rows.length && row_index <= chain_start
+    terminates by chain_start - row_index
+{
+    transition row_index < chain_start {
+        false -> true,
+        true -> {
+            let kind: u8 = rows[row_index].kind;
+            match kind == KIND_CALL_SCALAR || kind == KIND_COPY_I64 || kind == KIND_MATERIALIZE_I64 {
+                false -> false,
+                true ->
+                    match kind == KIND_CALL_SCALAR && !rows[row_index].is_direct_scalar_call {
+                        true -> false,
+                        false -> prefix_rows_allowed(rows, chain_start, row_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine suffix_rows_allowed(
+    rows: @[SelectedRow],
+    row_count: u64,
+    row_index: u64
+) -> bool
+    requires row_count <= rows.length && row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> true,
+        true ->
+            match rows[row_index].kind == KIND_COPY_I64 {
+                false -> false,
+                true -> suffix_rows_allowed(rows, row_count, row_index + 1u64)
+            }
+    }
+}
+
+machine sort_leaf_inputs(
+    inputs: @mutable [LeafInput],
+    leaf_count: u64,
+    outer_index: u64
+)
+    requires leaf_count <= inputs.length && outer_index <= leaf_count
+    terminates by leaf_count - outer_index
+{
+    transition outer_index < leaf_count {
+        false -> {},
+        true -> {
+            let key: LeafInput = inputs[outer_index];
+            insert_backward(inputs, outer_index, key);
+            sort_leaf_inputs(inputs, leaf_count, outer_index + 1u64)
+        }
+    }
+
+    machine insert_backward(
+        inputs: @mutable [LeafInput],
+        slot_index: u64,
+        key: LeafInput
+    )
+        requires slot_index < inputs.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            false -> {
+                inputs[0u64] = key;
+            },
+            true -> {
+                let prev: LeafInput = inputs[slot_index - 1u64];
+                match prev.producer_position > key.producer_position {
+                    true -> {
+                        inputs[slot_index] = prev;
+                        insert_backward(inputs, slot_index - 1u64, key)
+                    },
+                    false -> {
+                        inputs[slot_index] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_ascending(
+    values: @mutable [u32],
+    value_count: u64,
+    outer_index: u64
+)
+    requires value_count <= values.length && outer_index <= value_count
+    terminates by value_count - outer_index
+{
+    transition outer_index < value_count {
+        false -> {},
+        true -> {
+            let key: u32 = values[outer_index];
+            insert_u32_backward(values, outer_index, key);
+            sort_u32_ascending(values, value_count, outer_index + 1u64)
+        }
+    }
+
+    machine insert_u32_backward(
+        values: @mutable [u32],
+        slot_index: u64,
+        key: u32
+    )
+        requires slot_index < values.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            false -> {
+                values[0u64] = key;
+            },
+            true -> {
+                let prev: u32 = values[slot_index - 1u64];
+                match prev > key {
+                    true -> {
+                        values[slot_index] = prev;
+                        insert_u32_backward(values, slot_index - 1u64, key)
+                    },
+                    false -> {
+                        values[slot_index] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_adjacent_duplicate_u32(
+    values: @[u32],
+    value_count: u64,
+    check_index: u64
+) -> bool
+    requires value_count <= values.length && value_count <= MAX_ROWS && check_index <= value_count
+    terminates by value_count - check_index
+{
+    transition check_index + 1u64 < value_count {
+        false -> false,
+        true ->
+            match values[check_index] == values[check_index + 1u64] {
+                true -> true,
+                false -> has_adjacent_duplicate_u32(values, value_count, check_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `pressure_order::plan`:
+// validates a single-block left-fold reduction chain over single-use scalar call
+// results, optionally reassociates by producer position, and schedules each
+// reduction immediately after its inputs become ready.
+public machine plan_reduction_schedule(
+    rows: @[SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    mode: ScheduleMode,
+    out_rows: @mutable [SelectedRow]
+) -> SchedulePlanResult
+    requires row_count <= rows.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
+{
+    let rejected: SchedulePlanResult = SchedulePlanResult {
+        admitted: false,
+        chain_start: 0u64,
+        leaf_count: 0u64,
+        regrouped: false,
+        moved_count: 0u64,
+        output_count: 0u64
+    };
+    let chain_start: u64 = find_first_reduction(rows, row_count, 0u64);
+    match chain_start < row_count {
+        false -> rejected,
+        true -> {
+            let reduction_kind: u8 = rows[chain_start].kind;
+            let chain_end: u64 = find_chain_end(rows, row_count, reduction_kind, chain_start);
+            let chain_len: u64 = chain_end - chain_start;
+            match chain_len >= 2u64 && chain_len <= 127u64 && prefix_rows_allowed(rows, chain_start, 0u64) && suffix_rows_allowed(rows, row_count, chain_end) {
+                false -> rejected,
+                true -> {
+                    mutable def_positions: [u32; 64] = [
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION,
+                        NO_POSITION
+                    ];
+                    mutable use_counts: [u64; 64] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let defs_valid: bool = collect_defs_and_uses(rows, row_count, register_count, 0u64, @mutable def_positions[..], @mutable use_counts[..]);
+                    let term_valid: bool = record_term_use(terminator_use, register_count, @mutable use_counts[..]);
+                    match defs_valid && term_valid {
+                        false -> rejected,
+                        true -> {
+                            mutable leaves: [u32; 64] = [
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER,
+                                NO_REGISTER
+                            ];
+                            let leaf_count: u64 = extract_fold_leaves(
+                                rows,
+                                chain_start,
+                                chain_end,
+                                register_count,
+                                @use_counts[..],
+                                chain_start,
+                                NO_REGISTER,
+                                @mutable leaves[..],
+                                0u64
+                            );
+                            match leaf_count == chain_len + 1u64 && leaf_count <= MAX_ROWS {
+                                false -> rejected,
+                                true -> {
+                                    mutable inputs: [LeafInput; 64] = [
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER },
+                                        LeafInput { producer_position: 0u32, leaf_register: NO_REGISTER }
+                                    ];
+                                    let inputs_valid: bool = resolve_leaf_inputs(
+                                        rows,
+                                        chain_start,
+                                        register_count,
+                                        @def_positions[..],
+                                        @use_counts[..],
+                                        @leaves[..],
+                                        leaf_count,
+                                        0u64,
+                                        @mutable inputs[..]
+                                    );
+                                    match inputs_valid {
+                                        false -> rejected,
+                                        true -> {
+                                            match mode.reassociate {
+                                                true -> {
+                                                    sort_leaf_inputs(@mutable inputs[..], leaf_count, 0u64);
+                                                },
+                                                false -> {}
+                                            };
+                                            let regrouped: bool = any_leaf_reordered(@inputs[..], @leaves[..], leaf_count, 0u64);
+                                            let ready_zero: u64 = inputs[0u64].producer_position as u64;
+                                            let emit_res: SchedulePlanResult = emit_scheduled_rows(
+                                                rows,
+                                                row_count,
+                                                chain_start,
+                                                chain_end,
+                                                chain_len,
+                                                @inputs[..],
+                                                leaf_count,
+                                                mode.schedule,
+                                                regrouped,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                ready_zero,
+                                                0u64,
+                                                out_rows
+                                            );
+                                            match emit_res.admitted && (emit_res.moved_count > 0u64 || regrouped) {
+                                                false -> rejected,
+                                                true -> emit_res
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_use_checked(
+        register_id: u32,
+        register_count: u64,
+        use_counts: @mutable [u64]
+    ) -> bool
+        requires register_count <= use_counts.length
+    {
+        match register_id == NO_REGISTER {
+            true -> true,
+            false -> {
+                let register_index: u64 = register_id as u64;
+                match register_index < register_count {
+                    false -> false,
+                    true -> {
+                        let current: u64 = use_counts[register_index];
+                        match current < 1048576u64 {
+                            false -> false,
+                            true -> {
+                                use_counts[register_index] = current + 1u64;
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_term_use(
+        register_id: u32,
+        register_count: u64,
+        use_counts: @mutable [u64]
+    ) -> bool
+        requires register_count <= use_counts.length
+    {
+        record_use_checked(register_id, register_count, use_counts)
+    }
+
+    machine collect_defs_and_uses(
+        rows: @[SelectedRow],
+        row_count: u64,
+        register_count: u64,
+        row_index: u64,
+        def_positions: @mutable [u32],
+        use_counts: @mutable [u64]
+    ) -> bool
+        requires row_count <= rows.length
+            && row_count <= MAX_ROWS
+            && row_index <= row_count
+            && register_count <= def_positions.length
+            && register_count <= use_counts.length
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> true,
+            true -> {
+                let row: SelectedRow = rows[row_index];
+                let left_ok: bool = record_use_checked(row.left_use, register_count, use_counts);
+                let right_ok: bool = record_use_checked(row.right_use, register_count, use_counts);
+                match left_ok && right_ok {
+                    false -> false,
+                    true ->
+                        match row.defined_register == NO_REGISTER {
+                            true -> collect_defs_and_uses(rows, row_count, register_count, row_index + 1u64, def_positions, use_counts),
+                            false -> {
+                                let def_index: u64 = row.defined_register as u64;
+                                match def_index < register_count && use_counts[def_index] == 0u64 && def_positions[def_index] == NO_POSITION {
+                                    false -> false,
+                                    true -> {
+                                        def_positions[def_index] = row_index as u32;
+                                        collect_defs_and_uses(rows, row_count, register_count, row_index + 1u64, def_positions, use_counts)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine extract_fold_leaves(
+        rows: @[SelectedRow],
+        chain_start: u64,
+        chain_end: u64,
+        register_count: u64,
+        use_counts: @[u64],
+        row_index: u64,
+        previous_result: u32,
+        leaves: @mutable [u32],
+        leaf_count: u64
+    ) -> u64
+        requires chain_end <= rows.length
+            && chain_start <= row_index
+            && row_index <= chain_end
+            && register_count <= use_counts.length
+            && leaf_count <= leaves.length
+            && leaves.length <= MAX_ROWS
+        terminates by chain_end - row_index
+    {
+        transition row_index < chain_end {
+            false -> leaf_count,
+            true -> {
+                let row: SelectedRow = rows[row_index];
+                match row.is_movable_reduction && row.left_use != NO_REGISTER && row.right_use != NO_REGISTER && row.defined_register != NO_REGISTER {
+                    false -> 0u64,
+                    true -> {
+                        let def_index: u64 = row.defined_register as u64;
+                        match def_index < register_count && use_counts[def_index] == 1u64 {
+                            false -> 0u64,
+                            true ->
+                                match previous_result == NO_REGISTER {
+                                    true ->
+                                        match leaf_count + 1u64 < leaves.length {
+                                            false -> 0u64,
+                                            true -> {
+                                                leaves[leaf_count] = row.left_use;
+                                                leaves[leaf_count + 1u64] = row.right_use;
+                                                extract_fold_leaves(
+                                                    rows,
+                                                    chain_start,
+                                                    chain_end,
+                                                    register_count,
+                                                    use_counts,
+                                                    row_index + 1u64,
+                                                    row.defined_register,
+                                                    leaves,
+                                                    leaf_count + 2u64
+                                                )
+                                            }
+                                        },
+                                    false ->
+                                        match (previous_result == row.left_use || previous_result == row.right_use) && leaf_count < leaves.length {
+                                            false -> 0u64,
+                                            true -> {
+                                                let other_leaf: u32 = match previous_result == row.left_use {
+                                                    true -> row.right_use,
+                                                    false -> row.left_use
+                                                };
+                                                leaves[leaf_count] = other_leaf;
+                                                extract_fold_leaves(
+                                                    rows,
+                                                    chain_start,
+                                                    chain_end,
+                                                    register_count,
+                                                    use_counts,
+                                                    row_index + 1u64,
+                                                    row.defined_register,
+                                                    leaves,
+                                                    leaf_count + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_leaf_inputs(
+        rows: @[SelectedRow],
+        chain_start: u64,
+        register_count: u64,
+        def_positions: @[u32],
+        use_counts: @[u64],
+        leaves: @[u32],
+        leaf_count: u64,
+        leaf_index: u64,
+        inputs: @mutable [LeafInput]
+    ) -> bool
+        requires chain_start <= rows.length
+            && register_count <= def_positions.length
+            && register_count <= use_counts.length
+            && leaf_count <= leaves.length
+            && leaf_count <= inputs.length
+            && leaf_index <= leaf_count
+        terminates by leaf_count - leaf_index
+    {
+        transition leaf_index < leaf_count {
+            false -> true,
+            true -> {
+                let leaf_reg: u32 = leaves[leaf_index];
+                let leaf_reg_index: u64 = leaf_reg as u64;
+                match leaf_reg != NO_REGISTER && leaf_reg_index < register_count && leaf_reg_index < use_counts.length && leaf_reg_index < def_positions.length {
+                    false -> false,
+                    true ->
+                        match use_counts[leaf_reg_index] == 1u64 {
+                            false -> false,
+                            true -> {
+                                let def_pos: u32 = def_positions[leaf_reg_index];
+                                let def_pos_u64: u64 = def_pos as u64;
+                                match def_pos != NO_POSITION && def_pos_u64 < chain_start && def_pos_u64 < rows.length {
+                                    false -> false,
+                                    true -> {
+                                        let producer: SelectedRow = rows[def_pos_u64];
+                                        let source_ok: bool = match producer.kind == KIND_CALL_SCALAR {
+                                            true -> producer.is_direct_scalar_call,
+                                            false ->
+                                                match producer.kind == KIND_COPY_I64 && producer.left_use != NO_REGISTER {
+                                                    false -> false,
+                                                    true -> {
+                                                        let src_index: u64 = producer.left_use as u64;
+                                                        match src_index < register_count && src_index < use_counts.length && src_index < def_positions.length {
+                                                            false -> false,
+                                                            true ->
+                                                                match use_counts[src_index] == 1u64 {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let src_pos: u32 = def_positions[src_index];
+                                                                        let src_pos_u64: u64 = src_pos as u64;
+                                                                        match src_pos != NO_POSITION && src_pos_u64 < chain_start && src_pos_u64 < rows.length {
+                                                                            false -> false,
+                                                                            true ->
+                                                                                rows[src_pos_u64].kind == KIND_CALL_SCALAR && rows[src_pos_u64].is_direct_scalar_call
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        };
+                                        match source_ok {
+                                            false -> false,
+                                            true -> {
+                                                inputs[leaf_index] = LeafInput { producer_position: def_pos, leaf_register: leaf_reg };
+                                                resolve_leaf_inputs(
+                                                    rows,
+                                                    chain_start,
+                                                    register_count,
+                                                    def_positions,
+                                                    use_counts,
+                                                    leaves,
+                                                    leaf_count,
+                                                    leaf_index + 1u64,
+                                                    inputs
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine any_leaf_reordered(
+        inputs: @[LeafInput],
+        leaves: @[u32],
+        leaf_count: u64,
+        leaf_index: u64
+    ) -> bool
+        requires leaf_count <= inputs.length && leaf_count <= leaves.length && leaf_index <= leaf_count
+        terminates by leaf_count - leaf_index
+    {
+        transition leaf_index < leaf_count {
+            false -> false,
+            true ->
+                match inputs[leaf_index].leaf_register != leaves[leaf_index] {
+                    true -> true,
+                    false -> any_leaf_reordered(inputs, leaves, leaf_count, leaf_index + 1u64)
+                }
+        }
+    }
+
+    machine copy_row_range(
+        rows: @[SelectedRow],
+        from_index: u64,
+        to_index: u64,
+        out_rows: @mutable [SelectedRow],
+        out_cursor: u64
+    ) -> u64
+        requires from_index <= to_index && to_index <= rows.length && out_cursor <= out_rows.length
+        ensures result <= out_rows.length
+        terminates by to_index - from_index
+    {
+        transition from_index < to_index {
+            false -> out_cursor,
+            true ->
+                match out_cursor < out_rows.length {
+                    false -> out_cursor,
+                    true -> {
+                        out_rows[out_cursor] = rows[from_index];
+                        copy_row_range(rows, from_index + 1u64, to_index, out_rows, out_cursor + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine clamp_insert_position(
+        source_cursor: u64,
+        chain_start: u64,
+        do_schedule: bool,
+        next_ready: u64
+    ) -> u64
+        requires source_cursor <= chain_start && chain_start <= MAX_ROWS
+        ensures result >= source_cursor && result <= chain_start
+    {
+        match do_schedule && next_ready < chain_start {
+            false -> chain_start,
+            true -> {
+                let candidate_pos: u64 = next_ready + 1u64;
+                match candidate_pos >= source_cursor {
+                    true -> candidate_pos,
+                    false -> source_cursor
+                }
+            }
+        }
+    }
+
+    machine emit_scheduled_rows(
+        rows: @[SelectedRow],
+        row_count: u64,
+        chain_start: u64,
+        chain_end: u64,
+        chain_len: u64,
+        inputs: @[LeafInput],
+        leaf_count: u64,
+        do_schedule: bool,
+        regrouped: bool,
+        chain_offset: u64,
+        source_cursor: u64,
+        out_cursor: u64,
+        ready_position: u64,
+        moved_count: u64,
+        out_rows: @mutable [SelectedRow]
+    ) -> SchedulePlanResult
+        requires row_count <= rows.length
+            && row_count <= MAX_ROWS
+            && row_count <= out_rows.length
+            && chain_start <= chain_end
+            && chain_end <= row_count
+            && chain_len == chain_end - chain_start
+            && chain_len <= MAX_ROWS
+            && leaf_count == chain_len + 1u64
+            && leaf_count <= inputs.length
+            && chain_offset <= chain_len
+            && source_cursor <= chain_start
+            && out_cursor <= out_rows.length
+            && moved_count <= chain_offset
+        terminates by chain_len - chain_offset
+    {
+        transition chain_offset < chain_len {
+            false -> {
+                let after_prefix: u64 = copy_row_range(rows, source_cursor, chain_start, out_rows, out_cursor);
+                let final_count: u64 = copy_row_range(rows, chain_end, row_count, out_rows, after_prefix);
+                SchedulePlanResult {
+                    admitted: final_count == row_count,
+                    chain_start: chain_start,
+                    leaf_count: leaf_count,
+                    regrouped: regrouped,
+                    moved_count: moved_count,
+                    output_count: final_count
+                }
+            },
+            true -> {
+                let original_row: SelectedRow = rows[chain_start + chain_offset];
+                let next_input_pos: u64 = inputs[chain_offset + 1u64].producer_position as u64;
+                let next_ready: u64 = match next_input_pos > ready_position {
+                    true -> next_input_pos,
+                    false -> ready_position
+                };
+                let insert_pos: u64 = clamp_insert_position(source_cursor, chain_start, do_schedule, next_ready);
+                let after_copy: u64 = copy_row_range(rows, source_cursor, insert_pos, out_rows, out_cursor);
+                let new_left: u32 = match regrouped {
+                    false -> original_row.left_use,
+                    true ->
+                        match chain_offset == 0u64 {
+                            true -> inputs[0u64].leaf_register,
+                            false -> rows[chain_start + chain_offset - 1u64].defined_register
+                        }
+                };
+                let new_right: u32 = match regrouped {
+                    false -> original_row.right_use,
+                    true -> inputs[chain_offset + 1u64].leaf_register
+                };
+                let scheduled_row: SelectedRow = SelectedRow {
+                    instruction_id: original_row.instruction_id,
+                    kind: original_row.kind,
+                    left_use: new_left,
+                    right_use: new_right,
+                    defined_register: original_row.defined_register,
+                    clobber_mask: original_row.clobber_mask,
+                    implicit_use_mask: original_row.implicit_use_mask,
+                    is_movable_reduction: original_row.is_movable_reduction,
+                    is_direct_scalar_call: original_row.is_direct_scalar_call
+                };
+                let wrote_row: u64 = match after_copy < out_rows.length {
+                    true -> {
+                        out_rows[after_copy] = scheduled_row;
+                        after_copy + 1u64
+                    },
+                    false -> after_copy
+                };
+                let added_move: u64 = match insert_pos < chain_start {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                emit_scheduled_rows(
+                    rows,
+                    row_count,
+                    chain_start,
+                    chain_end,
+                    chain_len,
+                    inputs,
+                    leaf_count,
+                    do_schedule,
+                    regrouped,
+                    chain_offset + 1u64,
+                    insert_pos,
+                    wrote_row,
+                    next_ready,
+                    moved_count + added_move,
+                    out_rows
+                )
+            }
+        }
+    }
+}
+
+// 1:1 port of `pressure_order::certificate::signature`:
+// computes the sorted unique direct-call leaf multiset of a linear left-fold
+// reduction chain, validating single-use operands, defined-before-use, and
+// exact source tracing through copies.
+machine compute_reduction_signature(
+    rows: @[SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    reduction_kind: u8,
+    out_leaves: @mutable [u32]
+) -> u64
+    requires row_count <= rows.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS && out_leaves.length == MAX_ROWS
+{
+    mutable use_counts: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let uses_ok: bool = count_all_uses(rows, row_count, register_count, 0u64, @mutable use_counts[..]) && bump_use(
+        terminator_use,
+        register_count,
+        @mutable use_counts[..]
+    );
+    match uses_ok {
+        false -> 0u64,
+        true -> {
+            mutable defined_flags: [bool; 64] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable source_call_id: [u32; 64] = [
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION,
+                NO_POSITION
+            ];
+            let leaf_count: u64 = scan_rows_for_signature(
+                rows,
+                row_count,
+                register_count,
+                reduction_kind,
+                @use_counts[..],
+                0u64,
+                NO_REGISTER,
+                @mutable defined_flags[..],
+                @mutable source_call_id[..],
+                out_leaves,
+                0u64
+            );
+            match leaf_count > 0u64 && leaf_count <= out_leaves.length {
+                false -> 0u64,
+                true -> {
+                    let term_defined: bool = match terminator_use == NO_REGISTER {
+                        true -> true,
+                        false -> {
+                            let term_index: u64 = terminator_use as u64;
+                            term_index < register_count && defined_flags[term_index]
+                        }
+                    };
+                    match term_defined {
+                        false -> 0u64,
+                        true -> {
+                            sort_u32_ascending(out_leaves, leaf_count, 0u64);
+                            match has_adjacent_duplicate_u32(@out_leaves[..], leaf_count, 0u64) {
+                                true -> 0u64,
+                                false -> leaf_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bump_use(
+        register_id: u32,
+        register_count: u64,
+        use_counts: @mutable [u64]
+    ) -> bool
+        requires register_count <= use_counts.length
+    {
+        match register_id == NO_REGISTER {
+            true -> true,
+            false -> {
+                let register_index: u64 = register_id as u64;
+                match register_index < register_count && use_counts[register_index] < 1048576u64 {
+                    false -> false,
+                    true -> {
+                        use_counts[register_index] = use_counts[register_index] + 1u64;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_all_uses(
+        rows: @[SelectedRow],
+        row_count: u64,
+        register_count: u64,
+        row_index: u64,
+        use_counts: @mutable [u64]
+    ) -> bool
+        requires row_count <= rows.length && row_index <= row_count && register_count <= use_counts.length
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> true,
+            true -> {
+                let row: SelectedRow = rows[row_index];
+                match bump_use(row.left_use, register_count, use_counts) && bump_use(row.right_use, register_count, use_counts) {
+                    false -> false,
+                    true -> count_all_uses(rows, row_count, register_count, row_index + 1u64, use_counts)
+                }
+            }
+        }
+    }
+
+    machine register_is_defined(
+        register_id: u32,
+        register_count: u64,
+        defined_flags: @[bool]
+    ) -> bool
+        requires register_count <= defined_flags.length
+    {
+        match register_id == NO_REGISTER {
+            true -> true,
+            false -> {
+                let register_index: u64 = register_id as u64;
+                register_index < register_count && defined_flags[register_index]
+            }
+        }
+    }
+
+    machine scan_rows_for_signature(
+        rows: @[SelectedRow],
+        row_count: u64,
+        register_count: u64,
+        reduction_kind: u8,
+        use_counts: @[u64],
+        row_index: u64,
+        previous_result: u32,
+        defined_flags: @mutable [bool],
+        source_call_id: @mutable [u32],
+        out_leaves: @mutable [u32],
+        leaf_count: u64
+    ) -> u64
+        requires row_count <= rows.length
+            && row_index <= row_count
+            && register_count <= use_counts.length
+            && register_count <= defined_flags.length
+            && register_count <= source_call_id.length
+            && out_leaves.length == MAX_ROWS
+            && leaf_count <= out_leaves.length
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> leaf_count,
+            true -> {
+                let row: SelectedRow = rows[row_index];
+                let is_direct: bool = row.kind == KIND_CALL_SCALAR && row.is_direct_scalar_call;
+                let row_allowed: bool = is_direct || (row.implicit_use_mask == 0u64 && (row.kind == reduction_kind || row.kind == KIND_COPY_I64
+                    || row.kind == KIND_MATERIALIZE_I64));
+                let uses_defined: bool = register_is_defined(row.left_use, register_count, @defined_flags[..]) && register_is_defined(
+                    row.right_use,
+                    register_count,
+                    @defined_flags[..]
+                );
+                match row_allowed && uses_defined {
+                    false -> 0u64,
+                    true -> {
+                        let next_prev: u32 = match row.kind == reduction_kind {
+                            true -> row.defined_register,
+                            false -> previous_result
+                        };
+                        let next_leaf_count: u64 = match row.kind == reduction_kind {
+                            false -> leaf_count,
+                            true -> {
+                                let left_idx: u64 = row.left_use as u64;
+                                let right_idx: u64 = row.right_use as u64;
+                                let def_idx: u64 = row.defined_register as u64;
+                                match row.is_movable_reduction && row.left_use != NO_REGISTER && row.right_use != NO_REGISTER && row.defined_register != NO_REGISTER
+                                        && left_idx < register_count && right_idx < register_count && def_idx < register_count && use_counts[left_idx] == 1u64
+                                        && use_counts[right_idx] == 1u64 && use_counts[def_idx] == 1u64 {
+                                    false -> 1048576u64,
+                                    true ->
+                                        match previous_result == NO_REGISTER {
+                                            true -> {
+                                                let s0: u32 = source_call_id[left_idx];
+                                                let s1: u32 = source_call_id[right_idx];
+                                                match s0 != NO_POSITION && s1 != NO_POSITION && leaf_count + 1u64 < out_leaves.length {
+                                                    false -> 1048576u64,
+                                                    true -> {
+                                                        out_leaves[leaf_count] = s0;
+                                                        out_leaves[leaf_count + 1u64] = s1;
+                                                        leaf_count + 2u64
+                                                    }
+                                                }
+                                            },
+                                            false ->
+                                                match (previous_result == row.left_use || previous_result == row.right_use) && leaf_count < out_leaves.length {
+                                                    false -> 1048576u64,
+                                                    true -> {
+                                                        let other_idx: u64 = match previous_result == row.left_use {
+                                                            true -> right_idx,
+                                                            false -> left_idx
+                                                        };
+                                                        let src_id: u32 = source_call_id[other_idx];
+                                                        match src_id != NO_POSITION {
+                                                            false -> 1048576u64,
+                                                            true -> {
+                                                                out_leaves[leaf_count] = src_id;
+                                                                leaf_count + 1u64
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        };
+                        match next_leaf_count <= out_leaves.length {
+                            false -> 0u64,
+                            true -> {
+                                let propagated_source: u32 = match is_direct {
+                                    true -> row.instruction_id,
+                                    false ->
+                                        match row.kind == KIND_COPY_I64 && row.left_use != NO_REGISTER && row.right_use == NO_REGISTER {
+                                            false -> NO_POSITION,
+                                            true -> {
+                                                let src_idx: u64 = row.left_use as u64;
+                                                match src_idx < register_count {
+                                                    true -> source_call_id[src_idx],
+                                                    false -> NO_POSITION
+                                                }
+                                            }
+                                        }
+                                };
+                                let def_ok: bool = match row.defined_register == NO_REGISTER {
+                                    true -> true,
+                                    false -> {
+                                        let def_idx: u64 = row.defined_register as u64;
+                                        match def_idx < register_count && !defined_flags[def_idx] {
+                                            false -> false,
+                                            true -> {
+                                                defined_flags[def_idx] = true;
+                                                match use_counts[def_idx] == 1u64 {
+                                                    true -> {
+                                                        source_call_id[def_idx] = propagated_source;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                true
+                                            }
+                                        }
+                                    }
+                                };
+                                match def_ok {
+                                    false -> 0u64,
+                                    true ->
+                                        scan_rows_for_signature(
+                                            rows,
+                                            row_count,
+                                            register_count,
+                                            reduction_kind,
+                                            use_counts,
+                                            row_index + 1u64,
+                                            next_prev,
+                                            defined_flags,
+                                            source_call_id,
+                                            out_leaves,
+                                            next_leaf_count
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `pressure_order::certificate::valid`:
+// independently verifies that `candidate` preserves the exact non-reduction
+// transcript, leaf multiset signature, uniform clobber profile, and absence
+// of implicit-use clobber hazards across moved reductions.
+public machine verify_reduction_certificate(
+    before: @[SelectedRow],
+    candidate: @[SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    reassociated: bool,
+    scheduled: bool
+) -> bool
+    requires row_count <= before.length && row_count <= candidate.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS
+{
+    let chain_start: u64 = find_first_reduction(before, row_count, 0u64);
+    match chain_start < row_count {
+        false -> false,
+        true -> {
+            let reduction_kind: u8 = before[chain_start].kind;
+            let chain_end: u64 = find_chain_end(before, row_count, reduction_kind, chain_start);
+            let chain_len: u64 = chain_end - chain_start;
+            let uniform_clobbers: bool = check_uniform_clobbers(before, chain_end, before[chain_start].clobber_mask, chain_start);
+            match chain_len >= 2u64 && uniform_clobbers {
+                false -> false,
+                true -> {
+                    mutable before_leaves: [u32; 64] = [
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32
+                    ];
+                    mutable candidate_leaves: [u32; 64] = [
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32
+                    ];
+                    let before_count: u64 = compute_reduction_signature(
+                        before,
+                        row_count,
+                        terminator_use,
+                        register_count,
+                        reduction_kind,
+                        @mutable before_leaves[..]
+                    );
+                    let candidate_count: u64 = compute_reduction_signature(
+                        candidate,
+                        row_count,
+                        terminator_use,
+                        register_count,
+                        reduction_kind,
+                        @mutable candidate_leaves[..]
+                    );
+                    match before_count == chain_len + 1u64 && candidate_count == before_count && before_count <= MAX_ROWS && slices_u32_equal(
+                            @before_leaves[..],
+                            @candidate_leaves[..],
+                            before_count,
+                            0u64
+                        ) {
+                        false -> false,
+                        true ->
+                            verify_transcript_loop(
+                                before,
+                                candidate,
+                                row_count,
+                                chain_start,
+                                chain_end,
+                                reduction_kind,
+                                reassociated,
+                                scheduled,
+                                0u64,
+                                0u64,
+                                chain_start
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_uniform_clobbers(
+        before: @[SelectedRow],
+        chain_end: u64,
+        expected_clobbers: u64,
+        row_index: u64
+    ) -> bool
+        requires chain_end <= before.length && row_index <= chain_end
+        terminates by chain_end - row_index
+    {
+        transition row_index < chain_end {
+            false -> true,
+            true ->
+                match before[row_index].clobber_mask == expected_clobbers {
+                    false -> false,
+                    true -> check_uniform_clobbers(before, chain_end, expected_clobbers, row_index + 1u64)
+                }
+        }
+    }
+
+    machine slices_u32_equal(
+        left: @[u32],
+        right: @[u32],
+        count: u64,
+        element_index: u64
+    ) -> bool
+        requires count <= left.length && count <= right.length && element_index <= count
+        terminates by count - element_index
+    {
+        transition element_index < count {
+            false -> true,
+            true ->
+                match left[element_index] == right[element_index] {
+                    false -> false,
+                    true -> slices_u32_equal(left, right, count, element_index + 1u64)
+                }
+        }
+    }
+
+    machine crossed_clobber_hazard(
+        before: @[SelectedRow],
+        from_index: u64,
+        to_index: u64,
+        clobber_mask: u64
+    ) -> bool
+        requires from_index <= to_index && to_index <= before.length
+        terminates by to_index - from_index
+    {
+        transition from_index < to_index {
+            false -> false,
+            true ->
+                match (before[from_index].implicit_use_mask & clobber_mask) != 0u64 {
+                    true -> true,
+                    false -> crossed_clobber_hazard(before, from_index + 1u64, to_index, clobber_mask)
+                }
+        }
+    }
+
+    machine verify_transcript_loop(
+        before: @[SelectedRow],
+        candidate: @[SelectedRow],
+        row_count: u64,
+        chain_start: u64,
+        chain_end: u64,
+        reduction_kind: u8,
+        reassociated: bool,
+        scheduled: bool,
+        candidate_index: u64,
+        fixed_cursor: u64,
+        next_chain: u64
+    ) -> bool
+        requires row_count <= before.length
+            && row_count <= candidate.length
+            && chain_start <= chain_end
+            && chain_end <= row_count
+            && candidate_index <= row_count
+            && fixed_cursor <= row_count
+            && next_chain >= chain_start
+            && next_chain <= chain_end
+        terminates by row_count - candidate_index
+    {
+        transition candidate_index < row_count {
+            false -> {
+                next_chain == chain_end && (fixed_cursor == row_count || (fixed_cursor == chain_start && chain_end == row_count))
+            },
+            true -> {
+                let actual: SelectedRow = candidate[candidate_index];
+                match actual.kind != reduction_kind {
+                    true -> {
+                        let resolved_fixed: u64 = match fixed_cursor == chain_start {
+                            true -> chain_end,
+                            false -> fixed_cursor
+                        };
+                        match resolved_fixed < row_count && rows_equal_exact(before[resolved_fixed], actual) {
+                            false -> false,
+                            true ->
+                                verify_transcript_loop(
+                                    before,
+                                    candidate,
+                                    row_count,
+                                    chain_start,
+                                    chain_end,
+                                    reduction_kind,
+                                    reassociated,
+                                    scheduled,
+                                    candidate_index + 1u64,
+                                    resolved_fixed + 1u64,
+                                    next_chain
+                                )
+                        }
+                    },
+                    false ->
+                        match next_chain < chain_end && candidate_index <= next_chain && (scheduled || candidate_index == next_chain) {
+                            false -> false,
+                            true -> {
+                                let original_row: SelectedRow = before[next_chain];
+                                let clobber_ok: bool = match next_chain == chain_start && candidate_index < chain_start {
+                                    true -> !crossed_clobber_hazard(before, candidate_index, chain_start, original_row.clobber_mask),
+                                    false -> true
+                                };
+                                let row_matches: bool = match reassociated {
+                                    true -> rows_equal_ignoring_inputs(original_row, actual),
+                                    false -> rows_equal_exact(original_row, actual)
+                                };
+                                match clobber_ok && row_matches {
+                                    false -> false,
+                                    true ->
+                                        verify_transcript_loop(
+                                            before,
+                                            candidate,
+                                            row_count,
+                                            chain_start,
+                                            chain_end,
+                                            reduction_kind,
+                                            reassociated,
+                                            scheduled,
+                                            candidate_index + 1u64,
+                                            fixed_cursor,
+                                            next_chain + 1u64
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `pressure_order::experiment` single-function step:
+// applies resource-budget checks, plans a candidate schedule, validates it
+// through `verify_reduction_certificate`, and accepts only when peak live
+// registers and call crossings do not increase.
+public machine evaluate_experiment_candidate(
+    before: @[SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    mode: ScheduleMode,
+    budget: ExperimentBudget,
+    out_rows: @mutable [SelectedRow]
+) -> ExperimentDecision
+    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
+{
+    match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
+        true -> ExperimentDecision { accepted: false, next_budget: budget },
+        false -> {
+            let visits_after_step: u64 = budget.remaining_visits - 1u64;
+            let extent: u64 = row_count + register_count;
+            match extent > visits_after_step || extent > budget.remaining_checks {
+                true ->
+                    ExperimentDecision {
+                        accepted: false,
+                        next_budget: ExperimentBudget {
+                            remaining_commits: budget.remaining_commits,
+                            remaining_visits: visits_after_step,
+                            remaining_candidates: budget.remaining_candidates,
+                            remaining_checks: budget.remaining_checks
+                        }
+                    },
+                false -> {
+                    let visits_after_plan: u64 = visits_after_step - extent;
+                    let candidates_after_plan: u64 = budget.remaining_candidates - 1u64;
+                    let planned: SchedulePlanResult = plan_reduction_schedule(before, row_count, terminator_use, register_count, mode, out_rows);
+                    match planned.admitted {
+                        false ->
+                            ExperimentDecision {
+                                accepted: false,
+                                next_budget: ExperimentBudget {
+                                    remaining_commits: budget.remaining_commits,
+                                    remaining_visits: visits_after_plan,
+                                    remaining_candidates: candidates_after_plan,
+                                    remaining_checks: budget.remaining_checks
+                                }
+                            },
+                        true -> {
+                            let checks_after_cert: u64 = budget.remaining_checks - extent;
+                            let cert_ok: bool = verify_reduction_certificate(
+                                before,
+                                @out_rows[..],
+                                row_count,
+                                terminator_use,
+                                register_count,
+                                planned.regrouped,
+                                mode.schedule
+                            );
+                            let old_cost: PressureCost = measure_live_pressure_cost(before, row_count, terminator_use, register_count);
+                            let new_cost: PressureCost = measure_live_pressure_cost(@out_rows[..], row_count, terminator_use, register_count);
+                            let cost_ok: bool = new_cost.peak_live <= old_cost.peak_live && new_cost.call_crossings <= old_cost.call_crossings;
+                            match cert_ok && cost_ok {
+                                false ->
+                                    ExperimentDecision {
+                                        accepted: false,
+                                        next_budget: ExperimentBudget {
+                                            remaining_commits: budget.remaining_commits,
+                                            remaining_visits: visits_after_plan,
+                                            remaining_candidates: candidates_after_plan,
+                                            remaining_checks: checks_after_cert
+                                        }
+                                    },
+                                true ->
+                                    ExperimentDecision {
+                                        accepted: true,
+                                        next_budget: ExperimentBudget {
+                                            remaining_commits: budget.remaining_commits - 1u64,
+                                            remaining_visits: visits_after_plan,
+                                            remaining_candidates: candidates_after_plan,
+                                            remaining_checks: checks_after_cert
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
