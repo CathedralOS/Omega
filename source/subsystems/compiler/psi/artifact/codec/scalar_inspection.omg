@@ -308,8 +308,7 @@ machine checked_body(
         blocks
     );
     let result: u64 = decl.result_type as u64;
-    body.ok = body.ok && valid_termination(blocks, @body, decl)
-        && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
+    body.ok = body.ok && valid_termination(blocks, @body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
         && body.operation_count <= operations.length && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type)
         && matching_parameters(@types[..], scalar_types, parameters, body.parameter_count, 0);
     body
@@ -321,8 +320,8 @@ machine valid_termination(
     decl: |scope|::ScalarDeclarationLayout
 ) -> bool {
     let flow: ControlFlow = classify_blocks(table, body);
-    flow.valid && decl.local_terminates == !flow.cyclic && (!body.termination_guaranteed || decl.envelope_terminates)
-        && (!decl.envelope_terminates || !flow.cyclic)
+    flow.valid && decl.local_terminates == !flow.cyclic && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates
+        || !flow.cyclic)
 }
 
 // Check published declaration owners against the complete catalog, even
@@ -555,7 +554,7 @@ machine call_rows(
         index >= 128 -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
-            transition calls(graph, walk, row.first_call, row.call_count) {
+            transition calls(graph, walk, row.first_call, row.call_count, row.decl.envelope_terminates) {
                 true -> {
                     walk.marks[index] = 0;
                     walk.ends[index] = walk.used;
@@ -570,14 +569,22 @@ machine call_rows(
         graph: @|scope|::ScalarGraph,
         walk: @mutable Reachability,
         site: u64,
-        remaining: u64
+        remaining: u64,
+        needs_progress: bool
     ) -> bool
         terminates by remaining
     {
         transition {
             remaining == 0 -> true,
-            site >= graph.sites.length || !append_target(walk, |scope|::machine_index(graph, graph.sites[site].callee)) -> false,
-            _ -> calls(graph, walk, site + 1, remaining - 1)
+            site >= graph.sites.length -> false,
+            _ -> {
+                let target: u64 = |scope|::machine_index(graph, graph.sites[site].callee);
+                transition {
+                    target >= graph.rows.length || (needs_progress && !graph.rows[target].decl.envelope_terminates) -> false,
+                    !append_target(walk, target) -> false,
+                    _ -> calls(graph, walk, site + 1, remaining - 1, needs_progress)
+                }
+            }
         }
     }
 }
@@ -599,8 +606,8 @@ public machine classify_blocks(
     walk.used = 0;
     walk.finished = 0;
     let root: u64 = |scalar|::block_index(table, body, body.entry_block, body.block_count);
-    let valid: bool = root < |scalar|::MAX_BLOCKS && root >= body.first_block && table.rows[root].param_count == 0
-        && rows(table, body, @mutable walk, 0) && start_component(@mutable walk, root - body.first_block) && walk.finished == body.block_count;
+    let valid: bool = root < |scalar|::MAX_BLOCKS && root >= body.first_block && table.rows[root].param_count == 0 && rows(table, body, @mutable walk, 0)
+        && start_component(@mutable walk, root - body.first_block) && walk.finished == body.block_count;
     ControlFlow { valid: valid, cyclic: walk.cyclic }
 
     machine rows(

@@ -612,7 +612,7 @@ public machine test_toolchain_callable_header()
     require_true(header_matches(@row[..], false, true));
     require_true(!header_matches(@row[0..47], false, true));
     row[34] = 0;
-    require_true(header_matches(@row[..], false));
+    require_true(header_matches(@row[..], false, false));
     row[34] = 2;
     require_true(!header_matches(@row[..], false, true));
     row[34] = 1;

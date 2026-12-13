@@ -7,6 +7,7 @@ use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use inspection_records.omg as records;
 use scalar_inspection.omg as si;
 use envelope.omg as env;
@@ -835,6 +836,7 @@ public machine test_scalar_leaf_program(
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let used: u64 = published.written;
     require_ok(published.ok && used <= 8192);
+    check_opt_out(@bufs.artifact[0..used], true);
     let inspected: |si|::Inspection = |si|::read(
         @bufs.artifact[0..used],
         |cm|::default_load_limits(),
@@ -1099,6 +1101,29 @@ public machine test_publication_schema_owners(
 }
 
 // main() { sink(7u32); sink(9u32); } has four operations and two values.
+// Check the saved facts separately. Both fixtures opt out of a published
+// promise, but only the acyclic one has local termination evidence.
+machine check_opt_out(
+    artifact: @[u8],
+    terminates_locally: bool
+)
+    crashes? Trap
+{
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let length: u64 = decoded.slices.semantic_len;
+    require_ok(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
+    let bytes: @[u8] = @artifact[start..start + length];
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable graph: |scope|::ScalarGraph;
+    mutable types: [u32; 1024];
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    require_ok(module.status == 0 && module.counts.machine_count == 1 && module.identity_count <= ids.length);
+    require_ok(|scope|::bind_graph(bytes, module.first_table_offset, @ids[..module.identity_count], @mutable types[..], @tables, 1, @mutable graph));
+    require_ok(graph.rows[0].decl.local_terminates == terminates_locally && !graph.rows[0].decl.envelope_terminates);
+}
+
 // Both call sites must survive the envelope, including their distinct arguments.
 public machine test_unit_call_sites(
     bufs: @mutable PublishTestBufs
@@ -1171,6 +1196,13 @@ public machine test_unit_call_sites(
     bufs.input.machines[1].first_block = 1;
     bufs.input.machine_count = 2;
     check_calls(bufs, true);
+    // A terminating caller cannot rely on an opted-out callee's progress.
+    bufs.input.machines[1].promises.termination = false;
+    check_calls(bufs, false);
+    bufs.input.machines[0].promises.termination = false;
+    check_calls(bufs, true);
+    bufs.input.machines[0].promises.termination = true;
+    bufs.input.machines[1].promises.termination = true;
     // The same site cannot name a scalar-returning callee or an undefined value.
     bufs.input.machines[1].result = arg;
     bufs.input.blocks.rows[1].exit = |scalar|::ScalarExit::Return { edge: 1, value: 1 };
@@ -1655,6 +1687,7 @@ public machine test_canonical_publish_cyclic_cfg(
     let loop_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let loop_len: u64 = loop_pub.written;
     require_ok(loop_pub.ok && loop_len > 35u64 && loop_len <= 8192u64);
+    check_opt_out(@bufs.artifact[0..loop_len], false);
     require_ok(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..loop_len],

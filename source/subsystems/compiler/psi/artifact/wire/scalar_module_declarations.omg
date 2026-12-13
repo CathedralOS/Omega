@@ -228,7 +228,10 @@ machine evaluation(
                 // No linear carrier or refusal, and both request lists are empty.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
                 !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
-                _ -> CallableHeader::Checked { entry_requires: entry.value == 1, local_terminates: local.value == 1 }
+                _ -> CallableHeader::Checked {
+                        entry_requires: entry.value == 1,
+                        local_terminates: local.value == 1
+                    }
             }
         }
     }
