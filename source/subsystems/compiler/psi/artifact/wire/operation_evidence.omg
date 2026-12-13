@@ -173,40 +173,112 @@ machine remember(
             }
         },
         _ -> {
-            mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-            |fnv|::fnv1a_u64(@mutable hash, owner);
-            |fnv|::fnv1a_u64(@mutable hash, obligation);
-            let capacity: u64 = slots.length;
-            let index: u64 = |fnv|::fnv1a_finish(hash) % capacity;
-            insert(slots, owner, obligation, index, capacity, work)
+            let position: ProbeResult = bucket(slots, owner, obligation, work);
+            let index: u64 = position.index;
+            transition {
+                position.exhausted || index >= slots.length -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                slots[index].start != 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                _ -> {
+                    slots[index].start = owner;
+                    slots[index].end = obligation;
+                    |codec|::CODEC_OK
+                }
+            }
         }
     }
+}
 
-    machine insert(
-        slots: @mutable [|prefix|::IdentitySlot],
+data ProbeResult [copy] {
+    index: u64;
+    exhausted: bool;
+}
+
+// Insertion and execution-site lookup must follow the same probe chain.
+// A full-table miss at lookup is ordinary. A budget refusal is not.
+machine bucket(
+    slots: @[|prefix|::IdentitySlot],
+    owner: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> ProbeResult {
+    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable hash, owner);
+    |fnv|::fnv1a_u64(@mutable hash, obligation);
+    let capacity: u64 = slots.length;
+    transition {
+        capacity == 0 -> ProbeResult { index: capacity, exhausted: false },
+        _ -> probe(slots, owner, obligation, |fnv|::fnv1a_finish(hash) % capacity, capacity, work)
+    }
+
+    machine probe(
+        slots: @[|prefix|::IdentitySlot],
         owner: u64,
         obligation: u64,
         index: u64,
         remaining: u64,
         work: @mutable |loading|::LoadAccount
-    ) -> u8
+    ) -> ProbeResult
         terminates by remaining
     {
         transition {
-            remaining == 0 || index >= slots.length -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-            !charge(work, 1) -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-            slots[index].start == 0 -> {
-                slots[index].start = owner;
-                slots[index].end = obligation;
-                |codec|::CODEC_OK
-            },
-            slots[index].start == owner && slots[index].end == obligation -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+            remaining == 0 || index >= slots.length -> ProbeResult { index: slots.length, exhausted: false },
+            !charge(work, 1) -> ProbeResult { index: slots.length, exhausted: true },
+            slots[index].start == 0 || (slots[index].start == owner && slots[index].end == obligation) -> ProbeResult { index: index, exhausted: false },
             _ -> {
                 let next: u64 = match index + 1 == slots.length {
                     true -> 0,
                     false -> index + 1
                 };
-                insert(slots, owner, obligation, next, remaining - 1, work)
+                probe(slots, owner, obligation, next, remaining - 1, work)
+            }
+        }
+    }
+}
+
+// One bit per seal-index slot in the inspector. Track only the existence
+// of candidate operands. Repeated occurrences cannot cover another key,
+// and no occurrence here implies a well-typed site or a matching goal.
+// The caller consumes this summary only after a successful module decode.
+public data SiteMatches {
+    owner: u64;
+    matched: u64;
+    seen: [u64; 128];
+    work: |loading|::LoadAccount;
+    exhausted: bool;
+}
+
+public machine observe(
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable SiteMatches,
+    obligation: u64
+) {
+    transition {
+        sites.owner == 0 || keys.length == 0 || sites.exhausted -> {},
+        _ -> {
+            let owner: u64 = sites.owner;
+            let position: ProbeResult = bucket(keys, owner, obligation, @mutable sites.work);
+            let index: u64 = position.index;
+            let word: u64 = index / 64;
+            transition {
+                position.exhausted -> {
+                    sites.exhausted = true;
+                },
+                index >= keys.length -> {},
+                word >= sites.seen.length -> {
+                    sites.exhausted = true;
+                },
+                keys[index].start == owner && keys[index].end == obligation -> {
+                    let bit: u64 = 1u64 << (index % 64);
+                    let previous: u64 = sites.seen[word];
+                    transition {
+                        (previous & bit) == 0 && sites.matched < keys.length -> {
+                            sites.seen[word] = previous | bit;
+                            sites.matched = sites.matched + 1;
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
             }
         }
     }
