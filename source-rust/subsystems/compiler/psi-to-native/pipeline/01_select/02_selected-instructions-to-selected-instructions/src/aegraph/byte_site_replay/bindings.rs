@@ -1,6 +1,7 @@
 //! Check witnesses against the pre-pass register inventory and all uses,
 //! including other blocks, terminators and successor arguments. Retire each
 //! function's inventory when its last region arrives.
+mod flow;
 use super::Span;
 use std::fmt::Write;
 
@@ -31,6 +32,7 @@ pub(super) struct Input {
     registers: Vec<Register>,
     rows: Vec<Site>,
     fresh: Vec<(usize, u32)>,
+    flow: flow::Flow,
     largest_input_id: u32,
 }
 
@@ -242,6 +244,10 @@ impl Input {
                 _ => panic!("invalid edge role"),
             }
         }
+        let flow = parts
+            .next()
+            .map(|payload| flow::Flow::parse(payload, &blocks, &rows))
+            .unwrap_or_default();
         assert!(parts.next().is_none());
         let mut identities = rows.iter().map(|site| site.id).collect::<Vec<_>>();
         identities.sort_unstable();
@@ -257,6 +263,7 @@ impl Input {
             largest_input_id: identities.last().copied().unwrap_or(0),
             rows,
             fresh: Vec::new(),
+            flow,
         }
     }
 
@@ -457,7 +464,18 @@ impl Input {
                         break;
                     }
                     let Some(parent) = upstream.copy else {
-                        let bounds = self.carrier_bounds(producer, 64, false);
+                        let bounds = self.carrier_bounds(producer, 64, false).or_else(|| {
+                            if register.class != 0 || register.definitions != 1 {
+                                return None;
+                            }
+                            self.flow.bounds(
+                                span.block,
+                                source,
+                                premises.flags,
+                                register.producer,
+                                &self.blocks,
+                            )
+                        });
                         if let Some((low, high)) = bounds {
                             // An inferred singleton is a word value only
                             // when it follows from the selected operations

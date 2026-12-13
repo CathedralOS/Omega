@@ -262,6 +262,10 @@ fn execute(
             .iter()
             .map(|&source| read(&state, source))
             .collect::<Check<Vec<_>>>()?;
+        if row.kind == "PackedMaterializeZero" && arguments.is_empty() {
+            state.push((row.destination, algebra.vector_zero()));
+            continue;
+        }
         if !row.kind.contains("I64")
             && !row.kind.starts_with("ZeroExtend")
             && !row.kind.starts_with("SignExtend")
@@ -357,7 +361,11 @@ fn evaluate(
                 {
                     return Err(Unsupported);
                 }
-                let value = algebra.apply(name, &arguments)?;
+                let value = if name == "VecZero" && arguments.is_empty() {
+                    algebra.vector_zero()
+                } else {
+                    algebra.apply(name, &arguments)?
+                };
                 if result
                     .replace(value.clone())
                     .is_some_and(|prior| prior != value)
@@ -608,13 +616,25 @@ fn verify_with_transfers(
     if *mode == "joined" || *payload == "uncaptured" || width > 256 {
         return Err(Unsupported);
     }
-    if let Some(vector_class) = premises.vector_class {
+    if let Some(vector_class) = premises.vector_class
+        && !packed::isolated::applies(incoming)
+    {
         return packed::verify(vector_class, witness, width, observation);
     }
+    let parse = |text| match premises.vector_class {
+        Some(vector) => packed::isolated::read(text, class, vector, live, premises.flags),
+        None => {
+            let sequence = rows(text, class, live, premises.flags)?;
+            if sequence.iter().any(|row| row.kind.starts_with("Packed")) {
+                return Err(Invalid("packed operation without a verified vector bank"));
+            }
+            Ok(sequence)
+        }
+    };
     // Each select must read the incoming flag unit. The row parser
     // rejects implicit definitions and every clobber of a live unit,
     // so no intervening row in either sequence may change that input.
-    let original = rows(incoming, class, live, premises.flags)?;
+    let original = parse(incoming)?;
     if original.len() != width {
         return Err(Invalid("span length"));
     }
@@ -708,7 +728,7 @@ fn verify_with_transfers(
     let retained = match (*mode, *emitted) {
         ("keep", "=") if before == after => reference.clone(),
         ("rewrite", text) => {
-            let rewritten = rows(text, class, live, premises.flags)?;
+            let rewritten = parse(text)?;
             // An input whose final read preceded the original result may
             // share its home. A same-row read happens before its write.
             for &(register, _) in &inputs {
@@ -748,6 +768,15 @@ fn verify_with_transfers(
     let (proposal, key) = payload.split_once(' ').ok_or(Invalid("missing graph"))?;
     let (_, cutoffs) = proposal.split_once('/').ok_or(Invalid("missing cutoffs"))?;
     let region = graph(key);
+    if premises.vector_class.is_none()
+        && region
+            .classes
+            .iter()
+            .flatten()
+            .any(|form| form.name.starts_with("Vec") || form.name.starts_with("vector"))
+    {
+        return Err(Invalid("vector form in scalar graph"));
+    }
     if region.classes.len() > 512 {
         return Err(Unsupported);
     }
@@ -768,6 +797,17 @@ fn verify_with_transfers(
             register,
             demands.partition_point(|&(_, position)| position < last),
         ));
+    }
+    if let Some(vector) = premises.vector_class {
+        if *emitted == "=" {
+            packed::isolated::verify(&original, &original, &demands, &region, vector)?;
+        } else {
+            let rewritten = parse(emitted)?;
+            if rewritten.iter().any(|row| row.uses != 0) {
+                return Err(Invalid("emitted demand"));
+            }
+            packed::isolated::verify(&original, &rewritten, &demands, &region, vector)?;
+        }
     }
     check_leaf_actions(&region, premises.flags)?;
     check_shared_operands(&original, premises, &region, &leaves)?;

@@ -73,6 +73,7 @@ impl Value {
 
 #[derive(PartialEq)]
 enum Symbol {
+    VectorZero,
     Input(u32),
     Select(String, Value, Value),
     Unary(&'static str, u8, Value),
@@ -124,6 +125,7 @@ impl Algebra {
                     [(terms, 1)] if terms.len() == 1 => match &self.0[terms[0]] {
                         Symbol::Unary("sign", width, _) => *width,
                         Symbol::Input(_)
+                        | Symbol::VectorZero
                         | Symbol::Select(..)
                         | Symbol::Unary(..)
                         | Symbol::Binary(..) => 64,
@@ -147,7 +149,7 @@ impl Algebra {
                 let maximum = self.unsigned_limit(left).max(self.unsigned_limit(right));
                 (maximum < u64::MAX).then_some((0, i128::from(maximum)))
             }
-            Symbol::Unary(..) | Symbol::Binary(..) => None,
+            Symbol::VectorZero | Symbol::Unary(..) | Symbol::Binary(..) => None,
         }
     }
 
@@ -207,6 +209,10 @@ impl Algebra {
                 self.0.len() - 1
             });
         Value(vec![(vec![index], 1)])
+    }
+
+    pub(super) fn vector_zero(&mut self) -> Value {
+        self.intern(Symbol::VectorZero)
     }
 
     pub(super) fn input(&mut self, register: u32) -> Value {
