@@ -860,15 +860,6 @@ fn check_legality_and_plan(
 
     if let Some(bridge_id) = bridge {
         let bridge_block = function.block(bridge_id)?;
-        // A bridge binding can carry the final count into B2 even without any hoisted ops.
-        if l1
-            .exit_successor
-            .bindings
-            .iter()
-            .any(|binding| binding.argument == l1.iv_header)
-        {
-            return None;
-        }
         bridge_scalar_map = map_scalar_bindings(&l1.exit_successor.bindings);
         bridge_place_map = map_place_bindings(&l1.exit_successor.structural_bindings)?;
 
@@ -1050,6 +1041,34 @@ fn check_legality_and_plan(
         }
     }
 
+    // The producer header runs once more on exit. Values derived from its
+    // counter can differ from the ones observed inside the fused body.
+    // Reuse the consumer definition set now that its escape check is complete.
+    let mut producer_dependencies = h2_defined_ops;
+    producer_dependencies.items.clear();
+    for operation in &h1_block.operations[..h1_block.operations.len() - 1] {
+        let mut varies = false;
+        visit_used_scalar_values(operation, |operand| {
+            varies |= operand == l1.iv_header || producer_dependencies.contains(&operand);
+        });
+        if varies {
+            producer_dependencies.insert(defined_scalar_value(operation)?);
+        }
+    }
+    let depends_on_producer =
+        |value| value == l1.iv_header || producer_dependencies.contains(&value);
+
+    // A bridge parameter can carry the exit value even when there is no work to hoist.
+    if bridge.is_some()
+        && l1
+            .exit_successor
+            .bindings
+            .iter()
+            .any(|binding| depends_on_producer(binding.argument))
+    {
+        return None;
+    }
+
     // Verify every operation in B1 and B2 belongs to the safe allowlist and check cross-loop
     // dependences (RAW, WAR, WAW) via per-place 3-bit access summaries in O((|B1| + |B2|) log P1).
     let mut b1_place_access_flags: FlatMap<PlaceId, u8> = FlatMap::new();
@@ -1123,27 +1142,24 @@ fn check_legality_and_plan(
         }
         // Check if `v` was initialized from a value in L1/bridge/outer scope.
         let origin = resolve_scalar_origin(v);
-        if origin == l1.iv_header {
+        if depends_on_producer(origin) {
             return None;
         }
-        // If `origin` is defined in L1.body, it cannot dominate H1!
-        if defs.get(&origin).copied().flatten() == Some(l1.body) {
+        let defining_block = defs.get(&origin).copied().flatten();
+        if defining_block == Some(l1.body) {
             return None;
         }
-        if let Some(&h1_p) = h1_origin_to_h1_param.get(&origin) {
-            return Some(h1_p);
+        if let Some(&parameter) = h1_origin_to_h1_param.get(&origin) {
+            return Some(parameter);
         }
-        // If `origin` is a function parameter or defined in a block outside L1/L2/bridge,
-        // or hoisted from bridge into P1, it directly dominates H1.
-        let def_block = defs.get(&origin).copied().flatten();
-        if def_block.is_none()
-            || (!l1_blocks.contains(&def_block.unwrap())
-                && !eliminated_blocks.contains(&def_block.unwrap()))
-            || (bridge.is_some() && def_block == bridge)
+        // Only definitions outside the loops or hoisted out of the bridge dominate H1.
+        if let Some(block) = defining_block
+            && Some(block) != bridge
+            && (l1_blocks.contains(&block) || eliminated_blocks.contains(&block))
         {
-            return Some(origin);
+            return None;
         }
-        None
+        Some(origin)
     };
 
     let map_place_to_h1 = |p: PlaceId| -> Option<PlaceTarget> {
@@ -1279,22 +1295,22 @@ fn check_legality_and_plan(
         }
     }
 
-    // A retained consumer cannot use the eliminated increment or the producer's
-    // final counter. Inside the fused body that counter still changes each iteration.
-    for (idx, op) in b2_block.operations[..b2_block.operations.len() - 1]
+    // A retained consumer must see the producer's exit values, including the
+    // false loop condition. The condition is true during each iteration.
+    for (index, operation) in b2_block.operations[..b2_block.operations.len() - 1]
         .iter()
         .enumerate()
     {
-        if body2_skip_indices.contains(&idx) {
+        if body2_skip_indices.contains(&index) {
             continue;
         }
-        let mut uses_unavailable_counter = false;
-        visit_used_scalar_values(op, |v| {
-            if v == l2.iv_next || v == l1.iv_header {
-                uses_unavailable_counter = true;
+        let mut uses_unavailable_value = false;
+        visit_used_scalar_values(operation, |operand| {
+            if operand == l2.iv_next || depends_on_producer(operand) {
+                uses_unavailable_value = true;
             }
         });
-        if uses_unavailable_counter {
+        if uses_unavailable_value {
             return None;
         }
     }
@@ -3827,6 +3843,51 @@ mod tests {
                 right: val(1)
             }
         );
+    }
+
+    #[test]
+    fn consumer_must_observe_the_producer_exit_predicate() {
+        let condition = val(5);
+        let negated = val(90);
+        let invariant = val(91);
+        for (predicate, expected_fusions) in [(condition, 0), (negated, 0), (invariant, 1)] {
+            let mut function = build_two_loop_function(false, false, false, false);
+            let header = &mut function.blocks[1].operations;
+            header.insert(
+                1,
+                AbstractOperation::BooleanNot {
+                    psi_operation: op_id(90),
+                    result: negated,
+                    operand: condition,
+                },
+            );
+            header.insert(
+                2,
+                AbstractOperation::IntegerLessThan {
+                    psi_operation: op_id(91),
+                    result: invariant,
+                    left: val(1),
+                    right: val(2),
+                },
+            );
+            function.blocks[5].operations.insert(
+                0,
+                AbstractOperation::BooleanNot {
+                    psi_operation: op_id(92),
+                    result: val(92),
+                    operand: predicate,
+                },
+            );
+            let original = function.clone();
+            assert_eq!(
+                fuse_adjacent_counted_loops(&mut function),
+                expected_fusions,
+                "{predicate:?}"
+            );
+            if expected_fusions == 0 {
+                assert_eq!(function, original);
+            }
+        }
     }
 
     #[test]

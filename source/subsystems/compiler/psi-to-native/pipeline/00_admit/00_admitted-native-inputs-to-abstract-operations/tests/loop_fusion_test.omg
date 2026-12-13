@@ -329,6 +329,9 @@ const EXIT_DIVIDE_HEADER: u8 = 11u8;
 const EXIT_REMAINDER_HEADER: u8 = 12u8;
 const EXIT_DIVIDE_COUNTER: u8 = 13u8;
 const EXIT_DIVIDE_INVARIANT: u8 = 14u8;
+const CONSUMER_USE_PRODUCER_CONDITION: u8 = 15u8;
+const CONSUMER_USE_NEGATED_CONDITION: u8 = 16u8;
+const CONSUMER_USE_INVARIANT_PREDICATE: u8 = 17u8;
 
 data BuiltTwoLoops [copy] {
     p_tmp: u64;
@@ -365,6 +368,12 @@ machine build_two_loop_cfg(
     let iv1: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_i, 0, 0);
     let vn1: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_n, 0, 0);
     let cond1: u64 = emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv1, vn1, 0);
+    let predicate: u64 = match {
+        mode == CONSUMER_USE_PRODUCER_CONDITION -> cond1,
+        mode == CONSUMER_USE_NEGATED_CONDITION -> emit_val(ir, |psi|::OP_LOG_NOT, |psi|::TY_BOOL, cond1, 0, 0),
+        mode == CONSUMER_USE_INVARIANT_PREDICATE -> emit_val(ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, vn1, c0_1, 0),
+        _ -> 0
+    };
     _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cond1, arg1: 3, imm: 4, src_tok: 0 });
     finish_block(ir, 2, f2);
 
@@ -440,8 +449,9 @@ machine build_two_loop_cfg(
         mode == CONSUMER_USE_PRODUCER_VALUE -> iv1,
         _ -> bridge_counter
     };
-    let vd: u64 = match counter != 0 {
-        true -> {
+    let vd: u64 = match {
+        predicate != 0 -> emit_val(ir, |psi|::OP_SELECT, |psi|::TY_U8, predicate, vt, c2_u8),
+        counter != 0 -> {
             let zero: u64 = emit_val(ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, counter, c0_2, 0);
             emit_val(ir, |psi|::OP_SELECT, |psi|::TY_U8, zero, vt, c2_u8)
         },
@@ -818,4 +828,27 @@ machine test_exit_arithmetic_keeps_live_header_values(
     _ = build_two_loop_cfg(ir, EXIT_DIVIDE_INVARIANT);
     let invariant: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
     require_true(invariant.fused_pairs == 1u32);
+}
+
+machine test_consumer_observes_producer_exit_predicate(
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    check: @mutable |cst|::CheckState,
+    scratch: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    check.ok = true;
+    _ = build_two_loop_cfg(ir, CONSUMER_USE_PRODUCER_CONDITION);
+    let direct: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, scratch);
+    require_unfused(ir, direct);
+    _ = build_two_loop_cfg(ir, CONSUMER_USE_NEGATED_CONDITION);
+    let negated: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, scratch);
+    require_unfused(ir, negated);
+
+    _ = build_two_loop_cfg(ir, CONSUMER_USE_INVARIANT_PREDICATE);
+    let invariant: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, scratch);
+    require_true(invariant.fused_pairs == 1u32 && invariant.forwarded_reads == 1u32);
 }
