@@ -1568,7 +1568,7 @@ machine test_check_m8_suspends_blocks_and_invokes(
     terminates?
 {
     // T5 + T6 + T7 Positive: `suspends? park_op()`, `suspends? blocks? wait_op()`, and `invokes Cb` propagation.
-    let g35_p: [u8; 331] = "trait H{machine on_tick()->u64;} M satisfies H{machine on_tick()->u64{7}} machine run<const Cb:H>()->u64 invokes Cb{Cb::on_tick()} machine park_op()->u64 suspends?{1} machine wait_op()->u64 suspends? blocks?{2} machine main()->u64 suspends? blocks? invokes Cb{let x:u64=suspends? park_op();suspends? blocks? wait_op();x^run::<M>()}";
+    let g35_p: [u8; 335] = "trait H{machine on_tick()->u64;} M satisfies H{machine on_tick()->u64{7}} machine run<const Cb:H>()->u64 invokes Cb{Cb::on_tick()} machine park_op()->u64 suspends?{1} machine wait_op()->u64 suspends? blocks?{2} machine main()->u64 suspends? blocks? invokes Cb{let x:u64=suspends? park_op();_ = suspends? blocks? wait_op();x^run::<M>()}";
     let ok_p: bool = compile_and_check_mono(@g35_p[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // T5 Negative 1: missing `suspends?` ack -> CHK_ACK_MISSING!
