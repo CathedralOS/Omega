@@ -1119,142 +1119,112 @@ machine mask_ready(
     }
 }
 
-data AdvanceResult [copy] {
-    next_pc: u64;
-    progressed: bool;
-}
-
 machine advance_participant_loop(
     steps: @[ProtocolStepRow],
     alt_signals: @[u64],
-    step_start: u64,
-    step_len: u64,
-    cur_pc: u64,
+    protocol: ParticipantProtocolRow,
+    position: u64,
     enabled: @mutable [bool],
-    available: @mutable [u64],
-    progressed: bool
-) -> AdvanceResult
-    requires cur_pc <= step_len
-    terminates by step_len - cur_pc
+    available: @mutable [u64]
+) -> u64
+    requires position <= protocol.step_len
+    terminates by protocol.step_len - position
 {
-    match cur_pc < step_len {
-        false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
-        true ->
-            match step_start <= steps.length && cur_pc < steps.length - step_start {
-                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
-                true -> {
-                    let st: ProtocolStepRow = steps[step_start + cur_pc];
-                    match st.kind {
-                        0u64 -> {
-                            match st.target_id < enabled.length {
-                                true -> {
-                                    enabled[st.target_id] = true;
-                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
-                                },
-                                false -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
-                            }
+    match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
+        false -> position,
+        true -> {
+            let step: ProtocolStepRow = steps[protocol.step_start + position];
+            let target: u64 = step.target_id;
+            let advanced: bool = match {
+                step.kind == STEP_ENABLE_SIGNAL -> {
+                    match target < enabled.length {
+                        true -> {
+                            enabled[target] = true;
                         },
-                        1u64 -> {
-                            match st.target_id < available.length {
-                                true -> {
-                                    let cur_av: u64 = available[st.target_id];
-                                    available[st.target_id] = saturating_add(cur_av, st.permits);
-                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
-                                },
-                                false -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
-                            }
+                        false -> {}
+                    };
+                    true
+                },
+                step.kind == STEP_ENABLE_MASK -> {
+                    enable_mask(target, enabled, 0);
+                    true
+                },
+                step.kind == STEP_RELEASE_CAPACITY -> {
+                    match target < available.length {
+                        true -> {
+                            available[target] = saturating_add(available[target], step.permits);
                         },
-                        2u64 ->
-                            match st.target_id < available.length {
-                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
-                                true -> {
-                                    let cur_av: u64 = available[st.target_id];
-                                    match cur_av >= st.permits {
-                                        false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
-                                        true -> {
-                                            available[st.target_id] = cur_av - st.permits;
-                                            advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
-                                        }
-                                    }
-                                }
-                            },
-                        3u64 ->
-                            match st.target_id < enabled.length && enabled[st.target_id] {
-                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
-                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
-                            },
-                        6u64 -> {
-                            enable_mask(st.target_id, enabled, 0u64);
-                            advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
+                        false -> {}
+                    };
+                    true
+                },
+                step.kind == STEP_ACQUIRE_CAPACITY ->
+                    match target < available.length && available[target] >= step.permits {
+                        true -> {
+                            available[target] = available[target] - step.permits;
+                            true
                         },
-                        _ ->
-                            match st.kind == STEP_WAIT_ALTERNATIVE || st.kind == STEP_WAIT_MASK {
-                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
-                                true -> {
-                                    let sig_ready: bool = signal_ready(st, @enabled[..], alt_signals);
-                                    let timeout_ready: bool = st.has_timeout_pool && st.timeout_pool_id < available.length && available[st.timeout_pool_id] > 0u64;
-                                    match sig_ready || timeout_ready {
-                                        true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
-                                        false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
-                                    }
-                                }
-                            }
-                    }
-                }
+                        false -> false
+                    },
+                step.kind == STEP_WAIT_SIGNAL -> target < enabled.length && enabled[target],
+                _ ->
+                    (step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK) && (signal_ready(step, @enabled[..], alt_signals) || (step.has_timeout_pool
+                        && step.timeout_pool_id < available.length && available[step.timeout_pool_id] > 0))
+            };
+            match advanced {
+                true -> advance_participant_loop(steps, alt_signals, protocol, position + 1, enabled, available),
+                false -> position
             }
+        }
     }
 }
 
+// Count unfinished steps while each participant's position is in hand.
+// A later participant can enable an earlier one on the next sweep.
 machine protocol_pass_loop(
     participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
     alt_signals: @[u64],
-    pc: @mutable [u64],
+    positions: @mutable [u64],
     enabled: @mutable [bool],
     available: @mutable [u64],
-    p_idx: u64,
-    progressed: bool
-) -> bool
-    requires p_idx <= participants.length
-    terminates by participants.length - p_idx
+    participant: u64,
+    remaining: u64
+) -> u64
+    requires participant <= participants.length
+    terminates by participants.length - participant
 {
-    match p_idx < participants.length && p_idx < pc.length {
-        false -> progressed,
+    match participant < participants.length && participant < positions.length {
+        false -> remaining,
         true -> {
-            let part: ParticipantProtocolRow = participants[p_idx];
-            let cur_pc: u64 = pc[p_idx];
-            match cur_pc <= part.step_len {
-                false -> protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, p_idx + 1u64, progressed),
-                true -> {
-                    let res: AdvanceResult = advance_participant_loop(steps, alt_signals, part.step_start, part.step_len, cur_pc, enabled, available, false);
-                    pc[p_idx] = res.next_pc;
-                    protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, p_idx + 1u64, progressed || res.progressed)
-                }
-            }
+            let protocol: ParticipantProtocolRow = participants[participant];
+            let position: u64 = positions[participant];
+            let next: u64 = match position < protocol.step_len {
+                true -> advance_participant_loop(steps, alt_signals, protocol, position, enabled, available),
+                false -> position
+            };
+            positions[participant] = next;
+            let pending: u64 = match next < protocol.step_len {
+                true -> protocol.step_len - next,
+                false -> 0
+            };
+            protocol_pass_loop(participants, steps, alt_signals, positions, enabled, available, participant + 1, saturating_add(remaining, pending))
         }
     }
 }
 
-machine sum_remaining_protocol_steps(
+machine initial_protocol_steps(
     participants: @[ParticipantProtocolRow],
-    pc: @[u64],
-    idx: u64,
-    acc: u64
+    position_count: u64,
+    participant: u64,
+    total: u64
 ) -> u64
-    requires idx <= participants.length
-    terminates by participants.length - idx
+    requires participant <= participants.length
+    terminates by participants.length - participant
 {
-    match idx < participants.length && idx < pc.length {
-        false -> acc,
-        true -> {
-            let slen: u64 = participants[idx].step_len;
-            let cur: u64 = pc[idx];
-            let rem: u64 = match cur < slen {
-                true -> slen - cur,
-                false -> 0u64
-            };
-            sum_remaining_protocol_steps(participants, pc, idx + 1u64, saturating_add(acc, rem))
-        }
+    match participant < participants.length && participant < position_count {
+        false -> total,
+        true -> initial_protocol_steps(participants, position_count, participant + 1, saturating_add(total, participants[participant].step_len))
     }
 }
 
@@ -1262,94 +1232,73 @@ machine protocol_fixpoint_loop(
     participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
     alt_signals: @[u64],
-    pc: @mutable [u64],
+    positions: @mutable [u64],
     enabled: @mutable [bool],
     available: @mutable [u64],
     remaining_steps: u64
-)
+) -> bool
     terminates by remaining_steps
 {
-    match protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, 0u64, false) {
-        false -> {},
-        true -> {
-            let next_rem: u64 = sum_remaining_protocol_steps(participants, @pc[..], 0u64, 0u64);
-            match next_rem < remaining_steps {
-                true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, next_rem),
-                false -> {}
-            }
-        }
+    let remaining: u64 = protocol_pass_loop(participants, steps, alt_signals, positions, enabled, available, 0, 0);
+    match remaining > 0 && remaining < remaining_steps {
+        true -> protocol_fixpoint_loop(participants, steps, alt_signals, positions, enabled, available, remaining),
+        false -> remaining == 0
     }
 }
 
-data StuckBuckets [copy] {
-    cap: SyncFailure;
-    circ: SyncFailure;
-    unk: SyncFailure;
-}
-
-machine classify_stuck_step(
-    steps: @[ProtocolStepRow],
-    step_start: u64,
-    cur_pc: u64,
-    acc: StuckBuckets
-) -> StuckBuckets {
-    match step_start <= steps.length && cur_pc < steps.length - step_start {
-        false -> acc,
-        true -> {
-            let st: ProtocolStepRow = steps[step_start + cur_pc];
-            let alternative: bool = st.kind == STEP_WAIT_ALTERNATIVE || st.kind == STEP_WAIT_MASK;
-            let is_cap: bool = st.kind == STEP_ACQUIRE_CAPACITY || (alternative && st.has_timeout_pool);
-            let is_circ: bool = st.kind == STEP_WAIT_SIGNAL || (alternative && !st.has_timeout_pool);
-            let is_unk: bool = !is_cap && !is_circ;
-            let next_cap: SyncFailure = match is_cap && acc.cap.cause == CAUSE_OK {
-                true -> SyncFailure {
-                        cause: CAUSE_CAPACITY_EXHAUSTED,
-                        machine_id: st.machine_id,
-                        operation_id: st.operation_id
-                    },
-                false -> acc.cap
-            };
-            let next_circ: SyncFailure = match is_circ && acc.circ.cause == CAUSE_OK {
-                true -> SyncFailure {
-                        cause: CAUSE_CIRCULAR_COMPLETION,
-                        machine_id: st.machine_id,
-                        operation_id: st.operation_id
-                    },
-                false -> acc.circ
-            };
-            let next_unk: SyncFailure = match is_unk && acc.unk.cause == CAUSE_OK {
-                true -> SyncFailure {
-                        cause: CAUSE_UNPROVED_CONTINUATION,
-                        machine_id: st.machine_id,
-                        operation_id: st.operation_id
-                    },
-                false -> acc.unk
-            };
-            StuckBuckets { cap: next_cap, circ: next_circ, unk: next_unk }
-        }
-    }
-}
-
+// Keep the first site in each priority class. A capacity failure outranks
+// every other stop, and a signal wait outranks an opaque continuation.
 machine classify_stuck_loop(
     participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    pc: @[u64],
-    p_idx: u64,
-    acc: StuckBuckets
-) -> StuckBuckets
-    requires p_idx <= participants.length
-    terminates by participants.length - p_idx
+    positions: @[u64],
+    participant: u64,
+    failure: SyncFailure
+) -> SyncFailure
+    requires participant <= participants.length
+    terminates by participants.length - participant
 {
-    match p_idx < participants.length && p_idx < pc.length {
-        false -> acc,
+    match participant < participants.length && participant < positions.length {
+        false -> failure,
         true -> {
-            let part: ParticipantProtocolRow = participants[p_idx];
-            let cur_pc: u64 = pc[p_idx];
-            let next_acc: StuckBuckets = match cur_pc < part.step_len {
-                false -> acc,
-                true -> classify_stuck_step(steps, part.step_start, cur_pc, acc)
+            let protocol: ParticipantProtocolRow = participants[participant];
+            let position: u64 = positions[participant];
+            let next: SyncFailure = match position < protocol.step_len {
+                true -> classify_step(steps, protocol.step_start, position, failure),
+                false -> failure
             };
-            classify_stuck_loop(participants, steps, pc, p_idx + 1u64, next_acc)
+            match next.cause == CAUSE_CAPACITY_EXHAUSTED {
+                true -> next,
+                false -> classify_stuck_loop(participants, steps, positions, participant + 1, next)
+            }
+        }
+    }
+
+    machine classify_step(
+        steps: @[ProtocolStepRow],
+        start: u64,
+        position: u64,
+        failure: SyncFailure
+    ) -> SyncFailure {
+        match start <= steps.length && position < steps.length - start {
+            false -> failure,
+            true -> {
+                let step: ProtocolStepRow = steps[start + position];
+                let alternative: bool = step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK;
+                let cause: u64 = match {
+                    step.kind == STEP_ACQUIRE_CAPACITY || (alternative && step.has_timeout_pool) -> CAUSE_CAPACITY_EXHAUSTED,
+                    step.kind == STEP_WAIT_SIGNAL || alternative -> CAUSE_CIRCULAR_COMPLETION,
+                    _ -> CAUSE_UNPROVED_CONTINUATION
+                };
+                match failure.cause == CAUSE_OK || cause == CAUSE_CAPACITY_EXHAUSTED || (cause == CAUSE_CIRCULAR_COMPLETION && failure.cause == CAUSE_UNPROVED_CONTINUATION) {
+                    true -> SyncFailure {
+                            cause: cause,
+                            machine_id: step.machine_id,
+                            operation_id: step.operation_id
+                        },
+                    false -> failure
+                }
+            }
         }
     }
 }
@@ -1774,12 +1723,12 @@ public machine check_protocol_composition(
     clear_u64_loop(pc, 0u64);
     clear_bool_loop(enabled, 0u64);
     init_signals_loop(initial_signals, enabled, 0u64);
-    let initial_rem: u64 = sum_remaining_protocol_steps(participants, @pc[..], 0u64, 0u64);
+    let initial_steps: u64 = initial_protocol_steps(participants, pc.length, 0, 0);
     // Signals reachable without a capacity grant survive every possible
     // exhaustion of the pools. Never reuse a grant from the concrete sweep.
     match pool_caps.length != 0u64 {
         true -> {
-            protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..0], initial_rem);
+            _ = protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..0], initial_steps);
             clear_u64_loop(pc, 0u64);
         },
         false -> {}
@@ -1789,26 +1738,23 @@ public machine check_protocol_composition(
     copy_u64_loop(pool_caps, available, 0u64);
     clear_bool_loop(enabled, 0u64);
     init_signals_loop(initial_signals, enabled, 0u64);
-    match pool_caps.length <= available.length {
-        true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..pool_caps.length], initial_rem),
-        false -> {}
+    let complete: bool = match pool_caps.length <= available.length {
+        true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..pool_caps.length], initial_steps),
+        false -> false
     };
-    let stuck: StuckBuckets = classify_stuck_loop(participants, steps, @pc[..], 0u64, StuckBuckets { cap: failure_ok(), circ: failure_ok(), unk: failure_ok() });
-    match stuck.cap.cause != CAUSE_OK {
-        true -> stuck.cap,
-        false ->
-            match stuck.circ.cause != CAUSE_OK {
-                true -> stuck.circ,
-                false ->
-                    match stuck.unk.cause != CAUSE_OK {
-                        true -> stuck.unk,
-                        false ->
-                            match participants.length <= pc.length {
-                                true -> proof,
-                                false -> SyncFailure { cause: CAUSE_UNPROVED, machine_id: 0u64, operation_id: 0u64 }
-                            }
-                    }
+    let result: SyncFailure = match participants.length <= pc.length {
+        true -> proof,
+        false -> unproved()
+    };
+    match complete {
+        true -> result,
+        false -> {
+            let stuck: SyncFailure = classify_stuck_loop(participants, steps, @pc[..], 0, failure_ok());
+            match stuck.cause == CAUSE_OK {
+                true -> result,
+                false -> stuck
             }
+        }
     }
 }
 
