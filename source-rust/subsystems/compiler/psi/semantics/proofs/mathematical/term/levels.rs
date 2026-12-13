@@ -4,7 +4,18 @@ use std::hash::{Hash, Hasher};
 
 impl Level {
     /// Required parameter prefix; this does not validate a universe scope.
+    #[inline]
     pub fn parameter_arity(&self) -> u32 {
+        match self {
+            Level::Constant(_) => 0,
+            Level::Parameter(index) => index.saturating_add(1),
+            Level::Successor(_) | Level::Maximum(_, _) => self.parameter_arity_compound(),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn parameter_arity_compound(&self) -> u32 {
         let mut current = self;
         let mut pending: Vec<&Level> = Vec::new();
         let mut arity = 0;
@@ -131,19 +142,29 @@ fn map_parameters<E>(
 }
 
 impl Clone for Level {
+    #[inline]
     fn clone(&self) -> Self {
+        match self {
+            Level::Constant(value) => Level::Constant(*value),
+            Level::Parameter(index) => Level::Parameter(*index),
+            Level::Successor(_) | Level::Maximum(_, _) => self.clone_compound(),
+        }
+    }
+}
+
+impl Level {
+    #[cold]
+    #[inline(never)]
+    fn clone_compound(&self) -> Self {
         map_parameters(self, &mut |index| {
             Ok::<_, std::convert::Infallible>(Level::Parameter(index))
         })
         .expect("copying level syntax cannot refuse")
     }
-}
 
-impl PartialEq for Level {
-    fn eq(&self, other: &Self) -> bool {
-        if std::ptr::eq(self, other) {
-            return true;
-        }
+    #[cold]
+    #[inline(never)]
+    fn eq_compound(&self, other: &Self) -> bool {
         let mut current = (self, other);
         let mut pending: Vec<(&Level, &Level)> = Vec::new();
         loop {
@@ -171,11 +192,10 @@ impl PartialEq for Level {
             }
         }
     }
-}
-impl Eq for Level {}
 
-impl Hash for Level {
-    fn hash<H: Hasher>(&self, state: &mut H) {
+    #[cold]
+    #[inline(never)]
+    fn hash_compound<H: Hasher>(&self, state: &mut H) {
         let mut current = self;
         let mut pending: Vec<&Level> = Vec::new();
         loop {
@@ -196,6 +216,62 @@ impl Hash for Level {
                 Some(next) => current = next,
                 None => return,
             }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn drop_compound(&mut self) {
+        fn detach(level: &mut Level, pending: &mut Vec<Level>) {
+            let mut detach_child = |child: &mut Level| {
+                // A leaf has no subtree to detach and can drop in its existing box.
+                if matches!(child, Level::Successor(_) | Level::Maximum(_, _)) {
+                    pending.push(std::mem::replace(child, Level::Constant(0)));
+                }
+            };
+            match level {
+                Level::Successor(inner) => detach_child(inner),
+                Level::Maximum(left, right) => {
+                    detach_child(right);
+                    detach_child(left);
+                }
+                Level::Constant(_) | Level::Parameter(_) => {}
+            }
+        }
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut level) = pending.pop() {
+            detach(&mut level, &mut pending);
+        }
+    }
+}
+
+impl PartialEq for Level {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        match (self, other) {
+            (Level::Constant(left), Level::Constant(right))
+            | (Level::Parameter(left), Level::Parameter(right)) => left == right,
+            (Level::Successor(_), Level::Successor(_))
+            | (Level::Maximum(_, _), Level::Maximum(_, _)) => self.eq_compound(other),
+            _ => false,
+        }
+    }
+}
+impl Eq for Level {}
+
+impl Hash for Level {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Level::Constant(value) | Level::Parameter(value) => {
+                std::mem::discriminant(self).hash(state);
+                value.hash(state);
+            }
+            Level::Successor(_) | Level::Maximum(_, _) => self.hash_compound(state),
         }
     }
 }
@@ -285,27 +361,10 @@ impl fmt::Debug for Level {
 }
 
 impl Drop for Level {
+    #[inline]
     fn drop(&mut self) {
-        fn detach(level: &mut Level, pending: &mut Vec<Level>) {
-            let mut detach_child = |child: &mut Level| {
-                // A leaf has no subtree to detach and can drop in its existing box.
-                if matches!(child, Level::Successor(_) | Level::Maximum(_, _)) {
-                    pending.push(std::mem::replace(child, Level::Constant(0)));
-                }
-            };
-            match level {
-                Level::Successor(inner) => detach_child(inner),
-                Level::Maximum(left, right) => {
-                    detach_child(right);
-                    detach_child(left);
-                }
-                Level::Constant(_) | Level::Parameter(_) => {}
-            }
-        }
-        let mut pending = Vec::new();
-        detach(self, &mut pending);
-        while let Some(mut level) = pending.pop() {
-            detach(&mut level, &mut pending);
+        if !matches!(self, Level::Constant(_) | Level::Parameter(_)) {
+            self.drop_compound();
         }
     }
 }

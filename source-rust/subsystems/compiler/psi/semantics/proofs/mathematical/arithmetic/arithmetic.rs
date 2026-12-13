@@ -1060,12 +1060,13 @@ impl CheckedIntegerPrefix {
                 arena.try_node(body).ok_or(crate::CoreError::DummyTerm)?;
             }
         }
-        let mut inferred = crate::typing::InferredTypes::for_arena(arena);
+        let mut pooled = crate::typing::VerifyScratch::acquire(arena);
+        let scratch = pooled.get_mut();
         if proof_evidence.signature.len() == prefix_len {
-            crate::proof_evidence::verify_proof_evidence_judgment_with_signature(
+            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch(
                 arena,
                 &self.signature,
-                &mut inferred,
+                scratch,
                 proof_evidence.level_arity,
                 &proof_evidence.context,
                 proof_evidence.term,
@@ -1076,19 +1077,19 @@ impl CheckedIntegerPrefix {
             let delta_signature = self
                 .signature
                 .fork_delta(proof_evidence.signature.len() - prefix_len);
-            let signature = crate::signature::check_signature_extension_with_cache(
+            let signature = crate::signature::check_signature_extension_with_scratch(
                 arena,
                 delta_signature,
                 &proof_evidence.signature,
                 prefix_len,
                 budget,
-                &mut inferred,
+                scratch,
             )
             .map_err(|failure| failure.error)?;
-            crate::proof_evidence::verify_proof_evidence_judgment_with_signature(
+            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch(
                 arena,
                 &signature,
-                &mut inferred,
+                scratch,
                 proof_evidence.level_arity,
                 &proof_evidence.context,
                 proof_evidence.term,

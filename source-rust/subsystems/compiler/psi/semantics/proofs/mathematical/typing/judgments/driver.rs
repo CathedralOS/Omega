@@ -108,6 +108,8 @@ pub(super) fn advance_apply_spine<'a>(
     let start = state.args_start as usize;
     let end = start + state.args_len as usize;
     let checked_env = context.has_checked_environment();
+    let base_scope = inferred_types.is_base_scope(context);
+    let mut non_base_scope: Option<InferenceScope> = None;
     while (state.next_arg as usize) < state.args_len as usize {
         let arg_pos = start + state.next_arg as usize;
         let (raw_domain, codomain) = match *arena.node(raw_type) {
@@ -151,10 +153,10 @@ pub(super) fn advance_apply_spine<'a>(
             let known_arg_ty = if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
                 Some(ty)
             } else {
-                let arg_scope = if arena.required_bindings(argument) == Some(0) {
+                let arg_scope = if base_scope || arena.required_bindings(argument) == Some(0) {
                     InferenceScope(0)
                 } else {
-                    inferred_types.scope(context)
+                    *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
                 };
                 inferred_types.get(arg_scope, argument)
             };
@@ -163,6 +165,18 @@ pub(super) fn advance_apply_spine<'a>(
                     raw_type = codomain;
                     state.next_arg += 1;
                     continue;
+                }
+                if let Some(shared_type) = try_infer_trivial_leaf(arena, context, expected_domain)
+                    && matches!(arena.node(shared_type), Term::Sort(_))
+                {
+                    let query = comparison::Query::ordinary(arg_ty, expected_domain, shared_type);
+                    pending.push(Pending::Compared(Compared::SpineArgument {
+                        state,
+                        domain: expected_domain,
+                        codomain,
+                        argument_type: arg_ty,
+                    }));
+                    return Ok(StepOutcome::Next(Operation::Convert(query)));
                 }
                 pending.push(Pending::ApplySpineDomain {
                     state,
@@ -205,11 +219,7 @@ fn drive_loop<'a>(
             if let Some(ty) = try_infer_trivial_leaf(arena, context, term) {
                 JudgmentValue::Inferred(ty)
             } else {
-                let scope = if arena.required_bindings(term) == Some(0) {
-                    InferenceScope(0)
-                } else {
-                    inferred_types.scope(context)
-                };
+                let scope = inferred_types.scope_for_term(arena, context, term);
                 if let Some(ty) = inferred_types.get(scope, term) {
                     JudgmentValue::Inferred(ty)
                 } else {
@@ -256,41 +266,41 @@ fn drive_loop<'a>(
                     value = JudgmentValue::Inferred(ty);
                 }
                 Some(Pending::ConversionType(query)) => {
-                    let shared_sort = weak_head_normalize(
+                    let query = *query;
+                    let shared_sort = inferred_sort_handle(
                         arena,
-                        context.signature(),
+                        context,
+                        query.shared_type,
                         value.require_inferred(),
                         budget,
                     )?;
-                    let sort =
-                        inferred_sort(arena, context, query.shared_type, shared_sort, budget)?;
-                    pending.push(Pending::ConversionLeft {
+                    pending.push(Pending::ConversionLeft(Box::new(ConversionLeftFrame {
                         query,
-                        sort: sort.clone(),
                         shared_sort,
-                    });
+                    })));
                     current = Operation::CheckFormed {
                         term: query.terms.left,
                         expected: query.shared_type,
-                        sort: Some(sort),
+                        sort: Some(shared_sort),
                     };
                     break;
                 }
-                Some(Pending::ConversionLeft {
-                    query,
-                    sort,
-                    shared_sort,
-                }) => {
+                Some(Pending::ConversionLeft(frame)) => {
+                    let ConversionLeftFrame { query, shared_sort } = *frame;
                     value.require_checked();
-                    pending.push(Pending::ConversionRight { query, shared_sort });
+                    pending.push(Pending::ConversionRight(Box::new(ConversionRightFrame {
+                        query,
+                        shared_sort,
+                    })));
                     current = Operation::CheckFormed {
                         term: query.terms.right,
                         expected: query.shared_type,
-                        sort: Some(sort),
+                        sort: Some(shared_sort),
                     };
                     break;
                 }
-                Some(Pending::ConversionRight { query, shared_sort }) => {
+                Some(Pending::ConversionRight(frame)) => {
+                    let ConversionRightFrame { query, shared_sort } = *frame;
                     value.require_checked();
                     pending.push(Pending::ConversionScope {
                         prefix: context.bindings.len(),
@@ -345,13 +355,14 @@ fn drive_loop<'a>(
                     };
                     break;
                 }
-                Some(Pending::CheckLambdaAnnotation {
-                    domain,
-                    body,
-                    expected_domain,
-                    codomain,
-                    shared_domain,
-                }) => {
+                Some(Pending::CheckLambdaAnnotation(frame)) => {
+                    let CheckLambdaAnnotationFrame {
+                        domain,
+                        body,
+                        expected_domain,
+                        codomain,
+                        shared_domain,
+                    } = *frame;
                     value.require_checked();
                     let query = comparison::Query::ordinary(domain, expected_domain, shared_domain);
                     pending.push(Pending::Compared(Compared::Annotation {
@@ -392,7 +403,7 @@ fn drive_loop<'a>(
                 }
                 Some(Pending::IdentityLeft { ty, right, sort }) => {
                     value.require_checked();
-                    pending.push(Pending::IdentityRight { sort: sort.clone() });
+                    pending.push(Pending::IdentityRight { sort });
                     current = Operation::CheckFormed {
                         term: right,
                         expected: ty,
@@ -402,7 +413,7 @@ fn drive_loop<'a>(
                 }
                 Some(Pending::IdentityRight { sort }) => {
                     value.require_checked();
-                    value = JudgmentValue::Inferred(arena.insert(Term::Sort(sort)));
+                    value = JudgmentValue::Inferred(sort);
                 }
                 Some(Pending::ReflexivityValue {
                     ty,

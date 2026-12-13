@@ -18,7 +18,7 @@ pub(super) fn step_operation<'a>(
 ) -> Result<StepOutcome<'a>, CoreError> {
     let value = match current {
         Operation::CheckConversion(query) => {
-            pending.push(Pending::ConversionType(query));
+            pending.push(Pending::ConversionType(Box::new(query)));
             return Ok(StepOutcome::Next(Operation::Infer(query.shared_type)));
         }
         Operation::Convert(query) => {
@@ -173,11 +173,13 @@ pub(super) fn step_operation<'a>(
                     spines.prefixes.push(function);
                     let mut head = function;
                     let mut known_head_ty = None;
+                    let base_scope = inferred_types.is_base_scope(context);
+                    let mut non_base_scope: Option<InferenceScope> = None;
                     loop {
-                        let head_scope = if arena.required_bindings(head) == Some(0) {
+                        let head_scope = if base_scope || arena.required_bindings(head) == Some(0) {
                             InferenceScope(0)
                         } else {
-                            inferred_types.scope(context)
+                            *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
                         };
                         if let Some(ty) = inferred_types.get(head_scope, head) {
                             known_head_ty = Some(ty);
@@ -233,22 +235,33 @@ pub(super) fn step_operation<'a>(
                         }));
                     }
                     if context.has_checked_environment() {
-                        let known_arg_ty =
-                            if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
-                                Some(ty)
-                            } else {
-                                let arg_scope = if arena.required_bindings(argument) == Some(0) {
-                                    InferenceScope(0)
-                                } else {
-                                    inferred_types.scope(context)
-                                };
-                                inferred_types.get(arg_scope, argument)
-                            };
+                        let known_arg_ty = if let Some(ty) =
+                            try_infer_trivial_leaf(arena, context, argument)
+                        {
+                            Some(ty)
+                        } else {
+                            let arg_scope = inferred_types.scope_for_term(arena, context, argument);
+                            inferred_types.get(arg_scope, argument)
+                        };
                         if let Some(arg_ty) = known_arg_ty {
                             if arg_ty == domain {
                                 return Ok(StepOutcome::Value(JudgmentValue::Inferred(
                                     substitute(arena, codomain, argument),
                                 )));
+                            }
+                            if let Some(shared_type) =
+                                try_infer_trivial_leaf(arena, context, domain)
+                                && matches!(arena.node(shared_type), Term::Sort(_))
+                            {
+                                let query =
+                                    comparison::Query::ordinary(arg_ty, domain, shared_type);
+                                pending.push(Pending::Compared(Compared::Argument {
+                                    domain,
+                                    codomain,
+                                    argument,
+                                    argument_type: arg_ty,
+                                }));
+                                return Ok(StepOutcome::Next(Operation::Convert(query)));
                             }
                             pending.push(Pending::ApplyDomain {
                                 domain,
@@ -327,11 +340,11 @@ pub(super) fn step_operation<'a>(
                 pending.push(Pending::MotiveType {
                     motive,
                     scrutinee_type: two,
-                    use_kind: MotiveUse::Two {
+                    use_kind: Box::new(MotiveUse::Two {
                         zero_branch,
                         one_branch,
                         scrutinee,
-                    },
+                    }),
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(motive)));
             }

@@ -7,7 +7,7 @@ use super::signature::{
     Declaration, Signature, declaration_assumption_closure, declaration_assumption_closure_count,
 };
 use super::term::{TermArena, TermHandle};
-use super::typing::{Context, CoreError, InferredTypes};
+use super::typing::{Context, CoreError, InferredTypes, JudgmentStack, VerifyScratch};
 
 /// The judgment to check: under these declarations and context bindings,
 /// the proof term must have the expected type. Handles refer to one term arena.
@@ -47,9 +47,60 @@ impl MathematicalProofEvidence {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_proof_evidence_judgment_with_signature(
     arena: &mut TermArena,
     signature: &Signature,
+    inferred: &mut InferredTypes,
+    level_arity: u32,
+    context_bindings: &[TermHandle],
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    let mut stack = JudgmentStack::new();
+    verify_proof_evidence_judgment_with_stack(
+        arena,
+        signature,
+        &mut stack,
+        inferred,
+        level_arity,
+        context_bindings,
+        term,
+        expected,
+        budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_proof_evidence_judgment_with_scratch(
+    arena: &mut TermArena,
+    signature: &Signature,
+    scratch: &mut VerifyScratch,
+    level_arity: u32,
+    context_bindings: &[TermHandle],
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    verify_proof_evidence_judgment_with_stack(
+        arena,
+        signature,
+        &mut scratch.stack,
+        &mut scratch.inferred,
+        level_arity,
+        context_bindings,
+        term,
+        expected,
+        budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_proof_evidence_judgment_with_stack(
+    arena: &mut TermArena,
+    signature: &Signature,
+    stack: &mut JudgmentStack,
     inferred: &mut InferredTypes,
     level_arity: u32,
     context_bindings: &[TermHandle],
@@ -65,13 +116,14 @@ pub(crate) fn verify_proof_evidence_judgment_with_signature(
     let context = Context::with_level_arity(level_arity).with_signature(signature.clone());
     if level_arity == 0 {
         inferred.clear_scoped();
-        crate::typing::check_proof_evidence_context_with_cache(
+        crate::typing::check_proof_evidence_context_with_stack(
             arena,
             context,
             context_bindings,
             term,
             expected,
             budget,
+            stack,
             inferred,
         )
     } else {

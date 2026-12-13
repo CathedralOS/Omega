@@ -206,8 +206,9 @@ impl Signature {
         }
     }
 
+    #[inline]
     pub fn get(&self, index: u32) -> Option<&Declaration> {
-        let idx = usize::try_from(index).ok()?;
+        let idx = index as usize;
         if idx < self.base_len {
             self.base.as_ref()?.get(idx)
         } else {
@@ -332,14 +333,16 @@ pub fn check_signature_with_attribution(
     declarations: &[Declaration],
     budget: &mut Budget,
 ) -> Result<Signature, SignatureCheckError> {
-    let mut inferred = crate::typing::InferredTypes::for_arena(arena);
+    let mut pooled = crate::typing::VerifyScratch::acquire(arena);
+    let scratch = pooled.get_mut();
     check_from(
         arena,
         Signature::new(),
         declarations,
         0,
         budget,
-        &mut inferred,
+        &mut scratch.stack,
+        &mut scratch.inferred,
     )
 }
 
@@ -349,18 +352,35 @@ pub(crate) fn check_signature_with_cache(
     budget: &mut Budget,
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
-    check_from(arena, Signature::new(), declarations, 0, budget, inferred)
+    let mut pending = crate::typing::JudgmentStack::new();
+    check_from(
+        arena,
+        Signature::new(),
+        declarations,
+        0,
+        budget,
+        &mut pending,
+        inferred,
+    )
 }
 
-pub(crate) fn check_signature_extension_with_cache(
+pub(crate) fn check_signature_extension_with_scratch(
     arena: &mut TermArena,
     checked: Signature,
     declarations: &[Declaration],
     start: usize,
     budget: &mut Budget,
-    inferred: &mut crate::typing::InferredTypes,
+    scratch: &mut crate::typing::VerifyScratch,
 ) -> Result<Signature, SignatureCheckError> {
-    check_from(arena, checked, declarations, start, budget, inferred)
+    check_from(
+        arena,
+        checked,
+        declarations,
+        start,
+        budget,
+        &mut scratch.stack,
+        &mut scratch.inferred,
+    )
 }
 
 /// Checks `added` after `checked`, a signature this kernel already checked,
@@ -378,14 +398,16 @@ pub fn extend_signature(
     let mut declarations = Vec::with_capacity(start + added.len());
     declarations.extend_from_slice(checked.declarations());
     declarations.extend_from_slice(added);
-    let mut inferred = crate::typing::InferredTypes::for_arena(arena);
+    let mut pooled = crate::typing::VerifyScratch::acquire(arena);
+    let scratch = pooled.get_mut();
     check_from(
         arena,
         checked.clone(),
         &declarations,
         start,
         budget,
-        &mut inferred,
+        &mut scratch.stack,
+        &mut scratch.inferred,
     )
 }
 
@@ -395,6 +417,7 @@ fn check_from(
     declarations: &[Declaration],
     mut position: usize,
     budget: &mut Budget,
+    pending: &mut crate::typing::JudgmentStack,
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
     let checked_sig = signature.is_checked();
@@ -405,7 +428,6 @@ fn check_from(
             .signature_mut()
             .reserve(declarations.len() - position);
     }
-    let mut pending = crate::typing::JudgmentStack::new();
     while position < declarations.len() {
         let declaration = &declarations[position];
         match declaration.kind {
@@ -414,19 +436,19 @@ fn check_from(
                 let formed = (|| {
                     if declaration.level_arity == 0 {
                         inferred.clear_scoped();
-                        let ty_sort = crate::typing::infer_sort_cached_in(
+                        let ty_sort = crate::typing::infer_sort_handle_with_stack(
                             arena,
                             &mut context,
-                            &mut pending,
+                            pending,
                             declaration.ty,
                             budget,
                             inferred,
                         )?;
                         if let Some(body) = declaration.body {
-                            crate::typing::check_formed_cached_in(
+                            crate::typing::check_formed_with_stack(
                                 arena,
                                 &mut context,
-                                &mut pending,
+                                pending,
                                 body,
                                 declaration.ty,
                                 ty_sort,
@@ -602,7 +624,11 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
     prefix_terms: u32,
     prefix_decls: usize,
 ) -> usize {
-    if declarations.len() <= prefix_decls {
+    if declarations.len() <= prefix_decls
+        || !declarations[prefix_decls..]
+            .iter()
+            .any(Declaration::is_assumption)
+    {
         return 0;
     }
     let mut seen_terms = vec![0u64; (arena.delta_len() + 65) / 64];
@@ -634,7 +660,11 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
                     decl_stack.push(*declaration);
                 }
             } else {
-                term_stack.extend(node.children());
+                for child in node.children() {
+                    if child.arena_index() > prefix_terms {
+                        term_stack.push(child);
+                    }
+                }
             }
         }
     };
