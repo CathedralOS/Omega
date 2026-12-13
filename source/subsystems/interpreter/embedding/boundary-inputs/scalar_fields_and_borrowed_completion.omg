@@ -589,3 +589,75 @@ public machine validate_case_replacement_leaf_preservation(
         false -> verify_new_leaves_existed_loop(new_leaves, new_count, 0u64, old_leaves, old_count, 0u64)
     }
 }
+
+// O(1) dense bitset pair mirroring `boundary_inputs/scalar_fields.rs::TypeContentsRequirements`
+// (two `IdSet` bitsets: `known` + `requiring`, with word-by-word bitwise OR union for
+// closed non-requiring subgraphs).
+public const CONTENTS_BITSET_LIMIT: u64 = 256u64;
+
+public data TypeContentsRequirements [copy] {
+    known_words: [u64; 4];
+    requiring_words: [u64; 4];
+}
+
+public data TypeContentsLookup [copy] {
+    known: bool;
+    required: bool;
+}
+
+public machine type_contents_requirements_empty(
+) -> TypeContentsRequirements {
+    zero_value::<TypeContentsRequirements>()
+}
+
+public machine type_contents_lookup(
+    requirements: @TypeContentsRequirements,
+    type_id: u64
+) -> TypeContentsLookup {
+    match type_id < CONTENTS_BITSET_LIMIT {
+        false -> TypeContentsLookup { known: false, required: false },
+        true -> {
+            let word_index: u64 = type_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (type_id & 63u64);
+            let is_known: bool = (requirements.known_words[word_index] & bit_mask) != 0u64;
+            match is_known {
+                false -> TypeContentsLookup { known: false, required: false },
+                true -> TypeContentsLookup {
+                        known: true,
+                        required: (requirements.requiring_words[word_index] & bit_mask) != 0u64
+                    }
+            }
+        }
+    }
+}
+
+public machine type_contents_record(
+    requirements: @mutable TypeContentsRequirements,
+    type_id: u64,
+    required: bool
+) {
+    transition type_id < CONTENTS_BITSET_LIMIT {
+        false -> {},
+        true -> {
+            let word_index: u64 = type_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (type_id & 63u64);
+            requirements.known_words[word_index] = requirements.known_words[word_index] | bit_mask;
+            transition required {
+                false -> {},
+                true -> {
+                    requirements.requiring_words[word_index] = requirements.requiring_words[word_index] | bit_mask;
+                }
+            }
+        }
+    }
+}
+
+public machine type_contents_mark_non_requiring(
+    requirements: @mutable TypeContentsRequirements,
+    visited_words: @[u64; 4]
+) {
+    requirements.known_words[0u64] = requirements.known_words[0u64] | visited_words[0u64];
+    requirements.known_words[1u64] = requirements.known_words[1u64] | visited_words[1u64];
+    requirements.known_words[2u64] = requirements.known_words[2u64] | visited_words[2u64];
+    requirements.known_words[3u64] = requirements.known_words[3u64] | visited_words[3u64];
+}

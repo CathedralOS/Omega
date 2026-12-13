@@ -569,3 +569,53 @@ public machine test_boundary_value_errors_catalog_and_wrapping()
     require_true(art_sem.layer == |bve|::ARTIFACT_ERR_SEMANTIC_DECODE && art_sem.cause_code == 33u32);
     require_true(art_exec.layer == |bve|::ARTIFACT_ERR_EXECUTION && art_exec.execution_error.kind == |bve|::ERR_EXECUTION_SITE);
 }
+
+machine fill_identity_nodes_loop(
+    table: @mutable |ap|::IdentityNodeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let type_id: u64 = 48u64 - step;
+            require_true(|ap|::identity_node_table_insert(table, type_id, type_id * 3u64));
+            fill_identity_nodes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_identity_nodes_loop(
+    table: @|ap|::IdentityNodeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let type_id: u64 = 48u64 - step;
+            let hit: |ap|::IdentityNodeLookup = |ap|::identity_node_table_get(table, type_id);
+            require_true(hit.found && hit.node_index == type_id * 3u64);
+            verify_identity_nodes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_identity_node_table_rehash()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+{
+    mutable nodes: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    fill_identity_nodes_loop(@mutable nodes, 0u64, 30u64);
+    require_true(nodes.use_slots && nodes.entry_count == 30u64);
+    verify_identity_nodes_loop(@nodes, 0u64, 30u64);
+    require_true(!|ap|::identity_node_table_get(@nodes, 999u64).found);
+}

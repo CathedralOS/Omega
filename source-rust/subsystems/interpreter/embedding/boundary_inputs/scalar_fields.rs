@@ -32,18 +32,14 @@ pub(crate) mod entry {
         values: &crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
         zero_initialized_arguments: &[u32],
     ) -> Result<(), TerminalInterpretError> {
-        let mut contents_requirement_by_type: Vec<(StructuralTypeId, bool)> = Vec::new();
+        let mut contents_requirements = TypeContentsRequirements::default();
         let mut active = Vec::new();
         for (position, parameter) in machine.structural_parameters.iter().enumerate() {
             if zero_initialized_arguments.contains(&(position as u32)) {
                 continue;
             }
             let root = crate::engine::custody::verified_structural_place(roots, parameter.place)?;
-            if !requires_contents(
-                types,
-                root.structural_type,
-                &mut contents_requirement_by_type,
-            ) {
+            if !requires_contents(types, root.structural_type, &mut contents_requirements) {
                 continue;
             }
             validate_type(
@@ -53,7 +49,7 @@ pub(crate) mod entry {
                 values,
                 u32::try_from(position).map_err(|_| malformed())?,
                 &mut active,
-                &mut contents_requirement_by_type,
+                &mut contents_requirements,
             )?;
         }
         Ok(())
@@ -66,9 +62,9 @@ pub(crate) mod entry {
         values: &crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
         argument_index: u32,
         active: &mut Vec<StructuralTypeId>,
-        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
+        contents_requirements: &mut TypeContentsRequirements,
     ) -> Result<(), TerminalInterpretError> {
-        if !requires_contents(types, current, contents_requirement_by_type) {
+        if !requires_contents(types, current, contents_requirements) {
             return Ok(());
         }
         if active.contains(&current) {
@@ -101,7 +97,7 @@ pub(crate) mod entry {
                             }
                         }
                         StructuralFieldType::Structural(child)
-                            if requires_contents(types, *child, contents_requirement_by_type) =>
+                            if requires_contents(types, *child, contents_requirements) =>
                         {
                             parent
                                 .path
@@ -113,7 +109,7 @@ pub(crate) mod entry {
                                 values,
                                 argument_index,
                                 active,
-                                contents_requirement_by_type,
+                                contents_requirements,
                             )?;
                             parent.path.pop();
                         }
@@ -123,7 +119,7 @@ pub(crate) mod entry {
             }
             StructuralTypeShape::FixedArray { element, length } => {
                 let length = length.literal().ok_or(malformed())?;
-                if length > 0 && requires_contents(types, *element, contents_requirement_by_type) {
+                if length > 0 && requires_contents(types, *element, contents_requirements) {
                     for position in 0..length {
                         parent
                             .path
@@ -135,7 +131,7 @@ pub(crate) mod entry {
                             values,
                             argument_index,
                             active,
-                            contents_requirement_by_type,
+                            contents_requirements,
                         )?;
                         parent.path.pop();
                     }
@@ -204,193 +200,60 @@ pub(crate) mod entry {
         false
     }
 
-    fn lookup_type_requirement(
-        contents_requirement_by_type: &[(StructuralTypeId, bool)],
-        target: StructuralTypeId,
-    ) -> Option<bool> {
-        let first = contents_requirement_by_type.first()?;
-        if target < first.0 {
-            return None;
-        }
-        if target == first.0 {
-            return Some(first.1);
-        }
-        let last_index = contents_requirement_by_type.len() - 1;
-        if last_index == 0 {
-            return None;
-        }
-        let last = &contents_requirement_by_type[last_index];
-        if target > last.0 {
-            return None;
-        }
-        if target == last.0 {
-            return Some(last.1);
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        if let Ok(offset) = usize::try_from(target.get() - first.0.get())
-            && let Some(&(candidate_id, candidate_required)) =
-                contents_requirement_by_type.get(offset)
-            && candidate_id == target
-        {
-            return Some(candidate_required);
-        }
-        contents_requirement_by_type[1..last_index]
-            .binary_search_by_key(&target, |(id, _)| *id)
-            .ok()
-            .map(|offset| contents_requirement_by_type[offset + 1].1)
+    #[derive(Default)]
+    struct TypeContentsRequirements {
+        known: arena::IdSet<StructuralTypeId>,
+        requiring: arena::IdSet<StructuralTypeId>,
     }
 
-    fn record_single_type_requirement(
-        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
-        structural_type: StructuralTypeId,
-        required: bool,
-    ) {
-        if let Some(&(last, _)) = contents_requirement_by_type.last() {
-            if last < structural_type {
-                contents_requirement_by_type.push((structural_type, required));
-                return;
-            }
-            if last == structural_type {
-                return;
-            }
-        } else {
-            contents_requirement_by_type.push((structural_type, required));
-            return;
+    impl TypeContentsRequirements {
+        fn lookup(&self, structural_type: StructuralTypeId) -> Option<bool> {
+            self.known
+                .contains(structural_type)
+                .then(|| self.requiring.contains(structural_type))
         }
-        let last_index = contents_requirement_by_type.len() - 1;
-        if last_index == 0 {
-            contents_requirement_by_type.insert(0, (structural_type, required));
-            return;
-        }
-        match contents_requirement_by_type[0].0.cmp(&structural_type) {
-            std::cmp::Ordering::Equal => return,
-            std::cmp::Ordering::Greater => {
-                contents_requirement_by_type.insert(0, (structural_type, required));
-                return;
-            }
-            std::cmp::Ordering::Less => {}
-        }
-        if last_index <= 1 {
-            contents_requirement_by_type.insert(1, (structural_type, required));
-            return;
-        }
-        if let Err(offset) = contents_requirement_by_type[1..last_index]
-            .binary_search_by_key(&structural_type, |(id, _)| *id)
-        {
-            contents_requirement_by_type.insert(offset + 1, (structural_type, required));
-        }
-    }
 
-    fn insert_visited_type(visited: &mut Vec<StructuralTypeId>, current: StructuralTypeId) -> bool {
-        if let Some(&last) = visited.last() {
-            if last < current {
-                visited.push(current);
-                return true;
+        fn record(&mut self, structural_type: StructuralTypeId, required: bool) {
+            self.known.insert(structural_type);
+            if required {
+                self.requiring.insert(structural_type);
             }
-            if last == current {
-                return false;
-            }
-            let last_index = visited.len() - 1;
-            if last_index == 0 {
-                visited.insert(0, current);
-                return true;
-            }
-            let first = visited[0];
-            if current < first {
-                visited.insert(0, current);
-                return true;
-            }
-            if current == first {
-                return false;
-            }
-            if last_index <= 1 {
-                visited.insert(1, current);
-                return true;
-            }
-            match visited[1..last_index].binary_search(&current) {
-                Ok(_) => false,
-                Err(offset) => {
-                    visited.insert(offset + 1, current);
-                    true
-                }
-            }
-        } else {
-            visited.push(current);
-            true
         }
-    }
 
-    fn merge_non_requiring_types(
-        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
-        visited: &[StructuralTypeId],
-    ) {
-        if visited.len() <= 1 {
-            if let Some(&structural_type) = visited.first() {
-                record_single_type_requirement(
-                    contents_requirement_by_type,
-                    structural_type,
-                    false,
-                );
-            }
-            return;
+        fn mark_non_requiring(&mut self, visited: &arena::IdSet<StructuralTypeId>) {
+            self.known.union_with(visited);
         }
-        let mut merged = Vec::with_capacity(contents_requirement_by_type.len() + visited.len());
-        let mut existing_index = 0usize;
-        let mut visited_index = 0usize;
-        while existing_index < contents_requirement_by_type.len() && visited_index < visited.len() {
-            let existing = contents_requirement_by_type[existing_index];
-            let candidate = visited[visited_index];
-            match existing.0.cmp(&candidate) {
-                std::cmp::Ordering::Less => {
-                    merged.push(existing);
-                    existing_index += 1;
-                }
-                std::cmp::Ordering::Greater => {
-                    merged.push((candidate, false));
-                    visited_index += 1;
-                }
-                std::cmp::Ordering::Equal => {
-                    merged.push(existing);
-                    existing_index += 1;
-                    visited_index += 1;
-                }
-            }
-        }
-        merged.extend_from_slice(&contents_requirement_by_type[existing_index..]);
-        merged.extend(visited[visited_index..].iter().map(|&id| (id, false)));
-        *contents_requirement_by_type = merged;
     }
 
     fn requires_contents(
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
         root: StructuralTypeId,
-        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
+        contents_requirements: &mut TypeContentsRequirements,
     ) -> bool {
-        if let Some(required) = lookup_type_requirement(contents_requirement_by_type, root) {
+        if let Some(required) = contents_requirements.lookup(root) {
             return required;
         }
         let mut pending = Vec::new();
         if inspect_type_contents_requirement(types, root, &mut pending) {
-            record_single_type_requirement(contents_requirement_by_type, root, true);
+            contents_requirements.record(root, true);
             return true;
         }
         if pending.is_empty() {
-            record_single_type_requirement(contents_requirement_by_type, root, false);
+            contents_requirements.record(root, false);
             return false;
         }
-        let mut visited = vec![root];
+        let mut visited = arena::IdSet::<StructuralTypeId>::new();
+        visited.insert(root);
         let mut required = false;
         while let Some(current) = pending.pop() {
-            if let Some(cached) = lookup_type_requirement(contents_requirement_by_type, current) {
-                if cached {
+            if let Some(known_required) = contents_requirements.lookup(current) {
+                if known_required {
                     required = true;
                     break;
                 }
                 continue;
             }
-            if !insert_visited_type(&mut visited, current) {
+            if !visited.insert(current) {
                 continue;
             }
             if inspect_type_contents_requirement(types, current, &mut pending) {
@@ -399,12 +262,39 @@ pub(crate) mod entry {
             }
         }
         if required {
-            record_single_type_requirement(contents_requirement_by_type, root, true);
+            contents_requirements.record(root, true);
         } else {
             // Every visited type in this closed subgraph cannot reach a required leaf.
-            merge_non_requiring_types(contents_requirement_by_type, &visited);
+            contents_requirements.mark_non_requiring(&visited);
         }
         required
+    }
+
+    #[cfg(test)]
+    mod type_contents_requirements_tests {
+        use super::*;
+
+        #[test]
+        fn type_contents_requirements_tracks_known_requiring_and_subgraph_unions() {
+            let mut requirements = TypeContentsRequirements::default();
+            let t1 = StructuralTypeId::new(1).unwrap();
+            let t2 = StructuralTypeId::new(2).unwrap();
+            let t3 = StructuralTypeId::new(130).unwrap();
+            let t4 = StructuralTypeId::new(4).unwrap();
+
+            assert_eq!(requirements.lookup(t1), None);
+            requirements.record(t1, true);
+            assert_eq!(requirements.lookup(t1), Some(true));
+
+            let mut visited = arena::IdSet::new();
+            visited.insert(t2);
+            visited.insert(t3);
+            requirements.mark_non_requiring(&visited);
+            assert_eq!(requirements.lookup(t2), Some(false));
+            assert_eq!(requirements.lookup(t3), Some(false));
+            assert_eq!(requirements.lookup(t1), Some(true));
+            assert_eq!(requirements.lookup(t4), None);
+        }
     }
 }
 

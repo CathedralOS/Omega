@@ -6,41 +6,70 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape,
 };
 
-fn lookup_node_index_by_identity(
-    nodes: &[(StructuralTypeId, usize)],
-    identity: StructuralTypeId,
-) -> Option<usize> {
-    let first = nodes.first()?;
-    if identity < first.0 {
-        return None;
+const IDENTITY_NODE_INLINE_LIMIT: usize = 16;
+
+fn structural_type_id_hash(type_id: StructuralTypeId) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, type_id)
+}
+
+#[derive(Default)]
+struct IdentityNodeTable {
+    entries: Vec<(StructuralTypeId, usize)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl IdentityNodeTable {
+    fn get(&self, type_id: StructuralTypeId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .find(|(existing_id, _)| *existing_id == type_id)
+                .map(|(_, node_index)| *node_index);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == type_id {
+                return Some(self.entries[entry_index].1);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
     }
-    if identity == first.0 {
-        return Some(first.1);
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (type_id, _)) in self.entries.iter().copied().enumerate() {
+            let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
-    let last_index = nodes.len() - 1;
-    if last_index == 0 {
-        return None;
+
+    fn insert(&mut self, type_id: StructuralTypeId, node_index: usize) {
+        let entry_index = self.entries.len();
+        self.entries.push((type_id, node_index));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > IDENTITY_NODE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
     }
-    let last = &nodes[last_index];
-    if identity > last.0 {
-        return None;
-    }
-    if identity == last.0 {
-        return Some(last.1);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    if let Ok(offset) = usize::try_from(identity.get() - first.0.get())
-        && let Some(&(candidate_id, candidate_index)) = nodes.get(offset)
-        && candidate_id == identity
-    {
-        return Some(candidate_index);
-    }
-    nodes[1..last_index]
-        .binary_search_by_key(&identity, |(existing_id, _)| *existing_id)
-        .ok()
-        .map(|offset| nodes[offset + 1].1)
 }
 
 /// The case result carrier represents a selected case and its payload fields.
@@ -154,11 +183,11 @@ impl<'declaration> AggregatePlan<'declaration> {
             _ => {}
         }
         let mut nodes: Vec<Node<'declaration>> = Vec::new();
-        let mut node_index_by_identity: Vec<(StructuralTypeId, usize)> = Vec::new();
+        let mut node_index_by_identity = IdentityNodeTable::default();
         let mut active = Vec::new();
         let mut pending = vec![(declaration, false)];
         while let Some((declaration, finish)) = pending.pop() {
-            if lookup_node_index_by_identity(&node_index_by_identity, declaration.id).is_some() {
+            if node_index_by_identity.get(declaration.id).is_some() {
                 continue;
             }
             if !finish {
@@ -168,7 +197,7 @@ impl<'declaration> AggregatePlan<'declaration> {
                 active.push(declaration.id);
                 pending.push((declaration, true));
                 let mut child = |identity| {
-                    if lookup_node_index_by_identity(&node_index_by_identity, identity).is_some() {
+                    if node_index_by_identity.get(identity).is_some() {
                         return Ok(());
                     }
                     let declaration = lookup(identity)
@@ -226,10 +255,7 @@ impl<'declaration> AggregatePlan<'declaration> {
             if active.pop() != Some(declaration.id) {
                 return Err(malformed());
             }
-            let child = |identity| {
-                lookup_node_index_by_identity(&node_index_by_identity, identity)
-                    .ok_or_else(malformed)
-            };
+            let child = |identity| node_index_by_identity.get(identity).ok_or_else(malformed);
             let (shape, count, requires_erased_establishment) = match &declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar) => {
                     let field_type = declaration
@@ -332,25 +358,7 @@ impl<'declaration> AggregatePlan<'declaration> {
                 count,
                 requires_erased_establishment,
             });
-            if node_index_by_identity
-                .last()
-                .is_none_or(|(last, _)| *last < declaration.id)
-            {
-                node_index_by_identity.push((declaration.id, node_index));
-            } else {
-                let last_index = node_index_by_identity.len() - 1;
-                let insert_index =
-                    if last_index == 0 || declaration.id < node_index_by_identity[0].0 {
-                        0
-                    } else if last_index <= 1 {
-                        1
-                    } else {
-                        1 + node_index_by_identity[1..last_index]
-                            .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
-                            .unwrap_err()
-                    };
-                node_index_by_identity.insert(insert_index, (declaration.id, node_index));
-            }
+            node_index_by_identity.insert(declaration.id, node_index);
         }
         let root = nodes.len().checked_sub(1).ok_or(malformed())?;
         if nodes[root].count.is_none() {
@@ -1128,5 +1136,18 @@ pub(crate) mod tests {
                 .find(|row| row.id == value))
             .is_err()
         );
+    }
+
+    #[test]
+    fn identity_node_table_rehashes_past_inline_limit() {
+        let mut table = IdentityNodeTable::default();
+        for step in (1u32..=36).rev() {
+            table.insert(identity(step), (step * 3) as usize);
+        }
+        assert!(table.slots.is_some());
+        for step in 1u32..=36 {
+            assert_eq!(table.get(identity(step)), Some((step * 3) as usize));
+        }
+        assert_eq!(table.get(identity(999)), None);
     }
 }
