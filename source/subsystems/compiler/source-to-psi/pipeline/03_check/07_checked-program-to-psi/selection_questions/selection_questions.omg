@@ -184,49 +184,101 @@ machine requirements_are_sorted_loop(
     }
 }
 
-machine insert_requirement_row_loop(
+machine sift_down_requirements(
     rows: @mutable [RequirementSelectionRow],
-    value: RequirementSelectionRow,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < rows.length
-    terminates by scan_index
+    requires heap_length <= rows.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0u64] = value;
-        },
-        false -> {
-            let previous: RequirementSelectionRow = rows[scan_index - 1u64];
-            match requirement_key_less_than(value, previous) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[scan_index] = previous;
-                    insert_requirement_row_loop(rows, value, scan_index - 1u64)
-                },
-                false -> {
-                    rows[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match requirement_key_less_than(rows[root_index], rows[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
+                        true ->
+                            match requirement_key_less_than(rows[largest_with_left], rows[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: RequirementSelectionRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_requirements(rows, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_requirements_loop(
+machine build_requirements_heap(
     rows: @mutable [RequirementSelectionRow],
-    row_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= rows.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_requirements(rows, heap_length, root_index, 64u64);
+            build_requirements_heap(rows, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_requirements_heap(
+    rows: @mutable [RequirementSelectionRow],
+    heap_length: u64
+)
+    requires heap_length <= rows.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_row: RequirementSelectionRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_requirements(rows, last_index, 0u64, 64u64);
+            extract_requirements_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_requirements_heapsort(
+    rows: @mutable [RequirementSelectionRow],
+    row_count: u64
 )
     requires row_count <= rows.length
-    requires current_index <= row_count
-    terminates by row_count - current_index
 {
-    match current_index < row_count {
+    match row_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let value: RequirementSelectionRow = rows[current_index];
-            insert_requirement_row_loop(rows, value, current_index);
-            sort_requirements_loop(rows, row_count, current_index + 1u64)
+            build_requirements_heap(rows, row_count, row_count / 2u64);
+            extract_requirements_heap(rows, row_count);
         }
     }
 }
@@ -275,10 +327,9 @@ public machine canonicalize_requirement_selections(
         true -> CanonicalizeOutcome { refusal_code: 0u64, count: row_count },
         false -> {
             match requirements_are_sorted_loop(rows, row_count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
-                    sort_requirements_loop(rows, row_count, 1u64);
+                    sort_requirements_heapsort(rows, row_count);
                 }
             };
             dedup_and_verify_requirements_loop(rows, row_count, 1u64, 1u64)
@@ -365,49 +416,101 @@ machine build_sites_are_sorted_loop(
     }
 }
 
-machine insert_build_site_loop(
+machine sift_down_build_sites(
     sites: @mutable [BuildSiteRow],
-    value: BuildSiteRow,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < sites.length
-    terminates by scan_index
+    requires heap_length <= sites.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            sites[0u64] = value;
-        },
-        false -> {
-            let previous: BuildSiteRow = sites[scan_index - 1u64];
-            match build_site_key_less_than(value.key, previous.key) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < sites.length {
+                false -> {},
                 true -> {
-                    sites[scan_index] = previous;
-                    insert_build_site_loop(sites, value, scan_index - 1u64)
-                },
-                false -> {
-                    sites[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match build_site_key_less_than(sites[root_index].key, sites[left_child].key) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < sites.length {
+                        true ->
+                            match build_site_key_less_than(sites[largest_with_left].key, sites[right_child].key) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: BuildSiteRow = sites[root_index];
+                            sites[root_index] = sites[largest_index];
+                            sites[largest_index] = saved_root;
+                            sift_down_build_sites(sites, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_build_sites_loop(
+machine build_build_sites_heap(
     sites: @mutable [BuildSiteRow],
-    site_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= sites.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_build_sites(sites, heap_length, root_index, 64u64);
+            build_build_sites_heap(sites, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_build_sites_heap(
+    sites: @mutable [BuildSiteRow],
+    heap_length: u64
+)
+    requires heap_length <= sites.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_site: BuildSiteRow = sites[0u64];
+            sites[0u64] = sites[last_index];
+            sites[last_index] = top_site;
+            sift_down_build_sites(sites, last_index, 0u64, 64u64);
+            extract_build_sites_heap(sites, last_index)
+        }
+    }
+}
+
+machine sort_build_sites_heapsort(
+    sites: @mutable [BuildSiteRow],
+    site_count: u64
 )
     requires site_count <= sites.length
-    requires current_index <= site_count
-    terminates by site_count - current_index
 {
-    match current_index < site_count {
+    match site_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let value: BuildSiteRow = sites[current_index];
-            insert_build_site_loop(sites, value, current_index);
-            sort_build_sites_loop(sites, site_count, current_index + 1u64)
+            build_build_sites_heap(sites, site_count, site_count / 2u64);
+            extract_build_sites_heap(sites, site_count);
         }
     }
 }
@@ -442,10 +545,9 @@ public machine finalize_build_sites(
         true -> 0u64,
         false -> {
             match build_sites_are_sorted_loop(sites, site_count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
-                    sort_build_sites_loop(sites, site_count, 1u64);
+                    sort_build_sites_heapsort(sites, site_count);
                 }
             };
             match has_duplicate_build_site_loop(sites, site_count, 1u64) {
@@ -535,49 +637,111 @@ machine call_origins_are_sorted_loop(
     }
 }
 
-machine insert_call_origin_loop(
+machine sift_down_call_origins(
     origins: @mutable [CallOriginRow],
-    value: CallOriginRow,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < origins.length
-    terminates by scan_index
+    requires heap_length <= origins.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            origins[0u64] = value;
-        },
-        false -> {
-            let previous: CallOriginRow = origins[scan_index - 1u64];
-            match call_site_less_than(value.machine, value.site_id, previous.machine, previous.site_id) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < origins.length {
+                false -> {},
                 true -> {
-                    origins[scan_index] = previous;
-                    insert_call_origin_loop(origins, value, scan_index - 1u64)
-                },
-                false -> {
-                    origins[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match call_site_less_than(
+                            origins[root_index].machine,
+                            origins[root_index].site_id,
+                            origins[left_child].machine,
+                            origins[left_child].site_id
+                        ) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < origins.length {
+                        true ->
+                            match call_site_less_than(
+                                    origins[largest_with_left].machine,
+                                    origins[largest_with_left].site_id,
+                                    origins[right_child].machine,
+                                    origins[right_child].site_id
+                                ) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: CallOriginRow = origins[root_index];
+                            origins[root_index] = origins[largest_index];
+                            origins[largest_index] = saved_root;
+                            sift_down_call_origins(origins, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_call_origins_loop(
+machine build_call_origins_heap(
     origins: @mutable [CallOriginRow],
-    origin_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= origins.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_call_origins(origins, heap_length, root_index, 64u64);
+            build_call_origins_heap(origins, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_call_origins_heap(
+    origins: @mutable [CallOriginRow],
+    heap_length: u64
+)
+    requires heap_length <= origins.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_origin: CallOriginRow = origins[0u64];
+            origins[0u64] = origins[last_index];
+            origins[last_index] = top_origin;
+            sift_down_call_origins(origins, last_index, 0u64, 64u64);
+            extract_call_origins_heap(origins, last_index)
+        }
+    }
+}
+
+machine sort_call_origins_heapsort(
+    origins: @mutable [CallOriginRow],
+    origin_count: u64
 )
     requires origin_count <= origins.length
-    requires current_index <= origin_count
-    terminates by origin_count - current_index
 {
-    match current_index < origin_count {
+    match origin_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let value: CallOriginRow = origins[current_index];
-            insert_call_origin_loop(origins, value, current_index);
-            sort_call_origins_loop(origins, origin_count, current_index + 1u64)
+            build_call_origins_heap(origins, origin_count, origin_count / 2u64);
+            extract_call_origins_heap(origins, origin_count);
         }
     }
 }
@@ -594,7 +758,7 @@ public machine sort_call_origins_guarded(
             match call_origins_are_sorted_loop(origins, origin_count, 1u64) {
                 true -> false,
                 false -> {
-                    sort_call_origins_loop(origins, origin_count, 1u64);
+                    sort_call_origins_heapsort(origins, origin_count);
                     true
                 }
             }
@@ -695,49 +859,101 @@ machine cleanup_bindings_are_sorted_loop(
     }
 }
 
-machine insert_cleanup_binding_loop(
+machine sift_down_cleanup_bindings(
     bindings: @mutable [CleanupBindingRow],
-    value: CleanupBindingRow,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < bindings.length
-    terminates by scan_index
+    requires heap_length <= bindings.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            bindings[0u64] = value;
-        },
-        false -> {
-            let previous: CleanupBindingRow = bindings[scan_index - 1u64];
-            match value.carrier < previous.carrier {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < bindings.length {
+                false -> {},
                 true -> {
-                    bindings[scan_index] = previous;
-                    insert_cleanup_binding_loop(bindings, value, scan_index - 1u64)
-                },
-                false -> {
-                    bindings[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match bindings[root_index].carrier < bindings[left_child].carrier {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < bindings.length {
+                        true ->
+                            match bindings[largest_with_left].carrier < bindings[right_child].carrier {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: CleanupBindingRow = bindings[root_index];
+                            bindings[root_index] = bindings[largest_index];
+                            bindings[largest_index] = saved_root;
+                            sift_down_cleanup_bindings(bindings, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_cleanup_bindings_loop(
+machine build_cleanup_bindings_heap(
     bindings: @mutable [CleanupBindingRow],
-    binding_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= bindings.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_cleanup_bindings(bindings, heap_length, root_index, 64u64);
+            build_cleanup_bindings_heap(bindings, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_cleanup_bindings_heap(
+    bindings: @mutable [CleanupBindingRow],
+    heap_length: u64
+)
+    requires heap_length <= bindings.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_binding: CleanupBindingRow = bindings[0u64];
+            bindings[0u64] = bindings[last_index];
+            bindings[last_index] = top_binding;
+            sift_down_cleanup_bindings(bindings, last_index, 0u64, 64u64);
+            extract_cleanup_bindings_heap(bindings, last_index)
+        }
+    }
+}
+
+machine sort_cleanup_bindings_heapsort(
+    bindings: @mutable [CleanupBindingRow],
+    binding_count: u64
 )
     requires binding_count <= bindings.length
-    requires current_index <= binding_count
-    terminates by binding_count - current_index
 {
-    match current_index < binding_count {
+    match binding_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let value: CleanupBindingRow = bindings[current_index];
-            insert_cleanup_binding_loop(bindings, value, current_index);
-            sort_cleanup_bindings_loop(bindings, binding_count, current_index + 1u64)
+            build_cleanup_bindings_heap(bindings, binding_count, binding_count / 2u64);
+            extract_cleanup_bindings_heap(bindings, binding_count);
         }
     }
 }
@@ -772,10 +988,9 @@ public machine finalize_cleanup_bindings(
         true -> 0u64,
         false -> {
             match cleanup_bindings_are_sorted_loop(bindings, binding_count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
-                    sort_cleanup_bindings_loop(bindings, binding_count, 1u64);
+                    sort_cleanup_bindings_heapsort(bindings, binding_count);
                 }
             };
             match has_duplicate_cleanup_carrier_loop(bindings, binding_count, 1u64) {
@@ -899,49 +1114,101 @@ machine successor_edges_are_sorted_loop(
     }
 }
 
-machine insert_successor_edge_loop(
+machine sift_down_successor_edges(
     edges: @mutable [SuccessorEdgeRow],
-    value: SuccessorEdgeRow,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < edges.length
-    terminates by scan_index
+    requires heap_length <= edges.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            edges[0u64] = value;
-        },
-        false -> {
-            let previous: SuccessorEdgeRow = edges[scan_index - 1u64];
-            match value.edge_id < previous.edge_id {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < edges.length {
+                false -> {},
                 true -> {
-                    edges[scan_index] = previous;
-                    insert_successor_edge_loop(edges, value, scan_index - 1u64)
-                },
-                false -> {
-                    edges[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match edges[root_index].edge_id < edges[left_child].edge_id {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < edges.length {
+                        true ->
+                            match edges[largest_with_left].edge_id < edges[right_child].edge_id {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SuccessorEdgeRow = edges[root_index];
+                            edges[root_index] = edges[largest_index];
+                            edges[largest_index] = saved_root;
+                            sift_down_successor_edges(edges, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_successor_edges_loop(
+machine build_successor_edges_heap(
     edges: @mutable [SuccessorEdgeRow],
-    edge_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= edges.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_successor_edges(edges, heap_length, root_index, 64u64);
+            build_successor_edges_heap(edges, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_successor_edges_heap(
+    edges: @mutable [SuccessorEdgeRow],
+    heap_length: u64
+)
+    requires heap_length <= edges.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_edge: SuccessorEdgeRow = edges[0u64];
+            edges[0u64] = edges[last_index];
+            edges[last_index] = top_edge;
+            sift_down_successor_edges(edges, last_index, 0u64, 64u64);
+            extract_successor_edges_heap(edges, last_index)
+        }
+    }
+}
+
+machine sort_successor_edges_heapsort(
+    edges: @mutable [SuccessorEdgeRow],
+    edge_count: u64
 )
     requires edge_count <= edges.length
-    requires current_index <= edge_count
-    terminates by edge_count - current_index
 {
-    match current_index < edge_count {
+    match edge_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let value: SuccessorEdgeRow = edges[current_index];
-            insert_successor_edge_loop(edges, value, current_index);
-            sort_successor_edges_loop(edges, edge_count, current_index + 1u64)
+            build_successor_edges_heap(edges, edge_count, edge_count / 2u64);
+            extract_successor_edges_heap(edges, edge_count);
         }
     }
 }
@@ -958,7 +1225,7 @@ public machine sort_successor_edges_guarded(
             match successor_edges_are_sorted_loop(edges, edge_count, 1u64) {
                 true -> false,
                 false -> {
-                    sort_successor_edges_loop(edges, edge_count, 1u64);
+                    sort_successor_edges_heapsort(edges, edge_count);
                     true
                 }
             }

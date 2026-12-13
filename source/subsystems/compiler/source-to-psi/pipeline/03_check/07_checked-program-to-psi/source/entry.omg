@@ -253,49 +253,101 @@ machine collect_calling_decls_loop(
     }
 }
 
-machine insert_sorted_u64_loop(
+machine sift_down_u64(
     buf: @mutable [u64],
-    key: u64,
-    pos: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_length <= buf.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = key;
-        },
-        false -> {
-            let prev: u64 = buf[pos - 1u64];
-            match prev > key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_sorted_u64_loop(buf, key, pos - 1u64)
-                },
-                false -> {
-                    buf[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
+                        true ->
+                            match buf[largest_with_left] < buf[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = buf[root_index];
+                            buf[root_index] = buf[largest_index];
+                            buf[largest_index] = saved_root;
+                            sift_down_u64(buf, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_loop(
+machine build_u64_heap(
     buf: @mutable [u64],
-    count: u64,
-    index: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires count <= buf.length
-    requires index <= count
-    terminates by count - index
+    requires heap_length <= buf.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match index < count {
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let key: u64 = buf[index];
-            insert_sorted_u64_loop(buf, key, index);
-            sort_u64_loop(buf, count, index + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64(buf, heap_length, root_index, 64u64);
+            build_u64_heap(buf, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_u64_heap(
+    buf: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= buf.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_value: u64 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_value;
+            sift_down_u64(buf, last_index, 0u64, 64u64);
+            extract_u64_heap(buf, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    buf: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= buf.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(buf, value_count, value_count / 2u64);
+            extract_u64_heap(buf, value_count);
         }
     }
 }
@@ -427,7 +479,7 @@ public machine issue_entry_metadata(
                     let raw_count: u64 = collect_calling_decls_loop(calling_requests, calling_request_count, 0u64, scratch_calling_decls, 0u64);
                     let unique_count: u64 = match raw_count > 1u64 {
                         true -> {
-                            sort_u64_loop(scratch_calling_decls, raw_count, 1u64);
+                            sort_u64_heapsort(scratch_calling_decls, raw_count);
                             dedup_sorted_u64_loop(scratch_calling_decls, raw_count, 0u64, 0u64)
                         },
                         false -> raw_count
