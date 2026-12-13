@@ -233,13 +233,14 @@ pub use reports::slow_check::with_slow_check_timings;
 // Internal checking items exposed only for unit and integration tests.
 #[cfg(any(test, feature = "test-support"))]
 pub use discharge::{
-    Discharge, Discharged, Evidence, ImpossibleArm, MachineDischarge, StorageUse, TargetCondition,
-    WindowUse, derive_contract_obligation, discharge, discharge_carrying,
+    Discharge, Discharged, Evidence, ImpossibleArm, MachineDischarge, MixedConjunction,
+    SpecializedIndex, StorageUse, TargetCondition, WindowUse, derive_contract_obligation,
+    discharge, discharge_carrying,
 };
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use discharge::{
-    Discharge, Discharged, Evidence, ImpossibleArm, MachineDischarge, StorageUse, TargetCondition,
-    derive_contract_obligation, discharge,
+    Discharge, Discharged, Evidence, ImpossibleArm, MachineDischarge, MixedConjunction,
+    SpecializedIndex, StorageUse, TargetCondition, derive_contract_obligation, discharge,
 };
 
 #[cfg(any(test, feature = "test-support"))]

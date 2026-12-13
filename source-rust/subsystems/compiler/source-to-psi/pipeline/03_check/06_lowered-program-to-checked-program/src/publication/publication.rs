@@ -8,7 +8,8 @@ pub use advisories::AcceptedAdvisories;
 pub use checked_program::CheckedPublication;
 
 use super::verdict::{
-    CompilationJudgment, CompilationRefusal, RouteVerdict, judge_compilation_judgment_with_policy,
+    CompilationJudgment, CompilationRefusal, PassOneReuse, RouteVerdict,
+    judge_compilation_judgment_with_policy_and_reuse, rejudge_optimized_closure,
 };
 use checked_program::CheckedProgram;
 use checked_program::issuer::CHECKER;
@@ -68,18 +69,33 @@ pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
     policy: crate::ProofWorkPolicy,
 ) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
     let (program, source) = input.into_program_and_source();
-    // Preserve the unsealed lowering only when there is a transformation to run.
-    // Neither run of the checker receives evidence from the other.
-    let candidate = (!selections.is_empty()).then(|| program.clone());
-    let mut accepted =
-        accept_compilation_judgment(judge_compilation_judgment_with_policy(program, policy))?;
+    // Preserve only the unsealed root closure when there is a transformation to run.
+    // Generic forms, witnesses, arrivals, and laws are invariant under closure-only
+    // Psi optimization passes and are reused from Pass 1.
+    let candidate_closure = if !selections.is_empty() {
+        match &program {
+            terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) => {
+                prepared.closure.as_ref().ok().cloned()
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let (judgment, mut reuse) = judge_compilation_judgment_with_policy_and_reuse(
+        program,
+        policy,
+        candidate_closure.is_some(),
+    );
+    let mut accepted = accept_compilation_judgment(judgment, reuse.as_mut())?;
     let mut original_advisories = None;
-    if let Some(candidate) = candidate {
+    if let Some(candidate_closure) = candidate_closure {
         let input = accepted_optimization_identity(&accepted.closure.elaboration.module)
             .map_err(PublicationRejection::non_witness)?;
-        // Materialize Pass 1 advisories and immediately drop the entire Pass 1
-        // `AcceptedClosure` (and its `additional` forms/witnesses) before
-        // running optimization and Pass 2, avoiding two live `Elaboration`s.
+        // Materialize Pass 1 advisories and immediately drop Pass 1's checked
+        // root `AcceptedClosure` before running optimization and Pass 2,
+        // avoiding two live root `Elaboration`s while keeping `additional`
+        // (forms and witnesses) intact for `Carry` & `RecordIndexCompatibility`.
         original_advisories = Some(
             crate::verdict::AcceptedProgram {
                 elaboration: &accepted.closure.elaboration,
@@ -89,32 +105,47 @@ pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
         );
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("advisories_ready");
-        drop(accepted);
+        let mut additional = accepted.additional;
+        drop(accepted.closure);
+        let reuse = reuse.ok_or_else(|| {
+            PublicationRejection::non_witness(vec![route_defect(
+                "accepted compilation lost Pass 1 reuse metadata",
+            )])
+        })?;
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("original_released");
         #[cfg(feature = "publication-profile")]
         let sample = crate::reports::profile::OPTIMIZE.start(1);
-        let optimized = optimization::apply(candidate, &selections)
+        let optimized = optimization::apply_closure(candidate_closure, &selections)
             .map_err(PublicationRejection::non_witness)?;
         #[cfg(feature = "publication-profile")]
         drop(sample);
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("optimized");
-        accepted =
-            accept_compilation_judgment(judge_compilation_judgment_with_policy(optimized, policy))
-                .map_err(|rejection| {
-                    PublicationRejection::non_witness(optimization_recheck_errors(
-                        rejection.diagnostics,
-                    ))
-                })?;
-        let output = accepted_optimization_identity(&accepted.closure.elaboration.module)
+        let rechecked = accept_compilation_judgment(
+            rejudge_optimized_closure(optimized, &mut additional, &reuse, policy),
+            None,
+        )
+        .map_err(|rejection| {
+            PublicationRejection::non_witness(optimization_recheck_errors(rejection.diagnostics))
+        })?;
+        let mut closure = rechecked.closure;
+        if let Some(signature) = &reuse.signature {
+            mathematics::publish(&mut closure.elaboration.module, signature)
+                .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
+        }
+        let output = accepted_optimization_identity(&closure.elaboration.module)
             .map_err(PublicationRejection::non_witness)?;
-        accepted.closure.optimization = Some(
+        closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
                 .map_err(|err| {
                     PublicationRejection::non_witness(optimization_publication_failure(err))
                 })?,
         );
+        accepted = AcceptedCompilation {
+            closure,
+            additional,
+        };
     }
     let AcceptedCompilation {
         closure,
@@ -167,16 +198,20 @@ struct AcceptedCompilation {
 fn accept_compilation(
     verdicts: Vec<Result<RouteVerdict, CompilationRefusal>>,
 ) -> Result<AcceptedCompilation, Vec<Diagnostic>> {
-    accept_compilation_judgment(CompilationJudgment {
-        verdicts,
-        witness_start: 0,
-        witness_count: 0,
-    })
+    accept_compilation_judgment(
+        CompilationJudgment {
+            verdicts,
+            witness_start: 0,
+            witness_count: 0,
+        },
+        None,
+    )
     .map_err(|rejection| rejection.diagnostics)
 }
 
 fn accept_compilation_judgment(
     judgment: CompilationJudgment,
+    reuse: Option<&mut PassOneReuse>,
 ) -> Result<AcceptedCompilation, PublicationRejection> {
     let CompilationJudgment {
         verdicts,
@@ -352,9 +387,12 @@ fn accept_compilation_judgment(
     let mut closure = first.ok_or_else(|| {
         PublicationRejection::non_witness(vec![route_defect("no accepted compilation root")])
     })?;
-    if let Some(signature) = signature {
-        mathematics::publish(&mut closure.elaboration.module, &signature)
+    if let Some(signature) = &signature {
+        mathematics::publish(&mut closure.elaboration.module, signature)
             .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
+    }
+    if let Some(reuse) = reuse {
+        reuse.signature = signature;
     }
     // Classification requests no warnings. The source owner finishes its
     // correspondence checks before consuming these transient parts.
@@ -881,44 +919,56 @@ machine pause() suspends? {}
     fn retry_info_only_names_failing_witnesses_when_root_forms_and_extras_pass() {
         let witness_fail = || Ok(RouteVerdict::Incomplete(Vec::new()));
         // Witness-only failure: root (0) and form (1) passed; witness 1 (pos 3) failed.
-        let rejection = accept_compilation_judgment(CompilationJudgment {
-            verdicts: vec![
-                Ok(accepted()),
-                Ok(accepted()),
-                Ok(accepted()),
-                witness_fail(),
-                Ok(accepted()),
-            ],
-            witness_start: 2,
-            witness_count: 3,
-        })
+        let rejection = accept_compilation_judgment(
+            CompilationJudgment {
+                verdicts: vec![
+                    Ok(accepted()),
+                    Ok(accepted()),
+                    Ok(accepted()),
+                    witness_fail(),
+                    Ok(accepted()),
+                ],
+                witness_start: 2,
+                witness_count: 3,
+            },
+            None,
+        )
         .unwrap_err();
         assert_eq!(rejection.failing_witnesses, Some(vec![1]));
 
         // Root failure alongside witness failure must NOT request a witness retry.
-        let root_rejection = accept_compilation_judgment(CompilationJudgment {
-            verdicts: vec![witness_fail(), Ok(accepted()), witness_fail()],
-            witness_start: 2,
-            witness_count: 1,
-        })
+        let root_rejection = accept_compilation_judgment(
+            CompilationJudgment {
+                verdicts: vec![witness_fail(), Ok(accepted()), witness_fail()],
+                witness_start: 2,
+                witness_count: 1,
+            },
+            None,
+        )
         .unwrap_err();
         assert_eq!(root_rejection.failing_witnesses, None);
 
         // Generic form failure alongside witness failure must NOT request a witness retry.
-        let form_rejection = accept_compilation_judgment(CompilationJudgment {
-            verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
-            witness_start: 2,
-            witness_count: 1,
-        })
+        let form_rejection = accept_compilation_judgment(
+            CompilationJudgment {
+                verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
+                witness_start: 2,
+                witness_count: 1,
+            },
+            None,
+        )
         .unwrap_err();
         assert_eq!(form_rejection.failing_witnesses, None);
 
         // Extra refusal after witnesses alongside witness failure must NOT request a retry.
-        let extra_rejection = accept_compilation_judgment(CompilationJudgment {
-            verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
-            witness_start: 1,
-            witness_count: 1,
-        })
+        let extra_rejection = accept_compilation_judgment(
+            CompilationJudgment {
+                verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
+                witness_start: 1,
+                witness_count: 1,
+            },
+            None,
+        )
         .unwrap_err();
         assert_eq!(extra_rejection.failing_witnesses, None);
     }

@@ -721,6 +721,9 @@ fn prepare_lower_and_check_with_mode(
                 declaration_usage,
             });
         }
+        if matches!(pass.entry, ProductEntry::BuildBindings) {
+            crate::release_in_process_frontend_caches();
+        }
         let publication = Arc::new(
             judge_lowered_source::SourcePublication::judge_lowered_with_policy(
                 lowered,

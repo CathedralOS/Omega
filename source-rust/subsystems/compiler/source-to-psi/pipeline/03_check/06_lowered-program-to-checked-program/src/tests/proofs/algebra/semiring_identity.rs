@@ -485,7 +485,7 @@ machine entry<T [copy]>(x: u64, _fallback: T) {
     assert!(
         arrivals.iter().any(|(_, result)| match result {
             Ok(Discharged::Identity(judgment)) => judged(judgment),
-            Ok(Discharged::MixedConjunction { identities, .. }) => identities.iter().any(judged),
+            Ok(Discharged::MixedConjunction(mixed)) => mixed.identities.iter().any(judged),
             _ => false,
         }),
         "{arrivals:?}"

@@ -55,7 +55,7 @@ pub(crate) fn published(
                 | Discharged::Verified
                 | Discharged::Identity(_)
                 | Discharged::Identities(_)
-                | Discharged::MixedConjunction { .. }
+                | Discharged::MixedConjunction(_)
                 | Discharged::Law(_)
                 | Discharged::ConservedContent(_)
                 | Discharged::TargetCondition(_),

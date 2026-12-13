@@ -107,31 +107,40 @@ pub enum TargetCondition {
     Range(terminal_semantics::TargetScalarRange),
 }
 
+/// Generic identity proof reused for a specialized record index goal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecializedIndex {
+    pub generic: equality::Judgment,
+    pub goal: semantic_vocabulary::ClauseIdentity,
+}
+
+/// Conjunction combining typed declaration identities with scalar or structural
+/// clauses proved by proof evidence records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MixedConjunction {
+    pub proof_evidence: Vec<Evidence>,
+    pub identities: Vec<equality::Judgment>,
+}
+
 /// How the checker proved one requirement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discharged {
     /// Dataflow across all reaching edges proved this nominal membership.
     RetainedMembership,
     /// Typed source `Identity` checked against its mathematical term.
-    Identity(equality::Judgment),
+    Identity(Box<equality::Judgment>),
     /// The proof evidence proves the generic equality. The checker verified that
     /// substituting this machine's static arguments yields the concrete goal.
-    SpecializedIndex {
-        generic: Box<equality::Judgment>,
-        goal: semantic_vocabulary::ClauseIdentity,
-    },
+    SpecializedIndex(Box<SpecializedIndex>),
     /// Conjunction of same-type integer comparisons proved by operand identity.
     Identities(Vec<equality::Judgment>),
     /// Conjunction combining typed declaration identities with scalar or
     /// structural clauses proved by proof evidence records.
-    MixedConjunction {
-        proof_evidence: Vec<Evidence>,
-        identities: Vec<equality::Judgment>,
-    },
+    MixedConjunction(Box<MixedConjunction>),
     /// The result conserves the declared projection of every listed owned entry claim on all normal returns.
     ConservedContent(Vec<semantic_vocabulary::ClaimId>),
     /// Proof evidence accepted by the kernel.
-    ProofEvidence(Evidence),
+    ProofEvidence(Box<Evidence>),
     /// A `NormalGuarantee` of a theorem over value-indexed data. The theorem's
     /// body is an induction over erased evidence that never runs; the math
     /// signature proves the clause for all formal values and the kernel checks
@@ -180,7 +189,7 @@ pub enum Discharged {
     /// Canonical finite integer relation and its authenticated private bindings.
     /// Each internal edge comparison has its own kernel proof evidence; no `Truth`
     /// proposition stands in for well-foundedness.
-    FiniteIntegerRanking(FiniteIntegerRanking),
+    FiniteIntegerRanking(Box<FiniteIntegerRanking>),
     /// Proved obligation whose heavyweight `Evidence` / proof tree was already
     /// sealed (when required) and released eagerly after machine verification.
     Verified,
@@ -188,14 +197,11 @@ pub enum Discharged {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Discharged {
-    pub const fn proof_evidence(&self) -> Option<&Evidence> {
+    pub fn proof_evidence(&self) -> Option<&Evidence> {
         match self {
-            Self::ProofEvidence(evidence) => Some(evidence),
-            Self::MixedConjunction { proof_evidence, .. } => match proof_evidence.as_slice() {
-                [first, ..] => Some(first),
-                [] => None,
-            },
-            Self::SpecializedIndex { .. }
+            Self::ProofEvidence(evidence) => Some(evidence.as_ref()),
+            Self::MixedConjunction(mixed) => mixed.proof_evidence.first(),
+            Self::SpecializedIndex(_)
             | Self::Identity(_)
             | Self::Identities(_)
             | Self::Law(_)
@@ -298,7 +304,22 @@ pub struct Discharge {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DischargeRetention {
     RetainAll,
-    ReleaseProofEvidence { seal_operations: bool },
+    ReleaseProofEvidence {
+        seal_operations: bool,
+        retain_branch_warnings: bool,
+    },
+}
+
+impl DischargeRetention {
+    pub(crate) const fn retains_branch_warnings(self) -> bool {
+        match self {
+            Self::RetainAll => true,
+            Self::ReleaseProofEvidence {
+                retain_branch_warnings,
+                ..
+            } => retain_branch_warnings,
+        }
+    }
 }
 
 impl Discharge {
@@ -589,7 +610,7 @@ fn build_machine_seals(
                 };
                 seal_items.push(MachineSealWork::OperationSafety {
                     obligation,
-                    evidence,
+                    evidence: *evidence,
                 });
             }
             ObligationKind::CollectionRequirement { contract, .. } => {
@@ -611,7 +632,7 @@ fn build_machine_seals(
                 seal_items.push(MachineSealWork::CollectionRequirement {
                     obligation,
                     site: contract_row.site,
-                    evidence,
+                    evidence: *evidence,
                 });
             }
             _ => continue,
@@ -725,9 +746,9 @@ fn release_machine_proof_evidence(result: &mut MachineDischarge) {
         let replace = matches!(
             verdict,
             Ok(Discharged::ProofEvidence(_)
-                | Discharged::MixedConjunction { .. }
+                | Discharged::MixedConjunction(_)
                 | Discharged::Law(_)
-                | Discharged::SpecializedIndex { .. }
+                | Discharged::SpecializedIndex(_)
                 | Discharged::Identity(_)
                 | Discharged::Identities(_)
                 | Discharged::EveryExit(_)
@@ -1238,7 +1259,8 @@ pub(crate) fn finish_discharge<'m>(
     let seal_type_index = matches!(
         retention,
         DischargeRetention::ReleaseProofEvidence {
-            seal_operations: true
+            seal_operations: true,
+            ..
         }
     )
     .then(|| {
@@ -1329,7 +1351,11 @@ pub(crate) fn finish_discharge<'m>(
             guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
             guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
-            if let DischargeRetention::ReleaseProofEvidence { seal_operations } = retention {
+            if let DischargeRetention::ReleaseProofEvidence {
+                seal_operations,
+                retain_branch_warnings,
+            } = retention
+            {
                 let all_ok = result.verdicts.values().all(Result::is_ok)
                     && result.uses.iter().all(|used| used.verdict.is_ok())
                     && result.windows.iter().all(|window| window.verdict.is_ok())
@@ -1350,7 +1376,7 @@ pub(crate) fn finish_discharge<'m>(
                 if all_ok {
                     result.uses = Vec::new();
                     result.windows = Vec::new();
-                    if inputs.branches.is_empty() {
+                    if !retain_branch_warnings || inputs.branches.is_empty() {
                         tables.knowledge = Default::default();
                         tables.propositions = Default::default();
                     }

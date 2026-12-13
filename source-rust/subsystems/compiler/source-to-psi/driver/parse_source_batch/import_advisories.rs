@@ -150,7 +150,7 @@ impl FileImportAdvisories {
         scope: DependencyScope,
         declaration_used: impl Fn(source_text::SourceSpan) -> bool,
     ) {
-        let syntax = &stage.syntax.trees;
+        let syntax = stage.syntax.trees.as_ref();
         for handle in syntax.root_item_handles() {
             let Item::Use(UseItem {
                 span,

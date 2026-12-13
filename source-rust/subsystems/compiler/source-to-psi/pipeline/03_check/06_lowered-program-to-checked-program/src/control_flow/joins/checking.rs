@@ -64,7 +64,9 @@ pub(crate) fn check<'a>(
                                 axioms,
                             } => {
                                 let cached = arrivals.get_mut(slot)?.take()?;
-                                Discharged::ProofEvidence(cached.into_evidence(assumptions, axioms))
+                                Discharged::ProofEvidence(Box::new(
+                                    cached.into_evidence(assumptions, axioms),
+                                ))
                             }
                             SavedJoinVerdict::Inline(discharged) => discharged,
                         };
@@ -142,7 +144,7 @@ pub(crate) fn check<'a>(
     }
     let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
         crate::ArrivalOutcome::Evidence(evidence) => {
-            JoinVerdict::Discharged(Discharged::ProofEvidence(evidence))
+            JoinVerdict::Discharged(Discharged::ProofEvidence(Box::new(evidence)))
         }
         crate::ArrivalOutcome::Cached {
             slot,
@@ -513,7 +515,9 @@ pub(crate) fn check<'a>(
                                 None,
                                 &mut machine.storage.at_entry(references, tables),
                             )
-                            .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))
+                            .map(|identity| {
+                                JoinVerdict::Discharged(Discharged::Identity(Box::new(identity)))
+                            })
                         });
                     }
                     if matches!(goal, Proposition::Conjunction(_))
@@ -540,15 +544,17 @@ pub(crate) fn check<'a>(
                                     &mut machine.storage.at_entry(references, tables),
                                 )
                                 .map(|identity| {
-                                    JoinVerdict::Discharged(Discharged::Identity(identity))
+                                    JoinVerdict::Discharged(Discharged::Identity(Box::new(
+                                        identity,
+                                    )))
                                 })
                             })?;
                             match discharged {
                                 JoinVerdict::Discharged(Discharged::Identity(judgment)) => {
-                                    identities.push(judgment);
+                                    identities.push(*judgment);
                                 }
                                 JoinVerdict::Discharged(Discharged::ProofEvidence(evidence)) => {
-                                    proof_evidence.push(evidence);
+                                    proof_evidence.push(*evidence);
                                 }
                                 JoinVerdict::Cached { .. } => {}
                                 other => return Ok(other),
@@ -563,13 +569,15 @@ pub(crate) fn check<'a>(
                             if let JoinVerdict::Discharged(Discharged::ProofEvidence(evidence)) =
                                 certify(scalar_goal)?
                             {
-                                proof_evidence.push(evidence);
+                                proof_evidence.push(*evidence);
                             }
                         }
-                        return Ok(JoinVerdict::Discharged(Discharged::MixedConjunction {
-                            proof_evidence,
-                            identities,
-                        }));
+                        return Ok(JoinVerdict::Discharged(Discharged::MixedConjunction(
+                            Box::new(crate::MixedConjunction {
+                                proof_evidence,
+                                identities,
+                            }),
+                        )));
                     }
                     certify(goal)
                 });

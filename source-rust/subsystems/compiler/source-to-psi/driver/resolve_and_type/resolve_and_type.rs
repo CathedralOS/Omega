@@ -141,7 +141,6 @@ impl ResolveAndTypeRequest {
                 &mut CompileTimings::default(),
             );
         }
-        let syntax = &mut self.syntax.trees;
         let Some((_, roots)) = self
             .source_items
             .iter_mut()
@@ -149,6 +148,7 @@ impl ResolveAndTypeRequest {
         else {
             return self;
         };
+        let syntax = self.syntax.trees.as_ref();
         if let Some(handle) = roots.handles.iter().copied().find(|&handle| {
             syntax
                 .root_item(handle)
@@ -159,7 +159,12 @@ impl ResolveAndTypeRequest {
                 })
         }) {
             roots.handles.retain(|&item| item != handle);
-            syntax.roots.items.retain(|&item| item != handle);
+            if self.syntax.trees.roots.items.contains(&handle) {
+                Arc::make_mut(&mut self.syntax.trees)
+                    .roots
+                    .items
+                    .retain(|&item| item != handle);
+            }
         }
         self
     }
@@ -281,7 +286,8 @@ impl ResolveAndTypeRequest {
             } else {
                 requests?;
             }
-            activation.remove_retained_syntax(&mut self.syntax.trees, &self.source_items);
+            activation
+                .remove_retained_syntax(Arc::make_mut(&mut self.syntax.trees), &self.source_items);
             self.syntax
                 .drop_deferred_matching(|id| activation.contains_source(id));
             self.syntax
@@ -291,7 +297,7 @@ impl ResolveAndTypeRequest {
         let (mut typing, mut pending_bodies, mut pending_pre_checks) = if let Some(mut activation) =
             activation
         {
-            let syntax = self.syntax.trees;
+            let syntax = Arc::unwrap_or_clone(self.syntax.trees);
             let base = activation.typing.resolved_base_for_extension()?;
             let (typing, frontier) = extend_declarations(
                 activation.typing,
@@ -340,7 +346,7 @@ impl ResolveAndTypeRequest {
         } else {
             self.syntax
                 .materialize_deferred(&self.sources, &mut self.source_items, timings)?;
-            let syntax = self.syntax.trees;
+            let syntax = Arc::unwrap_or_clone(self.syntax.trees);
             let frontier = resolve_eager_bodies(
                 resolution::ResolutionRequest {
                     syntax,
@@ -1288,8 +1294,9 @@ fn try_prepare_via_prechecked_base(
                 Arc::clone(sources),
                 context.bindings.clone(),
             )?;
-            let empty_syntax = syntax_trees::SyntaxTrees::new(syntax.trees.source_id);
-            let mut remaining_syntax = std::mem::replace(&mut syntax.trees, empty_syntax);
+            let empty_syntax = Arc::new(syntax_trees::SyntaxTrees::new(syntax.trees.source_id));
+            let mut remaining_syntax =
+                Arc::unwrap_or_clone(std::mem::replace(&mut syntax.trees, empty_syntax));
             activation::remove_syntax_for_sources(
                 &mut remaining_syntax,
                 source_items,
@@ -1303,7 +1310,7 @@ fn try_prepare_via_prechecked_base(
     syntax.materialize_deferred(sources, source_items, timings)?;
     let mut remaining_sources = sources.as_ref().clone();
     remaining_sources.retain_selected_sources(|file| !is_base_file(file));
-    let mut base_syntax = syntax.trees.clone();
+    let mut base_syntax = syntax.trees.as_ref().clone();
     activation::remove_syntax_for_sources(&mut base_syntax, source_items, &remaining_sources);
 
     let base_sources_arc = Arc::new(base_sources);
@@ -1359,8 +1366,9 @@ fn try_prepare_via_prechecked_base(
         Arc::clone(sources),
         context.bindings.clone(),
     )?;
-    let empty_syntax = syntax_trees::SyntaxTrees::new(syntax.trees.source_id);
-    let mut remaining_syntax = std::mem::replace(&mut syntax.trees, empty_syntax);
+    let empty_syntax = Arc::new(syntax_trees::SyntaxTrees::new(syntax.trees.source_id));
+    let mut remaining_syntax =
+        Arc::unwrap_or_clone(std::mem::replace(&mut syntax.trees, empty_syntax));
     activation::remove_syntax_for_sources(&mut remaining_syntax, source_items, &activation_sources);
     Ok(Some((typing, pre_checks, remaining_syntax)))
 }

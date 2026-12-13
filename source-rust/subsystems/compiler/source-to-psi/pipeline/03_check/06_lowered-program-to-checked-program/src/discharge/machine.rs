@@ -94,7 +94,7 @@ pub(super) fn machine(
             )
         },
     )?;
-    if !branches.is_empty() {
+    if !branches.is_empty() && retention.retains_branch_warnings() {
         discharge.branch_warnings =
             branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
     }
@@ -131,9 +131,11 @@ fn check_prepared_machine(
             DischargeRetention::RetainAll => true,
             DischargeRetention::ReleaseProofEvidence {
                 seal_operations: false,
+                ..
             } => false,
             DischargeRetention::ReleaseProofEvidence {
                 seal_operations: true,
+                ..
             } => match kind {
                 ObligationKind::OperationSafety { .. } => true,
                 ObligationKind::CollectionRequirement { contract, .. } => tables
@@ -311,7 +313,7 @@ fn check_prepared_machine(
         if let ObligationKind::WellFoundedness { component } = row.kind {
             decided[index] = Some(
                 rankings::well_founded(lowered, ranking_bindings, obligation, component)
-                    .map(Discharged::FiniteIntegerRanking),
+                    .map(|ranking| Discharged::FiniteIntegerRanking(Box::new(ranking))),
             );
             continue;
         }
@@ -409,7 +411,7 @@ fn check_prepared_machine(
         {
             decided[index] = Some(Ok(
                 if keep_proof_evidence(retention, tables, obligation, &row.kind) {
-                    Discharged::ProofEvidence(unreachable)
+                    Discharged::ProofEvidence(Box::new(unreachable))
                 } else {
                     Discharged::Verified
                 },
@@ -461,7 +463,7 @@ fn check_prepared_machine(
                 )
                 .map(|evidence| {
                     if retain {
-                        Discharged::ProofEvidence(evidence)
+                        Discharged::ProofEvidence(Box::new(evidence))
                     } else {
                         Discharged::Verified
                     }
@@ -502,7 +504,7 @@ fn check_prepared_machine(
                             None,
                             &mut at_exit,
                         )
-                        .map(Discharged::Identity)
+                        .map(|judgment| Discharged::Identity(Box::new(judgment)))
                     }
                     _ => equality::discharge(
                         module,
@@ -518,7 +520,7 @@ fn check_prepared_machine(
                         auto_licenses,
                         &mut storage.at_entry(references, tables),
                     )
-                    .map(Discharged::Identity),
+                    .map(|judgment| Discharged::Identity(Box::new(judgment))),
                 });
             }
             if matches!(goal, Proposition::Conjunction(_))
@@ -551,7 +553,7 @@ fn check_prepared_machine(
                                 None,
                                 &mut at_exit,
                             )
-                            .map(Discharged::Identity)
+                            .map(|judgment| Discharged::Identity(Box::new(judgment)))
                         }
                         _ => equality::discharge(
                             module,
@@ -567,11 +569,11 @@ fn check_prepared_machine(
                             None,
                             &mut storage.at_entry(references, tables),
                         )
-                        .map(Discharged::Identity),
+                        .map(|judgment| Discharged::Identity(Box::new(judgment))),
                     })?;
                     match discharged {
-                        Discharged::Identity(judgment) => identities.push(judgment),
-                        Discharged::ProofEvidence(evidence) => proof_evidence.push(evidence),
+                        Discharged::Identity(judgment) => identities.push(*judgment),
+                        Discharged::ProofEvidence(evidence) => proof_evidence.push(*evidence),
                         other => return Ok(other),
                     }
                 }
@@ -582,13 +584,15 @@ fn check_prepared_machine(
                         Proposition::Conjunction(other_parts)
                     };
                     if let Discharged::ProofEvidence(evidence) = certify(scalar_goal)? {
-                        proof_evidence.push(evidence);
+                        proof_evidence.push(*evidence);
                     }
                 }
-                return Ok(Discharged::MixedConjunction {
-                    proof_evidence,
-                    identities,
-                });
+                return Ok(Discharged::MixedConjunction(Box::new(
+                    crate::MixedConjunction {
+                        proof_evidence,
+                        identities,
+                    },
+                )));
             }
             if let Some(carry) = &carrier
                 && let Ok(evidence) = carry.certify(
@@ -600,7 +604,7 @@ fn check_prepared_machine(
                     goal.clone(),
                 )
             {
-                return Ok(Discharged::ProofEvidence(evidence));
+                return Ok(Discharged::ProofEvidence(Box::new(evidence)));
             }
             // Map boolean results of user comparisons back to equality over the call
             // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
@@ -728,7 +732,7 @@ fn check_prepared_machine(
                         identities.push(identity.map_err(|_| unproved.clone())?);
                     }
                     Ok(match <[_; 1]>::try_from(identities) {
-                        Ok([identity]) => Discharged::Identity(identity),
+                        Ok([identity]) => Discharged::Identity(Box::new(identity)),
                         Err(identities) => Discharged::Identities(identities),
                     })
                 }
@@ -770,7 +774,7 @@ fn check_prepared_machine(
                 )
                 .map(|evidence| {
                     if retain {
-                        Discharged::ProofEvidence(evidence)
+                        Discharged::ProofEvidence(Box::new(evidence))
                     } else {
                         Discharged::Verified
                     }
@@ -813,7 +817,7 @@ fn check_prepared_machine(
             )
             .map(|evidence| {
                 if retain {
-                    Discharged::ProofEvidence(evidence)
+                    Discharged::ProofEvidence(Box::new(evidence))
                 } else {
                     Discharged::Verified
                 }
