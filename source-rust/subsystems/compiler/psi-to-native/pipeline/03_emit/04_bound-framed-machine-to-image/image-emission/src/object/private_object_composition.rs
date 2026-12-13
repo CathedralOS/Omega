@@ -8,8 +8,208 @@ use crate::{
 use function_identity::MachineFunctionIdentity;
 use native_object::{
     FunctionSymbolPlan, ObjectPlan, ObjectSymbolHandle, RelocationOrigin, SectionKind, SectionPlan,
-    SymbolKind, SymbolPlan, SymbolSection, object_function_reference,
+    SymbolKind, SymbolPlan, SymbolSection,
 };
+
+const INLINE_COMPOSITION_INDEX_LIMIT: usize = 16;
+
+#[inline]
+fn hash_bytes(bytes: &[u8]) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash as usize
+}
+
+#[inline]
+fn hash_identity(identity: MachineFunctionIdentity) -> usize {
+    hash_bytes(&identity.to_bytes())
+}
+
+enum SmallIdentityMap<V: Copy> {
+    Inline {
+        entries: Vec<(MachineFunctionIdentity, V)>,
+    },
+    Spilled {
+        slots: Vec<Option<(MachineFunctionIdentity, V)>>,
+        occupied_count: usize,
+    },
+}
+
+impl<V: Copy> SmallIdentityMap<V> {
+    fn new() -> Self {
+        Self::Inline {
+            entries: Vec::new(),
+        }
+    }
+
+    fn get(&self, key: MachineFunctionIdentity) -> Option<V> {
+        match self {
+            Self::Inline { entries } => entries
+                .iter()
+                .find_map(|&(existing, value)| (existing == key).then_some(value)),
+            Self::Spilled { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = hash_identity(key) & mask;
+                loop {
+                    match slots[slot_index] {
+                        None => return None,
+                        Some((existing, value)) if existing == key => return Some(value),
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+            }
+        }
+    }
+
+    fn contains(&self, key: MachineFunctionIdentity) -> bool {
+        self.get(key).is_some()
+    }
+
+    fn insert_if_absent(&mut self, key: MachineFunctionIdentity, value: V) -> bool {
+        match self {
+            Self::Inline { entries } => {
+                if entries.iter().any(|&(existing, _)| existing == key) {
+                    return false;
+                }
+                if entries.len() < INLINE_COMPOSITION_INDEX_LIMIT {
+                    entries.push((key, value));
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for &(existing, existing_value) in entries.iter() {
+                    insert_identity_slot(&mut slots, existing, existing_value);
+                }
+                let inserted = insert_identity_slot(&mut slots, key, value);
+                let occupied_count = entries.len() + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for (existing, existing_value) in slots.iter().copied().flatten() {
+                        insert_identity_slot(&mut grown, existing, existing_value);
+                    }
+                    *slots = grown;
+                }
+                if insert_identity_slot(slots, key, value) {
+                    *occupied_count += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+fn insert_identity_slot<V: Copy>(
+    slots: &mut [Option<(MachineFunctionIdentity, V)>],
+    key: MachineFunctionIdentity,
+    value: V,
+) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = hash_identity(key) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some((key, value));
+                return true;
+            }
+            Some((existing, _)) if existing == key => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
+}
+
+struct NormalizedImportIndex {
+    slots: Option<Vec<Option<usize>>>,
+}
+
+impl NormalizedImportIndex {
+    fn new() -> Self {
+        Self { slots: None }
+    }
+
+    fn locator_hash(locator: &target::NormalizedImportLocator) -> usize {
+        let digest = locator.as_ref().identity_digest();
+        hash_bytes(&digest.as_bytes())
+    }
+
+    fn rebuild(&mut self, imports: &[native_object::NormalizedImportPlan]) {
+        let slot_count = (imports.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mask = slot_count - 1;
+        let mut slots = vec![None; slot_count];
+        for (import_index, import) in imports.iter().enumerate() {
+            let mut slot_index = Self::locator_hash(&import.locator) & mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            slots[slot_index] = Some(import_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn find(
+        &mut self,
+        imports: &[native_object::NormalizedImportPlan],
+        locator: &target::NormalizedImportLocator,
+    ) -> Option<ObjectSymbolHandle> {
+        if imports.len() <= INLINE_COMPOSITION_INDEX_LIMIT && self.slots.is_none() {
+            return imports
+                .iter()
+                .find(|import| import.locator == *locator)
+                .map(|import| import.symbol);
+        }
+        if self.slots.is_none() {
+            self.rebuild(imports);
+        }
+        let slots = self.slots.as_deref().expect("normalized import slots");
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::locator_hash(locator) & mask;
+        loop {
+            match slots[slot_index] {
+                None => return None,
+                Some(import_index) if imports[import_index].locator == *locator => {
+                    return Some(imports[import_index].symbol);
+                }
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+
+    fn record_inserted(&mut self, imports: &[native_object::NormalizedImportPlan]) {
+        if imports.len() <= INLINE_COMPOSITION_INDEX_LIMIT && self.slots.is_none() {
+            return;
+        }
+        let inserted_index = imports.len() - 1;
+        let Some(slots) = self.slots.as_mut() else {
+            self.rebuild(imports);
+            return;
+        };
+        if imports.len() * 10 >= slots.len() * 7 {
+            self.rebuild(imports);
+            return;
+        }
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::locator_hash(&imports[inserted_index].locator) & mask;
+        while slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        slots[slot_index] = Some(inserted_index);
+    }
+}
 
 pub fn compose_private_function_objects(
     source: ObjectArtifact,
@@ -44,19 +244,27 @@ pub fn compose_private_function_objects_with_retention(
     } else {
         source
     };
-    let mut identities = Vec::with_capacity(private_objects.len());
+    let mut private_by_identity = SmallIdentityMap::new();
+    for (private_index, private) in private_objects.iter().enumerate() {
+        private_by_identity.insert_if_absent(private.identity, private_index);
+    }
+    let mut function_symbols = SmallIdentityMap::new();
     let mut demands = Vec::new();
+    let mut seen_demands = SmallIdentityMap::new();
     for (_, reference) in linked.object.layout.function_symbols.iter() {
-        demands.push(reference.identity);
+        function_symbols.insert_if_absent(reference.identity, reference.symbol);
+        if seen_demands.insert_if_absent(reference.identity, ()) {
+            demands.push(reference.identity);
+        }
     }
     let mut next_demand = 0;
     while next_demand < demands.len() {
-        let private = private_objects
-            .iter()
-            .find(|private| private.identity == demands[next_demand])
+        let private_index = private_by_identity
+            .get(demands[next_demand])
             .ok_or(Error::Mismatch("missing private function definition"))?;
+        let private = &private_objects[private_index];
         for (_, reference) in private.body.object.layout.function_symbols.iter() {
-            if !demands.contains(&reference.identity) {
+            if seen_demands.insert_if_absent(reference.identity, ()) {
                 demands.push(reference.identity);
             }
         }
@@ -69,9 +277,10 @@ pub fn compose_private_function_objects_with_retention(
         .iter()
         .map(|(_, symbol)| symbol.name.clone())
         .collect();
+    let mut seen_identities = SmallIdentityMap::new();
     for private in private_objects {
-        if identities.contains(&private.identity)
-            || !demands.contains(&private.identity)
+        if !seen_identities.insert_if_absent(private.identity, ())
+            || !seen_demands.contains(private.identity)
             || private.identity.callback_thunk_placement_index().is_none()
             || private.body.target != linked.target
             || private.body.profile != linked.profile
@@ -84,9 +293,14 @@ pub fn compose_private_function_objects_with_retention(
                 "private body identity, target or entry custody changed",
             ));
         }
-        identities.push(private.identity);
-        private_symbol(&mut linked.object, &mut symbol_names, private.identity)?;
+        private_symbol(
+            &mut linked.object,
+            &mut symbol_names,
+            &mut function_symbols,
+            private.identity,
+        )?;
     }
+    let mut normalized_import_index = NormalizedImportIndex::new();
     for private in private_objects {
         std::sync::Arc::make_mut(&mut linked.imports)
             .join(&private.body.imports)
@@ -103,7 +317,13 @@ pub fn compose_private_function_objects_with_retention(
             }
             linked.windows_internet = Some(code.clone());
         }
-        append_body(&mut linked, &mut symbol_names, private)?;
+        append_body(
+            &mut linked,
+            &mut symbol_names,
+            &mut function_symbols,
+            &mut normalized_import_index,
+            private,
+        )?;
     }
     require_definitions(&linked.object)?;
     let sections = linked
@@ -127,9 +347,10 @@ pub fn compose_private_function_objects_with_retention(
 fn private_symbol(
     object: &mut ObjectPlan,
     symbol_names: &mut HashSet<String>,
+    function_symbols: &mut SmallIdentityMap<ObjectSymbolHandle>,
     identity: MachineFunctionIdentity,
 ) -> Result<ObjectSymbolHandle, Error> {
-    if let Some((symbol, _)) = object_function_reference(object, identity) {
+    if let Some(symbol) = function_symbols.get(identity) {
         return Ok(symbol);
     }
     let name = native_object::private_function_symbol_name(identity)
@@ -147,12 +368,15 @@ fn private_symbol(
         .layout
         .function_symbols
         .insert(FunctionSymbolPlan { identity, symbol });
+    function_symbols.insert_if_absent(identity, symbol);
     Ok(symbol)
 }
 
 fn append_body(
     linked: &mut ObjectArtifact,
     symbol_names: &mut HashSet<String>,
+    function_symbols: &mut SmallIdentityMap<ObjectSymbolHandle>,
+    normalized_import_index: &mut NormalizedImportIndex,
     private: &PrivateFunctionObject,
 ) -> Result<(), Error> {
     let body = &private.body;
@@ -227,7 +451,12 @@ fn append_body(
         let linked_symbol = if local == body.object.layout.entry_symbol
             && private.entry_bridge.is_none()
         {
-            let handle = private_symbol(&mut linked.object, symbol_names, private.identity)?;
+            let handle = private_symbol(
+                &mut linked.object,
+                symbol_names,
+                function_symbols,
+                private.identity,
+            )?;
             let destination = linked.object.layout.symbols.get_mut(handle);
             if destination.section != SymbolSection::None {
                 return Err(Error::Mismatch("duplicate private function definition"));
@@ -255,7 +484,7 @@ fn append_body(
             }
             linked.retained_entry_storage
         } else if let Some(identity) = private_reference {
-            private_symbol(&mut linked.object, symbol_names, identity)?
+            private_symbol(&mut linked.object, symbol_names, function_symbols, identity)?
         } else if symbol.kind == SymbolKind::Import {
             let direct_import = import_by_slot
                 .get(local_slot)
@@ -271,24 +500,22 @@ fn append_body(
                 None => None,
             }
             .ok_or(Error::Mismatch("private import has no normalized locator"))?;
-            if let Some(import) = linked
-                .object
-                .layout
-                .normalized_imports
-                .iter()
-                .find(|import| import.locator == locator.locator)
+            if let Some(symbol) = normalized_import_index
+                .find(&linked.object.layout.normalized_imports, &locator.locator)
             {
-                import.symbol
+                symbol
             } else {
                 let name = native_object::normalized_import_symbol_name(locator.locator.as_ref());
                 if symbol_names.contains(&name) {
                     return Err(Error::Mismatch("private import symbol name collision"));
                 }
                 symbol_names.insert(name.clone());
-                linked
+                let symbol = linked
                     .object
                     .layout
-                    .insert_normalized_import(name, locator.locator.as_ref())
+                    .insert_normalized_import(name, locator.locator.as_ref());
+                normalized_import_index.record_inserted(&linked.object.layout.normalized_imports);
+                symbol
             }
         } else {
             let mut relocated = symbol.clone();
@@ -397,7 +624,12 @@ fn append_body(
             SectionKind::Text,
             &format!("{prefix}_entry"),
         )?;
-        let symbol = private_symbol(&mut linked.object, symbol_names, private.identity)?;
+        let symbol = private_symbol(
+            &mut linked.object,
+            symbol_names,
+            function_symbols,
+            private.identity,
+        )?;
         let destination = linked.object.layout.symbols.get_mut(symbol);
         if destination.section != SymbolSection::None {
             return Err(Error::Mismatch("duplicate private entry definition"));
@@ -598,4 +830,33 @@ pub(crate) fn validate_composition(artifact: &ObjectArtifact) -> Result<(), Erro
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+    #[test]
+    fn small_identity_map_preserves_first_entry_across_spill_and_growth() {
+        let psi = TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+        };
+        let mut map: SmallIdentityMap<usize> = SmallIdentityMap::new();
+        for entry_index in 0usize..80 {
+            let identity = MachineFunctionIdentity::callback_thunk(psi, entry_index).unwrap();
+            assert!(map.insert_if_absent(identity, entry_index));
+            assert!(!map.insert_if_absent(identity, entry_index + 1000));
+            assert_eq!(map.get(identity), Some(entry_index));
+        }
+        for entry_index in 0usize..80 {
+            let identity = MachineFunctionIdentity::callback_thunk(psi, entry_index).unwrap();
+            assert!(map.contains(identity));
+            assert_eq!(map.get(identity), Some(entry_index));
+        }
+        let missing = MachineFunctionIdentity::callback_thunk(psi, 9999).unwrap();
+        assert!(!map.contains(missing));
+        assert_eq!(map.get(missing), None);
+    }
 }
