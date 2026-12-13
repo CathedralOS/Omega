@@ -23,9 +23,18 @@ mod storage_queries;
 // In-progress compute states remain outside this prepared query owner.
 // Storage resolutions are not kept here: nearly every resolution asks a new
 // cut and location, so a kept answer would cost more than it saves.
+const ANALYSIS_MACHINE_TABLE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn machine_id_hash(identity: MachineId) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(identity.get())
+}
+
 #[derive(Default)]
 struct StorageQueries {
     machines: Vec<MachineStorageQueries>,
+    slots: Option<Box<[Option<usize>]>>,
 }
 
 type IncomingSources = Option<Vec<DescriptorSourceOrigin>>;
@@ -44,29 +53,75 @@ struct MachineStorageQueries {
 }
 
 impl StorageQueries {
-    fn machine(&mut self, machine: &DescriptorMachine) -> &mut MachineStorageQueries {
-        let index = match self
-            .machines
-            .binary_search_by_key(&machine.id, |row| row.identity)
-        {
-            Ok(index) => index,
-            Err(index) => {
-                self.machines.insert(
-                    index,
-                    MachineStorageQueries {
-                        identity: machine.id,
-                        incoming: None,
-                        positions: machine
-                            .flow
-                            .keys()
-                            .map(|position| (*position, StorageQuery::default()))
-                            .collect(),
-                    },
-                );
-                index
+    fn find_machine_position(&self, identity: MachineId) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (machine_id_hash(identity) as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                if self.machines[row_position].identity == identity {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
             }
+        } else {
+            self.machines
+                .iter()
+                .position(|row| row.identity == identity)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, row) in self.machines.iter().enumerate() {
+            let mut slot_position = (machine_id_hash(row.identity) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_machine(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.machines.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position =
+                (machine_id_hash(self.machines[row_position].identity) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.machines.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
+            let initial_slot_count = (self.machines.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+
+    fn machine(&mut self, machine: &DescriptorMachine) -> &mut MachineStorageQueries {
+        let row_position = if let Some(existing) = self.find_machine_position(machine.id) {
+            existing
+        } else {
+            let next_position = self.machines.len();
+            self.machines.push(MachineStorageQueries {
+                identity: machine.id,
+                incoming: None,
+                positions: machine
+                    .flow
+                    .keys()
+                    .map(|position| (*position, StorageQuery::default()))
+                    .collect(),
+            });
+            self.index_new_machine(next_position);
+            next_position
         };
-        &mut self.machines[index]
+        &mut self.machines[row_position]
     }
 
     fn incoming_at(
@@ -102,6 +157,94 @@ pub enum LocalReturnBacking {
     EveryReturn,
 }
 
+#[derive(Default)]
+pub(super) struct PreparedFlowTable {
+    rows: Vec<(
+        MachineId,
+        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
+    )>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl PreparedFlowTable {
+    fn find_row_position(&self, identity: MachineId) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (machine_id_hash(identity) as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                if self.rows[row_position].0 == identity {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate, _)| *candidate == identity)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (machine_id_hash(*candidate) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (machine_id_hash(self.rows[row_position].0) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+
+    pub(super) fn get(
+        &self,
+        identity: MachineId,
+    ) -> Option<&std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
+        let row_position = self.find_row_position(identity)?;
+        Some(&self.rows[row_position].1)
+    }
+
+    pub(super) fn install(
+        &mut self,
+        identity: MachineId,
+        flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
+    ) {
+        if let Some(row_position) = self.find_row_position(identity) {
+            self.rows[row_position].1 = flow;
+            return;
+        }
+        let row_position = self.rows.len();
+        self.rows.push((identity, flow));
+        self.index_new_row(row_position);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.rows.clear();
+        self.slots = None;
+    }
+}
+
 pub struct DescriptorAnalysis<'a> {
     pub(super) dataflow: DescriptorDataflow<'a>,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
@@ -111,10 +254,7 @@ pub struct DescriptorAnalysis<'a> {
         &'a crate::packages::CheckedPackageSites,
     )>,
     storage_queries: StorageQueries,
-    flows: Vec<(
-        MachineId,
-        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-    )>,
+    flows: PreparedFlowTable,
 }
 
 pub type DescriptorSourceObservations = crate::descriptors::descriptor_results::FlatIdMap<
@@ -262,7 +402,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -304,7 +444,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: analyses.nominal_calls,
             package_sites,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -403,7 +543,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -422,7 +562,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -439,7 +579,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -473,7 +613,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -580,7 +720,7 @@ impl<'a> DescriptorAnalysis<'a> {
             nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
-            flows: Vec::new(),
+            flows: PreparedFlowTable::default(),
         }
     }
 
@@ -603,14 +743,7 @@ impl<'a> DescriptorAnalysis<'a> {
         identity: MachineId,
         flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     ) {
-        if self.flows.last().is_none_or(|(id, _)| *id < identity) {
-            self.flows.push((identity, flow));
-            return;
-        }
-        match self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
-            Ok(index) => self.flows[index].1 = flow,
-            Err(index) => self.flows.insert(index, (identity, flow)),
-        }
+        self.flows.install(identity, flow);
     }
 
     /// Drop per-machine prepared flows retained on this analysis handle.
@@ -627,5 +760,37 @@ impl<'a> DescriptorAnalysis<'a> {
 
     pub(crate) fn has_machine(&self, identity: MachineId) -> bool {
         self.dataflow.machine(identity).is_some()
+    }
+}
+
+#[cfg(test)]
+mod prepared_flow_table_tests {
+    use super::*;
+
+    #[test]
+    fn prepared_flow_table_promotes_and_overwrites_past_inline_threshold() {
+        let mut table = PreparedFlowTable::default();
+        for raw_id in (1u64..=32u64).rev() {
+            let machine = MachineId::new(raw_id).unwrap();
+            let flow = std::sync::Arc::new(FlatIdMap::new());
+            table.install(machine, flow);
+        }
+        assert!(table.slots.is_some());
+        for raw_id in 1u64..=32u64 {
+            let machine = MachineId::new(raw_id).unwrap();
+            assert!(table.get(machine).is_some());
+        }
+        let target = MachineId::new(7).unwrap();
+        let replacement = std::sync::Arc::new(FlatIdMap::new());
+        let replacement_ptr = std::sync::Arc::as_ptr(&replacement);
+        table.install(target, replacement);
+        assert_eq!(
+            table.get(target).map(std::sync::Arc::as_ptr),
+            Some(replacement_ptr)
+        );
+        assert!(table.get(MachineId::new(99).unwrap()).is_none());
+        table.clear();
+        assert!(table.slots.is_none());
+        assert!(table.get(target).is_none());
     }
 }

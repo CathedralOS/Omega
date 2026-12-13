@@ -51,8 +51,8 @@ impl<'a> DescriptorAnalysis<'a> {
         std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
         DescriptorGraphError,
     > {
-        if let Ok(index) = self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
-            return Ok(std::sync::Arc::clone(&self.flows[index].1));
+        if let Some(existing) = self.flows.get(identity) {
+            return Ok(std::sync::Arc::clone(existing));
         }
         if let Some(shared) = self
             .dataflow
@@ -65,12 +65,8 @@ impl<'a> DescriptorAnalysis<'a> {
         if let Some(shared) = self.dataflow.shared {
             shared.publish_prepared_flow(identity, std::sync::Arc::clone(&prepared));
         }
-        let index = self
-            .flows
-            .binary_search_by_key(&identity, |(id, _)| *id)
-            .unwrap_or_else(|index| index);
         self.flows
-            .insert(index, (identity, std::sync::Arc::clone(&prepared)));
+            .install(identity, std::sync::Arc::clone(&prepared));
         Ok(prepared)
     }
 
