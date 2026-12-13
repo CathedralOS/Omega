@@ -394,7 +394,10 @@ machine resolve(
             _ -> token.kind
         },
         formal: slot as u16,
-        constant_decl: cid as u16,
+        constant_decl: match cid < |ptab|::MAX_DECLS {
+            true -> cid as u16,
+            _ -> 0
+        },
         start: pos,
         len: token.len
     }
