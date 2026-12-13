@@ -1979,11 +1979,14 @@ impl<'a> Prover<'a> {
                     direct.err().unwrap_or("no proof")
                 });
         }
-        if (self
-            .facts
-            .iter()
-            .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
-            || (matches!(goal, Proposition::Falsehood) && self.facts.len() >= 6))
+        if (!self.branch || self.remaining_case_combinations > 0)
+            && (self
+                .facts
+                .iter()
+                .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
+                || (matches!(goal, Proposition::Falsehood)
+                    && self.active_cuts.is_empty()
+                    && self.facts.len() >= 6))
             && self.has_scalar_counterexample(goal)
         {
             return direct;

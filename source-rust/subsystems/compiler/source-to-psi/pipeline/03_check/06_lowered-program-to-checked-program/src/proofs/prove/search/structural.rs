@@ -340,7 +340,8 @@ impl<'a> Prover<'a> {
                     if self.steps_exhausted {
                         return Err(STEPS_EXHAUSTED);
                     }
-                    if self.assumptions.local.is_empty()
+                    if unproved.len() >= 2
+                        && self.assumptions.local.is_empty()
                         && self
                             .facts
                             .iter()
