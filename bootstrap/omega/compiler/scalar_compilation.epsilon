@@ -5021,7 +5021,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine ordinary_trait_root(index: i32, item: OmegaTraitSyntax) {
         transition self.is_subject_unit(self.parser.sources.unit_at(item.keyword.start)) {
-            1 -> checked_ordinary_trait(index, self.check_unit_trait(source, item))
+            1 -> checked_ordinary_trait(index, self.check_ordinary_trait(source, item))
             _ -> check_extra_roots(index + 1)
         }
     }
@@ -5368,7 +5368,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine unit_trait(unit: i32, index: i32) {
-        transition self.check_unit_trait(source, self.parser.ordinary_traits[index]) {
+        transition self.check_ordinary_trait(source, self.parser.ordinary_traits[index]) {
             1 -> unit_traits(unit, index + 1)
             _ -> return
         }
@@ -5533,7 +5533,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine satisfaction(index: i32, cursor: i32, end: i32) {
-        transition self.check_unit_satisfaction(source, self.parser.machine_items[index], cursor) {
+        transition self.check_ordinary_satisfaction(source, self.parser.machine_items[index], cursor) {
             1 -> machine_clauses(index, cursor + 1, end)
             _ -> return
         }

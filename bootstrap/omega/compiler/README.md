@@ -1495,8 +1495,14 @@ optional view. The clause ends before the next header clause or body.
 An ordinary `trait` retains each bodyless machine signature in
 its declaring trait's range. `ConsoleByteOperations` and
 `PosixConsoleRawOperations` in std use this form. The parser keeps ordinary
-traits in a separate table from boundary services. Executable construction
-reports incomplete coverage at an ordinary trait until its conformance is checked.
+traits in a separate table from boundary services. A concrete single-member
+trait can take shared and mutable references together with scalar arguments
+and return Unit or a scalar. The checker resolves the requirement in the
+declaring file before it compares each parameter, result and effect with the
+machine declaring `satisfies Trait::member`. The selected machine still owes
+its body checks. Static callback templates retain their narrower Unit contract
+over mutable arguments.
+[Ordinary signature cases](../../../tests/fixtures/bootstrap/compiler_cases/ordinary_signatures/cases.tsv)
 
 A boundary requirement can interleave `native callback name from Selected` with
 ordinary parameters. The parser records the native position and binder while

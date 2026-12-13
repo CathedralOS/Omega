@@ -1,0 +1,19 @@
+data Queue { count: u64; }
+data Batch { count: u64; }
+trait Executor {
+    machine execute(q: @mutable Queue, batch: @Queue) -> u64 terminates?;
+}
+machine run(q: @mutable Queue, batch: @Batch) -> u64
+    satisfies Executor::execute
+    terminates?
+{
+    q.count = batch.count;
+    batch.count
+}
+machine main() -> u8 terminates? {
+    mutable q: Queue;
+    mutable b: Batch;
+    b.count = 42;
+    let ran: u64 = run(@mutable q, @b);
+    transition (ran == 42) && (q.count == 42) { true -> 42, _ -> 7 }
+}

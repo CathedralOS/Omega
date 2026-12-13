@@ -1,0 +1,18 @@
+worker	exit	42
+scalars	exit	42
+boolean-result	exit	42
+narrower-ceiling	exit	42
+optional-termination	exit	42
+result-width	refuse	1	0	machine pick
+unit-result	refuse	1	0	machine pick
+missing-result	refuse	1	0	machine pick
+argument-width	refuse	1	0	code: u8
+mutable-required	refuse	1	0	batch: @Batch
+shared-required	refuse	1	0	q: @mutable
+different-record	refuse	1	0	batch: @Batch
+body-checked	refuse	1	0	true;
+wrong-member	refuse	1	0	other
+worker-result	refuse	1	0	machine run
+extra-effect	refuse	1	0	crashes? Trap
+imported	exit	42
+imported-mismatch	refuse	1	0	batch: @|data_types|::Batch

@@ -1,0 +1,4 @@
+use types.omg as model;
+public trait Executor {
+    machine execute(q: @mutable |model|::Queue, batch: @|model|::Queue) -> u64 terminates?;
+}
