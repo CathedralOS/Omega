@@ -1,0 +1,411 @@
+/*
+Mark IV Phase 0 — Executable Compiler Live Reproduction Suite
+
+Reproduces verified correctness, false-success, and stub defects in the live
+Omega-written compiler (`source/subsystems/compiler/`), pairing each defect
+observation with a positive control. Executes on both the Psi interpreter and
+native x86-64 via:
+
+    omega build --tests source/subsystems/compiler/mark4_phase0_repro/build.omg
+
+Every large arena is allocated strictly inside its own leaf test machine so
+stack frames stay bounded.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/admit.omg as adm;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel02;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
+use {compiler_psi_to_native}/pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc04;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+
+public trait Mark4Phase0ReproTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Mark4Phase0TestFn = machine() crashes? Trap;
+
+public machine with_phase0_runner<const Test: Mark4Phase0TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_simple_place(
+    ir: @mutable |psi|::TerminalMachine,
+    place_kind: u8,
+    type_id: u16,
+    elem_type: u16,
+    mutable_flag: u8,
+    check_slot: u64,
+    field_count: u64
+) -> u64 {
+    |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: place_kind,
+            mutable_flag: mutable_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: type_id,
+            elem_type: elem_type,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: check_slot,
+            field_count: field_count
+        },
+        0
+    )
+}
+
+machine emit_val_op(
+    ir: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    let next_inst: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 0
+    };
+    let value_id: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: type_id, def_inst: next_inst, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: opcode, type_id: type_id, dst: value_id, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0);
+    value_id
+}
+
+machine emit_void_op(
+    ir: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    destination: u64,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    |psi|::push_inst(ir, |psi|::Inst { op: opcode, type_id: type_id, dst: destination, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0)
+}
+
+// -----------------------------------------------------------------------------
+// REPRO-1: Backend validator false PASS (obj_verify.omg:1346-1359)
+// -----------------------------------------------------------------------------
+machine repro1_backend_validator_false_pass()
+    satisfies Mark4Phase0ReproTests::run
+    crashes? Trap
+{
+    let empty_image: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let pub_obj_err: u8 = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], |ov|::VAL_PUBLISHED_OBJECT);
+    // Positive control: PublishedObject rejects empty 0-byte image.
+    require_true(pub_obj_err != |cst|::CHK_OK);
+
+    // Defect 1A: InstallationAdmission | ProviderAdmission | ProviderCorrespondence
+    // fall through to `_ -> CHK_OK` on empty 0-byte input.
+    let silent_mask: u64 = |ov|::VAL_INSTALLATION_ADMISSION | |ov|::VAL_PROVIDER_ADMISSION | |ov|::VAL_PROVIDER_CORRESPONDENCE;
+    let silent_err: u8 = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @empty_image[0..0], silent_mask);
+    require_true(silent_err == |cst|::CHK_OK);
+
+    // Defect 1B: Raw minimal ELF64 container passes TargetOperationCorrespondence
+    // and FixedFrameCorrespondence without checking any correspondence tables.
+    mutable out_buf: |obuf|::OutputBuffer;
+    |obuf|::reset_output(@mutable out_buf);
+    out_buf.ok = true;
+    out_buf.bytes[0] = 195u8;
+    out_buf.len = 1;
+    out_buf.decl_emitted[1] = 1;
+    out_buf.decl_offsets[1] = 0;
+    mutable elf_img: |elf64|::Elf64Image;
+    let elf_emitted: bool = |elf64|::emit_elf64(@out_buf, 1, @mutable elf_img);
+    require_true(elf_emitted);
+    let elf_len: u64 = elf_img.len;
+    let corresp_err: u8 = match elf_len > 0 && elf_len <= elf_img.bytes.length {
+        true ->
+            |ov|::run_backend_validators(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elf_len],
+                |ov|::VAL_TARGET_OP_CORRESPONDENCE | |ov|::VAL_FIXED_FRAME_CORRESPONDENCE
+            ),
+        _ -> 255u8
+    };
+    require_true(corresp_err == |cst|::CHK_OK);
+}
+
+// -----------------------------------------------------------------------------
+// REPRO-2: Native stage-02 & stage-04 optimizers are no-ops reporting opt_applied=true
+// -----------------------------------------------------------------------------
+machine repro2_native_opt_noop_false_applied()
+    satisfies Mark4Phase0ReproTests::run
+    crashes? Trap
+{
+    let input_target_summary: |tp|::TargetOpSummary = |tp|::TargetOpSummary {
+        ok: true,
+        err_code: 0u8,
+        target_id: 1u8,
+        arch: |tp|::ARCH_X86_64,
+        decl_id: 1u32,
+        total_ops: 7u32,
+        call_ops: 0u32,
+        branch_ops: 1u32,
+        simd_ops: 0u32,
+        erased_ops: 0u32,
+        corresp_ok: true,
+        opt_applied: false
+    };
+    let disabled_target: |tp|::TargetOpSummary = |sel02|::optimize_target_operations(input_target_summary, true);
+    require_true(!disabled_target.opt_applied);
+
+    let enabled_target: |tp|::TargetOpSummary = |sel02|::optimize_target_operations(input_target_summary, false);
+    require_true(enabled_target.opt_applied);
+    require_true(enabled_target.total_ops == 7u32 && enabled_target.branch_ops == 1u32);
+
+    let input_machine_summary: |tp|::MachineBodySummary = |tp|::MachineBodySummary {
+        ok: true,
+        err_code: 0u8,
+        target_id: 1u8,
+        arch: |tp|::ARCH_X86_64,
+        decl_id: 1u32,
+        frame_bytes: 32u32,
+        callee_saved_count: 0u8,
+        is_leaf_frameless: false,
+        has_call: false,
+        fixed_frame_ok: true,
+        opt_applied: false
+    };
+    let disabled_machine: |tp|::MachineBodySummary = |alloc04|::optimize_machine_body(input_machine_summary, true);
+    require_true(!disabled_machine.opt_applied);
+
+    let enabled_machine: |tp|::MachineBodySummary = |alloc04|::optimize_machine_body(input_machine_summary, false);
+    require_true(enabled_machine.opt_applied);
+    require_true(enabled_machine.frame_bytes == 32u32);
+
+    // Contrast control: unreachable `optimize_target_ir` genuinely rewrites `x * 8 -> x << 3` and `x ^ x -> 0`.
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let param_place: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let param_val: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    let const_eight: u64 = emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8);
+    let mul_val: u64 = emit_val_op(@mutable ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, param_val, const_eight, 0);
+    let mul_inst_idx: u64 = ir.inst_count;
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, mul_val, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block {
+        first_inst: 1,
+        inst_count: ir.inst_count,
+        term_inst: ir.inst_count
+    };
+
+    let header: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir, @cs);
+    require_true(header.ok);
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    let opt_stats: |tp|::SelectOptStats = |sel02|::optimize_target_ir(header, @mutable ir, @ranges, @mutable ae, false);
+    require_true(opt_stats.aegraph_rewrites >= 1u32);
+    require_true(mul_inst_idx < |psi|::MAX_INSTS && ir.insts[mul_inst_idx].op == |psi|::OP_SHL);
+}
+
+// -----------------------------------------------------------------------------
+// REPRO-3: `psi_opt.omg` GVN leaves dangling `OP_FFMA.arg0` pointing at `OP_NOP`
+// -----------------------------------------------------------------------------
+machine repro3_psi_opt_gvn_ffma_dangling_arg()
+    satisfies Mark4Phase0ReproTests::run
+    crashes? Trap
+{
+    mutable ir: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let param_place: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let param_val: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    let first_sum: u64 = emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, param_val, param_val, 0);
+    let dup_sum: u64 = emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, param_val, param_val, 0);
+    let _control_sum: u64 = emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, dup_sum, first_sum, 0);
+    let ffma_result: u64 = emit_val_op(@mutable ir, |psi|::OP_FFMA, |psi|::TY_U64, dup_sum, first_sum, dup_sum);
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, ffma_result, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+
+    mutable stats: |popt|::PsiOptStats;
+    mutable alias_map: [u16; 1024];
+    |popt|::opt_pass_gvn_buf(@mutable ir, @mutable stats, @mutable alias_map[..]);
+
+    require_true(stats.gvn_eliminated >= 1u32);
+    require_true(ir.insts[3].op == |psi|::OP_NOP);
+    // Positive control: OP_ADD_WRAP.arg0 was rewritten to first_sum.
+    require_true(ir.insts[4].arg0 == first_sum);
+    // Defect: OP_FFMA.imm was rewritten, but OP_FFMA.arg0 remains dangling on dup_sum!
+    require_true(ir.insts[5].imm == first_sum);
+    require_true(ir.insts[5].arg0 == dup_sum);
+}
+
+// -----------------------------------------------------------------------------
+// REPRO-4: `psi_opt.omg` LICM shifts `insts[]` without shifting `ir.field_borrows[]`
+// -----------------------------------------------------------------------------
+machine repro4_psi_opt_licm_field_borrows_desync()
+    satisfies Mark4Phase0ReproTests::run
+    crashes? Trap
+{
+    mutable ir: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let param_place: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let cond_place: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_BOOL, |psi|::TY_NONE, 0u8, 2, 1);
+
+    // Block 1 (preheader): insts 1..=3
+    let param_val: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    let cond_val: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_BOOL, cond_place, 0, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    // Block 2 (loop header): inst 4 is OP_BORROW, inst 5 is hoistable OP_ADD_WRAP, inst 6 is branch
+    let _borrow_val: u64 = emit_val_op(@mutable ir, |psi|::OP_BORROW, |psi|::TY_U64, param_place, 0, 0);
+    let hoisted_val: u64 = emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, param_val, param_val, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, cond_val, 2, 3);
+    // Block 3 (exit): inst 7
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, hoisted_val, 0, 0);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 3, term_inst: 6 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+
+    // Attach FieldBorrow metadata to inst 4 (`OP_BORROW`), restored at inst 7.
+    ir.field_borrows[4] = |psi|::FieldBorrow {
+        carrier: |psi|::TY_U64,
+        view_place: 1u16,
+        domains: 7u64,
+        restored_at: 7u16
+    };
+
+    mutable stats: |popt|::PsiOptStats;
+    mutable inv_flags: [u8; 1024];
+    |popt|::opt_pass_licm_buf(@mutable ir, @mutable stats, @mutable inv_flags[..]);
+
+    require_true(stats.licm_hoisted >= 1u32);
+    // Hoisting inst 5 to dst 3 shifts inst 3 (OP_JUMP)->4 and inst 4 (OP_BORROW)->5.
+    require_true(ir.insts[4].op == |psi|::OP_JUMP);
+    require_true(ir.insts[5].op == |psi|::OP_BORROW);
+    // Defect: `field_borrows` was NOT shifted alongside `insts[]`!
+    // Metadata stays stranded on OP_JUMP at slot 4 while OP_BORROW at slot 5 has 0!
+    require_true(ir.field_borrows[5].domains == 0u64);
+    require_true(ir.field_borrows[4].domains == 7u64);
+    require_true(ir.field_borrows[4].restored_at == 7u16);
+}
+
+// -----------------------------------------------------------------------------
+// REPRO-5: `check.omg` trusts unauthenticated `OP_ASSUME` (IV-B / X)
+// -----------------------------------------------------------------------------
+machine repro5_check_forged_assume_silent_accept()
+    satisfies Mark4Phase0ReproTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+
+    let arr_place: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U64, 0u8, 1, 4);
+    let idx_place: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let idx_val: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, idx_place, 0, 0);
+    let elem_val: u64 = emit_val_op(@mutable ir, |psi|::OP_INDEX_READ, |psi|::TY_U64, arr_place, idx_val, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, elem_val, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+
+    // Positive control: unconstrained index MUST fail check_machine.
+    let unguarded_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    require_true(!unguarded_ok);
+
+    // Defect: forged OP_ASSUME (idx < 4) with zero machine requires makes check_machine accept!
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let arr_place2: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U64, 0u8, 1, 4);
+    let idx_place2: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let idx_val2: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, idx_place2, 0, 0);
+    let bound_val: u64 = emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp_val: u64 = emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, idx_val2, bound_val, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, cmp_val, 0, 0);
+    let elem_val2: u64 = emit_val_op(@mutable ir, |psi|::OP_INDEX_READ, |psi|::TY_U64, arr_place2, idx_val2, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, elem_val2, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+
+    let forged_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    require_true(forged_ok);
+}
+
+// -----------------------------------------------------------------------------
+// REPRO-6: `StreamDeclIndex` silently drops `DECL_DATA` invariants (`program.omg:2753`)
+// -----------------------------------------------------------------------------
+machine repro6_stream_decl_index_drops_data_contracts()
+    satisfies Mark4Phase0ReproTests::run
+    crashes? Trap
+{
+    let source_bytes: [u8; 40] = "NonZero                                 ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[0] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 8, len: 5 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_DATA;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 7;
+    prog.decls[1].first_contract = 0;
+    prog.decls[1].contract_count = 1;
+    prog.decls[1].byte_size = 8;
+    prog.decls[1].align = 8;
+    prog.decl_count = 1;
+
+    |arena|::stream_decl_record_batch(@source_bytes[..], @prog, 1u16, 101u32, true, @mutable sidx);
+    let name_hash: u64 = |arena|::fnv1a_span(@source_bytes[..], 0, 7);
+    let slot: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 101u32, name_hash, |ptab|::DECL_DATA, true);
+    let dropped_contracts: bool = match slot > 0 && slot < |ptab|::MAX_STREAM_DECLS {
+        true -> sidx.entries[slot].contract_count == 0u16 && sidx.contract_count == 0,
+        _ -> false
+    };
+    // Defect: `record_contracts` skips `d.kind != DECL_MACHINE` (`program.omg:2753`),
+    // so `DECL_DATA` invariants are silently zeroed on `StreamDeclSummary`!
+    require_true(dropped_contracts);
+}

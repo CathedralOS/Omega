@@ -1,0 +1,16 @@
+use {omega}/build/dependency.omg;
+use phase0_repro_test.omg as phase0_repro;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "mark4_phase0_repro" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/settings" }));
+    _ = builder.tests.group::<|phase0_repro|::Mark4Phase0ReproTests::run, |phase0_repro|::with_phase0_runner>();
+}
