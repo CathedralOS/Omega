@@ -557,3 +557,189 @@ public machine digest(sha256: @mutable Sha256) {
     machine refused(sha256: @mutable Sha256) {
     }
 }
+
+// Digest an arbitrary byte slice directly into `out32` without staging through
+// the 8,192-byte `msg` buffer. Rejects slices whose bit length would overflow
+// `u64` (`data.length > 2305843009213693951`), setting `bad` and clearing `out32`.
+public machine digest_slice(
+    sha256: @mutable Sha256,
+    data: @[u8]
+) {
+    sha256.bad = false;
+    transition data.length <= 2305843009213693951u64 {
+        false -> clear_refused(sha256, 0u64),
+        _ -> {
+            reset(sha256);
+            let tail_start: u64 = stream_blocks(sha256, data, 0u64);
+            let tail_n: u64 = data.length - tail_start;
+            zero_tail(sha256, 0u64);
+            copy_tail(sha256, data, tail_start, 0u64, tail_n);
+            sha256.tail[tail_n] = 128u8;
+            let bit_len: u64 = data.length * 8u64;
+            let len_off: u64 = match tail_n < 56u64 {
+                true -> 56u64,
+                _ -> 120u64
+            };
+            write_len_be(sha256, len_off, bit_len, 0u64);
+            stage_tail_half(sha256, 0u64, 0u64);
+            compress(sha256);
+            match tail_n >= 56u64 {
+                true -> {
+                    stage_tail_half(sha256, 64u64, 0u64);
+                    compress(sha256);
+                },
+                _ -> {}
+            };
+            transition sha256.bad {
+                true -> clear_refused(sha256, 0u64),
+                _ -> write_digest(sha256, 0u64)
+            }
+        }
+    }
+
+    machine stream_blocks(
+        sha256: @mutable Sha256,
+        data: @[u8],
+        pos: u64
+    ) -> u64
+        requires data.length <= 2305843009213693951u64 && pos <= data.length
+        ensures result <= data.length && data.length - result < 64u64
+        terminates by data.length - pos
+    {
+        transition data.length - pos >= 64u64 {
+            true -> {
+                stage_slice_block(sha256, data, pos, 0u64);
+                compress(sha256);
+                stream_blocks(sha256, data, pos + 64u64)
+            },
+            _ -> pos
+        }
+    }
+
+    machine stage_slice_block(
+        sha256: @mutable Sha256,
+        data: @[u8],
+        base: u64,
+        i: u64
+    )
+        requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 && i <= 64u64
+        terminates by 64u64 - i
+    {
+        transition i < 64u64 {
+            true -> {
+                sha256.block[i] = data[base + i];
+                stage_slice_block(sha256, data, base, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_tail(
+        sha256: @mutable Sha256,
+        data: @[u8],
+        base: u64,
+        i: u64,
+        tail_n: u64
+    )
+        requires data.length <= 2305843009213693951u64 && base <= data.length && tail_n == data.length - base && tail_n < 64u64 && i <= tail_n
+        terminates by tail_n - i
+    {
+        transition i < tail_n {
+            true -> {
+                sha256.tail[i] = data[base + i];
+                copy_tail(sha256, data, base, i + 1u64, tail_n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine zero_tail(
+        sha256: @mutable Sha256,
+        i: u64
+    )
+        requires i <= 128u64
+        terminates by 128u64 - i
+    {
+        transition i < 128u64 {
+            true -> {
+                sha256.tail[i] = 0u8;
+                zero_tail(sha256, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine write_len_be(
+        sha256: @mutable Sha256,
+        len_off: u64,
+        bit_len: u64,
+        i: u64
+    )
+        requires len_off <= 120u64 && i <= 8u64
+        terminates by 8u64 - i
+    {
+        transition i < 8u64 {
+            true -> {
+                let shift: u64 = (7u64 - i) * 8u64;
+                sha256.tail[len_off + i] = |convert|::narrow_u64_to_u8_wrapping(bit_len >> shift);
+                write_len_be(sha256, len_off, bit_len, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine stage_tail_half(
+        sha256: @mutable Sha256,
+        offset: u64,
+        i: u64
+    )
+        requires offset <= 64u64 && i <= 64u64
+        terminates by 64u64 - i
+    {
+        transition i < 64u64 {
+            true -> {
+                sha256.block[i] = sha256.tail[offset + i];
+                stage_tail_half(sha256, offset, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine write_digest(
+        sha256: @mutable Sha256,
+        i: u64
+    )
+        requires i <= 8u64
+        terminates by 8u64 - i
+    {
+        transition i < 8u64 {
+            true -> {
+                let word: u32 in |numeric_policy|::Wrapping = sha256.h[i];
+                let o: u64 = i * 4u64;
+                sha256.out32[o] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as - |numeric_policy|::Wrapping);
+                sha256.out32[o + 1u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as - |numeric_policy|::Wrapping);
+                sha256.out32[o + 2u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as - |numeric_policy|::Wrapping);
+                sha256.out32[o + 3u64] = |convert|::narrow_u32_to_u8_wrapping(word as - |numeric_policy|::Wrapping);
+                write_digest(sha256, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine clear_refused(
+        sha256: @mutable Sha256,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        sha256.bad = true;
+        transition i < 32u64 {
+            true -> {
+                sha256.out32[i] = 0u8;
+                clear_refused(sha256, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

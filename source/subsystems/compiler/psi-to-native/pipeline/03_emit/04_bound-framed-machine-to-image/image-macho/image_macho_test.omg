@@ -54,6 +54,8 @@ public data MachoTestBufs {
     label_buf: [u8; 80];
     label_buf2: [u8; 80];
     install_buf: [u8; 96];
+    arm64_code: [u8; 16385];
+    arm64_out: [u8; 65536];
 }
 
 public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap;
@@ -72,8 +74,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -148,8 +149,7 @@ machine copy_slice(
                 dst[dst_pos] = src[i];
                 loop (src, dst, dst_pos + 1u64, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1122,6 +1122,257 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
         },
         false -> {
             crash Trap;
+        }
+    }
+}
+
+public machine test_arm64_16k_code_signature_and_emission(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    zero_slice(@mutable bufs.arm64_code[..], 0u64);
+
+    // 1. Exact FIPS 180-4 SHA-256 of 16,384 zero bytes and 16,385 bytes (16,384 zeros + 0xab).
+    let expected_16k_zero: [u8; 32] = [
+        79u8,
+        231u8,
+        181u8,
+        154u8,
+        246u8,
+        222u8,
+        59u8,
+        102u8,
+        91u8,
+        103u8,
+        120u8,
+        140u8,
+        194u8,
+        249u8,
+        152u8,
+        146u8,
+        171u8,
+        130u8,
+        126u8,
+        250u8,
+        227u8,
+        164u8,
+        103u8,
+        52u8,
+        43u8,
+        59u8,
+        180u8,
+        227u8,
+        188u8,
+        142u8,
+        91u8,
+        254u8
+    ];
+    let expected_16k_plus1: [u8; 32] = [
+        104u8,
+        132u8,
+        193u8,
+        214u8,
+        48u8,
+        7u8,
+        73u8,
+        53u8,
+        249u8,
+        217u8,
+        152u8,
+        140u8,
+        202u8,
+        57u8,
+        135u8,
+        156u8,
+        121u8,
+        165u8,
+        77u8,
+        79u8,
+        183u8,
+        75u8,
+        71u8,
+        245u8,
+        81u8,
+        84u8,
+        5u8,
+        69u8,
+        152u8,
+        34u8,
+        194u8,
+        50u8
+    ];
+
+    let dig_16k: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[0..16384]);
+    assert_true(!bufs.sha_state.bad && bytes_eq(@dig_16k[..], @expected_16k_zero[..]));
+
+    bufs.arm64_code[16384] = 0xabu8;
+    let dig_16k_plus1: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[0..16385]);
+    assert_true(!bufs.sha_state.bad && bytes_eq(@dig_16k_plus1[..], @expected_16k_plus1[..]));
+
+    // 2. Ad-hoc ARM64 (16 KiB pages) code signature for 1 page (16,384B) and 2 pages (16,385B).
+    let ident: @[u8] = "omega-arm64-app";
+    let layout1: |cs|::CodeSignatureLayout = |cs|::code_signature_layout(16384u64, ident.length, |misa|::MACHO_ISA_AARCH64);
+    assert_true(layout1.page_size == 16384u64 && layout1.page_count == 1u64);
+    let written1: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.arm64_code[0..16384],
+        16384u64,
+        ident,
+        |misa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable bufs.sig_blob[..]
+    );
+    assert_true(written1 == layout1.blob_length && written1 > 0u64 && written1 <= 512u64);
+    // CodeDirectory pageSize power byte at SuperBlob(36) + 39 must be 14 (2^14 = 16384).
+    assert_true(bufs.sig_blob[75u64] == 14u8);
+    // Page 0 hash slot must match exact 16 KiB zero-page SHA-256.
+    let ho: u64 = layout1.hash_offset;
+    match ho <= 440u64 {
+        true -> {
+            let h0_abs: u64 = |cs|::SUPER_BLOB_HEADER_SIZE + ho;
+            let h0_end: u64 = h0_abs + 32u64;
+            assert_true(bytes_eq(@bufs.sig_blob[h0_abs..h0_end], @expected_16k_zero[..]));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let layout2: |cs|::CodeSignatureLayout = |cs|::code_signature_layout(16385u64, ident.length, |misa|::MACHO_ISA_AARCH64);
+    assert_true(layout2.page_count == 2u64 && layout2.blob_length > layout1.blob_length && layout2.blob_length <= 512u64);
+    let written2: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.arm64_code[0..16385],
+        16384u64,
+        ident,
+        |misa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable bufs.sig_blob[..]
+    );
+    assert_true(written2 == layout2.blob_length);
+
+    // Negative twin: 1-byte-too-short output buffer fails closed with 0.
+    let short_len: u64 = layout2.blob_length - 1u64;
+    let failed_short: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.arm64_code[0..16385],
+        16384u64,
+        ident,
+        |misa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable bufs.sig_blob[0..short_len]
+    );
+    assert_true(failed_short == 0u64);
+
+    // 3. End-to-end signed ARM64 Mach-O executable emission + loader mapping & identifier round-trip.
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
+    copy_slice("_entry", @mutable bufs.export_pool[..], 32u64);
+    let libsys_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    bufs.dylib_roster[0] = libsys_span;
+    // ARM64 `ret` = 0xd65f03c0 little-endian: c0 03 5f d6
+    bufs.thunk_text[0] = 0xc0u8;
+    bufs.thunk_text[1] = 0x03u8;
+    bufs.thunk_text[2] = 0x5fu8;
+    bufs.thunk_text[3] = 0xd6u8;
+
+    let exe_a64: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        0u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..0],
+        @bufs.strtab_buf[0..0],
+        0u64,
+        ident,
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(exe_a64.status == |memit|::EMIT_OK && exe_a64.bytes_written > 0u64 && exe_a64.bytes_written <= 65536u64);
+    assert_true(read_le_u32_test(@bufs.arm64_out[..], 4u64) == 0x0100000cu32); // CPU_TYPE_ARM64
+    let map_layout: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        text_address: exe_a64.plan.text_address,
+        data_address: exe_a64.plan.data_address,
+        bss_address: exe_a64.plan.bss_address
+    };
+    assert_true(|mmap|::validate_macho_executable_mapping(
+        @bufs.arm64_out[0..exe_a64.bytes_written],
+        map_layout,
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        |misa|::MACHO_ISA_AARCH64
+    ) == |mmap|::MAP_OK);
+    let exe_id: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.arm64_out[0..exe_a64.bytes_written]);
+    assert_true(exe_id.found && exe_id.len == ident.length && exe_id.len <= exe_a64.bytes_written && exe_id.start <= exe_a64.bytes_written - exe_id.len);
+    let exe_id_end: u64 = exe_id.start + exe_id.len;
+    assert_true(bytes_eq(@bufs.arm64_out[exe_id.start..exe_id_end], ident));
+
+    // 4. End-to-end signed ARM64 MH_DYLIB emission + export trie + identifier round-trip.
+    bufs.export_entries[0] = |mexp|::ExportEntry { name_start: 32u64, name_len: 6u64, address: 0x300u64 };
+    let enc_a64: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.export_pool[..],
+        @bufs.export_entries[0..1],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(enc_a64.status == |mexp|::EXPORT_OK && enc_a64.bytes_written >= 1u64 && enc_a64.bytes_written <= 512u64);
+    let dylib_ident: @[u8] = "omega-arm64-dylib";
+    let install_name: @[u8] = "@rpath/libomega_arm64.dylib";
+    let dylib_a64: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        install_name,
+        @bufs.trie_buf[0..enc_a64.bytes_written],
+        dylib_ident,
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(dylib_a64.status == |memit|::EMIT_OK && dylib_a64.bytes_written > 0u64 && dylib_a64.bytes_written <= 65536u64);
+    assert_true(read_le_u32_test(@bufs.arm64_out[..], 4u64) == 0x0100000cu32);
+    assert_true(read_le_u32_test(@bufs.arm64_out[..], 12u64) == |mlc|::MH_DYLIB);
+    let dy_interval: |msc|::ExportIntervalResult = |msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[0..dylib_a64.bytes_written],
+        @mutable bufs.val_scratch
+    );
+    assert_true(dy_interval.status == |msc|::SC_OK && dy_interval.terminal_count == 1u64);
+    let dy_id: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.arm64_out[0..dylib_a64.bytes_written]);
+    assert_true(dy_id.found && dy_id.len == dylib_ident.length && dy_id.len <= dylib_a64.bytes_written && dy_id.start <= dylib_a64.bytes_written - dy_id.len);
+    let dy_id_end: u64 = dy_id.start + dy_id.len;
+    assert_true(bytes_eq(@bufs.arm64_out[dy_id.start..dy_id_end], dylib_ident));
+
+    machine zero_slice(
+        dst: @mutable [u8],
+        i: u64
+    )
+        requires i <= dst.length
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = 0u8;
+                zero_slice(dst, i + 1u64)
+            },
+            _ -> {}
         }
     }
 }

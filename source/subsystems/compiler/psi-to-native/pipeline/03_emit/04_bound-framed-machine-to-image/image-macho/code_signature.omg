@@ -3,7 +3,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/code_signature.rs` 1:1.
 
 use {omega}/language/core/cryptography/sha256.omg as sha;
-use {omega}/language/core/numeric/numeric_policy.omg as np;
 use {wire}/codec_bytes.omg as cb;
 use isa.omg as misa;
 
@@ -219,8 +218,7 @@ machine copy_into(
                 dst[dst_pos] = src[i];
                 loop (src, dst, dst_pos + 1u64, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -249,10 +247,17 @@ machine zero_fill(
                 dst[i] = 0u8;
                 loop (dst, i + 1u64, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
+}
+
+public machine sha256_bytes(
+    sha_state: @mutable |sha|::Sha256,
+    data: @[u8]
+) -> [u8; 32] {
+    |sha|::digest_slice(sha_state, data);
+    sha_state.out32
 }
 
 public machine sha256_small_bytes(
@@ -261,33 +266,12 @@ public machine sha256_small_bytes(
 ) -> [u8; 32]
     requires data.length <= 8192u64
 {
-    copy_msg(data, sha_state, 0u64);
-    sha_state.msg_n = data.length as + |np|::Wrapping;
-    |sha|::digest(sha_state);
-    sha_state.out32
-
-    machine copy_msg(
-        src: @[u8],
-        st: @mutable |sha|::Sha256,
-        i: u64
-    )
-        requires src.length <= 8192u64 && i <= src.length
-        terminates by src.length - i
-    {
-        transition i < src.length {
-            true -> {
-                st.msg[i] = src[i];
-                copy_msg(src, st, i + 1u64)
-            },
-            _ -> {
-            }
-        }
-    }
+    sha256_bytes(sha_state, data)
 }
 
 // Emits an ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob for x86_64
-// (4 KiB pages) using core SHA-256 into `out[..blob_length]`.
-// Returns `blob_length` on success, or `0` if `out` is too small or page_size > 8192.
+// (4 KiB pages) and ARM64 (16 KiB pages) using core SHA-256 into `out[..blob_length]`.
+// Returns `blob_length` on success, or `0` if `out` is too small or page_size > 16384.
 public machine write_ad_hoc_code_signature(
     sha_state: @mutable |sha|::Sha256,
     code_bytes: @[u8],
@@ -302,7 +286,7 @@ public machine write_ad_hoc_code_signature(
 {
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
     match layout.blob_length <= out.length && layout.blob_length >= 256u64 && layout.blob_length <= 67108864u64 && layout.page_size >= 4096u64
-            && layout.page_size <= 8192u64 && layout.page_count <= 65536u64 && layout.super_blob_length <= layout.blob_length && layout.code_directory_offset == SUPER_BLOB_HEADER_SIZE
+            && layout.page_size <= 16384u64 && layout.page_count <= 65536u64 && layout.super_blob_length <= layout.blob_length && layout.code_directory_offset == SUPER_BLOB_HEADER_SIZE
             && layout.identifier_offset == CODE_DIRECTORY_HEADER_SIZE && layout.special_hash_offset <= layout.hash_offset && layout.hash_offset <= layout.code_directory_length
             && layout.code_directory_length <= layout.requirements_offset && layout.requirements_offset <= layout.blob_length - 20u64 && layout.entitlements_offset == layout.requirements_offset + REQUIREMENTS_BLOB_LEN
             && 124u64 + identifier.length + 1u64 <= layout.blob_length {
@@ -387,7 +371,7 @@ public machine write_ad_hoc_code_signature(
         pos: u64
     ) -> u64
         requires page_size >= 1u64
-            && page_size <= 8192u64
+            && page_size <= 16384u64
             && page_count <= 65536u64
             && page_idx <= page_count
             && code.length <= MAX_CODE_LIMIT
@@ -407,7 +391,7 @@ public machine write_ad_hoc_code_signature(
                             false -> page_size
                         };
                         let end: u64 = start + chunk;
-                        let dig: [u8; 32] = sha256_small_bytes(sha_state, @code[start..end]);
+                        let dig: [u8; 32] = sha256_bytes(sha_state, @code[start..end]);
                         let next_pos: u64 = copy_into(@dig[..], out, pos);
                         write_page_hashes(sha_state, code, page_size, page_count, page_idx + 1u64, out, next_pos)
                     }
