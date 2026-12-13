@@ -1,0 +1,5 @@
+machine first() -> bool { second() }
+
+machine second() -> bool { true }
+
+machine main() -> u8 { transition first() { true -> 42, _ -> 0 } }

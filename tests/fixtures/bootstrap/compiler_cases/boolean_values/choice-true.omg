@@ -1,0 +1,1 @@
+machine main() -> u8 { let flag: bool = match false { true -> 1, _ -> false }; 42 }

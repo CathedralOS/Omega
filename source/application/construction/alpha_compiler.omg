@@ -882,6 +882,12 @@ machine expr_var_access(
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
     |acor|::check_record_read(st, vi);
     set_operand(st, dtype, exclusive);
+    match kind == |acor|::BYTE_SLOT {
+        true -> {
+            st.last_expr_kind = |acor|::EXPR_INTEGER;
+        },
+        _ -> {}
+    };
     match kind == |acor|::BOOL_SLOT || kind == |acor|::NONBYTE_SLOT {
         true -> {
             let expression_kind: u64 = match kind == |acor|::BOOL_SLOT {
@@ -1671,8 +1677,8 @@ machine compile_blk_pop(
     let count: u64 = st.v_count;
     match (k == LET_TRUE || k == LET_FALSE || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS {
         true -> {
-            let byte: bool = st.v_kind[count - 1] == |acor|::BYTE_SLOT;
-            check_byte_value(st, byte);
+            let slot: u64 = st.v_kind[count - 1];
+            check_scalar_value(st, slot);
         },
         _ -> {}
     };
@@ -1848,7 +1854,7 @@ machine check_initializer(
     kind: u64,
     record: u64
 ) {
-    check_byte_value(compiler, kind == |acor|::BYTE_SLOT);
+    check_scalar_value(compiler, kind);
     let allowed: bool = !exclusive || operand_exclusive(compiler);
     transition {
         kind == 2 -> |acor|::set_err(compiler, |acor|::ERR_UNSUPPORTED),
@@ -2038,17 +2044,25 @@ machine incompatible_byte(
     kind == |acor|::EXPR_BOOL || kind == |acor|::EXPR_NONBYTE || |acor|::outside_byte(kind)
 }
 
-machine check_byte_value(
+// A call may precede its signature. Other known operands can be
+// checked immediately. Zero still denotes an unclassified expression.
+machine check_scalar_value(
     st: @mutable |acor|::CompilerState,
-    expected: bool
+    slot: u64
 ) {
+    let kind: u64 = st.last_expr_kind;
     transition {
-        !expected -> {},
-        incompatible_byte(st.last_expr_kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        st.last_expr_kind == |acor|::EXPR_CALL -> {
+        slot != |acor|::BYTE_SLOT && slot != |acor|::BOOL_SLOT -> {},
+        kind == |acor|::EXPR_CALL -> {
             let callee: u64 = st.last_callee;
-            |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT);
+            let required: u8 = match slot == |acor|::BOOL_SLOT {
+                true -> |acor|::BOOL_RESULT,
+                _ -> |acor|::BYTE_RESULT
+            };
+            |acor|::constrain_result(st, callee, required);
         },
+        slot == |acor|::BYTE_SLOT && incompatible_byte(kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        slot == |acor|::BOOL_SLOT && kind != 0 && kind != |acor|::EXPR_BOOL -> |acor|::set_err(st, |acor|::ERR_TYPING),
         _ -> {}
     }
 }
@@ -2056,8 +2070,8 @@ machine check_byte_value(
 machine emit_machine_return(
     st: @mutable |acor|::CompilerState
 ) {
-    let byte: bool = st.cur_ret_u8 == 1;
-    check_byte_value(st, byte);
+    let slot: u64 = st.cur_result_slot;
+    check_scalar_value(st, slot);
     match st.cur_has_ret == 0 {
         true -> {
             |acor|::emit_imm(st, 0, 0);
@@ -2761,7 +2775,7 @@ machine add_integer_const(
         },
         range == |acor|::EXPR_LARGE_INTEGER -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_LARGE_INTEGER as u8),
         !byte -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_NONBYTE as u8),
-        magnitude == 0 -> |acor|::add_const(st, s, l, 0, 0),
+        magnitude == 0 -> |acor|::add_const(st, s, l, 0, |acor|::EXPR_INTEGER as u8),
         _ -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_POSITIVE_BYTE as u8)
     }
 }
@@ -2845,7 +2859,7 @@ machine parse_signature(
     index: u64
 ) -> u64 {
     st.cur_has_ret = 0;
-    st.cur_ret_u8 = 0;
+    st.cur_result_slot = 0;
     |acor|::expect(st, |acor|::TK_LPAREN);
     let nparams: u64 = parse_params(st, 0, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_RPAREN);
@@ -2854,11 +2868,9 @@ machine parse_signature(
             |acor|::next_tok(st);
             st.cur_has_ret = 1;
             let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
+            st.cur_result_slot = kind;
             match kind == |acor|::BYTE_SLOT {
-                true -> {
-                    st.cur_ret_u8 = 1;
-                    |acor|::constrain_result(st, index, |acor|::BYTE_RESULT);
-                },
+                true -> |acor|::constrain_result(st, index, |acor|::BYTE_RESULT),
                 _ -> {
                     let result: u8 = match kind == |acor|::BOOL_SLOT {
                         true -> |acor|::BOOL_RESULT,

@@ -1,0 +1,1 @@
+machine main() -> u8 { let flag: bool = 4294967296; 42 }
