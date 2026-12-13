@@ -2255,7 +2255,7 @@ public machine check_op_conformance_chain(
                     let ok: bool = match rc.kind == |arena|::CONTRACT_ENSURES {
                         true ->
                             impl_has_ensures_for(src, prog, rc, ifc, icc, 0, req_did, impl_did, trait_did, t_args_s, t_args_l) || (trait_did < |arena|::MAX_DECLS
-                                && |icon|::boundary_ensures_discharged(src, prog, rc, ifc, icc, req_did, trait_did)),
+                                && |icon|::allows_omitted_ensures(src, prog, rc, ifc, icc, req_did, trait_did, impl_did)),
                         _ -> true
                     };
                     transition ok {

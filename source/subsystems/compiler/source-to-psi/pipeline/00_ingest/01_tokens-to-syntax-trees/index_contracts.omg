@@ -622,20 +622,25 @@ public machine type_spans_match_subst_ex(
 // admission and does not need to be restated by the provider implementation. Any non-authorized
 // conjunct (for example `Granted` in `result in Granted & Vacant` on `VacantContentTransfer::transfer`)
 // remains mandatory and must appear in the implementation's `ensures`.
-public machine boundary_ensures_discharged(
+public machine allows_omitted_ensures(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     rc: |ptab|::ContractSpan,
     ifc: u64,
     icc: u64,
     req_did: u64,
-    trait_did: u64
+    trait_did: u64,
+    impl_did: u64
 ) -> bool
-    requires req_did < |arena|::MAX_DECLS, trait_did < |arena|::MAX_DECLS
+    requires req_did < |arena|::MAX_DECLS, trait_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS
 {
-    let is_bnd: bool = prog.decls[trait_did].kind == |arena|::DECL_BOUNDARY;
-    transition is_bnd && rc.len > 0 && rc.start <= src.length && rc.len <= src.length - rc.start {
-        true -> check_res_in(src, prog, rc.start, rc.start + rc.len, ifc, icc, req_did),
+    transition {
+        rc.len == 0 || rc.start > src.length || rc.len > src.length - rc.start -> false,
+        prog.decls[trait_did].kind == |arena|::DECL_BOUNDARY -> check_res_in(src, prog, rc.start, rc.start + rc.len, ifc, icc, req_did),
+        // An ordinary inline body proves the inherited logical clause in
+        // lowering. Issuance and residual membership still need evidence.
+        req_did > 0 && |arena|::inline_requirement(prog, impl_did) == req_did && |arena|::count_decl_contracts(prog, prog.decls[impl_did], |arena|::CONTRACT_ENSURES) == 0 ->
+            strip_result_in(src, rc.start, rc.start + rc.len) == 0,
         _ -> false
     }
 
