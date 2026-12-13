@@ -48,14 +48,34 @@ machine test_arrival_memberships_binary_search_and_cast()
     let dup_cat: |am|::ChangeCatalog = |am|::ChangeCatalog { len: 2u64, rows: [r0, r0, pad, pad, pad, pad, pad, pad] };
 
     let empty_cat: |am|::ChangeCatalog = |am|::ChangeCatalog { len: 0u64, rows: [pad, pad, pad, pad, pad, pad, pad, pad] };
-    let empty_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(empty_cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let before_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 1u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let first_hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64);
-    let miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 3u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let after_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 2u64, 0u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let bad_path: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 5u64, 1u64, 11u64, 1u64, 21u64, 3u64, 12u64);
-    let dup_err: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(dup_cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let empty_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@empty_cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let before_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@cat, 1u64, 1u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let first_hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@cat, 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64);
+    let miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@cat, 1u64, 3u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let after_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@cat, 2u64, 0u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let bad_path: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@cat, 1u64, 5u64, 1u64, 11u64, 1u64, 21u64, 3u64, 12u64);
+    let dup_err: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@dup_cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let middle: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+        machine_id: 1u64,
+        edge_id: 5u64,
+        arg_ordinal: 0u64,
+        source_place: 12u64,
+        dest_place: 22u64
+    };
+    let three: |am|::ChangeCatalog = |am|::ChangeCatalog { len: 3u64, rows: [r0, middle, r1, r1, pad, pad, pad, pad] };
+    let dup_middle: |am|::ChangeCatalog = |am|::ChangeCatalog {
+        len: 4u64,
+        rows: [r0, middle, middle, r1, pad, pad, pad, pad]
+    };
+    let dup_last: |am|::ChangeCatalog = |am|::ChangeCatalog { len: 4u64, rows: [r0, middle, r1, r1, pad, pad, pad, pad] };
+    let matched: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(@three, 1u64, 5u64, 0u64, 12u64, 0u64, 22u64, 7u64, 1u64);
+    assert_true(matched.ok && matched.cast_applied && matched.membership_mask == 1u64);
+    assert_true(|am|::present_arrival_memberships(@three, 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
+    assert_true(!|am|::present_arrival_memberships(@dup_middle, 1u64, 5u64, 0u64, 12u64, 0u64, 22u64, 3u64, 12u64).ok);
+    assert_true(!|am|::present_arrival_memberships(@dup_last, 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
+    assert_true(!|am|::present_arrival_memberships(@three, 1u64, 5u64, 0u64, 11u64, 0u64, 22u64, 3u64, 12u64).ok);
+    assert_true(!|am|::present_arrival_memberships(@three, 1u64, 5u64, 0u64, 12u64, 0u64, 21u64, 3u64, 12u64).ok);
 
     assert_true(empty_miss.ok && !empty_miss.cast_applied && before_miss.ok && !before_miss.cast_applied && first_hit.ok && first_hit.cast_applied
         && hit.ok && hit.cast_applied && hit.membership_mask == 12u64 && miss.ok && !miss.cast_applied && miss.membership_mask == 3u64 && after_miss.ok

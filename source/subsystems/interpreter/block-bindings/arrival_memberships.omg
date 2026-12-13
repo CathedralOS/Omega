@@ -30,30 +30,20 @@ public data ArrivalMembershipResult [copy] {
 }
 
 machine key_less(
-    row: QualificationChangeRow,
+    row: @QualificationChangeRow,
     machine_id: u64,
     edge_id: u64,
     arg_ordinal: u64
 ) -> bool {
-    transition (row.machine_id != machine_id) {
-        true -> {
-            row.machine_id < machine_id
-        },
-        false -> {
-            transition (row.edge_id != edge_id) {
-                true -> {
-                    row.edge_id < edge_id
-                },
-                false -> {
-                    row.arg_ordinal < arg_ordinal
-                }
-            }
-        }
+    transition {
+        row.machine_id != machine_id -> row.machine_id < machine_id,
+        row.edge_id != edge_id -> row.edge_id < edge_id,
+        _ -> row.arg_ordinal < arg_ordinal
     }
 }
 
 machine key_eq(
-    row: QualificationChangeRow,
+    row: @QualificationChangeRow,
     machine_id: u64,
     edge_id: u64,
     arg_ordinal: u64
@@ -62,54 +52,55 @@ machine key_eq(
 }
 
 machine partition_point_changes(
-    catalog: ChangeCatalog,
+    rows: @[QualificationChangeRow],
     machine_id: u64,
     edge_id: u64,
     arg_ordinal: u64,
-    lo: u64,
-    span: u64
+    start: u64,
+    end: u64
 ) -> u64
-    requires catalog.len <= 8u64
-    requires lo <= catalog.len
-    requires span <= catalog.len - lo
-    terminates by span
+    requires start <= end && end <= rows.length
+    terminates by end - start
 {
-    match span == 0u64 {
-        true -> lo,
+    match start == end {
+        true -> start,
         false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < catalog.len - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match key_less(catalog.rows[mid], machine_id, edge_id, arg_ordinal) {
-                        true -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, mid + 1u64, span_minus_one - half),
-                        false -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, lo, half)
-                    }
-                }
+            let middle: u64 = start + (end - start) / 2u64;
+            transition {
+                middle < start || middle >= end -> start,
+                end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
+                key_less(@rows[middle], machine_id, edge_id, arg_ordinal) -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, middle + 1u64, end),
+                _ -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, start, middle)
             }
         }
     }
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a
-    ensures result <= b
-{
-    transition (a <= b) {
-        true -> a,
-        false -> b
+// As in the Rust lookup, check the endpoints before searching the interior.
+machine arrival_change_index(
+    rows: @[QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64
+) -> u64 {
+    transition {
+        rows.length == 0u64 -> rows.length,
+        key_eq(@rows[0u64], machine_id, edge_id, arg_ordinal) -> 0u64,
+        !key_less(@rows[0u64], machine_id, edge_id, arg_ordinal) -> rows.length,
+        rows.length == 1u64 -> rows.length,
+        _ -> {
+            let last: u64 = rows.length - 1u64;
+            transition {
+                key_eq(@rows[last], machine_id, edge_id, arg_ordinal) -> last,
+                key_less(@rows[last], machine_id, edge_id, arg_ordinal) -> rows.length,
+                _ -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, 1u64, last)
+            }
+        }
     }
 }
 
-// Mirrors `present_arrival_memberships` binary search over canonical qualification changes,
-// with O(1) empty/range rejection and first-entry fast path.
 public machine present_arrival_memberships(
-    catalog: ChangeCatalog,
+    catalog: @ChangeCatalog,
     machine_id: u64,
     edge_id: u64,
     arg_ordinal: u64,
@@ -121,63 +112,21 @@ public machine present_arrival_memberships(
 ) -> ArrivalMembershipResult
     requires catalog.len <= 8u64
 {
-    transition (catalog.len == 0u64) {
-        true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
-        false -> {
-            let first_row: QualificationChangeRow = catalog.rows[0u64];
-            let first_eq: bool = key_eq(first_row, machine_id, edge_id, arg_ordinal);
-            let before_first: bool = !first_eq && !key_less(first_row, machine_id, edge_id, arg_ordinal);
-            transition (before_first) {
-                true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
-                false -> {
-                    let last_row: QualificationChangeRow = catalog.rows[catalog.len - 1u64];
-                    let after_last: bool = key_less(last_row, machine_id, edge_id, arg_ordinal);
-                    transition (after_last) {
-                        true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
-                        false -> {
-                            let raw_at: u64 = match first_eq {
-                                true -> 0u64,
-                                false -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, 0u64, catalog.len)
-                            };
-                            let at: u64 = min_u64(raw_at, 8u64);
-                            transition (at >= catalog.len || at >= 8u64) {
-                                true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
-                                false -> {
-                                    let row: QualificationChangeRow = catalog.rows[at];
-                                    transition (!key_eq(row, machine_id, edge_id, arg_ordinal)) {
-                                        true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
-                                        false -> {
-                                            let next_idx: u64 = at + 1u64;
-                                            let has_dup: bool = check_duplicate_key(catalog, next_idx, machine_id, edge_id, arg_ordinal);
-                                            let invalid: bool = has_dup || row.source_place != arg_place || row.dest_place != param_place || arg_path_len != 0u64;
-                                            transition (invalid) {
-                                                true -> ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0u64 },
-                                                false -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let rows: @[QualificationChangeRow] = @catalog.rows[..catalog.len];
+    let index: u64 = arrival_change_index(rows, machine_id, edge_id, arg_ordinal);
+    transition {
+        index >= rows.length || !key_eq(@rows[index], machine_id, edge_id, arg_ordinal) ->
+            ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+        _ -> {
+            // An endpoint hit can have a duplicate on either side.
+            let previous: bool = index > 0u64 && key_eq(@rows[index - 1u64], machine_id, edge_id, arg_ordinal);
+            let next: bool = index + 1u64 < rows.length && key_eq(@rows[index + 1u64], machine_id, edge_id, arg_ordinal);
+            transition {
+                previous || next || rows[index].source_place != arg_place || rows[index].dest_place != param_place || arg_path_len != 0u64 ->
+                    ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0u64 },
+                _ -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
             }
         }
-    }
-}
-
-machine check_duplicate_key(
-    catalog: ChangeCatalog,
-    next_idx: u64,
-    machine_id: u64,
-    edge_id: u64,
-    arg_ordinal: u64
-) -> bool
-    requires catalog.len <= 8u64
-{
-    transition (next_idx >= catalog.len || next_idx >= 8u64) {
-        true -> false,
-        false -> key_eq(catalog.rows[next_idx], machine_id, edge_id, arg_ordinal)
     }
 }
 
