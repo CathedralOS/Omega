@@ -2265,7 +2265,8 @@ public const MAX_STREAM_DECLS: u64 = 65536;
 public const STREAM_DECL_BUCKETS: u64 = 8192;
 public const STREAM_DECL_BUCKETS_MASK: u64 = STREAM_DECL_BUCKETS - 1;
 public const MAX_STREAM_FIELDS: u64 = 16384;
-public const MAX_STREAM_PARAMS: u64 = 32768;
+// first_sub is a zero-based u16. A single parameter can start at 65535.
+public const MAX_STREAM_PARAMS: u64 = 65536;
 
 public data StreamDeclSummary [copy] {
     name_hash: u64; // 64-bit FNV-1a of declaration name.
