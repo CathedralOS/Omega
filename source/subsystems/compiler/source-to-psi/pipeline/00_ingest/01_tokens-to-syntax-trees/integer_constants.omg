@@ -208,7 +208,8 @@ machine unsigned_limit(
 }
 
 // Keep the spelling beside the value so each reduction can select its
-// result type without a second pass over tokens. Zero length is anonymous.
+// result type without a second pass over tokens. Retained summaries have
+// a carrier but no spelling. Only a missing carrier is anonymous.
 data OperandType [copy] {
     start: u64;
     length: u64;
@@ -225,9 +226,6 @@ machine record_number(
     requires slot < 32
 {
     transition {
-        !state.infer -> {
-            state.exact = state.exact && parsed.val <= state.limit && |icor|::const_suffix_ok(src, state.type_start, state.type_length, parsed.suf_kind);
-        },
         parsed.suf_kind == |lex|::INT_SUF_NONE -> {
             state.types[slot] = OperandType { .. };
         },
@@ -260,25 +258,30 @@ machine combine_types(
 {
     let left: OperandType = state.types[vn - 2];
     let right: OperandType = state.types[vn - 1];
-    let result: OperandType = match left.length > 0 {
+    let result: OperandType = match left.carrier != 0 {
         true -> left,
         _ -> right
     };
     state.types[vn - 2] = result;
     let a: u64 = state.values[vn - 2];
     let b: u64 = state.values[vn - 1];
-    transition result.length == 0 {
+    transition result.carrier == 0 {
         true -> {
             // Anonymous division must stay integral until landing. Bitwise
             // operations need at least one typed operand.
-            state.exact = state.exact && op > 6 && (op != 10 || (b > 0 && a % b == 0));
-            18446744073709551615
+            match state.infer {
+                true -> {
+                    state.exact = state.exact && op > 6 && (op != 10 || (b > 0 && a % b == 0));
+                    18446744073709551615
+                },
+                _ -> state.limit
+            }
         },
         _ -> {
             let limit: u64 = unsigned_limit(result.carrier);
             let compatible: bool = match op == 5 || op == 6 {
                 true -> b < |psi|::int_bit_width(result.carrier),
-                _ -> left.length == 0 || right.length == 0 || left.carrier == right.carrier
+                _ -> left.carrier == 0 || right.carrier == 0 || left.carrier == right.carrier
             };
             state.exact = state.exact && limit > 0 && compatible;
             limit
@@ -335,11 +338,7 @@ machine apply_top(
     let b: u64 = state.values[vn - 1];
     // An anonymous subtree stays exact until it meets a typed peer. A
     // suffix elsewhere in the expression cannot select integer division here.
-    let limit: u64 = match
-    state.infer {
-        true -> combine_types(state, vn, op), _ -> state.limit
-    }
-    ;
+    let limit: u64 = combine_types(state, vn, op);
     let fits: bool = match {
         a > limit || b > limit -> false,
         op == 5 -> b < 64 && a <= (limit >> b),
@@ -502,16 +501,25 @@ machine record_declaration(
         _ -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
     };
     state.exact = state.exact && (d.alias_type_len == 0 || evaluated) && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0;
-    match state.infer {
-        true -> {
-            state.types[vn] = OperandType { start: d.ret_type_start, length: d.ret_type_len, carrier: ty };
-            state.exact = state.exact && fits(ty, false, d.const_val);
-        },
-        _ -> {
-            state.exact = state.exact && d.const_val <= state.limit && ty == state.carrier;
-        }
-    };
-    state.values[vn] = d.const_val;
+    record_integer(state, vn, ty, d.const_val, d.ret_type_start, d.ret_type_len);
+}
+
+// A named operand keeps its own carrier until a conversion or reduction.
+// Do not apply the outer declaration's width to an intermediate value.
+public machine record_integer(
+    state: @mutable Evaluation,
+    slot: u64,
+    carrier: u16,
+    value: u64,
+    start: u64,
+    length: u64
+)
+    requires slot < 32
+{
+    let limit: u64 = unsigned_limit(carrier);
+    state.exact = state.exact && limit > 0 && value <= limit;
+    state.types[slot] = OperandType { start: start, length: length, carrier: carrier };
+    state.values[slot] = value;
 }
 
 machine unresolved_operand(
@@ -608,8 +616,11 @@ public machine evaluate(
                         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
                     }
                 },
-                !want_val && k == |lex|::TOK_AS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT -> {
-                    state.exact = false;
+                !want_val && vn > 0 && k == |lex|::TOK_AS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT -> {
+                    let target: |lex|::Token = ts.tokens[i + 1];
+                    let carrier: u16 = |ptab|::resolve_stream_scalar_ty(src, target.start, target.len);
+                    let value: u64 = state.values[vn - 1];
+                    record_integer(state, vn - 1, carrier, value, target.start, target.len);
                     evaluate(src, ts, prog, prior, i + 2, end_i, false, state, vn, on)
                 },
                 !want_val && k == |lex|::TOK_RPAREN -> {
@@ -655,7 +666,10 @@ machine drain(
                     state.type_length = result.length;
                     state.exact = state.exact && unsigned_limit(result.carrier) > 0;
                 },
-                _ -> {}
+                _ -> {
+                    let ty: u16 = state.types[0].carrier;
+                    state.exact = state.exact && (ty == 0 || ty == state.carrier) && state.values[0] <= state.limit;
+                }
             };
             |icor|::ConstTokRes { ok: true, val: state.values[0], next_i: 0 }
         },

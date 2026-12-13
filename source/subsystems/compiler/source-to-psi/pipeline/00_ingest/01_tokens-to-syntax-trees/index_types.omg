@@ -5339,10 +5339,10 @@ public machine resolve_stream_const_expr(
                 let hash: u64 = |arena|::fnv1a_span(src, |icor|::tok_start(ts, token), ts.tokens[token].len);
                 let slot: u64 = operand_slot(src, ts, prog, sidx, state.qualifier, hash);
                 transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && (sidx.entries[slot].flags & (|ptab|::FLAG_CONST_DEFERRED | |ptab|::FLAG_CONST_NEGATIVE)) == 0
-                        && state.limit > 0 && sidx.entries[slot].ret_ty == state.carrier && sidx.entries[slot].const_val <= state.limit {
+                        && state.limit > 0 {
                     true -> {
                         let entry: |ptab|::StreamDeclSummary = sidx.entries[slot];
-                        state.values[values] = entry.const_val;
+                        |integers|::record_integer(state, values, entry.ret_ty, entry.const_val, 0, 0);
                         resume(src, ts, prog, sidx, prior, token + 1, end_i, state, values + 1, operators)
                     },
                     _ -> result

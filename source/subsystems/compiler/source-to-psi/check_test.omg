@@ -7628,6 +7628,14 @@ machine check_imported_integer_operands(
     require_true(prog.decls[2].const_val == 26 && prog.decls[2].alias_type_len == 0);
     require_true(lower_plain(input, prog, mono, 3, ts, ir) && |chk|::check_machine(prog, ir, cs));
 
+    // The target annotation does not change the imported source width.
+    let converted: @[u8] = "sizes.omgmain.omgpublic const WIDTH: u64 = 8;use sizes.omg as s; const SPAN: u16 = |s|::WIDTH as u16; machine value() -> u16 ensures result == 10008 { 10000 + SPAN }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(converted, |arena|::PKG_ROOT, 0, 9, 8, 45, 120, ts, prog));
+    require_true(|index|::scan_file_in_pkg(converted, |arena|::PKG_ROOT, 0, 0, 9, 17, 28, ts, prog));
+    require_true(prog.decls[1].const_val == 8 && prog.decls[1].alias_type_len == 0);
+    require_true(lower_plain(converted, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs));
+
     // Neither the retained expression nor its streamed summary represents zero.
     let missing: @[u8] = "const WIDTH: u64 = 2; const TOTAL: u64 = 1 + |bad|::WIDTH; machine value() -> u64 { TOTAL }";
     require_true(|index|::scan_file(missing, ts, prog));
