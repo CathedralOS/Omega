@@ -7922,6 +7922,35 @@ machine check_indexed_field_shared(
     require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
 }
 
+machine check_field_bounds_across_calls(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let branch_pure17: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { let y: u64 = match x > 0 { true -> id(x), _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x }";
+    require_true(compile_and_check_mono(branch_pure17, ts, prog, mono, ir, cs));
+    let pure_branch17: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { let y: u64 = id(x); let z: u64 = match y > 0 { true -> 2, _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x }";
+    require_true(compile_and_check_mono(pure_branch17, ts, prog, mono, ir, cs));
+    let two17: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { let y: u64 = id(x); let z: u64 = match y > 0 { true -> id(y), _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x }";
+    require_true(compile_and_check_mono(two17, ts, prog, mono, ir, cs));
+    let different: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { let y: u64 = id(x); let z: u64 = match y > 0 { true -> 2, _ -> 0 }; p.f0 + 1 } machine id(x:u64) -> u64 { x }";
+    require_true(!compile_and_check_mono(different, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let changed: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { let y: u64 = match x > 0 { true -> { p.count = x; id(x) }, _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let bad_arm: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 { match x > 0 { true -> { p.count = 0; }, _ -> {} }; let y: u64 = id(x); let z: u64 = match y > 0 { true -> 2, _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x }";
+    require_true(!compile_and_check_mono(bad_arm, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let bad_call: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { change(p, x); let y: u64 = id(x); let z: u64 = match y > 0 { true -> 2, _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x } machine change(q: @mutable Row,x: u64) { q.count = x; }";
+    require_true(!compile_and_check_mono(bad_call, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let aliased: @[u8] = "data Row { count: u64; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; f14: u64; f15: u64; } machine test(p: @mutable Row, x: u64) -> u64 requires p.count < 256 { let a: @mutable Row = p; change(a,x); let y: u64 = id(x); let z: u64 = match y > 0 { true -> 2, _ -> 0 }; p.count + 1 } machine id(x:u64) -> u64 { x } machine change(q: @mutable Row, x: u64) { q.count = x; }";
+    require_true(!compile_and_check_mono(aliased, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine check_wide_field_relations(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

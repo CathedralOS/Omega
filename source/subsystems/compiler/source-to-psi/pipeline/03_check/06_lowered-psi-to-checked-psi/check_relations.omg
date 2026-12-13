@@ -3906,7 +3906,7 @@ public machine set_bounds_from_prior_field_reads(
                     },
                     is_wr_match && ki.arg0 < 1024 -> intersect_and_stop(dst, ty, lo, hi, ki.arg0, cs),
                     is_zii_store -> finish_zii(dst, ty, lo, hi, cs),
-                    is_wr_disj || is_iw_disj || (!saw_cf && |cint|::read_only_call(prog, ir, cs, ki)) ->
+                    is_wr_disj || is_iw_disj || call_preserves_read(prog, ir, cs, ki, pid, saw_cf) ->
                         scan(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
                     |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, next_cf, cs),
                     _ -> finish(dst, ty, lo, hi, cs)
@@ -3914,6 +3914,21 @@ public machine set_bounds_from_prior_field_reads(
             },
             _ -> finish(dst, ty, lo, hi, cs)
         }
+    }
+    // Local observations can be path-specific. Across a branch, retain
+    // only facts about a parameter that still has its entry version.
+    // Writes and call argument invalidation advance this version even
+    // when the aggregate is too large for individual field slots.
+    machine call_preserves_read(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        ins: |psi|::Inst,
+        place: u64,
+        crossed_branch: bool
+    ) -> bool {
+        ins.op == |psi|::OP_CALL && (!crossed_branch || (place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM
+            && cs.place_ver[place] == 0)) && |cint|::read_only_call(prog, ir, cs, ins)
     }
     machine iw_disjoint(
         imm: u64,
