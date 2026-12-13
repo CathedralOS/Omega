@@ -319,3 +319,75 @@ public machine test_flat_sorted_predecessor_edges_span_lookup()
     let span_missing: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 9u64, 0u32);
     require_true(span_missing.start_index == span_missing.end_index);
 }
+
+public machine test_open_loan_choice_index_and_finalize()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    let k_from_1: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 1u64 };
+    let k_from_2: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 2u64 };
+    let k_header: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 1u64, step_index: 0u64, place_id: 3u64 };
+    let k_body: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 2u64, step_index: 0u64, place_id: 3u64 };
+    let k_absent: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 9u64, step_index: 0u64, place_id: 1u64 };
+
+    let empty_entry: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_from_1,
+        node_kind: |loan_choices|::NODE_KIND_LOAN,
+        obligation_id: 0u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+    mutable nodes: [|flcn|::FlatLoanChoiceEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable index_table: |flcn|::OpenLoanChoiceIndex = |flcn|::open_loan_choice_index_new();
+
+    let e_body: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_body,
+        node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+        obligation_id: 40u64,
+        arrival_start: 0u64,
+        arrival_count: 1u64
+    };
+    let e_from_2: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_from_2,
+        node_kind: |loan_choices|::NODE_KIND_INCOMING,
+        obligation_id: 20u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+    let e_header: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_header,
+        node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+        obligation_id: 30u64,
+        arrival_start: 1u64,
+        arrival_count: 2u64
+    };
+    let e_from_1: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_from_1,
+        node_kind: |loan_choices|::NODE_KIND_LOAN,
+        obligation_id: 10u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+
+    let r0: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 0u64, @mutable index_table, e_body);
+    require_true(r0.status == |flcn|::FLAT_NODE_INSERTED && r0.new_len == 1u64 && r0.index == 0u64);
+    let r1: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 1u64, @mutable index_table, e_from_2);
+    require_true(r1.status == |flcn|::FLAT_NODE_INSERTED && r1.new_len == 2u64 && r1.index == 1u64);
+    let r2: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 2u64, @mutable index_table, e_header);
+    require_true(r2.status == |flcn|::FLAT_NODE_INSERTED && r2.new_len == 3u64 && r2.index == 2u64);
+    let r3: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 3u64, @mutable index_table, e_from_1);
+    require_true(r3.status == |flcn|::FLAT_NODE_INSERTED && r3.new_len == 4u64 && r3.index == 3u64);
+    let r_dup: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 4u64, @mutable index_table, e_header);
+    require_true(r_dup.status == |flcn|::FLAT_NODE_EXISTS && r_dup.new_len == 4u64 && r_dup.index == 2u64);
+
+    let lk_h: |flcn|::FlatLookupResult = |flcn|::open_loan_choice_lookup(@nodes[..], 4u64, @index_table, k_header);
+    require_true(lk_h.found && lk_h.index == 2u64);
+    let lk_miss: |flcn|::FlatLookupResult = |flcn|::open_loan_choice_lookup(@nodes[..], 4u64, @index_table, k_absent);
+    require_true(!lk_miss.found);
+
+    |flcn|::finalize_sorted_loan_choices(@mutable nodes[..], 4u64);
+    require_true(|flcn|::lookup_loan_choice(@nodes[..], 4u64, k_from_1).index == 0u64);
+    require_true(|flcn|::lookup_loan_choice(@nodes[..], 4u64, k_from_2).index == 1u64);
+    require_true(|flcn|::lookup_loan_choice(@nodes[..], 4u64, k_header).index == 2u64);
+    require_true(|flcn|::lookup_loan_choice(@nodes[..], 4u64, k_body).index == 3u64);
+}

@@ -443,8 +443,7 @@ machine sort_predecessor_edges_loop(
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let current_edge: FlowPredecessorEdge = edges[edge_index];
             insert_predecessor_edge_into_prefix(edges, current_edge, edge_index);
@@ -460,8 +459,7 @@ public machine sort_predecessor_edges_by_target(
     requires edge_count <= edges.length
 {
     transition edge_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> sort_predecessor_edges_loop(edges, edge_count, 1u64)
     }
 }
@@ -538,6 +536,207 @@ public machine lookup_predecessor_edges_span(
                 true -> PredecessorEdgeSpan { start_index: start_index, end_index: end_index },
                 false -> PredecessorEdgeSpan { start_index: start_index, end_index: start_index }
             }
+        }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `LoanChoiceNodeTable` (append-only + open-addressed index +
+// single final sort, mirroring `loan_choices.rs`).
+// =========================================================================
+
+public const OPEN_NODE_SLOT_COUNT: u64 = 32u64;
+const OPEN_NODE_SLOT_MASK: u64 = 31u64;
+
+public data OpenLoanChoiceIndex [copy] {
+    slots: [u16; 32];
+}
+
+public machine open_loan_choice_index_new(
+) -> OpenLoanChoiceIndex {
+    zero_value::<OpenLoanChoiceIndex>()
+}
+
+machine loan_choice_key_home(
+    key: LoanChoiceKey
+) -> u64
+    ensures result < OPEN_NODE_SLOT_COUNT
+{
+    let low_block: u64 = (key.block_id ^ (key.block_id >> 32u64)) & 4294967295u64;
+    let low_step: u64 = (key.step_index ^ (key.step_index >> 32u64)) & 4294967295u64;
+    let low_place: u64 = (key.place_id ^ (key.place_id >> 32u64)) & 4294967295u64;
+    let folded: u64 = (low_block ^ ((low_step << 7u64) & 4294967295u64) ^ ((low_place << 13u64) & 4294967295u64)) & 4294967295u64;
+    let mixed: u64 = folded * 16777619u64;
+    (mixed ^ (mixed >> 11u64)) & OPEN_NODE_SLOT_MASK
+}
+
+public machine open_loan_choice_lookup(
+    nodes: @[FlatLoanChoiceEntry],
+    node_count: u64,
+    index_table: @OpenLoanChoiceIndex,
+    target: LoanChoiceKey
+) -> FlatLookupResult
+    requires node_count <= nodes.length
+{
+    probe(nodes, node_count, index_table, target, loan_choice_key_home(target), OPEN_NODE_SLOT_COUNT)
+
+    machine probe(
+        rows: @[FlatLoanChoiceEntry],
+        limit: u64,
+        table: @OpenLoanChoiceIndex,
+        key: LoanChoiceKey,
+        slot_index: u64,
+        remaining: u64
+    ) -> FlatLookupResult
+        requires limit <= rows.length && slot_index < OPEN_NODE_SLOT_COUNT && remaining <= OPEN_NODE_SLOT_COUNT
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> FlatLookupResult { found: false, index: limit },
+            true -> {
+                let encoded: u16 = table.slots[slot_index];
+                match encoded == 0u16 {
+                    true -> FlatLookupResult { found: false, index: limit },
+                    false -> {
+                        let node_index: u64 = (encoded - 1u16) as u64;
+                        match node_index < limit && compare_loan_choice_keys(rows[node_index].key, key) == 0i8 {
+                            true -> FlatLookupResult { found: true, index: node_index },
+                            false -> probe(rows, limit, table, key, (slot_index + 1u64) & OPEN_NODE_SLOT_MASK, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine open_loan_choice_insert(
+    nodes: @mutable [FlatLoanChoiceEntry],
+    node_count: u64,
+    index_table: @mutable OpenLoanChoiceIndex,
+    entry: FlatLoanChoiceEntry
+) -> FlatInsertResult
+    requires node_count <= nodes.length
+{
+    probe_and_insert(nodes, node_count, index_table, entry, loan_choice_key_home(entry.key), OPEN_NODE_SLOT_COUNT)
+
+    machine probe_and_insert(
+        rows: @mutable [FlatLoanChoiceEntry],
+        limit: u64,
+        table: @mutable OpenLoanChoiceIndex,
+        item: FlatLoanChoiceEntry,
+        slot_index: u64,
+        remaining: u64
+    ) -> FlatInsertResult
+        requires limit <= rows.length && slot_index < OPEN_NODE_SLOT_COUNT && remaining <= OPEN_NODE_SLOT_COUNT
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: limit, index: limit },
+            true -> {
+                let encoded: u16 = table.slots[slot_index];
+                match encoded == 0u16 {
+                    true ->
+                        match limit < rows.length && limit < 65535u64 {
+                            true -> {
+                                rows[limit] = item;
+                                table.slots[slot_index] = (limit + 1u64) as u16;
+                                FlatInsertResult {
+                                    status: FLAT_NODE_INSERTED,
+                                    new_len: limit + 1u64,
+                                    index: limit
+                                }
+                            },
+                            false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: limit, index: limit }
+                        },
+                    false -> {
+                        let node_index: u64 = (encoded - 1u16) as u64;
+                        match node_index < limit && compare_loan_choice_keys(rows[node_index].key, item.key) == 0i8 {
+                            true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: limit, index: node_index },
+                            false -> probe_and_insert(rows, limit, table, item, (slot_index + 1u64) & OPEN_NODE_SLOT_MASK, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finalize_sorted_loan_choices(
+    nodes: @mutable [FlatLoanChoiceEntry],
+    node_count: u64
+)
+    requires node_count <= nodes.length
+{
+    transition node_count > 1u64 {
+        false -> {},
+        true ->
+            match is_sorted_nodes(@nodes[0u64..node_count], node_count, 1u64) {
+                true -> {},
+                false -> sort_nodes(nodes, node_count, 1u64)
+            }
+    }
+
+    machine is_sorted_nodes(
+        rows: @[FlatLoanChoiceEntry],
+        limit: u64,
+        row_index: u64
+    ) -> bool
+        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true ->
+                match compare_loan_choice_keys(rows[row_index - 1u64].key, rows[row_index].key) <= 0i8 {
+                    true -> is_sorted_nodes(rows, limit, row_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+
+    machine shift_node(
+        rows: @mutable [FlatLoanChoiceEntry],
+        item: FlatLoanChoiceEntry,
+        slot_index: u64
+    )
+        requires slot_index < rows.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            true -> {
+                let prev_index: u64 = slot_index - 1u64;
+                transition compare_loan_choice_keys(rows[prev_index].key, item.key) > 0i8 {
+                    true -> {
+                        rows[slot_index] = rows[prev_index];
+                        shift_node(rows, item, prev_index)
+                    },
+                    false -> {
+                        rows[slot_index] = item;
+                    }
+                }
+            },
+            false -> {
+                rows[0u64] = item;
+            }
+        }
+    }
+
+    machine sort_nodes(
+        rows: @mutable [FlatLoanChoiceEntry],
+        limit: u64,
+        row_index: u64
+    )
+        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true -> {
+                let item: FlatLoanChoiceEntry = rows[row_index];
+                shift_node(rows, item, row_index);
+                sort_nodes(rows, limit, row_index + 1u64)
+            },
+            false -> {}
         }
     }
 }

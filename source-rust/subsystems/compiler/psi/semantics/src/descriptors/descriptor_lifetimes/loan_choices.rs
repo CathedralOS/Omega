@@ -257,12 +257,12 @@ fn joined_with_base(
     }
 
     let mut pending = vec![location.clone()];
-    let mut nodes: Vec<(LoanChoiceLocation, LoanChoice)> = Vec::new();
+    let mut node_table = LoanChoiceNodeTable::default();
     let mut names = Vec::new();
     while let Some(requested) = pending.pop() {
-        let Err(insert_index) = nodes.binary_search_by(|(key, _)| key.cmp(&requested)) else {
+        if node_table.index_of(&requested).is_some() {
             continue;
-        };
+        }
 
         let (at, descriptor) = &requested;
         let mut reaching = candidate_sources(candidates, base).filter(|(_, lifetime)| {
@@ -280,7 +280,7 @@ fn joined_with_base(
                 .is_some_and(|authorized_names| authorized_names.contains(descriptor))
         {
             let identity = materialize_loan_choice(first_source, base)?;
-            nodes.insert(insert_index, (requested, identity));
+            node_table.insert_new(requested, identity);
             continue;
         }
 
@@ -349,16 +349,16 @@ fn joined_with_base(
             return None;
         }
         pending.extend(arrivals.iter().map(|arrival| arrival.source.clone()));
-        nodes.insert(insert_index, (requested, LoanChoice::Arrivals(arrivals)));
+        node_table.insert_new(requested, LoanChoice::Arrivals(arrivals));
     }
     // Every arrival node must be inductively grounded by a base-case `Loan` or
     // `Incoming` or literal node; a self-supporting cycle without one proves no ownership.
-    let node_count = nodes.len();
+    let node_count = node_table.nodes.len();
     let mut reverse_counts = vec![0usize; node_count];
     let mut edge_pairs = Vec::new();
     let mut grounded = vec![false; node_count];
     let mut worklist = Vec::with_capacity(node_count);
-    for (node_index, (_, choice)) in nodes.iter().enumerate() {
+    for (node_index, (_, choice)) in node_table.nodes.iter().enumerate() {
         match choice {
             LoanChoice::Loan(_) | LoanChoice::Incoming(_) | LoanChoice::Literal(_) => {
                 grounded[node_index] = true;
@@ -366,9 +366,7 @@ fn joined_with_base(
             }
             LoanChoice::Arrivals(arrivals) => {
                 for arrival in arrivals {
-                    if let Ok(source_index) =
-                        nodes.binary_search_by(|(key, _)| key.cmp(&arrival.source))
-                    {
+                    if let Some(source_index) = node_table.index_of(&arrival.source) {
                         reverse_counts[source_index] += 1;
                         edge_pairs.push((source_index, node_index));
                     }
@@ -409,8 +407,136 @@ fn joined_with_base(
             return None;
         }
     }
+    let nodes = node_table.into_sorted_nodes();
     Some(DescriptorLoanChoice {
         root: location,
         nodes,
     })
+}
+
+const LOAN_CHOICE_NODE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_loan_choice_location(location: &LoanChoiceLocation) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(location)
+}
+
+/// Append-only node buffer paired with an inline-16 -> open-addressed lookup
+/// index so `build_loan_choice` avoids O(N^2) sorted-vector shifts during BFS
+/// and resolves grounding edges in O(1), sorting once on completion.
+#[derive(Default)]
+struct LoanChoiceNodeTable {
+    nodes: Vec<(LoanChoiceLocation, LoanChoice)>,
+    hashes: Vec<u64>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl LoanChoiceNodeTable {
+    #[cold]
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (node_index, &node_hash) in self.hashes.iter().enumerate() {
+            let mut slot_index = (node_hash as usize) & mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            slots[slot_index] = Some(node_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_of(&self, location: &LoanChoiceLocation) -> Option<usize> {
+        let hash = hash_loan_choice_location(location);
+        let Some(slots) = &self.slots else {
+            return self
+                .hashes
+                .iter()
+                .enumerate()
+                .find_map(|(node_index, &node_hash)| {
+                    (node_hash == hash && self.nodes[node_index].0 == *location)
+                        .then_some(node_index)
+                });
+        };
+        let mask = slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            let node_index = slots[slot_index]?;
+            if self.hashes[node_index] == hash && self.nodes[node_index].0 == *location {
+                return Some(node_index);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn insert_new(&mut self, location: LoanChoiceLocation, choice: LoanChoice) {
+        let hash = hash_loan_choice_location(&location);
+        let node_index = self.nodes.len();
+        self.nodes.push((location, choice));
+        self.hashes.push(hash);
+        if self.slots.is_none() {
+            if self.nodes.len() > LOAN_CHOICE_NODE_INLINE_LIMIT {
+                self.rebuild_slots((LOAN_CHOICE_NODE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && self.nodes.len() * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+            return;
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        while slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        slots[slot_index] = Some(node_index);
+    }
+
+    fn into_sorted_nodes(mut self) -> Vec<(LoanChoiceLocation, LoanChoice)> {
+        if self.nodes.len() > 1 && !self.nodes.is_sorted_by(|left, right| left.0 <= right.0) {
+            self.nodes
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+        self.nodes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LoanChoice, LoanChoiceNodeTable};
+    use crate::descriptor_lifetimes::DescriptorLocation;
+    use semantic_vocabulary::{BlockId, ObligationId, PlaceId};
+
+    #[test]
+    fn loan_choice_node_table_promotes_resolves_and_sorts_canonically() {
+        let mut table = LoanChoiceNodeTable::default();
+        for step in (1u32..=28u32).rev() {
+            let key = (
+                (BlockId::new(u64::from(step)).unwrap(), step),
+                DescriptorLocation::whole(PlaceId::new(u64::from(step)).unwrap()),
+            );
+            assert_eq!(table.index_of(&key), None);
+            table.insert_new(
+                key.clone(),
+                LoanChoice::Loan(ObligationId::new(u64::from(step)).unwrap()),
+            );
+            assert!(table.index_of(&key).is_some());
+        }
+        assert!(table.slots.is_some());
+        for step in 1u32..=28u32 {
+            let key = (
+                (BlockId::new(u64::from(step)).unwrap(), step),
+                DescriptorLocation::whole(PlaceId::new(u64::from(step)).unwrap()),
+            );
+            let idx = table.index_of(&key).expect("present after promotion");
+            assert_eq!(table.nodes[idx].0, key);
+        }
+        let sorted = table.into_sorted_nodes();
+        assert_eq!(sorted.len(), 28);
+        assert!(sorted.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    }
 }
