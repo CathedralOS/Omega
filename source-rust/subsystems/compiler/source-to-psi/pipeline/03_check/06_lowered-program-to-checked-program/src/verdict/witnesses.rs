@@ -600,6 +600,67 @@ pub(super) fn carried_from_parts<'a>(
     carried
 }
 
+enum FormIdentityLookupMode {
+    Linear,
+    StrictlySorted,
+    SortedEntries(Vec<((u32, u32), usize)>),
+}
+
+struct FormIdentityTableLookup<'a> {
+    identities: &'a [terminal_check_tables::mathematics::IdentityTable],
+    mode: FormIdentityLookupMode,
+}
+
+impl<'a> FormIdentityTableLookup<'a> {
+    fn new(identities: &'a [terminal_check_tables::mathematics::IdentityTable]) -> Self {
+        let mode = if identities.len() <= 4 {
+            FormIdentityLookupMode::Linear
+        } else if identities
+            .windows(2)
+            .all(|pair| pair[0].form < pair[1].form)
+        {
+            FormIdentityLookupMode::StrictlySorted
+        } else {
+            let mut entries: Vec<((u32, u32), usize)> = identities
+                .iter()
+                .enumerate()
+                .map(|(table_index, table)| (table.form, table_index))
+                .collect();
+            entries.sort_unstable();
+            FormIdentityLookupMode::SortedEntries(entries)
+        };
+        Self { identities, mode }
+    }
+
+    fn find(
+        &self,
+        declaration: usize,
+        position: usize,
+    ) -> Option<&'a terminal_check_tables::mathematics::IdentityTable> {
+        let key = (
+            u32::try_from(declaration).ok()?,
+            u32::try_from(position).ok()?,
+        );
+        match &self.mode {
+            FormIdentityLookupMode::Linear => {
+                self.identities.iter().find(|table| table.form == key)
+            }
+            FormIdentityLookupMode::StrictlySorted => self
+                .identities
+                .binary_search_by_key(&key, |table| table.form)
+                .ok()
+                .map(|table_index| &self.identities[table_index]),
+            FormIdentityLookupMode::SortedEntries(entries) => {
+                let start = entries.partition_point(|&(form, _)| form < key);
+                entries
+                    .get(start)
+                    .filter(|&&(form, _)| form == key)
+                    .map(|&(_, table_index)| &self.identities[table_index])
+            }
+        }
+    }
+}
+
 /// Checks the generic forms of `templates` and every generic machine they apply,
 /// in discovery order.
 ///
@@ -615,6 +676,7 @@ pub(super) fn examine_generic_forms(
     further: &mut Vec<Refusal>,
 ) -> Vec<GenericForm> {
     let count = forms.len();
+    let identity_lookup = FormIdentityTableLookup::new(identities);
     let examine_one = |declaration: usize,
                        form: terminal_check_tables::compilation::GenericForms,
                        activity: &mut crate::ProofSearchActivity,
@@ -641,12 +703,7 @@ pub(super) fn examine_generic_forms(
         match form.forms {
             Ok(forms) => examined.extend(forms.into_iter().enumerate().map(|(position, form)| {
                 // The Identity table stage 05 wrote for this form.
-                let table = identities.iter().find(|table| {
-                    u32::try_from(declaration).is_ok_and(|declaration| {
-                        u32::try_from(position)
-                            .is_ok_and(|position| table.form == (declaration, position))
-                    })
-                });
+                let table = identity_lookup.find(declaration, position);
                 match examine(Ok(form), &[], laws, table, activity, further) {
                     Ok(examined) => GenericForm::Examined { template, examined },
                     Err(decided) => GenericForm::Decided(decided),

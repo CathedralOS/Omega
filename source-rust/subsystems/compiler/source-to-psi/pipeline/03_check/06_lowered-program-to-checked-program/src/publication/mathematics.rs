@@ -11,9 +11,74 @@
 //! root row names an evidence formal and an Id formation row names captured
 //! source subjects, and a law over plain data has neither.
 
-use terminal_psi::{TerminalMathematicalCarrier, TerminalModule};
+use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier, TerminalModule};
 
 use crate::laws::SignatureJudgment;
+
+struct CarrierIdentityLookup {
+    slots: Vec<Option<usize>>,
+}
+
+impl CarrierIdentityLookup {
+    fn new(existing_rows: &[TerminalMathematicalCarrier], incoming_count: usize) -> Self {
+        let total = existing_rows.len().saturating_add(incoming_count);
+        if total <= 8 {
+            return Self { slots: Vec::new() };
+        }
+        let capacity = total.saturating_mul(2).next_power_of_two().max(16);
+        let mut lookup = Self {
+            slots: vec![None; capacity],
+        };
+        for (row_index, row) in existing_rows.iter().enumerate() {
+            lookup.insert_if_absent(existing_rows, row.type_identity, row_index);
+        }
+        lookup
+    }
+
+    #[inline]
+    fn slot_for(identity: TerminalIdentityIndex, mask: usize) -> usize {
+        ((u64::from(identity.0)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask
+    }
+
+    fn find(
+        &self,
+        rows: &[TerminalMathematicalCarrier],
+        identity: TerminalIdentityIndex,
+    ) -> Option<usize> {
+        if self.slots.is_empty() {
+            return rows.iter().position(|row| row.type_identity == identity);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::slot_for(identity, mask);
+        while let Some(row_index) = self.slots[slot_index] {
+            if rows[row_index].type_identity == identity {
+                return Some(row_index);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        None
+    }
+
+    fn insert_if_absent(
+        &mut self,
+        rows: &[TerminalMathematicalCarrier],
+        identity: TerminalIdentityIndex,
+        row_index: usize,
+    ) {
+        if self.slots.is_empty() {
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::slot_for(identity, mask);
+        while let Some(existing_index) = self.slots[slot_index] {
+            if rows[existing_index].type_identity == identity {
+                return;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = Some(row_index);
+    }
+}
 
 /// Adds the carrier of each judged data declaration to `module`. A carrier
 /// row already present under the same identity must carry the same key.
@@ -33,20 +98,24 @@ pub(super) fn publish(
             .mathematical_carriers
             .reserve(judgment.carriers.len());
     }
+    let mut lookup =
+        CarrierIdentityLookup::new(&module.types.mathematical_carriers, judgment.carriers.len());
     for carrier in &judgment.carriers {
         let type_identity = identities.intern(&carrier.type_identity);
         let rows = &mut module.types.mathematical_carriers;
-        match rows.iter().find(|row| row.type_identity == type_identity) {
-            Some(row) if row.carrier_key == carrier.carrier_key => {}
+        match lookup.find(rows, type_identity) {
+            Some(row_index) if rows[row_index].carrier_key == carrier.carrier_key => {}
             Some(_) => {
                 published = Err("data declaration already has a different mathematical type");
                 break;
             }
             None => {
+                let row_index = rows.len();
                 rows.push(TerminalMathematicalCarrier {
                     type_identity,
                     carrier_key: carrier.carrier_key.clone(),
                 });
+                lookup.insert_if_absent(rows, type_identity, row_index);
                 added = true;
             }
         }
@@ -67,4 +136,39 @@ pub(super) fn publish(
             .sort_unstable_by_key(|row| row.type_identity);
     }
     published
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CarrierIdentityLookup;
+    use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier};
+
+    #[test]
+    fn carrier_identity_lookup_matches_linear_scan_with_duplicates() {
+        let mut rows: Vec<TerminalMathematicalCarrier> = (1..=12u32)
+            .map(|id| TerminalMathematicalCarrier {
+                type_identity: TerminalIdentityIndex(id * 3),
+                carrier_key: format!("key-{id}").into_bytes(),
+            })
+            .collect();
+        // Pre-existing duplicate should preserve first-match index.
+        rows.push(TerminalMathematicalCarrier {
+            type_identity: TerminalIdentityIndex(6),
+            carrier_key: b"duplicate-later".to_vec(),
+        });
+        let mut lookup = CarrierIdentityLookup::new(&rows, 4);
+        assert_eq!(lookup.find(&rows, TerminalIdentityIndex(6)), Some(1));
+        assert_eq!(lookup.find(&rows, TerminalIdentityIndex(36)), Some(11));
+        assert_eq!(lookup.find(&rows, TerminalIdentityIndex(99)), None);
+        let new_index = rows.len();
+        rows.push(TerminalMathematicalCarrier {
+            type_identity: TerminalIdentityIndex(99),
+            carrier_key: b"key-99".to_vec(),
+        });
+        lookup.insert_if_absent(&rows, TerminalIdentityIndex(99), new_index);
+        assert_eq!(
+            lookup.find(&rows, TerminalIdentityIndex(99)),
+            Some(new_index)
+        );
+    }
 }
