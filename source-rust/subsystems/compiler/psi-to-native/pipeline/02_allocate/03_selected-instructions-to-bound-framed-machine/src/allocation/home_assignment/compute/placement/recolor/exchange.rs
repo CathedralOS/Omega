@@ -18,10 +18,21 @@ struct Trial<'data, 'rows> {
     copies: &'data PreparedAffinities,
     colors: Vec<RegisterViewId>,
     changes: Vec<(usize, RegisterViewId)>,
+    membership_epoch: Vec<u32>,
+    current_epoch: u32,
     remaining: usize,
 }
 
 impl Trial<'_, '_> {
+    fn advance_epoch(&mut self) -> u32 {
+        self.current_epoch = self.current_epoch.wrapping_add(1);
+        if self.current_epoch == 0 {
+            self.membership_epoch.fill(0);
+            self.current_epoch = 1;
+        }
+        self.current_epoch
+    }
+
     fn charge(&mut self) -> Option<()> {
         self.remaining = self.remaining.checked_sub(1)?;
         Some(())
@@ -83,8 +94,10 @@ impl Trial<'_, '_> {
 
     fn exchange(&mut self, seed: usize, wanted: RegisterViewId, follow: bool) -> Option<()> {
         let start = self.changes.len();
+        let exchange_epoch = self.advance_epoch();
         let mut gain = (0, 0);
         self.move_to(seed, wanted, &mut gain)?;
+        self.membership_epoch[seed] = exchange_epoch;
         let mut cursor = start;
         while cursor < self.changes.len() {
             let (index, old) = self.changes[cursor];
@@ -97,13 +110,12 @@ impl Trial<'_, '_> {
                     // cannot be resolved by this two-view permutation.
                     if self.colors[peer] != view
                         || !self.accepts(peer, old)
-                        || self.changes[start..]
-                            .iter()
-                            .any(|&(changed, _)| changed == peer)
+                        || self.membership_epoch[peer] == exchange_epoch
                     {
                         return None;
                     }
                     self.move_to(peer, old, &mut gain)?;
+                    self.membership_epoch[peer] = exchange_epoch;
                 }
             }
             for row in self.copies.get_domain_affinities(index) {
@@ -111,11 +123,10 @@ impl Trial<'_, '_> {
                 if let Some(peer) = row.partner_domain
                     && self.colors[peer] == old
                     && self.accepts(peer, view)
-                    && !self.changes[start..]
-                        .iter()
-                        .any(|&(changed, _)| changed == peer)
+                    && self.membership_epoch[peer] != exchange_epoch
                 {
                     self.move_to(peer, view, &mut gain)?;
+                    self.membership_epoch[peer] = exchange_epoch;
                 }
             }
         }
@@ -226,6 +237,8 @@ pub(in crate::allocation::home_assignment::compute) fn improve(
             .map(|domain| homes[domain.leader().0 as usize].unwrap())
             .collect(),
         changes: Vec::new(),
+        membership_epoch: vec![0; domains.len()],
+        current_epoch: 0,
         remaining: 8192,
     };
     if trial.improve(preference).is_none() {

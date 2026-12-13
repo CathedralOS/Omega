@@ -24,6 +24,8 @@ pub(in crate::allocation::home_assignment::compute) fn refine(
         copies,
         colors: colors.to_vec(),
         changes: Vec::with_capacity(MAX_GROUP + 2),
+        membership_epoch: vec![0; domains.len()],
+        current_epoch: 0,
         remaining: budget.min(8192),
     };
     if trial.groups(preference).is_none() {
@@ -50,7 +52,7 @@ impl Trial<'_, '_> {
         &mut self,
         index: usize,
         target: RegisterViewId,
-        members: &[usize],
+        group_epoch: u32,
         displaced: &mut Option<usize>,
         gain: &mut (i32, i32),
     ) -> Option<bool> {
@@ -64,7 +66,9 @@ impl Trial<'_, '_> {
         for (peer, pair) in self.conflicts.get_constrained_neighbors_with_pair(index) {
             self.charge()?;
             if self.blocked(pair, target, peer) {
-                if members.contains(&peer) || blocker.is_some_and(|other| other != peer) {
+                if self.membership_epoch[peer] == group_epoch
+                    || blocker.is_some_and(|other| other != peer)
+                {
                     return Some(false);
                 }
                 blocker = Some(peer);
@@ -85,9 +89,12 @@ impl Trial<'_, '_> {
         let mut displaced = None;
         let mut members = [0; MAX_GROUP];
         members[..2].copy_from_slice(&endpoints);
+        let group_epoch = self.advance_epoch();
+        self.membership_epoch[endpoints[0]] = group_epoch;
+        self.membership_epoch[endpoints[1]] = group_epoch;
         let mut count = 2;
         for index in endpoints {
-            if !self.join(index, target, &members[..count], &mut displaced, &mut gain)? {
+            if !self.join(index, target, group_epoch, &mut displaced, &mut gain)? {
                 return Some(false);
             }
         }
@@ -98,10 +105,11 @@ impl Trial<'_, '_> {
             for edge in self.copies.get_domain_affinities(index) {
                 self.charge()?;
                 if let Some(peer) = edge.partner_domain
-                    && !members[..count].contains(&peer)
-                    && self.join(peer, target, &members[..count], &mut displaced, &mut gain)?
+                    && self.membership_epoch[peer] != group_epoch
+                    && self.join(peer, target, group_epoch, &mut displaced, &mut gain)?
                 {
                     members[count] = peer;
+                    self.membership_epoch[peer] = group_epoch;
                     count += 1;
                     if count == MAX_GROUP {
                         break;
@@ -130,7 +138,7 @@ impl Trial<'_, '_> {
                 for peer in self.conflicts.get_constrained_neighbors(seed) {
                     self.charge()?;
                     if peer == blocker
-                        || members[..count].contains(&peer)
+                        || self.membership_epoch[peer] == group_epoch
                         || !self.accepts(peer, old)
                         || self.colors[peer] == old
                         || self.votes(peer, old)?.0 == 0
