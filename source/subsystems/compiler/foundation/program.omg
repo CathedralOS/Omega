@@ -625,6 +625,7 @@ machine reset_program_ex(
         terminates by 2 * (|ptab|::MAX_DECLS - i)
     {
         prog.ret_lifetime_mask[i] = 0;
+        prog.ret_projected_mask[i] = 0;
         transition {
             _ -> clear_ret_lt_masks(prog, i + 1, lim)
         }

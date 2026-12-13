@@ -143,10 +143,21 @@ public machine seed_places(
                 }
         };
         let orig: u8 = ir.places[pid].lifetime_origin;
+        cs.param_view_loan[pid] = 0;
         match is_ref {
             true -> {
                 let lid: u8 = |cown|::alloc_loan(cs, lkind, pid, |cint|::U64_MAX, pid, 0, 0, orig);
                 cs.place_loan_id[pid] = lid;
+                // One incoming view loan per shared parameter, independent
+                // of how often the view is read. Multiple lifetime arguments
+                // require field-specific substitution before we can use one.
+                match bty == |psi|::TY_BORROW && pid > 0 && pid <= 16 && orig as u64 == pid && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].lifetime_count == 1
+                        && ir.decl_id < |arena|::MAX_DECLS && (prog.ret_projected_mask[ir.decl_id] & ((1u64 << (pid - 1)) as u16)) != 0 {
+                    true -> {
+                        cs.param_view_loan[pid] = |cown|::alloc_loan(cs, lkind, 0, |cint|::U64_MAX, 0, 0, 0, orig);
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
         };

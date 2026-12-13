@@ -2598,6 +2598,7 @@ public machine alloc_mono_decl(
                     true -> {
                         prog.decl_proof_flags[new_did] = prog.decl_proof_flags[template_id];
                         prog.ret_lifetime_mask[new_did] = prog.ret_lifetime_mask[template_id];
+                        prog.ret_projected_mask[new_did] = prog.ret_projected_mask[template_id];
                     },
                     _ -> {}
                 };

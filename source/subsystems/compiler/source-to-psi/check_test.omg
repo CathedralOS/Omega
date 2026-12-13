@@ -5309,6 +5309,29 @@ machine check_slice_field_effects(
     require_true(compile_and_check_mono(read_sibling, tokens, program, mono, ir, state) && state.ok);
 }
 
+machine check_projected_view_lifetimes(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let inner: @[u8] = "data View<'t> [copy] { bytes: @'t[u8]; } data Ref<'t> { item: @'t View<'t>; } machine project<'a,'b>(s: @View<'a>, other: View<'a>) -> View<'a> { View { bytes: s.bytes } }";
+    require_true(check_decl_id(inner, 3, tokens, program, mono, ir, state) && state.ok);
+    let outer: @[u8] = "data View<'t> [copy] { bytes: @'t[u8]; } data Ref<'t> { item: @'t View<'t>; } machine project<'a,'b>(s: @'b View<'a>, other: View<'a>) -> View<'a> { View { bytes: s.bytes } }";
+    require_true(check_decl_id(outer, 3, tokens, program, mono, ir, state) && state.ok);
+    let wrong: @[u8] = "data View<'t> [copy] { bytes: @'t[u8]; } data Ref<'t> { item: @'t View<'t>; } machine project<'a,'b>(s: @View<'b>, other: View<'a>) -> View<'a> { View { bytes: s.bytes } }";
+    require_true(!check_decl_id(wrong, 3, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_LIFETIME_MISMATCH);
+    let wrong_box: @[u8] = "data View<'t> [copy] { bytes: @'t[u8]; } data Ref<'t> { item: @'t View<'t>; } machine project<'a,'b>(s: @View<'a>, other: View<'a>) -> Ref<'a> { Ref { item: s } }";
+    require_true(!check_decl_id(wrong_box, 3, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_LIFETIME_MISMATCH);
+    let bad_ref: @[u8] = "data View<'t> [copy] { bytes: @'t[u8]; } data Ref<'t> { item: @'t View<'t>; } machine project<'a,'b>(s: @View<'a>, other: View<'a>) -> @'a View<'a> { s }";
+    require_true(!check_decl_id(bad_ref, 3, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_LIFETIME_MISMATCH);
+}
+
 machine check_slice_field_projections(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

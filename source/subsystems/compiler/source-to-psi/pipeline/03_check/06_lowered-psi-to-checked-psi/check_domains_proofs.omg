@@ -456,7 +456,10 @@ public machine check_deref_field_read_inst(
                 && cs.loan_origin_param[lid] as u64 == pid && cs.loan_parent[lid] == 0 && cs.loan_root_is_recast[lid] == 0 && cs.loan_kind[lid] == (|psi|::ACCESS_SHARED as u8)
                 && cs.loan_active[lid] == |cst|::LOAN_ACTIVE {
             true -> {
-                cs.val_loan_id[dst] = lid as u8;
+                cs.val_loan_id[dst] = match cs.param_view_loan[pid] != 0 {
+                    true -> cs.param_view_loan[pid],
+                    _ -> lid as u8
+                };
             },
             _ -> {}
         };
