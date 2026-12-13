@@ -11,6 +11,7 @@ use cli/standalone.omg as cli;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {system}/filesystem.omg as fs;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/toolchain_library.omg as toolchain;
 use cli/project_loader_deps.omg as pl_deps;
 
 public machine build_chain_record_visit(
@@ -620,145 +621,82 @@ machine normalize_project_path(
     }
 }
 
-// --- Ancestor Probes: Enclosing `build.omg` & Bundled `source/library/` ---
-
+// Explicit and installed roots are authoritative. A detached development
+// executable can still locate a checkout from its working directory.
 public machine find_library_root(
     pool: @mutable |pl_pool|::ProjectPool
-)
+) -> bool
     blocks?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
     terminates?
 {
-    mutable probe: [u8; 512];
-    blocks? walk(pool, 0, @mutable probe[..]);
+    mutable path: [u8; 512];
+    let selected: |toolchain|::Directory = blocks? |toolchain|::discover(@mutable path[..]);
+    transition selected {
+        |toolchain|::Directory::Selected { length } ->
+            match length > 0 && length <= |pl_pool|::PATH_BUF_CAP {
+                true -> retain(pool, @path[..length]),
+                _ -> false
+            },
+        |toolchain|::Directory::Unconfigured -> blocks? development(pool, @mutable path[..], 0, false),
+        _ -> false
+    }
 
-    machine walk(
+    machine development(
         pool: @mutable |pl_pool|::ProjectPool,
+        path: @mutable [u8],
         depth: u64,
-        probe: @mutable [u8]
-    )
+        sibling: bool
+    ) -> bool
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition depth <= 6 {
-            true -> blocks? try_depth(pool, depth, probe),
-            _ -> {}
+            true -> {
+                let prefix: u64 = |pl_pool|::build_up_prefix(depth, path);
+                let directory: u64 = match prefix <= |pl_pool|::PATH_BUF_CAP && prefix <= path.length {
+                    true ->
+                        match sibling {
+                            true -> |pl_pool|::pathbuf_append(path, prefix, "Omega/source/library"),
+                            _ -> |pl_pool|::pathbuf_append(path, prefix, "source/library")
+                        },
+                    _ -> |pl_pool|::PATH_BUF_ERR
+                };
+                let end: u64 = match directory <= |pl_pool|::PATH_BUF_CAP && directory <= path.length {
+                    true -> |pl_pool|::pathbuf_append(path, directory, "/core/process/process_exit.omg"),
+                    _ -> |pl_pool|::PATH_BUF_ERR
+                };
+                let present: bool = match end <= |pl_pool|::PATH_BUF_CAP && end <= path.length {
+                    true -> blocks? |pl_pool|::probe_file_exists(@path[..end]),
+                    _ -> false
+                };
+                transition {
+                    present && directory <= path.length -> retain(pool, @path[..directory]),
+                    sibling -> blocks? development(pool, path, depth + 1, false),
+                    _ -> blocks? development(pool, path, depth, true)
+                }
+            },
+            _ -> true
         }
     }
-    machine try_depth(
+
+    machine retain(
         pool: @mutable |pl_pool|::ProjectPool,
-        depth: u64,
-        probe: @mutable [u8]
-    )
-        requires depth <= 6
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        path: @[u8]
+    ) -> bool
         terminates?
     {
-        let pfx_len: u64 = |pl_pool|::build_up_prefix(depth, probe);
-        transition pfx_len <= probe.length && pfx_len <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? check_cand(pool, depth, probe, pfx_len),
-            _ -> {}
+        let start: u64 = |pl_deps|::pool_append(pool, path);
+        transition start < |pl_pool|::POOL_CAP {
+            true -> {
+                pool.library_root_start = start;
+                pool.library_root_len = path.length;
+                pool.has_lib_root = true;
+                true
+            },
+            _ -> false
         }
-    }
-    machine check_cand(
-        pool: @mutable |pl_pool|::ProjectPool,
-        depth: u64,
-        probe: @mutable [u8],
-        pfx_len: u64
-    )
-        requires depth <= 6, pfx_len <= probe.length, pfx_len <= |pl_pool|::PATH_BUF_CAP
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let total: u64 = |pl_pool|::pathbuf_append(probe, pfx_len, "source/library/core/process/process_exit.omg");
-        transition total <= probe.length && total <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? test_it(pool, depth, probe, pfx_len, total),
-            _ -> {}
-        }
-    }
-    machine test_it(
-        pool: @mutable |pl_pool|::ProjectPool,
-        depth: u64,
-        probe: @mutable [u8],
-        pfx_len: u64,
-        total: u64
-    )
-        requires depth <= 6, pfx_len <= probe.length, pfx_len <= |pl_pool|::PATH_BUF_CAP, total <= probe.length, total <= |pl_pool|::PATH_BUF_CAP
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let found: bool = blocks? |pl_pool|::probe_file_exists(@probe[0..total]);
-        transition found {
-            true -> save_pfx(pool, @probe[0..pfx_len]),
-            _ -> blocks? test_sibling_omega(pool, depth, probe, pfx_len)
-        }
-    }
-    machine test_sibling_omega(
-        pool: @mutable |pl_pool|::ProjectPool,
-        depth: u64,
-        probe: @mutable [u8],
-        pfx_len: u64
-    )
-        requires depth <= 6, pfx_len <= probe.length, pfx_len <= |pl_pool|::PATH_BUF_CAP
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let sib_pfx: u64 = |pl_pool|::pathbuf_append(probe, pfx_len, "Omega/");
-        transition sib_pfx <= probe.length && sib_pfx <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? test_sib_probe(pool, depth, probe, sib_pfx),
-            _ -> blocks? walk(pool, depth + 1, probe)
-        }
-    }
-    machine test_sib_probe(
-        pool: @mutable |pl_pool|::ProjectPool,
-        depth: u64,
-        probe: @mutable [u8],
-        sib_pfx: u64
-    )
-        requires depth <= 6, sib_pfx <= probe.length, sib_pfx <= |pl_pool|::PATH_BUF_CAP
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let total: u64 = |pl_pool|::pathbuf_append(probe, sib_pfx, "source/library/core/process/process_exit.omg");
-        transition total <= probe.length && total <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? check_sib(pool, depth, probe, sib_pfx, total),
-            _ -> blocks? walk(pool, depth + 1, probe)
-        }
-    }
-    machine check_sib(
-        pool: @mutable |pl_pool|::ProjectPool,
-        depth: u64,
-        probe: @mutable [u8],
-        sib_pfx: u64,
-        total: u64
-    )
-        requires depth <= 6, sib_pfx <= probe.length, sib_pfx <= |pl_pool|::PATH_BUF_CAP, total <= probe.length, total <= |pl_pool|::PATH_BUF_CAP
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let found: bool = blocks? |pl_pool|::probe_file_exists(@probe[0..total]);
-        transition found {
-            true -> save_pfx(pool, @probe[0..sib_pfx]),
-            _ -> blocks? walk(pool, depth + 1, probe)
-        }
-    }
-    machine save_pfx(
-        pool: @mutable |pl_pool|::ProjectPool,
-        pfx: @[u8]
-    )
-        terminates?
-    {
-        let s: u64 = |pl_deps|::pool_append(pool, pfx);
-        pool.lib_prefix_start = s;
-        pool.lib_prefix_len = pfx.length;
-        pool.has_lib_root = true;
     }
 }
 
@@ -848,7 +786,7 @@ public machine resolve_file_disk_path(
         requires rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s
         terminates?
     {
-        let pfx_ok: bool = pool.has_lib_root && pool.lib_prefix_start <= |pl_pool|::POOL_CAP && pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start;
+        let pfx_ok: bool = pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start;
         transition pfx_ok {
             true -> build_omega_path(pool, rel_s, rel_l, out),
             _ -> |pl_pool|::PATH_BUF_ERR
@@ -860,11 +798,11 @@ public machine resolve_file_disk_path(
         rel_l: u64,
         out: @mutable [u8]
     ) -> u64
-        requires rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s, pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start
+        requires rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s, pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
         terminates?
     {
         mutable base: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable base[..], 0, @pool.buf[pool.lib_prefix_start..pool.lib_prefix_start + pool.lib_prefix_len]);
+        let p0: u64 = |pl_pool|::pathbuf_append(@mutable base[..], 0, @pool.buf[pool.library_root_start..pool.library_root_start + pool.library_root_len]);
         let is_core: bool = |pl_pool|::buf_starts_with(@pool.buf[..], rel_s, rel_l, "language/core/");
         let is_bld: bool = |pl_pool|::buf_starts_with(@pool.buf[..], rel_s, rel_l, "build/");
         transition p0 <= |pl_pool|::PATH_BUF_CAP {
@@ -886,11 +824,11 @@ public machine resolve_file_disk_path(
         terminates?
     {
         let p1: u64 = match is_core {
-            true -> |pl_pool|::pathbuf_append(base, p0, "source/library/core/"),
+            true -> |pl_pool|::pathbuf_append(base, p0, "/core/"),
             _ ->
                 match is_bld {
-                    true -> |pl_pool|::pathbuf_append(base, p0, "source/library/build/"),
-                    _ -> |pl_pool|::pathbuf_append(base, p0, "source/library/")
+                    true -> |pl_pool|::pathbuf_append(base, p0, "/build/"),
+                    _ -> |pl_pool|::pathbuf_append(base, p0, "/")
                 }
         };
         let strip: u64 = match is_core && rel_l >= 14 {
@@ -1174,7 +1112,7 @@ public machine register_build_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let pfx_ok: bool = pool.has_lib_root && pool.lib_prefix_start <= |pl_pool|::POOL_CAP && pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start
+        let pfx_ok: bool = pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
             && ns <= |pl_pool|::POOL_CAP && nl <= |pl_pool|::POOL_CAP - ns;
         transition pfx_ok {
             true -> blocks? mk_bundled(pool, parent_pid, rds, rdl, deps, depth, i, ns, nl, ts, prog),
@@ -1195,15 +1133,15 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
+        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         mutable dbuf: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.lib_prefix_start..pool.lib_prefix_start + pool.lib_prefix_len]);
+        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.library_root_start..pool.library_root_start + pool.library_root_len]);
         let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP {
-            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "source/library/"),
+            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "/"),
             _ -> |pl_pool|::PATH_BUF_ERR
         };
         let p2: u64 = match p1 <= |pl_pool|::PATH_BUF_CAP {

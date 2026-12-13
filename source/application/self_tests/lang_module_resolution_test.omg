@@ -38,6 +38,7 @@ use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_stream.omg as pl_stm;
+use cli/linux_environment.omg as settings;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
@@ -1049,6 +1050,43 @@ machine modres_g5_uses_and_omega_rel(
     terminates?
 {
     |fix|::require_true(g5_uses_and_omega_rel(ts));
+}
+
+machine environment_entries_cross_read_boundaries()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+{
+    mutable cursor: |settings|::Cursor;
+    mutable output: [u8; 4];
+    let first: |settings|::Lookup = |settings|::scan("KEY=", "KEY_LONG=skip\0PREKEY=skip\0KE", @mutable cursor, @mutable output[..]);
+    |fix|::require_true(
+        match first {
+            |settings|::Lookup::Missing -> true,
+            _ -> false
+        }
+    );
+    let second: |settings|::Lookup = |settings|::scan("KEY=", "Y=/li", @mutable cursor, @mutable output[..]);
+    |fix|::require_true(
+        match second {
+            |settings|::Lookup::Missing -> true,
+            _ -> false
+        }
+    );
+    let last: |settings|::Lookup = |settings|::scan("KEY=", "b\0KEY=late\0", @mutable cursor, @mutable output[..]);
+    |fix|::require_true(
+        match last {
+            |settings|::Lookup::Value { length } -> length == 4 && output[..] == "/lib",
+            _ -> false
+        }
+    );
+    mutable other: |settings|::Cursor;
+    let too_long: |settings|::Lookup = |settings|::scan("KEY=", "KEY=/lib2\0", @mutable other, @mutable output[..]);
+    |fix|::require_true(
+        match too_long {
+            |settings|::Lookup::Invalid -> true,
+            _ -> false
+        }
+    );
 }
 
 machine file_dependencies_span_the_project_pool()

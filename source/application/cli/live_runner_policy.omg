@@ -253,6 +253,8 @@ public machine report_load_fail(
             |lr_hlp|::report_err_simple("build", path, "successor Build entry declares no free build machine"),
         stage == |loader|::LOAD_ERR_MISSING_DEP -> |lr_hlp|::report_err_simple("dep", path, "unresolved package dependency"),
         stage == |loader|::LOAD_ERR_POOL_CAP -> |lr_hlp|::report_err_simple("pool", path, "project source pool capacity exceeded"),
+        stage == |pl_pool|::LOAD_ERR_LIBRARY_ROOT ->
+            |lr_hlp|::report_err_simple("library", path, "cannot load the toolchain library. Set OMEGA_LIBRARY_ROOT to an absolute path containing core/"),
         stage == |loader|::LOAD_ERR_INVALID_PATH -> |lr_hlp|::report_err_simple("path", path, "invalid source path"),
         _ -> |lr_hlp|::report_err_simple("load", path, "project load failed")
     }

@@ -1,0 +1,211 @@
+// Acquire the host observations used by Build's library selection policy.
+// Return the library directory itself so every consumer resolves the same tree.
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {wire}/codec_bytes.omg as bytes;
+use {build_inputs_declarations_and_library}/toolchain_library.omg as policy;
+use cli/linux_environment.omg as settings;
+
+public data Directory [copy] {
+    case Selected(length: u64);
+    case Unconfigured;
+    case Invalid;
+}
+
+machine append(
+    base: @[u8],
+    suffix: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    let first: |bytes|::WriteResult = |bytes|::write_bytes(output, 0, base);
+    let last: |bytes|::WriteResult = |bytes|::write_bytes(output, first.next_pos, suffix);
+    transition first.ok && last.ok {
+        true -> last.next_pos,
+        _ -> 0
+    }
+}
+
+machine exists(
+    path: @[u8],
+    directory: bool
+) -> bool
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery
+{
+    transition path.length > 0 && |observation|::no_nul(path) {
+        true -> blocks? check(path, directory),
+        _ -> false
+    }
+    machine check(
+        path: @[u8],
+        directory: bool
+    ) -> bool
+        requires |observation|::no_nul(path)
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        let result: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(path as + |fshost|::Path);
+        transition result {
+            |fs|::MetadataResult::Ok { meta } -> !directory || |fs|::metadata_is_dir(@meta),
+            _ -> false
+        }
+    }
+}
+
+machine has_core(
+    root: @[u8]
+) -> bool
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery
+{
+    mutable path: [u8; 1024];
+    let end: u64 = append(root, "/core", @mutable path[..]);
+    transition end > 0 && end <= 1024 {
+        true -> blocks? exists(@path[..end], true),
+        _ -> false
+    }
+}
+
+machine parent(
+    path: @[u8],
+    end: u64
+) -> u64
+    requires end <= path.length
+    terminates by end
+{
+    transition {
+        end == 0 -> 0,
+        path[end - 1] == 47 -> end,
+        _ -> parent(path, end - 1)
+    }
+}
+
+machine development_root(
+    executable: @[u8],
+    end: u64,
+    output: @mutable [u8]
+) -> u64
+    requires end <= executable.length
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery
+    terminates by end
+{
+    transition end > 0 {
+        true -> {
+            let length: u64 = append(@executable[..end], "source/library", output);
+            let found: bool = match length > 0 && length <= output.length {
+                true -> blocks? has_core(@output[..length]),
+                _ -> false
+            };
+            let next: u64 = parent(executable, end - 1);
+            transition {
+                found -> length,
+                next < end -> blocks? development_root(executable, next, output),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+public machine discover(
+    output: @mutable [u8]
+) -> Directory
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable requested: [u8; 512];
+    mutable installed: [u8; 512];
+    mutable development: [u8; 512];
+    mutable candidates: |policy|::RootCandidates;
+    let setting: |settings|::Lookup = blocks? |settings|::lookup("OMEGA_LIBRARY_ROOT=", @mutable requested[..]);
+    let requested_length: u64 = match setting {
+        |settings|::Lookup::Missing -> 0,
+        |settings|::Lookup::Value { length } -> {
+            candidates.has_explicit = true;
+            candidates.explicit_is_absolute = length > 0 && requested[0] == 47;
+            length
+        },
+        _ -> {
+            candidates.has_explicit = true;
+            0
+        }
+    };
+    mutable executable: [u8; 1024];
+    let path_length: u64 = match candidates.has_explicit {
+        true -> 0,
+        _ -> {
+            let link: |fs|::IoResult = blocks? |fs|::Filesystem::read_link("/proc/self/exe" as + |fshost|::Path, @mutable executable[..], 1024);
+            match link {
+                |fs|::IoResult::Ok { count } -> count,
+                _ -> 0
+            }
+        }
+    };
+    let executable_dir: u64 = match path_length > 0 && path_length < 1024 && executable[0] == 47 {
+        true -> parent(@executable[..], path_length),
+        _ -> 0
+    };
+    let prefix: u64 = match executable_dir > 1 && executable_dir <= 1024 {
+        true -> parent(@executable[..], executable_dir - 1),
+        _ -> 0
+    };
+    let installed_length: u64 = match prefix > 0 && prefix <= 1024 {
+        true -> {
+            candidates.has_installation = true;
+            mutable manifest: [u8; 1100];
+            let manifest_end: u64 = append(@executable[..prefix], "manifest.json", @mutable manifest[..]);
+            candidates.manifest_exists = match manifest_end > 0 && manifest_end <= 1100 {
+                true -> blocks? exists(@manifest[..manifest_end], false),
+                _ -> false
+            };
+            let end: u64 = append(@executable[..prefix], "lib/omega/library", @mutable installed[..]);
+            candidates.installed_exists = match end > 0 && end <= 512 {
+                true -> blocks? exists(@installed[..end], false),
+                _ -> false
+            };
+            end
+        },
+        _ -> 0
+    };
+    let development_length: u64 = match !candidates.has_explicit && !candidates.installed_exists && !candidates.manifest_exists && executable_dir <= 1024 {
+        true -> blocks? development_root(@executable[..], executable_dir, @mutable development[..]),
+        _ -> 0
+    };
+    candidates.has_development = development_length > 0;
+    transition |policy|::select_root(candidates) {
+        |policy|::RootSelection::Explicit -> blocks? select(@requested, requested_length, output),
+        |policy|::RootSelection::Installed ->
+            match candidates.manifest_exists || candidates.installed_exists {
+                true -> blocks? select(@installed, installed_length, output),
+                _ -> Directory::Unconfigured
+            },
+        |policy|::RootSelection::Development -> blocks? select(@development, development_length, output),
+        |policy|::RootSelection::NoInstallation -> Directory::Unconfigured,
+        _ -> Directory::Invalid
+    }
+
+    machine select(
+        root: @[u8; 512],
+        length: u64,
+        output: @mutable [u8]
+    ) -> Directory
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        transition length > 0 && length <= 512 {
+            true -> {
+                let valid: bool = blocks? has_core(@root[..length]);
+                let written: |bytes|::WriteResult = |bytes|::write_bytes(output, 0, @root[..length]);
+                transition valid && written.ok {
+                    true -> Directory::Selected { length: length },
+                    _ -> Directory::Invalid
+                }
+            },
+            _ -> Directory::Invalid
+        }
+    }
+}

@@ -1,6 +1,7 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem.omg;
+use cli/linux_environment.omg as settings;
 use {system}/filesystem_host.omg as paths;
 
 public machine resolve_elf_image(
@@ -53,13 +54,13 @@ machine read_search_path(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
 {
     mutable environment: [u8; 16384];
-    let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open("/proc/self/environ" as + |paths|::Path);
-    let count: u64 = match opened {
-        |filesystem|::OpenResult::Ok { file } -> blocks? read_environment(file, @mutable environment),
-        _ -> 0
-    };
-    let found: u64 = match count > 0 && count <= 16384 {
-        true -> blocks? search_environment(@environment[..count], name, output, 0, count),
+    let setting: |settings|::Lookup = blocks? |settings|::lookup("LD_LIBRARY_PATH=", @mutable environment[..]);
+    let found: u64 = match setting {
+        |settings|::Lookup::Value { length } ->
+            match length > 0 && length <= 16384 {
+                true -> blocks? search_directories(@environment[..length], name, output, 0, length),
+                _ -> 0
+            },
         _ -> 0
     };
     transition found > 0 {
@@ -71,43 +72,6 @@ machine read_search_path(
                 _ -> blocks? probe_candidate("/usr/lib/x86_64-linux-gnu/", name, output)
             }
         }
-    }
-
-    machine read_environment(
-        file: |filesystem|::File,
-        output: @mutable [u8; 16384]
-    ) -> u64
-        blocks?
-        reaches |authority|::FilesystemContentRead
-    {
-        let result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable output[..], 16384);
-        _ = blocks? |filesystem|::Filesystem::close(file);
-        transition result {
-            |filesystem|::IoResult::Ok { count } -> count,
-            _ -> 0
-        }
-    }
-}
-
-machine search_environment(
-    environment: @[u8],
-    name: @[u8],
-    output: @mutable [u8; 256],
-    entry_start: u64,
-    steps: u64
-) -> u64
-    requires entry_start <= environment.length
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-    terminates by steps
-{
-    let entry_end: u64 = delimiter(environment, entry_start, 0);
-    let key: @[u8] = "LD_LIBRARY_PATH=";
-    transition {
-        steps == 0 || entry_start >= entry_end || entry_end >= environment.length -> 0,
-        entry_end - entry_start >= 16 && environment[entry_start..entry_start + 16] == key ->
-            blocks? search_directories(@environment[entry_start + 16..entry_end], name, output, 0, entry_end - (entry_start + 16)),
-        _ -> blocks? search_environment(environment, name, output, entry_end + 1, steps - 1)
     }
 }
 
