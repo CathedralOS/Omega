@@ -510,8 +510,8 @@ pub struct ClaimsPlan {
     pub completion_receipts: SiteTable<Vec<CompletionReceipt>>,
     returned_claims: Vec<ReturnClaims>,
     loan_completions: Vec<terminal_psi::LoanCompletion>,
-    /// Sorted by operation: the claim each activation release consumes.
-    released_claims: Vec<(semantic_vocabulary::OperationId, ClaimId)>,
+    /// Invocation-site table: the claim each activation release consumes.
+    released_claims: SiteTable<ClaimId>,
     /// Invocation-site table: live claim frontier settled at each call site.
     frontiers: SiteTable<Vec<ClaimLocation>>,
     /// Invocation sites in unreachable blocks.
@@ -545,6 +545,12 @@ impl ClaimsPlan {
     }
     fn mark_unreachable(&mut self, site: InvocationSite) {
         self.unreachable.insert(site);
+    }
+    pub fn released_claim_at(&self, site: InvocationSite) -> Option<ClaimId> {
+        self.released_claims.get(site).copied()
+    }
+    fn record_released_claim(&mut self, site: InvocationSite, claim: ClaimId) {
+        self.released_claims.insert(site, claim);
     }
     pub fn install(&self, machine: &mut TerminalMachine) -> Result<(), Error> {
         machine.contract.entry_claims.clone_from(&self.entry_claims);
@@ -585,11 +591,8 @@ impl ClaimsPlan {
                             .unwrap_or_default()
                     }
                     Op::ReleaseActivationClaim { claim, .. } => {
-                        if let Ok(position) = self
-                            .released_claims
-                            .binary_search_by_key(&operation.id, |row| row.0)
-                        {
-                            *claim = self.released_claims[position].1;
+                        if let Some(released) = self.released_claim_at(site) {
+                            *claim = released;
                         }
                     }
                     Op::BoundaryCall {
@@ -1895,15 +1898,7 @@ impl<'types> Flow<'types> {
                 ));
             }
             if settled {
-                let rows = &mut self.plan.released_claims;
-                if rows.last().is_some_and(|last| last.0 < operation.id) {
-                    rows.push((operation.id, released.identity));
-                } else {
-                    match rows.binary_search_by_key(&operation.id, |row| row.0) {
-                        Ok(position) => rows[position].1 = released.identity,
-                        Err(position) => rows.insert(position, (operation.id, released.identity)),
-                    }
-                }
+                self.plan.record_released_claim(site, released.identity);
             }
             return self.record_result(operation, state);
         }
@@ -2623,10 +2618,12 @@ mod claims_plan_table_tests {
                 }],
             );
             plan.record_frontier(site, Vec::new());
+            plan.record_released_claim(site, claim);
             plan.mark_unreachable(site);
         }
         assert!(plan.call_transfers.slots.is_some());
         assert!(plan.frontiers.slots.is_some());
+        assert!(plan.released_claims.slots.is_some());
         assert!(plan.unreachable.slots.is_some());
         for raw_id in 1u64..=32u64 {
             let site = InvocationSite::Operation(OperationId::new(raw_id).expect("nonzero op"));
@@ -2634,11 +2631,16 @@ mod claims_plan_table_tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].argument_index, u32::try_from(raw_id).unwrap());
             assert!(plan.call_frontier(site).is_some());
+            assert_eq!(
+                plan.released_claim_at(site),
+                Some(ClaimId::new(raw_id).expect("nonzero claim"))
+            );
             assert!(plan.call_is_unreachable(site));
         }
         let absent = InvocationSite::Operation(OperationId::new(99).expect("nonzero op"));
         assert_eq!(plan.call_transfers_at(absent), None);
         assert_eq!(plan.call_frontier(absent), None);
+        assert_eq!(plan.released_claim_at(absent), None);
         assert!(!plan.call_is_unreachable(absent));
     }
 }

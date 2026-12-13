@@ -11,6 +11,88 @@ pub(crate) mod retirement;
 
 type OriginKey = (MachineId, ClaimId, ContentProjectionIdentity);
 
+const TRAVERSAL_TABLE_INLINE_LIMIT: usize = 16;
+
+/// Flat inline-16-to-open-addressed table for ancestry & retirement traversals.
+pub(super) struct TraversalTable<K, V> {
+    entries: Vec<(K, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<K, V> Default for TraversalTable<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
+    fn key_hash(target_key: &K) -> u64 {
+        std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, target_key)
+    }
+
+    fn find_entry(&self, target_key: &K) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| existing_key == target_key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (Self::key_hash(target_key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == *target_key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (existing_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (Self::key_hash(existing_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    pub(super) fn get(&self, target_key: &K) -> Option<&V> {
+        let entry_index = self.find_entry(target_key)?;
+        Some(&self.entries[entry_index].1)
+    }
+
+    pub(super) fn insert_if_absent(&mut self, target_key: K, value: V) {
+        if self.find_entry(&target_key).is_some() {
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((target_key, value));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (Self::key_hash(&target_key) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > TRAVERSAL_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
 /// `'a` borrows the bundle whose affine walks check each callee's claims;
 /// `'m` is that bundle's module.
 pub(crate) struct OriginTraversal<'a, 'm> {
@@ -19,10 +101,10 @@ pub(crate) struct OriginTraversal<'a, 'm> {
     /// its shared descriptor rows (`forwarding::validate_claims`).
     analyses: Option<&'a crate::module_analyses::ModuleAnalyses<'m>>,
     active: Vec<OriginKey>,
-    completed: Vec<(OriginKey, Vec<ClaimId>)>,
+    completed: TraversalTable<OriginKey, Vec<ClaimId>>,
     remaining: usize,
     retirement_active: Vec<(MachineId, ClaimId)>,
-    retired: Vec<((MachineId, ClaimId), bool)>,
+    retired: TraversalTable<(MachineId, ClaimId), bool>,
 }
 
 impl<'a, 'm> OriginTraversal<'a, 'm> {
@@ -31,10 +113,10 @@ impl<'a, 'm> OriginTraversal<'a, 'm> {
             forwarding: false,
             analyses: None,
             active: Vec::new(),
-            completed: Vec::new(),
+            completed: TraversalTable::default(),
             remaining: 65_536,
             retirement_active: Vec::new(),
-            retired: Vec::new(),
+            retired: TraversalTable::default(),
         }
     }
 
@@ -538,11 +620,8 @@ pub(super) fn local_roots(
 ) -> Result<Vec<ClaimId>, &'static str> {
     traversal.visit()?;
     let key = (machine.id, claim, projection);
-    if let Ok(existing_index) = traversal
-        .completed
-        .binary_search_by_key(&key, |(completed, _)| *completed)
-    {
-        return Ok(traversal.completed[existing_index].1.clone());
+    if let Some(existing_roots) = traversal.completed.get(&key) {
+        return Ok(existing_roots.clone());
     }
     if machine.content_entry_claims.iter().any(|entry| {
         entry.claim == claim
@@ -683,20 +762,38 @@ pub(super) fn local_roots(
     })();
     traversal.active.pop();
     if let Ok(roots) = &result {
-        if traversal
-            .completed
-            .last()
-            .is_none_or(|(last_key, _)| *last_key < key)
-        {
-            traversal.completed.push((key, roots.clone()));
-        } else if let Err(insert_index) = traversal
-            .completed
-            .binary_search_by_key(&key, |(completed, _)| *completed)
-        {
-            traversal
-                .completed
-                .insert(insert_index, (key, roots.clone()));
-        }
+        traversal.completed.insert_if_absent(key, roots.clone());
     }
     result
+}
+
+#[cfg(test)]
+mod traversal_table_tests {
+    use super::*;
+
+    #[test]
+    fn traversal_table_rehashes_and_preserves_first_value() {
+        let mut table: TraversalTable<(MachineId, ClaimId), u64> = TraversalTable::default();
+        for step in 1u64..=36 {
+            let entry_key = (
+                MachineId::new(step).expect("nonzero machine"),
+                ClaimId::new(step * 2).expect("nonzero claim"),
+            );
+            table.insert_if_absent(entry_key, step * 10);
+            table.insert_if_absent(entry_key, step * 100);
+        }
+        assert!(table.slots.is_some());
+        for step in 1u64..=36 {
+            let entry_key = (
+                MachineId::new(step).expect("nonzero machine"),
+                ClaimId::new(step * 2).expect("nonzero claim"),
+            );
+            assert_eq!(table.get(&entry_key), Some(&(step * 10)));
+        }
+        let absent = (
+            MachineId::new(999).expect("nonzero machine"),
+            ClaimId::new(999).expect("nonzero claim"),
+        );
+        assert_eq!(table.get(&absent), None);
+    }
 }

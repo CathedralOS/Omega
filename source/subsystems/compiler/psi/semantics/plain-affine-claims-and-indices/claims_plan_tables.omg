@@ -803,3 +803,40 @@ public machine site_rows_at(
         }
     }
 }
+
+public data ReleasedClaimHit [copy] {
+    found: bool;
+    claim_id: u64;
+}
+
+// Mirrors Rust `ClaimsPlan::record_released_claim` reusing `SiteTable<ClaimId>`.
+public machine released_claim_record(
+    table: @mutable ClaimsPlanSiteRows,
+    operation_id: u64,
+    claim_id: u64
+) -> bool
+    reaches none
+{
+    let site: InvocationSiteKey = InvocationSiteKey {
+        kind: SITE_OPERATION,
+        primary: operation_id,
+        action_ordinal: 0u32
+    };
+    site_rows_record(table, site, 1u64, claim_id, 0u32)
+}
+
+// Mirrors Rust `ClaimsPlan::released_claim_at`.
+public machine released_claim_at(
+    table: @ClaimsPlanSiteRows,
+    operation_id: u64
+) -> ReleasedClaimHit
+    reaches none
+{
+    let site: InvocationSiteKey = InvocationSiteKey {
+        kind: SITE_OPERATION,
+        primary: operation_id,
+        action_ordinal: 0u32
+    };
+    let hit: SiteRowsHit = site_rows_at(table, site);
+    ReleasedClaimHit { found: hit.found, claim_id: hit.first_claim_id }
+}
