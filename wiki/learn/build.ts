@@ -11,29 +11,22 @@ const esc = (s: string) =>
 // Reader prose: escape, then set `backticked` spans in the code font.
 const pro = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-// Warm-palette syntax highlighting for Omega source lines. Diagnostic blocks
-// (`verify: false`) stay plain ink so compiler output reads as terminal text.
+// Syntax highlighting for Omega source lines.
 const KW = new Set([
-  "use", "data", "case", "machine", "state", "transition", "let", "mutable",
+  "use", "data", "case", "machine", "match", "transition", "let", "mutable",
   "public", "boundary", "trait", "reaches", "satisfies", "requires",
-  "ensures", "where", "in", "as", "block", "suspend", "crashes",
+  "ensures", "where", "in", "as", "blocks", "suspends", "crashes", "terminates", "by",
 ]);
 const TY = new Set([
   "u8", "u16", "u32", "u64", "i32", "i64", "bool", "Wrapping", "Saturating",
   "Trapping", "copy", "true", "false", "result", "Console", "StandardInput", "StandardOutput", "ProcessExit",
-  "Build", "Source", "ProgramEntry",
+  "Build", "BuildPlan", "BuildProduct", "Source", "linear", "ProgramEntry",
 ]);
 
-function syn(raw: string, isDiag = false): string {
-  if (isDiag) {
-    if (raw.startsWith("error:")) {
-      return `<span class="tk-kw">error:</span>${esc(raw.slice(6)).replace(/`([^`]+)`/g, `<span class="tk-ty">\`$1\`</span>`)}`;
-    }
-    return esc(raw).replace(/`([^`]+)`/g, `<span class="tk-ty">\`$1\`</span>`);
-  }
+function syn(raw: string): string {
   const ci = raw.indexOf("//");
   if (ci >= 0) {
-    return `${syn(raw.slice(0, ci), false)}<span class="tk-cm">${esc(raw.slice(ci))}</span>`;
+    return `${syn(raw.slice(0, ci))}<span class="tk-cm">${esc(raw.slice(ci))}</span>`;
   }
   let out = "";
   let i = 0;
@@ -92,14 +85,14 @@ async function dims(src: string): Promise<string> {
 
 function rail() {
   const items = [
-    `<a href="#frontispiece"><span class="rnum">✦</span>Frontispiece</a>`,
+    `<a href="#frontispiece"><span class="rnum">✦</span>Introduction</a>`,
     ...chapters.map(
       (c) =>
         `<a href="#${c.id}"><span class="rnum">${c.num}</span>${esc(c.title)}</a>`
     ),
     `<a href="#glossary"><span class="rnum">§</span>Glossary</a>`,
-    `<a href="#endpaper"><span class="rnum">❦</span>Dramatis</a>`,
-    `<a href="#colophon"><span class="rnum">❧</span>Colophon</a>`,
+    `<a href="#endpaper"><span class="rnum">❦</span>Illustrations</a>`,
+    `<a href="#colophon"><span class="rnum">❧</span>About this guide</a>`,
   ];
   return `<nav class="rail"><a class="rail-brand" href="#frontispiece">LEARN<br>OMEGA</a>${items.join("")}</nav>`;
 }
@@ -108,7 +101,7 @@ function codeCard(
   code: string,
   highlight: number[] = [],
   keysByLine: Map<number, number[]> = new Map(),
-  opts: { filename?: string; isDiag?: boolean } = {}
+  opts: { filename?: string; reject?: string } = {}
 ) {
   const rows = code.split("\n").map((line, i) => {
     const n = i + 1;
@@ -128,17 +121,17 @@ function codeCard(
     // can still break cleanly at `::`.
     const glue = keys ? Math.max(body.trimEnd().length - 8, body.search(/[A-Za-z0-9_"')\];]+\s*$/)) : -1;
     const text = glue >= 0
-      ? `${syn(body.slice(0, glue), opts.isDiag)}<span class="lntail">${syn(body.slice(glue), opts.isDiag)}${chips}</span>`
-      : `${syn(body, opts.isDiag) || " "}${chips}`;
+      ? `${syn(body.slice(0, glue))}<span class="lntail">${syn(body.slice(glue))}${chips}</span>`
+      : `${syn(body) || " "}${chips}`;
     const style = indent ? ` style="--indent:${indent}ch"` : "";
     return `<div class="ln${hl}${anno}" data-line="${n}"><span class="lnn">${n}</span><span class="lnt"${style}>${text}</span></div>`;
   });
   const head = opts.filename
     ? `<div class="code-head"><span class="code-file">${esc(opts.filename)}</span></div>`
-    : opts.isDiag
-      ? `<div class="code-head"><span class="code-file">omega --check</span></div>`
+    : opts.reject
+      ? `<div class="code-head"><span class="code-file">Expected rejection</span></div>`
       : "";
-  const kindCls = opts.isDiag ? " diag-card" : "";
+  const kindCls = opts.reject ? " diag-card" : "";
   return `<div class="figure code-card${kindCls}">${head}<div class="rows">${rows.join("")}</div></div>`;
 }
 
@@ -170,7 +163,7 @@ function staff(s: (typeof chapters)[0]["staves"][0]) {
     s.figure.kind === "code"
       ? codeCard(s.figure.code, s.figure.highlight, keysByLine, {
           filename: s.figure.filename,
-          isDiag: s.figure.verify === false,
+          reject: s.figure.reject,
         })
       : s.figure.kind === "table"
         ? tableCard(s.figure.head, s.figure.rows)
@@ -189,17 +182,17 @@ function staff(s: (typeof chapters)[0]["staves"][0]) {
 
 const head = `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Learn Omega: a field guide for the agent era</title>
-<meta name="description" content="A small book that teaches you to read Omega programs and check an agent's work.">
+<title>Learn Omega | A guide to the language</title>
+<meta name="description" content="Learn how Omega programs store data, make decisions and use services. Follow examples from a greeting to a complete digit counter.">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/favicon-180.png">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Learn Omega: a field guide for the agent era">
-<meta property="og:description" content="Omega is a systems language in which every program is a state machine that the compiler double-checks. This book teaches you to read it.">
+<meta property="og:title" content="Learn Omega | A guide to the language">
+<meta property="og:description" content="Learn how Omega programs store data, make decisions and use services. Follow examples from a greeting to a complete digit counter.">
 <meta property="og:image" content="assets/social-card.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Learn Omega: a field guide for the agent era">
-<meta name="twitter:description" content="Omega is a systems language in which every program is a state machine that the compiler double-checks. This book teaches you to read it.">
+<meta name="twitter:title" content="Learn Omega | A guide to the language">
+<meta name="twitter:description" content="Learn how Omega programs store data, make decisions and use services. Follow examples from a greeting to a complete digit counter.">
 <meta name="twitter:image" content="assets/social-card.png">
 <link rel="preload" href="fonts/source-serif-4-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -212,16 +205,12 @@ const html = `${head}
 ${rail()}
 <main class="book">
   <header class="cover-page" id="frontispiece">
-    <header class="breadcrumb">A FIELD GUIDE FOR THE AGENT ERA</header>
+    <header class="breadcrumb">INTRODUCTION TO THE LANGUAGE</header>
     <img class="vignette" src="assets/plates/om-vignette-v2.webp" ${await dims("assets/plates/om-vignette-v2.webp")} fetchpriority="high" alt="Om, a small terracotta machine under a watercolor glass dome">
     <div class="cover-body">
-      <h1>Learn to read<br><em>Omega</em></h1>
-      <p class="thesis">Omega is a proof-checked systems language whose programs are data-oriented state
-      machines. There is no <code>if</code> statement, no loop keyword, and no implicit <code>self</code>:
-      a program is explicit states, exhaustive transitions, fixed-layout data, and contracts the compiler
-      refuses to guess.</p>
-      <p class="thesis">In practice, an agent will write most of your Omega. Your job is to specify the
-      state graph, data bounds, and service reach up front, and to know when to send the agent's work back.</p>
+      <h1>Learn<br><em>Omega</em></h1>
+      <p class="thesis">Omega is a systems programming language for writing code that controls how data is stored and changed. Its compiler checks that array indexes stay in bounds, arithmetic follows the rules you choose, and calls meet their contracts.</p>
+      <p class="thesis">Suppose a counter must never exceed its limit. Testing a few values can miss a mistake. In Omega you can write that rule once and ask the compiler to prove it holds after every update. This guide shows how that works and what you still need to test.</p>
       <div class="toc">
         ${chapters
           .map(
@@ -230,8 +219,7 @@ ${rail()}
           )
           .join("")}
       </div>
-      <p class="coderef">Every code figure follows the Omega language guide and compiles under the reference
-      compiler. Hover or click any circled number to trace the line its note explains.</p>
+      <p class="coderef">The circled numbers connect lines of code to their explanations. Select a number to highlight the pair.</p>
     </div>
   </header>
   ${(await Promise.all(chapters
@@ -247,41 +235,52 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
   </article>`
     ))).join("\n  ")}
   <section class="endmatter" id="glossary">
-    <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">Glossary</h2><p class="standfirst">The core vocabulary used by the Omega language guide, specification, and compiler diagnostics.</p></header>
+    <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">Glossary</h2><p class="standfirst">Definitions for the terms and symbols used in the examples.</p></header>
     <dl class="gloss">
       ${[
-        ["machine", "A state machine with explicit inputs, an optional return type, and a declared service ceiling (`reaches`). Entry points, helpers, and loops are all machines; there is no implicit `self` receiver."],
-        ["state", "A named internal control point inside a machine with its own parameter frontier. Jumping to a state transfers control without pushing a call frame."],
-        ["transition", "The control-transfer statement that ends a setup block or state body. Arms test a subject or guard list and jump to a state or return a value."],
-        ["guard", "A boolean condition or pattern on a `transition` arm. Guard facts propagate into the target state, and all arms together must be exhaustive."],
-        ["data", "A nominal record or sum-type declaration with a fixed compile-time layout and no hidden fields or default initializers."],
-        ["case", "One named variant of a `data` sum type (`case Red;` or `case Hit(value: i32)`). Inspected exhaustively through `transition` dispatch."],
-        ["payload", "The fields carried by a `case` variant, optionally constrained by a case-local `where` clause (`case Hit(value: i32) where value in 0..=255;`)."],
-        ["[copy]", "Marks a pure value type as unrestricted so passing or assigning it duplicates the bits instead of consuming the binding."],
-        ["affine", "The default ownership multiplicity for `data`: an owned value may move at most once, after which the old binding holds no value."],
-        ["reaches", "A machine's conservative external-service ceiling, written `reaches StandardOutput + ProcessExit`. Calling a service outside that ceiling is rejected."],
-        ["boundary trait", "A portable external interface declared by machine signatures (`public boundary trait Clock`). Each member states its own `reaches` row and any `suspends`, `blocks`, or `crashes` envelope."],
-        ["provider", "A stateless type whose `satisfies` machines implement a boundary trait for a target or test harness (`FakeClock::now satisfies Clock::now`)."],
-        ["static boundary call", "Calling a boundary requirement directly by trait path (`Console::write_line(...)`); the build selects the concrete provider for each target."],
-        ["domain", "A zero-cost static theory or policy attached to a value (`i32 in Wrapping`, `Player::Alive`), checked at compile time with no runtime tag."],
-        ["arithmetic policy", "The overflow contract on an integer type. Plain integers are Exact (every operation must be proven in range); `in Wrapping`, `in Saturating`, and `in Trapping` select defined overflow behavior."],
-        ["proof obligation", "A static requirement the compiler must discharge — array bounds, exact arithmetic range, exhaustive dispatch, or precondition entailment — before accepting the program."],
-        ["requires / ensures", "Machine contract clauses: `requires` states preconditions the caller must establish; `ensures` states postconditions guaranteed about `result` on normal return."],
-        ["build machine", "`machine build(builder: @mutable Build)` in `build.omg`: ordinary checked Omega code that declares the package kind, dependencies (`Build::dependency`), and per-target `ProgramEntry` bindings (`Build::bind`)."],
-        ["ProcessExit", "The core boundary service (`ProcessExit::exit_process(code: i32)`) that ends the process domain with an explicit status code. Standard input and standard output have their own reach identities."],
+        ["machine", "A named computation with explicit inputs, an optional result and a contract. A machine can call other machines."],
+        ["binding", "A name for a value. A `let` binding stays fixed. A `mutable` local lets you change its stored value."],
+        ["state", "The values that describe the program at a particular step, such as a counter’s count and limit."],
+        ["transition", "The final decision in a machine. The selected arm can return a value or pass control to another machine."],
+        ["guard", "A condition that decides whether a branch can run. The compiler can use the condition when checking that branch."],
+        ["match", "An expression that produces a value from the first matching arm. Both `match` and `transition` must cover every possible input."],
+        ["data", "A declaration that describes a type’s fields or its alternative cases."],
+        ["case and payload", "A case names one alternative of a sum type. Its payload is the data carried by that alternative."],
+        ["invariant", "A rule that valid values must satisfy, such as `count <= limit` for a counter."],
+        ["ownership", "Responsibility for a value. A move transfers that responsibility to a new owner."],
+        ["affine", "The default for owned data. A binding can give up its value once. Unused values must be eligible for cleanup."],
+        ["[copy]", "A type whose values can be copied and discarded. Passing one by value leaves the original usable."],
+        ["[linear]", "A type whose values must be transferred or consumed exactly once along every normal path."],
+        ["borrow", "Temporary access to someone else’s storage. `@` allows shared reading, `@mutable` exclusive reading and writing, and `@write` exclusive writing without reading the existing contents."],
+        ["slice", "A view of a range of elements with a length. `@bytes[..]` borrows the entire sequence for reading."],
+        ["contract", "The conditions and guarantees that callers and implementations agree to."],
+        ["requires", "On a machine, the precondition each caller must establish. On data, a condition every valid value must meet."],
+        ["ensures", "A guarantee the machine must establish on normal return. `result` names the returned value."],
+        ["proof obligation", "A fact the compiler must establish before it accepts the code, such as an index being within bounds."],
+        ["domain", "A named property or policy attached to a value’s type. An arithmetic domain can specify how overflow behaves."],
+        ["trait", "A set of requirements that an implementation agrees to satisfy. A boundary trait describes a service interface."],
+        ["provider", "The implementation selected to supply a boundary service for a target or a test."],
+        ["reaches", "An upper bound on the services a machine can use, including through calls. A checked body can leave this out and let the compiler derive its reach."],
+        ["authority", "The right to act on a particular resource. It can come from a value supplied by a caller or access supplied by the environment."],
+        ["file alias", "The local name for an imported file. In `|console|::Console`, the alias is `console` and the declaration is `Console`."],
+        ["build plan", "The settings a build machine fills in to select the product, its dependencies and its entry points."],
+        ["ProgramEntry", "The slot a build binds to the machine that starts an application on a particular target."],
+        ["ProcessExit", "The service that ends a process with a status code. The program chooses that code when it calls `exit_process`."],
+        ["Psi", "The portable program representation that `omega run` interprets."],
       ]
         .map(([t, d]) => `<div class="gterm"><dt>${esc(t)}</dt><dd>${pro(d)}</dd></div>`)
         .join("\n      ")}
     </dl>
   </section>
   <figure class="dramatis" id="endpaper">
-    <header class="ch-head"><p class="breadcrumb">DRAMATIS PERSONAE</p><h2 class="ch-title">The Cast</h2><p class="standfirst">In order of appearance: the Prover, the Provider, the Console, Om, and the Agent.</p></header>
+    <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">Illustrations</h2><p class="standfirst">From left to right, the illustrations show the Prover, the Provider, the Console, Om and the Agent.</p></header>
     <img src="assets/plates/cast-sheet.webp" ${await dims("assets/plates/cast-sheet.webp")} loading="lazy" decoding="async" alt="Character lineup: the Prover owl, the badger Provider, the Console printer, Om, and the Agent">
   </figure>
   <section class="endmatter colophon" id="colophon">
-    <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">Colophon</h2></header>
-    <p>Set in Source Serif 4 and Hanken Grotesk on warm watercolor paper, with Om and the chapter vignettes painted from the canonical cast sheet. Every code figure in this guide is verified against the Omega reference compiler (<code>bun run verify</code>) before publication.</p>
-    <a class="stone" href="#frontispiece">↑ back to the frontispiece</a>
+    <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">About this guide</h2></header>
+    <p>The examples are part of the Omega repository. In <code>wiki/learn</code>, run <code>bun run verify</code> to check the code and confirm the expected rejection in Chapter V. For the full language rules, see the <a href="https://github.com/CathedralOS/Omega/tree/main/wiki/spec">Omega specification</a>.</p>
+    <p>This guide uses Source Serif 4 and Hanken Grotesk, with watercolor illustrations of Om and the examples.</p>
+    <a class="stone" href="#frontispiece">↑ Back to the introduction</a>
   </section>
 </main>
 ${tail}`;

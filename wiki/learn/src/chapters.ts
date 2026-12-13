@@ -1,9 +1,5 @@
-// Chapter content for Learn Omega. Every code block is real Omega, checked
-// against the compiler built from current main (`omega --check` on each
-// fixture under scratch/verify/; see tools/verify.ts). Omega has no implicit
-// receiver: context and data are passed as explicit parameters. `self` appears
-// only as the subject of a data or domain predicate (`requires self.value <= 255`).
-
+// Learn Omega. Keep the complete application and its Build together so the
+// verifier checks exactly the files readers see in chapters I and VII.
 export interface Note {
   for?: number;        // 1-based code line the marginalia key ties to
   text: string;
@@ -12,7 +8,7 @@ export interface Note {
 export interface Staff {
   title?: string;
   figure:
-    | { kind: "code"; code: string; highlight?: number[]; verify?: boolean; filename?: string; companion?: string }
+    | { kind: "code"; code: string; highlight?: number[]; reject?: string; filename?: string; companion?: string }
     | { kind: "table"; head: string[]; rows: string[][] }
     | { kind: "prose"; text: string };
   notes: Note[];
@@ -26,43 +22,66 @@ export interface Chapter {
   staves: Staff[];
 }
 
+export const hello = `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+
+machine start()
+reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+{
+    |console|::Console::write_line("Hello, Omega.");
+    |process_exit|::ProcessExit::exit_process(0);
+}`;
+
+export const applicationBuild = `use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "learn_omega" };
+    let system: DependencyDescription = |dependency|::from_source(
+        Source::Bundled { name: "system" }
+    );
+    let services: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @services[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::start);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::start);
+}`;
+
 export const chapters: Chapter[] = [
   {
     id: "ch-1",
     num: "I",
-    title: "A Program Is a Machine",
-    standfirst: "An Omega program has no `main` function and no ambient OS access. It starts in a machine that declares which outside services it reaches.",
+    title: "Machines and imports",
+    standfirst: "A machine is a named operation. Its signature lists the inputs it takes and the result it returns, if any. Here the job is to print a greeting and end the process.",
     staves: [
       {
-        title: "The smallest whole program",
-        figure: {
-          kind: "code",
-          code: `use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
-
-machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    |console|::Console::write_line("Hello, Omega.");
-    |process_exit|::ProcessExit::exit_process(0);
-}`,
-          highlight: [5],
-        },
+        title: "The entry machine",
+        figure: { kind: "code", filename: "main.omg", code: hello, highlight: [8, 9] },
         notes: [
-          { for: 1, text: "The first two imports name the core services this entry can reach: `ProcessExit` ends the process, and `StandardOutput` covers writing to its designated output stream." },
-          { for: 3, text: "Brings in the `Console` boundary trait. The standard library supplies the provider for each hosted target, and `build.omg` can select another one." },
-          { for: 5, text: "`machine` declares a state machine with no implicit state or `self`. `reaches StandardOutput + ProcessExit` allows writing to the process’s designated standard output and exiting the process." },
-          { for: 6, text: "`Console::write_line` calls the boundary contract statically. The source never names a platform handle or syscall." },
-          { for: 7, text: "`ProcessExit::exit_process(0)` terminates the process domain with status 0. Printing never implies permission to exit, so the signature names both services." },
+          { for: 1, text: "Each `use` names a file. `{omega}` selects the toolchain’s files. `{system}` selects a dependency that the build adds in Chapter VII." },
+          { for: 5, text: "The build chooses `start` as the entry machine. Empty parentheses mean it takes no arguments. This machine returns no value." },
+          { for: 6, text: "The bars enclose a file alias. By default it’s the filename without `.omg`. So `|process_authority|::StandardOutput` names `StandardOutput` in `process_authority.omg`." },
+          { for: 8, text: "Read from left to right. In `console.omg`, find `Console` and call its `write_line` operation with the greeting." },
+          { for: 9, text: "`|process_exit|::ProcessExit::exit_process` selects the exit operation in `process_exit.omg`. Status `0` usually means success." },
         ],
       },
       {
-        title: "What the supervisor reads",
+        title: "Service limits",
         figure: {
           kind: "prose",
-          text: "Review agent-written Omega in three passes: first the `reaches` clause (what outside services it can touch), then the `data` declarations (what memory it owns and its bounds), and finally the graph of machines (how control moves). If those three are honest, the implementation inside each machine is boxed in by the checker.",
+          text: "Suppose someone changes the greeting to ask for your name. Reading an answer needs standard input. The current `reaches` clause lists only standard output and process exit, so the compiler flags the new call.",
         },
         notes: [
-          { text: "Capabilities first, data layout second, transitions between machines third. Every review in this guide follows that order." },
+          { text: "The `+` joins two services. The limit applies even if another machine does the reading on behalf of `start`." },
         ],
       },
     ],
@@ -70,72 +89,55 @@ machine start() reaches |process_authority|::StandardOutput + |process_exit|::Pr
   {
     id: "ch-2",
     num: "II",
-    title: "States, Not Ifs",
-    standfirst: "Branching is a `transition` that picks which machine runs next, or a `match` that picks a value. Looping is a machine that calls itself as its last action, so the stack does not grow.",
+    title: "Machines and transitions",
+    standfirst: "A counter holds two values, a count and a limit. The machine `bump` tries to increase the count by one. Watch two separate calls, first with room left and then with a full counter.",
     staves: [
       {
-        title: "A guard picks the next machine",
+        title: "Runtime decisions and compile-time proofs",
         figure: {
-          kind: "code",
-          code: `machine choose(flag: bool) -> u64 {
-    transition flag {
-        true  -> yes(),
-        _     -> no()
-    }
-
-    machine yes() -> u64 { 70u64 }
-    machine no()  -> u64 { 71u64 }
-}
-
-machine main() -> u64 { choose(true) }`,
-          highlight: [2, 3, 4],
+          kind: "prose",
+          text: "When the program runs, `bump` compares the count with the limit. At 2 of 3, it calls `advance`, which updates the caller’s counter and returns `true`. At 3 of 3, `bump` returns `false` immediately. Nothing writes to the counter.",
         },
         notes: [
-          { for: 2, text: "`transition` evaluates its subject once and runs only the first arm that matches. The chosen arm is the last thing the machine does, so its result becomes the machine's result." },
-          { for: 4, text: "`_` covers every remaining value. Transition arms must cover every possible value, so every path has a destination." },
-          { for: 7, text: "`yes` is a machine nested inside `choose`. Nesting only limits where the name is visible; `yes` has its own signature and contract and is not a closure over `choose`'s parameters. The old `state` declaration is retired: there is one kind of machine." },
-          { for: 11, text: "A machine that holds no persistent state needs no `data` declaration. Its inputs and return type are its entire interface. `main` is an ordinary name here: nothing runs it unless the build binds it as the program's entry (Chapter VII)." },
+          { text: "The compiler checks each call to `advance` against its `requires` clause before the program runs. On the true branch, `count < limit` proves there’s room to add one." },
+          { text: "The fields hold the state. A `transition` chooses what happens next. Both machines work on the same counter through a mutable borrow." },
         ],
       },
       {
-        title: "A machine that calls itself is a loop",
+        title: "A countdown loop",
         figure: {
           kind: "code",
           code: `machine countdown(n: u64) -> u64 {
     transition n > 0u64 {
-        true  -> tick(n),
-        _     -> n
+        true -> tick(n),
+        _    -> n
     }
+
     machine tick(n: u64) -> u64
     requires n > 0u64
+    terminates by n
     {
-        let next: u64 = n - 1;
+        let next: u64 = n - 1u64;
         transition next > 0u64 {
-            true  -> tick(next),
-            _     -> next
+            true -> tick(next),
+            _    -> next
         }
     }
 }
 
-machine main() -> u64 { countdown(5u64) }`,
-          highlight: [12],
+machine main() {
+    let answer: u64 = countdown(3u64);
+}`,
+          highlight: [3, 4, 13],
         },
         notes: [
-          { for: 8, text: "A nested machine is checked against its own contract, not against whatever was true where it was called. `tick` writes `requires n > 0u64` itself; the guard on line 2 is what lets the call on line 3 establish it." },
-          { for: 10, text: "Unsigned `n - 1` is legal because `tick`'s `requires` says `n > 0`. A nested machine may also leave `requires` out: the compiler then infers `n > 0` from the subtraction and checks it at every call. Once you write a `requires`, it must cover everything the body needs (spec: private entry inference)." },
-          { for: 11, text: "`tick` tests `next > 0` explicitly: the call `tick(next)` on the next line must establish `tick`'s `requires` for its new argument." },
-          { for: 12, text: "`tick(next)` calls `tick` again with a smaller argument, as the last thing the arm does, so it compiles to a jump and the stack does not grow. Self-calls in last position replace `while` and `for` loops." },
-          { text: "When reviewing a loop, check two things: the contract that proves the step cannot underflow, and the value that strictly decreases on every back-edge. A machine that promises to finish also writes `terminates by n -> Nat::Descending` (see the termination spec)." },
-        ],
-      },
-      {
-        title: "Reading the graph",
-        figure: {
-          kind: "prose",
-          text: "Ask the agent for the list of nested machines and the transitions between them before asking for code. Good machine names describe stages of the domain workflow (`scan`, `wipe`, `done`); vague names (`step2`, `helper`, `process`) mean the control flow has not been designed yet.",
-        },
-        notes: [
-          { text: "Machine names are the cheapest design review you can run, and the fastest way to catch a muddled design." },
+          { for: 1, text: "`n: u64` names an unsigned 64-bit input. The arrow after the parentheses gives the result type. The suffix in `0u64` gives zero the same type." },
+          { for: 2, text: "A `transition` ends the current machine’s work. It tests the expression after `transition` once and takes the first matching branch, called an arm. All possible inputs must be covered." },
+          { for: 3, text: "For a positive input, pass `n` to `tick` and use its result as the answer. The `_` arm handles what remains, here zero, by returning `n` directly." },
+          { for: 7, text: "Nesting keeps the name `tick` local to `countdown`. The helper takes its own argument and states what it needs to subtract one safely." },
+          { for: 9, text: "Termination is the default promise. `terminates by n` tells the compiler which quantity must decrease around this loop." },
+          { for: 11, text: "`let` gives the subtraction’s result a name. The binding `next` keeps that value for the rest of this call." },
+          { for: 13, text: "Follow the arguments from 3 to 2 to 1. Each call is the last step of its arm, so the loop needs no growing stack of waiting calls. At 1, `next` is 0 and the loop finishes." },
         ],
       },
     ],
@@ -143,47 +145,50 @@ machine main() -> u64 { countdown(5u64) }`,
   {
     id: "ch-3",
     num: "III",
-    title: "Fields Are the Memory",
-    standfirst: "Machines do not own hidden fields. Persistent state lives in explicit `data` declarations with fixed layouts and is passed in by value or reference.",
+    title: "Data and mutation",
+    standfirst: "A `data` declaration describes the values a program stores. A binding gives one of those values a name. When a machine needs to change the caller’s data, the caller can lend it access.",
     staves: [
       {
-        title: "The data block is the data model",
+        title: "A writable record and a mutable borrow",
         figure: {
           kind: "code",
           code: `data Room {
     label: [u8; 4];
 }
 
-data Level {
-    rooms: [Room; 2];
-    ticks: i32 in Wrapping;
-}
-
-machine rename(level: @mutable Level) {
-    level.rooms[1].label[0] = 82;   // 'R'
-    level.ticks = level.ticks + 1;
+machine rename(room: @mutable Room) {
+    room.label[0] = 72;
 }
 
 machine main() {
-    mutable level: Level = Level {
-        rooms: [
-            Room { label: "room" },
-            Room { label: "hall" }
-        ],
-        ticks: 0 as +Wrapping,
-    };
-    rename(@mutable level);
+    mutable room: Room = Room { label: "hall" };
+    rename(@mutable room);
+    let first: u8 = room.label[0];
 }`,
-          highlight: [5, 6, 7, 8],
+          highlight: [5, 10, 11],
         },
         notes: [
-          { for: 2, text: "`[u8; 4]` is a fixed-length array of four bytes stored inline. Capacity is part of the type, not a runtime allocation." },
-          { for: 6, text: "`[Room; 2]` nests two `Room` records inline inside `Level`. The element count is part of the type, so `Level` has a fixed size." },
-          { for: 7, text: "`i32 in Wrapping` qualifies the field with modular two's-complement arithmetic, allowing `level.ticks + 1` without an upper-bound proof. A plain literal never picks up a domain by itself, so the initial value is written `0 as +Wrapping` (line 21)." },
-          { for: 10, text: "`@mutable Level` lends mutable access to `level` for the duration of the call. There is no implicit `self` parameter, and the data is always an ordinary parameter." },
-          { for: 11, text: "Constant indices `1` and `0` are statically in bounds against `[Room; 2]` and `[u8; 4]`, so the checker discharges both array bounds automatically." },
-          { for: 16, text: "Record construction names every field. `mutable` is required here: writing a local's fields or lending it with `@mutable` or `@write` both need a `mutable` binding, and without it the call on line 23 is rejected (spec: owned local mutability)." },
-          { text: "If an agent starts threading five loose parameters through every nested machine, stop and have it group that state into a `data` record with explicit field types." },
+          { for: 2, text: "`Room` is a record with one field. Its label stores four bytes. The length is part of the field’s type." },
+          { for: 5, text: "`@mutable Room` gives `rename` exclusive access to read and write the original room. The caller keeps ownership." },
+          { for: 6, text: "Indexing starts at zero. Replacing the first byte with 72, the ASCII code for H, changes the label from “hall” to “Hall”." },
+          { for: 10, text: "`mutable` makes this local writable. The caller can now edit its fields or lend them for writing." },
+          { for: 12, text: "After the call, the owner reads the changed byte. `let` binds it to the name `first` without allowing reassignment." },
+        ],
+      },
+      {
+        title: "Borrow modes",
+        figure: {
+          kind: "table",
+          head: ["Parameter type", "What the machine can do"],
+          rows: [
+            ["`@Room`", "Read the room. Other readers can share access."],
+            ["`@mutable Room`", "Read and change the room with exclusive access."],
+            ["`@write Room`", "Overwrite the room with exclusive access, without reading its existing contents."],
+          ],
+        },
+        notes: [
+          { text: "A machine that displays a label only needs shared access to that label. Giving it a shared borrow lets the compiler catch an accidental edit." },
+          { text: "A borrow lasts through its last use and the uses of any borrows derived from it. During that time the compiler rules out conflicting access." },
         ],
       },
     ],
@@ -191,11 +196,11 @@ machine main() {
   {
     id: "ch-cases",
     num: "IV",
-    title: "Choice Is a Value Too",
-    standfirst: "Sum types are `data` declarations with `case` members. You inspect them through exhaustive `transition` or `match` dispatch, and the data's `requires` clause can constrain each case's payload.",
+    title: "Cases and ownership",
+    standfirst: "A record groups fields that belong together. A type with cases describes alternatives. A traffic light has exactly one active phase, so a single value can represent every valid choice.",
     staves: [
       {
-        title: "Three cases, one value",
+        title: "Matching a traffic light phase",
         figure: {
           kind: "code",
           code: `data Phase [copy] {
@@ -204,89 +209,72 @@ machine main() {
     case Yellow;
 }
 
-data Light [copy] {
-    phase: Phase;
-    advances: i32 in Wrapping;
-}
-
 machine next(phase: Phase) -> Phase {
-    transition {
-        phase == Phase::Red    -> Phase::Green,
-        phase == Phase::Green  -> Phase::Yellow,
-        _                      -> Phase::Red
-    }
+    let following: Phase = match phase {
+        Phase::Red    -> Phase::Green,
+        Phase::Green  -> Phase::Yellow,
+        Phase::Yellow -> Phase::Red
+    };
+    following
 }
 
-machine advance(light: Light) -> Light {
-    Light {
-        phase: next(light.phase),
-        advances: light.advances + 1,
+machine main() {
+    let initial: Phase = Phase::Red;
+    let once: Phase = next(initial);
+    let twice: Phase = next(once);
+    let again: Phase = next(initial);
+}`,
+          highlight: [1, 8, 18, 20],
+        },
+        notes: [
+          { for: 1, text: "A type with alternatives is called a sum type. Each `case` names one possibility. `[copy]` lets us reuse a phase after passing it by value." },
+          { for: 8, text: "`match` produces a value that the machine can keep using. Here it initializes `following`. A `transition` would finish the machine’s work on the chosen arm." },
+          { for: 11, text: "Each phase gets its own arm. Adding a fourth case would leave this match incomplete, so the compiler would show us where to decide its next phase." },
+          { for: 18, text: "Starting from red, one call gives green and a second gives yellow." },
+          { for: 20, text: "`initial` is still red. Passing it again gives green again." },
+        ],
+      },
+      {
+        title: "Passing an owned value",
+        figure: {
+          kind: "table",
+          head: ["Ownership rule", "What happens to the value"],
+          rows: [
+            ["Affine (ordinary owned data)", "You can move it at most once from a binding. If you leave it unused, its cleanup rules must allow that."],
+            ["`[copy]`", "You can copy or discard it. Passing it by value leaves the original available."],
+            ["`[linear]`", "On every normal path you must transfer it or consume it exactly once."],
+          ],
+        },
+        notes: [
+          { text: "A traffic light phase is safe to copy. A handle for unfinished work might need a stronger rule. Making it linear forces each path to finish the work or pass responsibility on." },
+          { text: "Borrowing lets another machine use a value while its owner keeps it. Moving hands ownership on." },
+        ],
+      },
+      {
+        title: "A case with a payload",
+        figure: {
+          kind: "code",
+          code: `data Reply {
+    case Hit(value: u8);
+    case Miss;
+}
+
+machine read(reply: Reply) -> u8 {
+    transition reply {
+        Reply::Hit { value } -> value,
+        Reply::Miss          -> 0u8
     }
 }
 
 machine main() {
-    let light: Light = Light {
-        phase: Phase::Red,
-        advances: 0 as +Wrapping,
-    };
-    let once: Light = advance(light);
-    let twice: Light = advance(once);
-    let again: Light = advance(light);
+    let byte: u8 = read(Reply::Hit { value: 66u8 });
 }`,
-          highlight: [1, 13],
+          highlight: [2, 8],
         },
         notes: [
-          { for: 1, text: "Owned data is affine by default (move at most once). Marking a pure value type `[copy]` makes it unrestricted so passing it does not consume the binding." },
-          { for: 2, text: "`case Red;` declares one variant of `Phase`. A `Phase` value is always one of its declared cases." },
-          { for: 13, text: "Guard-list `transition { ... }` tests boolean conditions in order and evaluates only the chosen arm." },
-          { for: 16, text: "The `_` fallback completes exhaustive coverage and returns `Phase::Red` when `phase` is `Yellow`." },
-          { for: 21, text: "A record literal supplies every field. There is no struct-update shorthand (`..old`): a final bare `..` only waives fields, it never copies them from another value, so `advance` names every field." },
-          { for: 23, text: "Because `advances` carries `i32 in Wrapping`, the addition uses modular wrapping semantics automatically." },
-          { for: 34, text: "`light` was already passed on line 32, and `[copy]` lets line 34 use it again. Without `[copy]`, the checker rejects the second use because a moved affine binding holds no value." },
-          { text: "`match` and `transition` share one pattern vocabulary, including case patterns and payload bindings: `match` produces a value, while `transition` chooses what runs next." },
-        ],
-      },
-      {
-        title: "Cases carry cargo",
-        figure: {
-          kind: "code",
-          code: `data Reply
-    requires (self in Reply::Miss)
-       || ((self in Reply::Hit) && self.value >= 0 && self.value <= 255)
-{
-    case Hit(value: i32);
-    case Miss;
-}
-
-machine read(reply: Reply) -> i32 {
-    transition reply {
-        Reply::Hit { value } -> keep(value),
-        Reply::Miss          -> miss()
-    }
-
-    machine keep(value: i32) -> i32
-    requires value >= 0 && value <= 255
-    {
-        value
-    }
-    machine miss() -> i32 { 0 }
-}
-
-machine main() -> i32 {
-    let reply: Reply = Reply::Hit { value: 66 };
-    read(reply)
-}`,
-          highlight: [2, 3, 10],
-        },
-        notes: [
-          { for: 2, text: "A `requires` clause on the data states what holds for every value; `self` is the whole value. `Reply::Miss` carries no payload, so nothing more is asked of it." },
-          { for: 3, text: "A case test on the left of `&&` permits reading that case's payload on the right. Constructing `Reply::Hit` must prove `value` is in `0..=255`; matching `Hit` hands that fact back." },
-          { for: 10, text: "Subject-form `transition reply` dispatches on the active case of `reply`. Every declared case must be handled." },
-          { for: 11, text: "`Reply::Hit { value }` destructures the payload by field name and calls `keep(value)`. The `0..=255` fact is known here, but `keep` is checked against its own contract, so it states that range as its own `requires`." },
-          { for: 12, text: "`Reply::Miss` has no payload fields, so the variant path alone matches it." },
-          { for: 16, text: "`keep`'s `requires` is what its body may rely on. The call on line 11 must establish it, and the case invariant is what lets it." },
-          { for: 24, text: "The literal `66` satisfies `0..=255` at compile time. Change it to `300` and construction is rejected: construction is the gate for the data's `requires`." },
-          { text: "Standard-library `ByteRead` uses this exact pattern: `case Eof;` and `case Byte(value: i32);` under a data `requires` that bounds the byte to `0..=255`." },
+          { for: 2, text: "Only a hit carries a byte. That extra data is the case’s payload. A miss has no value field to read." },
+          { for: 8, text: "Matching `Hit` gives the byte a local name, `value`. This call returns 66." },
+          { for: 9, text: "This reader chooses zero for a miss. A caller that needs to distinguish a miss from a hit containing zero can keep the original `Reply` and match on its case." },
         ],
       },
     ],
@@ -294,72 +282,72 @@ machine main() -> i32 {
   {
     id: "ch-4",
     num: "V",
-    title: "Writing for the Prover",
-    standfirst: "Default integer arithmetic is Exact: every operation, index, and narrowing cast is a proof obligation. If the checker cannot prove a step fits, compilation stops.",
+    title: "Machine contracts",
+    standfirst: "A contract states what a machine needs and what it guarantees. That lets you use the machine without reading its implementation. The compiler checks both sides of the agreement.",
     staves: [
       {
-        title: "Contracts are part of the signature",
+        title: "Preconditions and postconditions",
         figure: {
           kind: "code",
-          code: `machine bounded(input: u16) -> u16
-requires input <= 255u16
-ensures  result <= input
+          code: `machine previous(n: u8) -> u8
+requires n > 0u8
+ensures result < n
 {
-    transition { _ -> finish(input) }
+    n - 1u8
+}
 
-    machine finish(saved: u16) -> u16 {
-        saved
+machine reduce(n: u8) -> u8 {
+    transition n > 0u8 {
+        true  -> previous(n),
+        false -> 0u8
     }
 }`,
-          highlight: [2, 3, 7],
+          highlight: [2, 3, 10],
         },
         notes: [
-          { for: 2, text: "`requires` states a precondition the caller must establish before invoking `bounded`; the body may rely on it. It is a proof obligation at each call, not a runtime check." },
-          { for: 3, text: "`ensures` states the postcondition guaranteed on normal return, using the reserved name `result` for the returned value." },
-          { for: 5, text: "`finish(input)` is the last thing `bounded` does, so `finish`'s result becomes `bounded`'s result." },
-          { for: 7, text: "How the checker proves `result <= input`: (1) `finish` is in the same file, so the checker reads its body, which returns `saved` unchanged; (2) the call passes `input` as `saved`, so the result equals `input`; (3) `input <= input`, which is what `bounded` promised. Nothing needed an `ensures` on `finish` here. Code outside this verification unit, such as another package, sees only a machine's written contract, so a machine meant for outside callers writes the guarantees they need. This matters because a promise is only as good as the proof behind it." },
-          { text: "When the prover refuses an expression, do not fight the syntax. Tighten a precondition, hoist an intermediate value into a guarded transition, or declare an explicit overflow policy." },
+          { for: 2, text: "A `u8` holds 0 through 255. The precondition `requires n > 0u8` rules out the one input for which subtracting one would go below zero." },
+          { for: 3, text: "The postcondition `ensures result < n` promises a smaller answer on every normal return. The body must establish that promise." },
+          { for: 5, text: "Plain integer subtraction uses exact arithmetic. The compiler needs proof that the result fits. Here it can use the precondition." },
+          { for: 10, text: "The caller must prove the precondition here. The true arm supplies the evidence. At zero the other arm returns zero without calling `previous`." },
+          { text: "The written promise is deliberately small. If a caller needs the exact difference, write `ensures result == n - 1u8`. A caller can only use the guarantees the contract provides." },
         ],
       },
       {
-        title: "An empty body is a claim",
+        title: "A rejected call",
         figure: {
           kind: "code",
-          code: `machine less_than_transitive(a: u64, b: u64, c: u64)
-requires
-    a < b
-    b < c
-ensures
-    a < c
+          code: `machine previous(n: u8) -> u8
+requires n > 0u8
+ensures result < n
 {
+    n - 1u8
+}
+
+machine reduce(n: u8) -> u8 {
+    previous(n)
 }`,
-          highlight: [7, 8],
+          reject: "cannot prove requires contract for call previous from reduce",
+          highlight: [9],
         },
         notes: [
-          { for: 3, text: "Multiple `requires` rows combine as premises that hold on entry." },
-          { for: 8, text: "A machine with an empty body is a pure compile-time lemma: the checker must derive `a < c` directly from `a < b` and `b < c`." },
-          { text: "`samples/cli/proofs/math_proofs` builds a whole chain of arithmetic lemmas this way. It is a compile-checked sample: the lemmas are the point, not a program to run." },
+          { for: 9, text: "This example should fail. `reduce` accepts zero, so the checker cannot prove that this call meets the requirement. No run-time test is added for you." },
+          { text: "The fix depends on the intended behavior. Handle zero as above, or require a positive input to `reduce` if zero is invalid for its callers too." },
         ],
       },
       {
-        title: "What a refusal reads like",
+        title: "Overflow policies",
         figure: {
-          kind: "code",
-          verify: false,
-          code: `error: exact arithmetic in machine \`rename\` state \`entry\`
-  assignment may overflow \`i32\`: the operands are not provably in range
-  (decision 17 -- exact arithmetic is a proof obligation).
-  Widen with an \`as\` cast to a larger type, constrain the operands'
-  range (bound a parameter with a \`requires\` clause, or narrow a value
-  with a dominating guard), or opt into a defined-overflow domain
-  (\`i32 in Wrapping\`/\`Saturating\`/\`Trapping\`).`,
-          highlight: [2, 3],
+          kind: "table",
+          head: ["Adding one to a byte", "What happens at 255"],
+          rows: [
+            ["Exact", "The compiler rejects the addition if 255 is possible."],
+            ["Wrapping", "The count starts again at zero."],
+            ["Saturating", "The result stays at 255."],
+            ["Trapping", "The operation triggers a trap, which the crash contract must cover."],
+          ],
         },
         notes: [
-          { for: 1, text: "The `omega --check` diagnostic when `in Wrapping` is removed from `ticks` in Chapter III. The compiler prints it on one line; line breaks are added here, and it ends with the source position." },
-          { for: 2, text: "`may overflow` means the range proof is missing, not that a specific input overflowed. Every Exact operation owes a proof that its result fits the carrier." },
-          { for: 3, text: "`decision 17` is the compiler's own label for the rule. The rule itself is in `wiki/spec/language/numeric_values.md`: there is no implicit widening, and Exact arithmetic must fit its carrier." },
-          { for: 4, text: "Every refusal lists the legal repairs: widen with `as`, bound the inputs with `requires` or a guard, or qualify the type with `Wrapping`, `Saturating`, or `Trapping`." },
+          { text: "Choose the rule the value needs. A wrapping sequence number can start again at zero. A count of occupied seats should stay within the room’s capacity." },
         ],
       },
     ],
@@ -367,38 +355,16 @@ ensures
   {
     id: "ch-5",
     num: "VI",
-    title: "The Boundary Wall",
-    standfirst: "Machines never call OS syscalls or globals directly. Every external effect crosses a `boundary trait`, appears in `reaches`, and is wired to a provider by the build.",
+    title: "Traits and services",
+    standfirst: "A trait specifies operations that an implementation must provide. A boundary trait lets a program call a service through that contract while the build selects the implementation.",
     staves: [
       {
-        title: "Reach is declared, then checked",
-        figure: {
-          kind: "code",
-          code: `use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
-
-machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    |console|::Console::write_line("through one wall");
-    |process_exit|::ProcessExit::exit_process(0);
-}`,
-          highlight: [5],
-        },
-        notes: [
-          { for: 5, text: "`reaches StandardOutput + ProcessExit` is a conservative upper bound on the external services this machine (and anything it calls) may touch." },
-          { for: 6, text: "`Console::write_line` writes to the process’s designated standard output. The build selects the provider that implements the call." },
-          { for: 7, text: "This entry machine returns no value; it ends the process explicitly through `ProcessExit::exit_process`. The compiler rejects an entry machine that returns a value." },
-          { text: "Audit `reaches` first during code review. A sorting helper or parser that asks to reach `StandardOutput` or `ProcessExit` is a design bug." },
-        ],
-      },
-      {
-        title: "A contract, and who fills it",
+        title: "A clock and a test provider",
         figure: {
           kind: "code",
           code: `public boundary trait Clock {
     machine now() -> u64
-        reaches Clock
-        crashes none;
+        reaches Clock;
 }
 
 public FakeClock satisfies Clock {
@@ -407,19 +373,32 @@ public FakeClock satisfies Clock {
     }
 }
 
-machine uptime() -> u64 reaches Clock {
+machine timestamp() -> u64 reaches Clock {
     Clock::now()
 }`,
-          highlight: [1, 7, 13],
+          highlight: [1, 6, 13],
         },
         notes: [
-          { for: 1, text: "`boundary trait` defines a portable external interface by signature only. `public` exports the declaration across package boundaries." },
-          { for: 2, text: "Requirements can also publish operational envelopes (`suspends`, `blocks`, `crashes Trap`); callers must acknowledge them at the call site with `suspend` or `block`." },
-          { for: 3, text: "A boundary requirement explicitly names `Clock` in its own `reaches` row. The trait name is never added implicitly." },
-          { for: 7, text: "`FakeClock satisfies Clock` declares a named implementation. It is not a data type with machines attached to it, and it holds no state: anything that must outlive a call is a value the service returns and the caller passes back." },
-          { for: 8, text: "The implementation's machine inherits `Clock::now`'s contract, and the checker verifies the body refines it." },
-          { for: 13, text: "`uptime` calls `Clock::now()` against the trait and declares `reaches Clock`, staying decoupled from `FakeClock`. The build selects which implementation answers `Clock`." },
-          { text: "`block Console::read_byte()` may wait for the process’s designated standard input. With `reaches StandardInput`, a caller can read a byte, see `ByteRead::Eof`, or handle a host read failure as `ByteRead::Error`." },
+          { for: 2, text: "The requirement tells callers that `now` takes no arguments and returns an unsigned integer. The trait leaves the implementation to a provider." },
+          { for: 3, text: "The operation explicitly declares the service it reaches. The compiler uses that declaration when checking callers." },
+          { for: 6, text: "`satisfies` gives this implementation a name and identifies the trait it implements. A test build can select `FakeClock` to make the reading predictable." },
+          { for: 13, text: "`timestamp` calls the trait operation. With the test provider selected, it gets 1000. A different provider can read a real clock without changing this call." },
+        ],
+      },
+      {
+        title: "Service reach and access rights",
+        figure: {
+          kind: "table",
+          head: ["Question", "Where to look"],
+          rows: [
+            ["Which services could this call use?", "The operation’s `reaches` clause. For example, `Console::write_line` reaches `StandardOutput`."],
+            ["Which implementation runs?", "The provider selected for this target or test."],
+            ["What can the operation access?", "The authority supplied to it, such as a designated output stream or a value granting access to a particular resource."],
+          ],
+        },
+        notes: [
+          { text: "For a machine with a checked body, the compiler derives service use from its calls. Writing `reaches` sets an upper limit. Writing `reaches none` rules out any service reach." },
+          { text: "Naming a service grants no access by itself. A machine that may write to standard output still needs a stream supplied by its environment." },
         ],
       },
     ],
@@ -427,61 +406,26 @@ machine uptime() -> u64 reaches Clock {
   {
     id: "ch-build",
     num: "VII",
-    title: "The Build Machine",
-    standfirst: "Build configuration is Omega source, not a separate manifest format. `build.omg` is an ordinary checked machine that declares the package kind, dependencies, and per-target entry bindings.",
+    title: "Build plans",
+    standfirst: "The build tells Omega what to make, which packages the program needs and where execution begins. This build uses the greeting from Chapter I as the entry point on six targets.",
     staves: [
       {
-        title: "Wiring, declared",
+        title: "Dependencies and entry points",
         figure: {
           kind: "code",
-          code: `use {omega}/build/dependency.omg;
-use main.omg;
-
-machine build(builder: @mutable Build) {
-    Build::application(builder, "learn_omega");
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled {
-        name: "system"
-    }));
-    Build::bind(
-        builder,
-        windows_x86_64::ProgramEntry,
-        |main|::start
-    );
-    Build::bind(
-        builder,
-        linux_x86_64::ProgramEntry,
-        |main|::start
-    );
-    Build::bind(
-        builder,
-        linux_arm64::ProgramEntry,
-        |main|::start
-    );
-    Build::bind(
-        builder,
-        macos_arm64::ProgramEntry,
-        |main|::start
-    );
-}`,
+          code: applicationBuild,
           filename: "build.omg",
-          companion: `use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
-
-machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    |console|::Console::write_line("wired by the build machine");
-    |process_exit|::ProcessExit::exit_process(0);
-}`,
-          highlight: [9, 14, 19],
+          companion: hello,
+          highlight: [7, 15, 16],
         },
         notes: [
-          { for: 4, text: "`build.omg` defines `machine build(builder: @mutable Build)`. It is parsed, type-checked, and evaluated under the same rules as application code." },
-          { for: 5, text: "`Build::application` declares an executable root (libraries use `Build::package`; workspaces use `Build::member`). Mixing or repeating kinds is rejected." },
-          { for: 6, text: "`Build::dependency` registers the standard library from a source so `main.omg` can import the `Console` trait. Dependencies come only from this registration; imports never add one." },
-          { for: 9, text: "`Build::bind` connects a target's `ProgramEntry` slot to the free entry machine `start`. Naming `start` selects the entry without allocating hidden state." },
-          { for: 11, text: "A project with dependencies records its accepted resolution in `omega.lock`; `omega packages update` acquires and reviews it (spec: package acceptance)." },
-          { for: 14, text: "Each hosted target (`windows_x86_64`, `linux_x86_64`, `linux_arm64`, `macos_arm64`) binds its own `ProgramEntry` to the same portable `start` machine. A required slot with no binding for the selected target is an error." },
-          { text: "Read `build.omg` first when reviewing a package: it shows every dependency, provider selection, and target entry point in one place." },
+          { for: 1, text: "Save the greeting as `main.omg` beside this file. The import gives it the local alias `app`." },
+          { for: 6, text: "The compiler lends `build` a writable plan. The build machine fills it in before the application is compiled." },
+          { for: 7, text: "The product is an application named `learn_omega`. A library would use a different product type." },
+          { for: 8, text: "The bundled `system` package provides the console interface. Importing a file selects a name. Adding the dependency makes its package available." },
+          { for: 11, text: "This array lists the two services the application allows through this dependency. Its type fixes the length at two." },
+          { for: 15, text: "`@services[..]` lends a read-only view of the whole list. The build registers the dependency and discards the operation’s return value with `_ =`." },
+          { for: 16, text: "`Build::bind` selects `start` in the imported application file for this target’s `ProgramEntry`. The same source can start on Linux, macOS and Windows." },
         ],
       },
     ],
@@ -489,53 +433,32 @@ machine start() reaches |process_authority|::StandardOutput + |process_exit|::Pr
   {
     id: "ch-6",
     num: "VIII",
-    title: "Text Is a Block",
-    standfirst: "Core has no format strings or `String` type; text is bytes. Fixed `[u8; N]` byte arrays and borrowed `@[u8]` slices make every buffer size and index proof explicit.",
+    title: "Byte arrays and slices",
+    standfirst: "A fixed array owns a known number of bytes. A slice borrows a range of them. This lets one machine read buffers of different lengths while the compiler still checks every index.",
     staves: [
       {
-        title: "Pad it yourself",
+        title: "Reading the first byte",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
-
-machine clear(line: @mutable [u8; 28]) {
-    transition { _ -> scan(line, 0u64) }
-
-    machine scan(line: @mutable [u8; 28], k: u64) {
-        transition k < 28u64 {
-            true -> wipe(line, k),
-            _    -> done()
-        }
-    }
-
-    machine wipe(line: @mutable [u8; 28], k: u64) {
-        line[k] = 32;
-        transition { _ -> scan(line, k + 1u64) }
-    }
-
-    machine done() { }
+          code: `machine first(text: @[u8]) -> u8
+requires text.length > 0u64
+{
+    text[0]
 }
 
-machine main() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    mutable line: [u8; 28] =
-        "this text is about to vanish";
-    clear(@mutable line);
-    |console|::Console::write_line(@line[..]);
-    |process_exit|::ProcessExit::exit_process(0);
+machine main() {
+    let label: [u8; 4] = "hall";
+    let whole: u8 = first(@label[..]);
+    let part: u8 = first(@label[1u64..4u64]);
 }`,
-          highlight: [9, 16],
+          highlight: [2, 9, 10],
         },
         notes: [
-          { for: 5, text: "`@mutable [u8; 28]` borrows a mutable 28-byte array. Its static length `28` travels with the type." },
-          { for: 8, text: "Nested machines do not capture the enclosing machine's parameters or locals, so `scan` takes both the borrowed `line` and the current index `k` explicitly." },
-          { for: 9, text: "The guard `k < 28u64` is the bounds proof. `wipe` writes no `requires`, so the compiler infers one from its body (`k < 28`) and checks it at every call; on the `true` edge into `wipe` the call establishes it. Once you write a `requires` yourself, it must cover everything the body needs." },
-          { for: 16, text: "`line[k] = 32` writes ASCII space (`0x20`). Zero-initialized bytes are NUL (`0x00`), so fixed-width output buffers are padded with spaces before printing." },
-          { for: 17, text: "Because `wipe` is only entered with `k < 28u64`, `k + 1u64` is provably `<= 28` and cannot overflow `u64`." },
-          { for: 24, text: "An ASCII string literal initializes a `[u8; N]` array of the exact matching byte length (here 28 bytes)." },
-          { for: 27, text: "`@line[..]` borrows the full `[u8; 28]` array as a `@[u8]` byte slice for `Console::write_line`." },
-          { text: "Formatting integers works the same way: divide by 10, take `% 10`, add `48` (`'0'`), and write into a space-padded `[u8; N]` buffer." },
+          { for: 1, text: "`@[u8]` is a shared byte slice. It carries a length, so `first` can ask for exactly what it needs." },
+          { for: 2, text: "Index zero exists only in a nonempty slice. The caller must establish that fact before the read." },
+          { for: 8, text: "The four ASCII letters occupy four bytes. A byte count can differ from a character count when text uses more than one byte per character." },
+          { for: 9, text: "`[..]` covers the whole array. The result is 104, the byte for h." },
+          { for: 10, text: "The range starts at index 1 and stops before 4. Its three bytes spell “all”, so this call returns 97, the byte for a." },
         ],
       },
     ],
@@ -543,47 +466,37 @@ machine main() reaches |process_authority|::StandardOutput + |process_exit|::Pro
   {
     id: "ch-7",
     num: "IX",
-    title: "--check Is the Floor",
-    standfirst: "`omega --check` proves type, domain, ownership, and reach contracts. It does not prove your algorithm computed the intended answer — run both the interpreter and native binary.",
+    title: "What omega --check verifies",
+    standfirst: "The compiler checks the rules of the language and the contracts you write. Tests compare the program’s behavior with the result you intended. A useful example needs both.",
     staves: [
       {
-        title: "What the check does and doesn't say",
+        title: "Checking and running the greeting",
         figure: {
           kind: "table",
-          head: ["Verification step", "What it actually establishes"],
+          head: ["Command", "What to check"],
           rows: [
-            ["`omega --check` passes", "Types, range proofs, affine moves, exhaustive transitions, and `reaches` ceilings all hold statically."],
-            ["The repository sample gate passes", "The Psi interpreter and native binary each execute the sample and match its expected observations."],
-            ["Output bytes inspected", "Stdout bytes, space padding, line endings, and the exit code match the specification."],
-            ["`--check` alone", "Proves the program is safe to run, not that a constant return or wrong formula solved the problem."],
+            ["`omega --check build.omg`", "Does the project satisfy its types, ownership rules, bounds, contracts and service limits?"],
+            ["`omega run build.omg`", "The Psi interpreter runs the entry machine. Check that the greeting appears once, followed by a line ending, and the process exits with status 0."],
+            ["`omega build build.omg`", "Build the native executable. Run the published file on its target and check the same output and exit status."],
           ],
         },
         notes: [
-          { text: "Choose test inputs whose expected result can only appear if the machine genuinely ran its loop." },
-          { text: "In the Omega repository, run a capability fact with `mbx xtask sample-gate --filter <sample-path>` to check its native and Psi observations." },
+          { text: "Run these commands in the folder containing the two files from Chapters I and VII. If Omega asks for package review, inspect the requested dependencies and entry binding before accepting them." },
+          { text: "A typo in “Hello, Omega.” can satisfy every written contract. Comparing the actual output with the expected text catches that mistake." },
         ],
       },
       {
-        title: "The exit code is an answer",
+        title: "Testing a boundary value",
         figure: {
-          kind: "code",
-          code: `use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
-
-// Expected exit: 70.
-machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    let sorted: u64 in Wrapping = (64u64 + 6u64) as +Wrapping;
-    |console|::Console::write_line("ten shelves, sorted");
-    |process_exit|::ProcessExit::exit_process(sorted as -Wrapping as i32);
-}`,
-          highlight: [5],
+          kind: "table",
+          head: ["Input to bump", "Expected return and state"],
+          rows: [
+            ["Count 2, limit 3", "Return `true` and leave the count at 3."],
+            ["Count 3, limit 3", "Return `false` and leave the count at 3."],
+          ],
         },
         notes: [
-          { for: 5, text: "Executable samples declare an `// Expected exit: N` oracle comment at the top of `main.omg`, and the test harness verifies the exact status code." },
-          { for: 7, text: "`u64 in Wrapping` opts into modular arithmetic. A domain is gained or dropped only by a cast that names it: `as +Wrapping` adds it here. On line 9, `as -Wrapping` drops it first and `as i32` then converts to the `i32` status `exit_process` takes." },
-          { for: 9, text: "Real samples encode their computed result in the exit status (`bubble_sort` exits with `10`, `collatz_sequence` with `111`, and `generic_counters` with `16`)." },
-          { text: "When an agent writes a sample that always exits `0` without checking its computed result against the oracle, send it back." },
+          { text: "Both tests end at 3. Checking only the final count would miss a machine that always returns `true`. Check the return value too." },
         ],
       },
     ],
@@ -591,37 +504,36 @@ machine start() reaches |process_authority|::StandardOutput + |process_exit|::Pr
   {
     id: "ch-8",
     num: "X",
-    title: "Working With the Agent",
-    standfirst: "An agent can write Omega quickly once the machine graph, data bounds, and capabilities are pinned. Your job is to specify those three up front and verify the run.",
+    title: "Reviewing generated code",
+    standfirst: "When you ask an agent to write a machine, tell it which results matter, which data it may change and which services it needs. Use those same decisions to review the code.",
     staves: [
       {
-        title: "A brief that produces real Omega",
+        title: "A request for a counter",
         figure: {
           kind: "prose",
-          text: "Give the agent a four-part brief before it writes code: (1) the machine names and the transitions between them, (2) the `data` records with exact array lengths and range/overflow domains, (3) the allowed `reaches` services, and (4) the non-trivial expected exit code or output bytes. When the checker rejects a line, require the agent to reshape the machine graph or tighten a contract rather than papering over the expression with `Wrapping`.",
+          text: "Write a machine that accepts a mutable borrow of a counter. If the count is below the limit, increase the count by one and return true. Otherwise return false and leave the counter unchanged. Keep the limit fixed. Use no external services.",
         },
         notes: [
-          { text: "Most agent failures come from inventing fields mid-machine or slapping `in Wrapping` onto a loop counter whose termination depends on not wrapping." },
-          { text: "Check the program with `omega --check`, then run the sample gate or its registered Build tests to verify the expected behavior." },
+          { text: "Ask for tests with room left, at the limit and with a zero limit. Write down the expected result of each test before reading the implementation." },
         ],
       },
       {
-        title: "The review checklist",
+        title: "Review questions",
         figure: {
           kind: "table",
-          head: ["Surface", "Question to ask"],
+          head: ["Concept", "Question"],
           rows: [
-            ["`reaches` ceiling", "Does each machine declare only the external services it genuinely needs?"],
-            ["`data` layout", "Are all persistent values stored in fixed-size records with explicit `requires` or domain bounds?"],
-            ["Borrowing (`@` / `@mutable`)", "Are parameters borrowed `@mutable` only when the machine actually mutates them?"],
-            ["Machine graph", "Do machine names reflect domain steps, and does every loop edge shrink a clear measure?"],
-            ["Transition coverage", "Are case dispatches exhaustive without silent catch-all arms hiding unhandled variants?"],
-            ["Proof obligations", "Are bounds the true domain range rather than arbitrary buffer capacities or lazy `Wrapping`?"],
-            ["Execution oracle", "Did the compiled binary run, and do the stdout bytes and exit code match the oracle?"],
+            ["Data", "Where does the program establish that the count cannot exceed the limit?"],
+            ["Ownership", "Does the caller still own the counter after the call?"],
+            ["Mutation", "Which lines can write the count or the limit?"],
+            ["Control flow", "Which arm runs when the count equals the limit?"],
+            ["Arithmetic", "What proves the increment fits, even at the largest possible limit?"],
+            ["Service reach", "Could any helper print, read input or exit the process?"],
+            ["Tests", "Do the tests compare the return value and both fields with their expected values?"],
           ],
         },
         notes: [
-          { text: "Use the checklist alongside the actual execution results for the cases the machine must handle." },
+          { text: "A promise like `count <= limit` still permits a machine to do nothing. Ask which contract or test would catch a missing increment." },
         ],
       },
     ],
@@ -629,53 +541,62 @@ machine start() reaches |process_authority|::StandardOutput + |process_exit|::Pr
   {
     id: "ch-capstone",
     num: "XI",
-    title: "One Whole Program",
-    standfirst: "Everything in one twenty-line program: it counts the base-10 digits of `2026` with a nested machine that calls itself, and exits with status `4`.",
+    title: "Counting decimal digits",
+    standfirst: "To count the digits of a positive integer, divide by ten until one digit remains. Start the count at one so that zero, too, has one digit. This program reports the count as its exit status.",
     staves: [
       {
-        title: "The program, whole",
+        title: "The program and its loop",
         figure: {
           kind: "code",
+          filename: "main.omg",
           code: `use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
-// Expected exit: 4.
-machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    transition { _ -> count(2026u64, 0u8 as +Wrapping) }
+// Expected exit: 4
+machine start()
+reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+{
+    let answer: i32 = count(2026u64, 1);
+    |console|::Console::write_line("Counted the digits.");
+    |process_exit|::ProcessExit::exit_process(answer);
 
-    machine count(n: u64, digits: u8 in Wrapping) {
-        transition n >= 10u64 {
-            true  -> count(n / 10u64, digits + 1u8),
-            _     -> report(digits + 1u8)
+    machine count(n: u64, digits: i32) -> i32
+    terminates by n
+    {
+        transition n >= 10u64 && digits < 20 {
+            true  -> count(n / 10u64, digits + 1),
+            false -> digits
         }
     }
-
-    machine report(digits: u8 in Wrapping) {
-        |console|::Console::write_line("counted the digits");
-        |process_exit|::ProcessExit::exit_process(digits as -Wrapping as i32);
-    }
 }`,
-          highlight: [9, 11],
+          highlight: [9, 16, 17, 18],
         },
         notes: [
-          { for: 6, text: "Read the capability ceiling first: `start` may write to the designated standard output and terminate via `ProcessExit`, and nothing else." },
-          { for: 7, text: "Setup finishes with an unconditional `transition` into `count(2026u64, 0u8)`, seeding the loop's initial arguments. The literal `0u8` gains the `Wrapping` domain only through the cast `as +Wrapping`; passing it to a `Wrapping` parameter does not add it." },
-          { for: 9, text: "`digits: u8 in Wrapping` qualifies the accumulator with wrapping arithmetic, and `digits as -Wrapping as i32` (line 17) first drops the domain, then converts explicitly: Omega has no implicit widening, and every `u8` value fits an `i32`." },
-          { for: 10, text: "`n >= 10u64` partitions the loop: values with at least two digits left continue; single-digit remainders finish in `report`." },
-          { for: 11, text: "The back-edge `count(n / 10u64, digits + 1u8)` divides `n` by `10u64` (a nonzero constant divisor), strictly shrinking `n` on every iteration." },
-          { for: 18, text: "Exits with `4` — the four digits of `2026` — matching the `// Expected exit: 4` oracle at the top of the file." },
-          { text: "Because `n` and `digits` travel as state parameters across the loop, the program needs no `data` block at all." },
+          { for: 6, text: "Use this file in place of the greeting with the build from Chapter VII. It needs the same two services." },
+          { for: 9, text: "This is an ordinary call. When `count` returns, `start` saves the answer, prints a message and exits with the computed status." },
+          { for: 13, text: "The two arguments carry all the loop’s state. Each call gets the remaining number and the count so far." },
+          { for: 14, text: "Each iteration divides a number of at least ten by ten. The quotient is smaller, so `n` measures progress toward termination." },
+          { for: 16, text: "A `u64` has at most 20 decimal digits. The compiler checks `count` for every allowed input. The guard `digits < 20` proves the addition fits even without knowing that the first call starts at one." },
+          { for: 17, text: "Integer division drops the last digit. The recursive call passes the smaller number and the updated count." },
+          { for: 18, text: "When one digit remains, return the count. The final result goes back to `start`." },
         ],
       },
       {
-        title: "What the check did not tell you",
+        title: "The four calls for 2026",
         figure: {
-          kind: "prose",
-          text: "`omega --check` proved that `10u64` is a nonzero divisor, `digits + 1u8` has a defined overflow policy, `digits as -Wrapping as i32` is in range, every transition arm lands in a valid state, and only `StandardOutput` and `ProcessExit` are reached. It did not prove that `2026` has 4 digits rather than 5 — running the binary and checking exit code `4` against the oracle closes that loop.",
+          kind: "table",
+          head: ["Remaining number", "Count so far", "Next action"],
+          rows: [
+            ["2026", "1", "Divide by ten."],
+            ["202", "2", "Divide by ten."],
+            ["20", "3", "Divide by ten."],
+            ["2", "4", "Return 4."],
+          ],
         },
         notes: [
-          { text: "Static proof guarantees the machine's invariants and safety boundaries; execution against an oracle verifies its domain answer." },
+          { text: "The compiler checks the division, the increment and the decreasing argument. The expected exit comment records our prediction for this input. Running the program lets us compare the actual exit status with 4." },
+          { text: "Try 0, 9 and 10 next. Expect 1, 1 and 2. The last two inputs test exactly where a second digit becomes necessary." },
         ],
       },
     ],
