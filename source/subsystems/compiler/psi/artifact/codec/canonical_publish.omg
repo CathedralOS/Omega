@@ -15,6 +15,7 @@ use {omega_record_storage}/writer.omg as record_writer;
 use {omega_source_text}/source_text.omg;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_effect_contracts}/commitment.omg as frames;
 use {psi_declaration_encoding}/places.omg;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_publication_records}/published_entry.omg as pub_entry;
@@ -33,7 +34,19 @@ public const CANONICAL_MAX_ID_TEXT: u64 = 32768u64;
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 65536u64;
 public const CANONICAL_MAX_PUB_BYTES: u64 = 8192u64;
 
+public data PublishedParameter [copy] {
+    value: |scalar|::ScalarValue;
+    is_mutable: bool;
+}
+
+public data ScalarPromises [copy] {
+    termination: bool;
+    authored_reaches: bool;
+    authored_invokes: bool;
+}
+
 public data PublishedMachineSpec [copy] {
+    promises: ScalarPromises;
     id: u64;
     name_start: u64;
     name_len: u64;
@@ -59,7 +72,7 @@ public data CanonicalPublishInput {
     machine_count: u64;
     machines: [PublishedMachineSpec; 128];
     param_count: u64;
-    params: [|scalar|::ScalarValue; 1024];
+    params: [PublishedParameter; 1024];
     op_count: u64;
     ops: [|scalar|::ScalarOperation; 2048];
     arg_count: u64;
@@ -353,7 +366,7 @@ machine build_identities(
             true -> true,
             _ -> {
                 let param_index: u64 = first_param + param_offset;
-                let type_idx: u32 = intern_scalar_type(scratch, input.params[param_index].scalar_type);
+                let type_idx: u32 = intern_scalar_type(scratch, input.params[param_index].value.scalar_type);
                 scratch.param_type_idx[param_index] = type_idx;
                 transition type_idx != 0u32 {
                     true -> intern_params(input, scratch, first_param, count, param_offset + 1u64),
@@ -435,15 +448,106 @@ machine write_zero_u32s(
     }
 }
 
+// Match declaration_contract_commitment in the Rust declaration producer.
+// The scalar profile has relevant runtime formals and an empty proposition,
+// crash-route and service envelope. Commit the same interned identities used
+// in the declaration. Local machine and identity numbers are not portable.
 machine compute_contract_digest(
-    callable_name: @[u8],
-    machine_id: u64
-) -> [u8; 32] {
+    input: @CanonicalPublishInput,
+    scratch: @CanonicalPublishScratch,
+    index: u64
+) -> [u8; 32]
+    requires index < CANONICAL_MAX_MACHINES
+{
+    let spec: PublishedMachineSpec = input.machines[index];
+    let promises: ScalarPromises = spec.promises;
     mutable enc: |digest|::DomainDigestEncoder;
-    |digest|::dde_init(@mutable enc, "psi-hosted-machine-contract\0");
-    |digest|::dde_u64(@mutable enc, machine_id);
-    |digest|::dde_bytes(@mutable enc, callable_name);
-    |digest|::dde_finish(@enc)
+    |digest|::dde_init(@mutable enc, "omega.lowered-machine-public-contract.v2\0");
+    let typed: bool = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc) && spec.first_param <= CANONICAL_MAX_PARAMS && spec.param_count <= CANONICAL_MAX_PARAMS - spec.first_param
+        && commit_formals(input, scratch, spec.first_param, spec.param_count, @mutable enc) && commit_identity(
+        scratch,
+        scratch.result_type_idx[index],
+        @mutable enc
+    );
+    transition typed {
+        true -> {
+            |digest|::dde_len(@mutable enc, 0); // requires
+            |digest|::dde_len(@mutable enc, 0); // crash routes
+            |digest|::dde_u64(
+                @mutable enc,
+                match promises.termination {
+                    true -> 1,
+                    _ -> 0
+                }
+            );
+            |digest|::dde_bool(@mutable enc, promises.authored_reaches);
+            |digest|::dde_bool(@mutable enc, promises.authored_invokes);
+            |digest|::dde_bool(@mutable enc, true); // absence of crashes means crashes none
+            |digest|::dde_len(@mutable enc, 2); // published operational bounds
+            |digest|::dde_bool(@mutable enc, false);
+            |digest|::dde_bool(@mutable enc, false);
+            // Scalars have no borrowed or native-address inputs. As in
+            // publish_write_frames the inferred frame is known and empty.
+            let base: [u8; 32] = |digest|::dde_finish(@enc);
+            let entries: [|frames|::PortableWriteEntry; 0] = [];
+            let steps: [|frames|::PortableFieldStep; 0] = [];
+            let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(@mutable enc, base, true, @entries[..], 0, @steps[..], "");
+            committed.digest
+        },
+        _ -> {
+            // The declaration encoder rejects the reserved zero commitment.
+            mutable invalid: [u8; 32];
+            clear_digest(@mutable invalid, 0);
+            invalid
+        }
+    }
+
+    machine commit_formals(
+        input: @CanonicalPublishInput,
+        scratch: @CanonicalPublishScratch,
+        at: u64,
+        remaining: u64,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            at >= CANONICAL_MAX_PARAMS -> false,
+            _ -> {
+                |digest|::dde_bool(enc, input.params[at].is_mutable);
+                |digest|::dde_bool(enc, false); // not a const binder
+                |digest|::dde_u64(enc, 0); // BindingRelevance::Relevant
+                transition commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                    true -> commit_formals(input, scratch, at + 1, remaining - 1, enc),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine commit_identity(
+        scratch: @CanonicalPublishScratch,
+        id: u32,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool {
+        let key: u64 = id as u64;
+        transition key > 0 && key <= scratch.identity_count && key <= CANONICAL_MAX_IDENTITIES {
+            true -> {
+                let slot: |prefix|::IdentitySlot = scratch.identity_slots[key - 1];
+                transition slot.start < slot.end && slot.end <= CANONICAL_MAX_ID_TEXT {
+                    true -> {
+                        // Rust Hash for str terminates UTF-8 with 0xff.
+                        |digest|::dde_raw(enc, @scratch.identity_text[slot.start..slot.end]);
+                        |digest|::dde_byte(enc, 255);
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
 }
 
 machine effective_package_key(
@@ -553,8 +657,7 @@ machine encode_semantic_module(
                         || spec.param_count > CANONICAL_MAX_PARAMS - spec.first_param {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
-                        let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
-                        let contract_digest: [u8; 32] = compute_contract_digest(name, spec.id);
+                        let contract_digest: [u8; 32] = compute_contract_digest(input, scratch, machine_index);
                         mutable body_decl: |machine_decl|::CheckedMachineDeclaration;
                         body_decl.
                         machine = scratch.machine_id_idx[machine_index];
@@ -1273,7 +1376,7 @@ machine encode_semantic_module(
                     _ -> w8
                 };
                 match w9.ok {
-                    true -> write_contract_tail(@mutable scratch.semantic_bytes[..], w9.next_pos),
+                    true -> write_contract_tail(@mutable scratch.semantic_bytes[..], w9.next_pos, spec.promises),
                     _ -> w9
                 }
             }
@@ -1314,7 +1417,7 @@ machine encode_semantic_module(
         transition param_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let w0: |codec_bytes|::WriteResult = |scalar|::write_value_decl(out, offset, input.params[first_param + param_offset]);
+                let w0: |codec_bytes|::WriteResult = |scalar|::write_value_decl(out, offset, input.params[first_param + param_offset].value);
                 transition w0.ok {
                     true -> write_sig_params(input, out, w0.next_pos, first_param, count, param_offset + 1u64),
                     _ -> w0
@@ -1361,50 +1464,50 @@ machine encode_semantic_module(
 
     machine write_contract_tail(
         out: @mutable [u8],
-        offset: u64
+        offset: u64,
+        promises: ScalarPromises
     ) -> |codec_bytes|::WriteResult {
-        let fixed_tail: [u8; 36] = [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            |contract|::TERMINATION_TERMINATES
-        ];
-        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @fixed_tail[..]);
-        match w0.ok {
-            true -> write_zero_u32s(out, w0.next_pos, 11u64),
-            _ -> w0
+        // MachineContract wire order. An omitted service ceiling is open,
+        // while a written empty ceiling is a present list of length zero.
+        let header: [u8; 5] = [0, 0, 0, 0, 0]; // no result lifetimes or entry claims
+        let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
+        let reach: |codec_bytes|::WriteResult = empty_ceiling(out, start, promises.authored_reaches);
+        let entries: |codec_bytes|::WriteResult = empty_ceiling(out, reach, promises.authored_invokes);
+        let crashes: |codec_bytes|::WriteResult = empty_ceiling(out, entries, true);
+        // No suspension or blocking, no must effects or published may
+        // effects, an empty closed application and empty service lists.
+        let effects: [u8; 18] = [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let published: |codec_bytes|::WriteResult = match crashes.ok {
+            true -> |codec_bytes|::write_bytes(out, crashes.next_pos, @effects[..]),
+            _ -> crashes
+        };
+        let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, true);
+        let term: u8 = match promises.termination {
+            true -> |contract|::TERMINATION_TERMINATES,
+            _ -> |contract|::TERMINATION_NO_GUARANTEE
+        };
+        let end: |codec_bytes|::WriteResult = match writes.ok {
+            true -> |codec_bytes|::write_byte(out, writes.next_pos, term),
+            _ -> writes
+        };
+        match end.ok {
+            true -> write_zero_u32s(out, end.next_pos, 11),
+            _ -> end
+        }
+    }
+
+    machine empty_ceiling(
+        out: @mutable [u8],
+        start: |codec_bytes|::WriteResult,
+        declared: bool
+    ) -> |codec_bytes|::WriteResult {
+        transition {
+            !start.ok -> start,
+            !declared -> |codec_bytes|::write_byte(out, start.next_pos, 0),
+            _ -> {
+                let empty: [u8; 5] = [1, 0, 0, 0, 0];
+                |codec_bytes|::write_bytes(out, start.next_pos, @empty[..])
+            }
         }
     }
 }
