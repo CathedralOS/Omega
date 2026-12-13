@@ -283,6 +283,53 @@ public machine test_nested_case_fields_and_requirements()
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_BOOLEAN);
 }
 
+public machine test_erased_fields_require_opaque_types()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 61];
+    single_header(@mutable bytes[..], 1);
+    bytes[28] = 1; // one field
+    bytes[32] = 1;
+    bytes[40] = 3;
+    bytes[48] = 1; // relevant
+    bytes[50] = 5; // bounded owned bytes
+    bytes[51] = 2;
+    bytes[52] = 16;
+    check_status(@bytes[..60], |codec|::CODEC_OK);
+    bytes[48] = 2; // erased
+    check_status(@bytes[..60], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[50] = 7; // same carrier with a predicate
+    bytes[60] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[48] = 1;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[48] = 2;
+    bytes[50] = 1; // a scalar is also a runtime carrier
+    bytes[51] = 1;
+    check_status(@bytes[..52], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[50] = 11; // erased identity with a Boolean carrier
+    bytes[52] = 0;
+    bytes[55] = 1;
+    check_status(@bytes[..56], |codec|::CODEC_OK);
+
+    // A case payload cannot use the record attachment exception.
+    mutable sum: [u8; 75];
+    single_header(@mutable sum[..], 3);
+    sum[28] = 1;
+    sum[36] = 1;
+    sum[44] = 3;
+    sum[48] = 1;
+    sum[52] = 1;
+    sum[60] = 4;
+    sum[68] = 2;
+    sum[70] = 3;
+    sum[71] = 5;
+    check_status(@sum[..], |codec|::CODEC_OK);
+    sum[68] = 1;
+    check_status(@sum[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
 public machine test_erased_field_type_identity()
     satisfies StructuralCatalogTests::run
     crashes? Trap
