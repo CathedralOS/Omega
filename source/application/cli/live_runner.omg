@@ -255,7 +255,10 @@ machine os_exec_with_file(
         |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
             mutable storage: ProjectStorage in |run|::Run::Live<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace> = |run|::Run::initialize_zeroed::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(move pages);
             let slots: @mutable [|lr_stm|::ProjectWorkspace] = |run|::Run::as_mut_slice::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(@mutable storage);
-            let status: i32 = blocks? run_project(av, plan, path, out_path, slots);
+            let status: i32 = match slots.length == 1 {
+                true -> blocks? run_project(av, plan, path, out_path, @mutable slots[0]),
+                _ -> project_storage_error(path)
+            };
             release_project(move storage);
             status
         },
@@ -289,7 +292,7 @@ machine run_project(
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
     out_path: @[u8],
-    slots: @mutable [|lr_stm|::ProjectWorkspace]
+    workspace: @mutable |lr_stm|::ProjectWorkspace
 ) -> i32
     requires true
     blocks?
@@ -298,14 +301,13 @@ machine run_project(
 {
     mutable ts: |lex|::TokenStream;
     transition {
-        slots.length != 1 -> project_storage_error(path),
-        plan.cmd == |cli_spec|::SCMD_BATCH_CHECK -> blocks? |lr_stm|::os_handle_batch_check_manifest(path, plan, @mutable slots[0]),
+        plan.cmd == |cli_spec|::SCMD_BATCH_CHECK -> blocks? |lr_stm|::os_handle_batch_check_manifest(path, plan, workspace),
         !|bytes|::no_nul(path) -> {
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");
             1
         },
-        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable slots[0].pool, @mutable ts, @mutable slots[0].tables.program),
-        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable slots[0].pool, @mutable ts, @mutable slots[0].tables)
+        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable workspace.pool, @mutable ts, @mutable workspace.tables.program),
+        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable workspace.pool, @mutable ts, @mutable workspace.tables)
     }
 
     machine do_source_parse(
