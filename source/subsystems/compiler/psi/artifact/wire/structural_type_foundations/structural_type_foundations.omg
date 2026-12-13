@@ -124,10 +124,26 @@ public data BitRangeSpec [copy] {
     group: u32;
 }
 
-machine is_power_of_two(
-    v: u64
+public machine valid_authored_alignment(
+    alignment: u64
 ) -> bool {
-    v != 0u64 && (v & (v - 1u64)) == 0u64
+    alignment != 0 && (alignment & (alignment - 1)) == 0
+}
+
+// The wire reader and the resolved layout check share these conditions.
+// Computing the full extent additionally requires the field's layout.
+public machine authored_field_status(
+    field: @FieldDeclSpec,
+    record_byte_size: u64
+) -> u32 {
+    transition {
+        !field.has_storage && !field.is_erased_relevance -> ERR_AUTHORED_MISSING_STORAGE,
+        !field.has_storage -> ERR_OK,
+        field.is_erased_relevance -> ERR_AUTHORED_INVALID_FIELD,
+        field.has_byte_offset && field.byte_offset > record_byte_size -> ERR_AUTHORED_INVALID_FIELD,
+        field.has_element_stride && field.element_stride == 0 -> ERR_AUTHORED_INVALID_FIELD,
+        _ -> ERR_OK
+    }
 }
 
 machine contains_u64_sorted(
@@ -579,7 +595,7 @@ public machine validate_catalog_type_shape(
         scratch_bits: @mutable [BitRangeSpec]
     ) -> u32 {
         let is_authored: bool = decl.record_storage_kind == REC_STORAGE_AUTHORED;
-        match is_authored && !is_power_of_two(decl.record_byte_alignment) {
+        match is_authored && !valid_authored_alignment(decl.record_byte_alignment) {
             true -> ERR_AUTHORED_ALIGNMENT,
             false ->
                 match !unique_nonempty_field_ids(fields, 0u64, fields.length, 0u64) {
@@ -644,46 +660,30 @@ public machine validate_catalog_type_shape(
             true -> ERR_OK,
             false -> {
                 let f: FieldDeclSpec = fields[idx];
-                let auth_err: u32 = match is_authored {
-                    false -> ERR_OK,
-                    true ->
-                        match !f.has_storage {
-                            true ->
-                                match !f.is_erased_relevance {
-                                    true -> ERR_AUTHORED_MISSING_STORAGE,
-                                    false -> ERR_OK
-                                },
-                            false ->
-                                match f.is_erased_relevance || (f.has_byte_offset && f.byte_offset > record_byte_size) || (f.has_element_stride
-                                        && f.element_stride == 0u64) {
-                                    true -> ERR_AUTHORED_INVALID_FIELD,
-                                    false ->
-                                        match f.has_bit_range {
-                                            false -> ERR_OK,
-                                            true ->
-                                                match f.bit_end > record_bits {
-                                                    true -> ERR_AUTHORED_EXTENT_OVERFLOW,
-                                                    false -> {
-                                                        let dc: u64 = dest_count[0u64];
-                                                        match dc < scratch_bits.length {
-                                                            true -> {
-                                                                scratch_bits[dc] = BitRangeSpec {
-                                                                    start: f.bit_start,
-                                                                    end: f.bit_end,
-                                                                    field_id: f.field_id,
-                                                                    has_group: f.has_overlay_group,
-                                                                    group: f.overlay_group
-                                                                };
-                                                                dest_count[0u64] = dc + 1u64;
-                                                                ERR_OK
-                                                            },
-                                                            false -> ERR_AUTHORED_BITS_CONFLICT
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                }
+                let storage_status: u32 = match is_authored {
+                    true -> authored_field_status(@f, record_byte_size),
+                    false -> ERR_OK
+                };
+                let auth_err: u32 = match is_authored && f.has_storage && f.has_bit_range && storage_status == ERR_OK {
+                    false -> storage_status,
+                    _ if f.bit_end > record_bits -> ERR_AUTHORED_EXTENT_OVERFLOW,
+                    _ -> {
+                        let destination: u64 = dest_count[0u64];
+                        match destination < scratch_bits.length {
+                            true -> {
+                                scratch_bits[destination] = BitRangeSpec {
+                                    start: f.bit_start,
+                                    end: f.bit_end,
+                                    field_id: f.field_id,
+                                    has_group: f.has_overlay_group,
+                                    group: f.overlay_group
+                                };
+                                dest_count[0u64] = destination + 1u64;
+                                ERR_OK
+                            },
+                            false -> ERR_AUTHORED_BITS_CONFLICT
                         }
+                    }
                 };
                 match auth_err != ERR_OK {
                     true -> auth_err,

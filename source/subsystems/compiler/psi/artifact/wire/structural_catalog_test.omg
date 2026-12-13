@@ -621,6 +621,68 @@ machine check_catalog_status(
     };
 }
 
+public machine test_authored_record_storage_limits()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 85];
+    single_header(@mutable bytes[..], 10);
+    bytes[28] = 16; // record size
+    bytes[36] = 8; // alignment
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[56] = 3;
+    bytes[64] = 1;
+    bytes[66] = 1;
+    bytes[67] = 1; // Boolean
+    bytes[68] = 1; // scalar at offset zero
+    check_status(@bytes[..77], |codec|::CODEC_OK);
+    bytes[36] = 0;
+    check_status(@bytes[..77], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[36] = 3;
+    check_status(@bytes[..77], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[36] = 1;
+    bytes[69] = 17;
+    check_status(@bytes[..77], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[69] = 0;
+    bytes[68] = 3; // repeated with zero stride
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[68] = 0;
+    check_status(@bytes[..69], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 15; // accessors have no physical field mappings
+    check_status(@bytes[..69], |codec|::CODEC_OK);
+}
+
+public machine test_authored_storage_follows_relevance_in_field_order()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 109];
+    single_header(@mutable bytes[..], 10);
+    bytes[28] = 1;
+    bytes[36] = 1;
+    bytes[44] = 2;
+    bytes[48] = 7; // sparse field IDs
+    bytes[56] = 4;
+    bytes[64] = 1;
+    bytes[66] = 1;
+    bytes[67] = 1;
+    bytes[68] = 15;
+    bytes[76] = 3;
+    bytes[84] = 2; // erased
+    bytes[86] = 3;
+    bytes[87] = 5;
+    bytes[91] = 1; // scalar, then no storage
+    check_status(@bytes[..101], |codec|::CODEC_OK);
+    bytes[100] = 1; // store the erased field as well
+    check_status(@bytes[..101], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[100] = 0;
+    bytes[91] = 0; // same mappings in the wrong order
+    bytes[92] = 1;
+    check_status(@bytes[..101], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
 public machine test_authored_record_storage_precedes_requirements()
     satisfies StructuralCatalogTests::run
     crashes? Trap
@@ -679,7 +741,8 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[28] = 14;
     check_catalog_status(@bytes[..], |codec|::CODEC_OK, 2);
     bytes[28] = 15;
-    check_catalog_status(@bytes[..], |codec|::CODEC_OK, 2);
+    check_catalog_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 2);
+    bytes[28] = 10;
     check_status(@bytes[..44], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..111], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..120], |codec|::CODEC_ERR_UNEXPECTED_END);
