@@ -706,8 +706,7 @@ machine structural_catalog_error(
             index < type_count -> {
                 transition {
                     index >= tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
-                    (tables.structural_types[index].header.declaration_identity as u64) >= identity_count -> SECTION_STRUCTURAL_TYPES,
-                    (tables.structural_types[index].header.identity as u64) >= identity_count -> SECTION_STRUCTURAL_TYPES,
+                    (tables.structural_types[index].highest_name_index as u64) >= identity_count -> SECTION_STRUCTURAL_TYPES,
                     _ -> {
                         names[index] = tables.structural_types[index].header.identity as u64;
                         collect_names(tables, names, type_count, identity_count, index + 1)
