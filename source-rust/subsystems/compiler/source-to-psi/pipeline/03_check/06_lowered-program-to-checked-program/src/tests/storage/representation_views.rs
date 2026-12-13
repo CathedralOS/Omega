@@ -105,6 +105,43 @@ machine write_back(word: @mutable [u32; 1], payload: u32) {{
 }
 
 #[test]
+fn a_write_only_recast_of_a_fresh_mutable_scalar_keeps_the_original_backing() {
+    let source = r#"
+data Packet [copy] requires count >= 5 { count: u8; }
+machine initialize() -> u8 {
+    mutable byte: u8 = 0u8;
+    let view: @write Packet = @mutable byte as @write Packet;
+    $view = Packet { count: 6u8 };
+    byte
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    assert_eq!(
+        verdict(&source.replace("@mutable byte", "@write byte")),
+        "accepted"
+    );
+    assert_eq!(verdict(&source.replace("6u8", "3u8")), "rejected");
+    assert_eq!(
+        verdict(&source.replace("$view =", "byte = 1u8; $view =")),
+        "rejected"
+    );
+    refused(
+        &source.replace("    byte\n", "    view.count\n"),
+        "cannot read stored contents through write-only access",
+    );
+    refused(
+        &source.replace("@mutable byte", "@byte"),
+        "the caller lends only immutable access",
+    );
+    refused(
+        &source
+            .replace("count: u8", "count: u16")
+            .replace("6u8", "6u16"),
+        "source and target types are not representation-compatible",
+    );
+}
+
+#[test]
 fn scalar_reference_recasts_keep_their_backing_and_presented_fields() {
     let source = r#"
 data Envelope [copy] { before: u64; bits: u64; after: u64; }

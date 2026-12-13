@@ -558,31 +558,34 @@ impl<'a> Lowering<'a> {
         self.qualify(established, resident)
     }
 
-    /// A fresh shared descriptor consumed by another loan has not escaped or
-    /// been overwritten. Capture its original place once when its exact type
-    /// is unchanged. This retains field codecs and dynamic selectors; stored
-    /// descriptors and exclusive formations keep their ordinary loan chain.
+    /// An immediate loan can use the exact backing of a fresh descriptor.
+    /// A mutable source can lend just its write access without changing
+    /// exclusivity. Keep stored descriptors, windows and mutable-to-shared
+    /// reborrows on their own loan chain.
     pub(super) fn capture_loan_backing(
         &mut self,
         expression: &Expression,
         access: language_core::ReferenceAccess,
     ) -> Evaluation<(PlaceId, Vec<Step>, ExactPlaceId, ValueType)> {
-        if matches!(
-            access,
-            language_core::ReferenceAccess::Shared | language_core::ReferenceAccess::Mutable
-        ) && let ExpressionKind::Referent(descriptor) = &expression.kind
+        use language_core::ReferenceAccess::{Mutable, Shared, WriteOnly};
+
+        if let ExpressionKind::Referent(descriptor) = &expression.kind
             && let ExpressionKind::Borrow {
                 access: inner_access,
                 place,
+                window: None,
                 ..
             } = &descriptor.kind
-            && *inner_access == access
+            && matches!(
+                (*inner_access, access),
+                (Shared, Shared) | (Mutable, Mutable | WriteOnly)
+            )
             && let Some(ValueType::Record(reference, qualification, _)) = descriptor.result
             && let StorageShape::Reference {
                 referent,
                 access: declared_access,
             } = self.record_type(reference)?.shape
-            && declared_access == borrowed_access(access)
+            && declared_access == borrowed_access(*inner_access)
             && place.result.map(ValueType::erased)
                 == Some(self.storage_value_type(referent, qualification)?.erased())
             && expression.result.map(ValueType::erased) == place.result.map(ValueType::erased)
