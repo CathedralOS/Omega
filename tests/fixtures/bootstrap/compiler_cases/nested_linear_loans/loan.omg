@@ -1,0 +1,5 @@
+data Part [linear] { pad: address; length: u64; }
+data Pair [linear] { tag: u8; left: Part; right: Part; count: u64; }
+machine size(x: @Part) -> u64 { x.length }
+machine call(x: @Pair) -> u64 { size(@x.right) }
+machine main() -> u8 { 42 }

@@ -1,0 +1,5 @@
+data Part [linear] { pad: address; length: u64; }
+data Pair [linear] { tag: u8; left: Part; right: Part; count: u64; }
+machine both(a: @mutable Part, b: @Part) -> u64 { a.length = b.length; a.length }
+machine call(x: @mutable Pair) -> u64 { both(@mutable x.left, @x.right) }
+machine main() -> u8 { 42 }

@@ -8288,6 +8288,32 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine field_size(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Linear -> linear_field(offset, size, slot, self.field_types[slot], extent)
+            _ -> stored_field(offset, size, slot, extent)
+        }
+    }
+    // A nested linear record has no owned extent. Its checked span can
+    // still locate fields within an existing loan of the enclosing record.
+    machine linear_field(offset: i32, size: i32, slot: i32, kind: i32, extent: i32) {
+        transition (extent > 0) && (omega_plain_zero_scalar(kind) == 1) {
+            true -> sized_field(offset, size, slot, extent)
+            _ -> linear_child(offset, size, slot, kind)
+        }
+    }
+    machine linear_child(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
+            true -> child_layout(offset, size, slot, kind - 100000)
+            _ -> unsupported()
+        }
+    }
+    machine child_layout(offset: i32, size: i32, slot: i32, child: i32) {
+        transition self.data_layouts[child] {
+            OmegaDataLayoutStatus::BorrowOnly -> sized_field(offset, size, slot, self.data_sizes[child])
+            _ -> unsupported()
+        }
+    }
+    machine stored_field(offset: i32, size: i32, slot: i32, extent: i32) {
         transition extent > 0 {
             true -> sized_field(offset, size, slot, extent)
             _ -> unbound_field(offset, slot, self.field_types[slot])
@@ -8322,14 +8348,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine multiplicity(offset: i32, size: i32, slot: i32, extent: i32) {
         transition self.parser.data_items[index].multiplicity {
             OmegaDataMultiplicity::Unrestricted -> copy_field(offset, size, slot, extent)
-            OmegaDataMultiplicity::Linear -> linear_field(offset, size, slot, extent)
             _ -> advance_field(offset, size, extent)
-        }
-    }
-    machine linear_field(offset: i32, size: i32, slot: i32, extent: i32) {
-        transition (extent > 0) && (omega_plain_zero_scalar(self.field_types[slot]) == 1) {
-            true -> advance_field(offset, size, extent)
-            _ -> unsupported()
         }
     }
     machine advance_field(offset: i32, size: i32, extent: i32) {
@@ -8710,7 +8729,17 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine project(row: OmegaExpressionSyntax, offset: i32, field: i32) {
         self.place_offsets[expression] = self.place_offsets[expression] + self.field_offsets[field];
         self.place_fields[expression] = field;
-        transition true { true -> members(row, offset + 1, self.field_types[field]) }
+        transition offset + 1 == row.payload1 {
+            true -> selected_field(field)
+            _ -> members(row, offset + 1, self.field_types[field])
+        }
+    }
+    // A projected loan covers the field's checked byte range even when
+    // its type cannot be stored by value. Sibling loans may be disjoint.
+    machine selected_field(field: i32) {
+        self.place_types[expression] = self.field_types[field];
+        self.place_extent[expression] = self.field_extents[field];
+        return 1;
     }
     machine retain(kind: i32) {
         self.place_types[expression] = kind;
