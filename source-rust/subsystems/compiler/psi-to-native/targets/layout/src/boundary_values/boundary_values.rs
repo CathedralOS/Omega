@@ -618,8 +618,8 @@ impl<'module> TerminalBoundaryRecipes<'module> {
         let selected = foreign_record_storage(self.module, record, storage, self.target)?;
         let mut recipes = Vec::with_capacity(fields.len());
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-            let storage = selected.field(field)?;
-            let value = match storage.as_ref().and_then(|storage| storage.stored_scalar()) {
+            let storage = selected.field_ref(field)?;
+            let value = match storage.and_then(|storage| storage.stored_scalar()) {
                 Some(scalar) => self.scalar(scalar)?,
                 None => match &field.field_type {
                     StructuralFieldType::Structural(child) => self.value(*child)?,
@@ -635,7 +635,6 @@ impl<'module> TerminalBoundaryRecipes<'module> {
                 },
             };
             if storage
-                .as_ref()
                 .and_then(|storage| storage.element_stride())
                 .is_some()
             {
@@ -645,7 +644,6 @@ impl<'module> TerminalBoundaryRecipes<'module> {
                 );
             }
             let byte_offset = storage
-                .as_ref()
                 .map(|storage| {
                     storage
                         .byte_offset()

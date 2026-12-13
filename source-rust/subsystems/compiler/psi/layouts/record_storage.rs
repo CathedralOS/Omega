@@ -14,17 +14,22 @@ impl ForeignRecordStorage<'_> {
         &self,
         field: &crate::StructuralFieldDeclaration,
     ) -> Result<Option<semantic_vocabulary::AuthoredFieldStorage>, String> {
-        match self.fields {
-            Some(fields) => Ok(Some(
-                fields
-                    .iter()
-                    .find(|candidate| candidate.field == field.id)
-                    .ok_or("target boundary layout omitted a live field")?
-                    .storage
-                    .clone(),
-            )),
-            None => Ok(field.storage.clone()),
-        }
+        self.field_ref(field).map(|storage| storage.cloned())
+    }
+
+    /// Borrow the target override or, for ordinary records, the declaration's storage.
+    pub fn field_ref<'storage>(
+        &'storage self,
+        field: &'storage crate::StructuralFieldDeclaration,
+    ) -> Result<Option<&'storage semantic_vocabulary::AuthoredFieldStorage>, String> {
+        let Some(fields) = self.fields else {
+            return Ok(field.storage.as_ref());
+        };
+        let selected = fields
+            .iter()
+            .find(|candidate| candidate.field == field.id)
+            .ok_or("target boundary layout omitted a live field")?;
+        Ok(Some(&selected.storage))
     }
 }
 

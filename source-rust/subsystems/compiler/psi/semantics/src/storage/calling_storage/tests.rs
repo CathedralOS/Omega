@@ -228,6 +228,39 @@ fn target_array_module() -> TerminalModule {
 }
 
 #[test]
+fn foreign_field_storage_borrows_the_selected_row() {
+    let module = target_array_module();
+    let StructuralTypeShape::Record { fields, storage } = &module.types.structural_types[2].shape
+    else {
+        unreachable!()
+    };
+    let mut field = fields[0].clone();
+    let realization = &module.layouts.target_layout_applications[0].realizations[0];
+    let target = foreign_record_storage(&module, identity(3), *storage, "macos_arm64").unwrap();
+    let ordinary = foreign_record_storage(
+        &module,
+        identity(3),
+        StructuralRecordStorage::Authored(realization.storage),
+        "macos_arm64",
+    )
+    .unwrap();
+    assert!(ordinary.field_ref(&field).unwrap().is_none());
+    field.storage = Some(AuthoredFieldStorage::Direct { byte_offset: 8 });
+    assert!(std::ptr::eq(
+        ordinary.field_ref(&field).unwrap().unwrap(),
+        field.storage.as_ref().unwrap(),
+    ));
+    assert!(std::ptr::eq(
+        target.field_ref(&field).unwrap().unwrap(),
+        &realization.fields[0].storage,
+    ));
+    assert_eq!(
+        target.field(&field).unwrap().as_ref(),
+        target.field_ref(&field).unwrap()
+    );
+}
+
+#[test]
 fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
     let module = target_array_module();
     assert!(
