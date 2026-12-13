@@ -1,0 +1,2 @@
+const WIDTH: u16 = 65535u64 as u16;
+machine main() -> u8 { transition WIDTH == 65535 { true -> 42, _ -> 1 } }

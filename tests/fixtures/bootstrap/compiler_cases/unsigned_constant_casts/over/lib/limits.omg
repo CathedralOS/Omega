@@ -1,0 +1,1 @@
+public const N: u64 = 65536;

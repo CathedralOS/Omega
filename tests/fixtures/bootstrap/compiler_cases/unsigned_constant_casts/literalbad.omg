@@ -1,0 +1,2 @@
+const WIDTH: u8 = 18446744073709551658u64 as u8;
+machine main() -> u8 { transition WIDTH == 42 { true -> 42, _ -> 1 } }
