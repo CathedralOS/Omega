@@ -384,7 +384,6 @@ fn touching_closers_are_one_shift_between_values_and_two_closers_after_arguments
     }
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 use source_parser as parsing;
 

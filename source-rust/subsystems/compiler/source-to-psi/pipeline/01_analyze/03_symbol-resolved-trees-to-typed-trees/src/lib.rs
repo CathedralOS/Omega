@@ -26,8 +26,6 @@ from `syntax-trees-to-symbol-resolved-trees` (Stage 02) and produces
 #![forbid(unsafe_code)]
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
-#[cfg(test)]
-use source_admission::LoadedSource;
 use source_declarations::{declaration_selection, source_selections};
 #[cfg(test)]
 use source_lexer as lexing;

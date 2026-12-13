@@ -29,8 +29,6 @@ pub fn prepare_source_for_test(
 }
 
 #[cfg(test)]
-use source_files::LoadedSource;
-#[cfg(test)]
 #[path = "../../../../tests/support/fixture_repository.rs"]
 pub(crate) mod fixture_repository;
 #[cfg(test)]

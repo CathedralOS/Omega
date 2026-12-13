@@ -48,15 +48,15 @@ fn preserves_line_comments_and_whitespace() {
         .expect("tokenization should succeed");
 
     assert_eq!(tokens.len(), 5);
-    assert_eq!(tokens[0].kind, TokenKind::Keyword(KeywordKind::Let));
-    assert_eq!(tokens[1].kind, TokenKind::Whitespace);
+    assert_eq!(tokens.kind(0), TokenKind::Keyword(KeywordKind::Let));
+    assert_eq!(tokens.kind(1), TokenKind::Whitespace);
     assert!(matches!(
-        tokens[2].kind,
+        tokens.kind(2),
         TokenKind::Comment(CommentKind::Line)
     ));
-    assert_eq!(tokens[3].kind, TokenKind::Whitespace);
-    assert_eq!(tokens[4].kind, TokenKind::Identifier);
-    assert_eq!(tokens.spelling(&tokens[4]), "value");
+    assert_eq!(tokens.kind(3), TokenKind::Whitespace);
+    assert_eq!(tokens.kind(4), TokenKind::Identifier);
+    assert_eq!(tokens.spelling(4), "value");
 }
 
 #[test]
@@ -65,8 +65,8 @@ fn accepts_only_the_closed_syntactic_whitespace_set() {
         .tokenize()
         .expect("space, tab, CR, and LF should tokenize");
     assert_eq!(tokens.len(), 3);
-    assert_eq!(tokens[1].kind, TokenKind::Whitespace);
-    assert_eq!(tokens.spelling(&tokens[1]), " \t\r\n");
+    assert_eq!(tokens.kind(1), TokenKind::Whitespace);
+    assert_eq!(tokens.spelling(1), " \t\r\n");
 
     for source in [
         "a\u{000b}b",
@@ -87,15 +87,15 @@ fn preserves_nested_block_comments() {
         .expect("tokenization should succeed");
 
     assert_eq!(tokens.len(), 5);
-    assert_eq!(tokens[0].kind, TokenKind::Keyword(KeywordKind::Let));
-    assert_eq!(tokens[1].kind, TokenKind::Whitespace);
+    assert_eq!(tokens.kind(0), TokenKind::Keyword(KeywordKind::Let));
+    assert_eq!(tokens.kind(1), TokenKind::Whitespace);
     assert!(matches!(
-        tokens[2].kind,
+        tokens.kind(2),
         TokenKind::Comment(CommentKind::Block)
     ));
-    assert_eq!(tokens[3].kind, TokenKind::Whitespace);
-    assert_eq!(tokens[4].kind, TokenKind::Identifier);
-    assert_eq!(tokens.spelling(&tokens[4]), "value");
+    assert_eq!(tokens.kind(3), TokenKind::Whitespace);
+    assert_eq!(tokens.kind(4), TokenKind::Identifier);
+    assert_eq!(tokens.spelling(4), "value");
 }
 
 #[test]
@@ -105,17 +105,11 @@ fn preserves_non_ascii_comment_and_literal_body_bytes() {
         .tokenize()
         .expect("non-ASCII payload bytes should remain legal");
 
+    assert_eq!(tokens.spelling(0).as_bytes(), "// café 变量".as_bytes());
+    assert_eq!(tokens.spelling(2).as_bytes(), "/* μέτρο */".as_bytes());
+    assert_eq!(tokens.kind(4), TokenKind::StringLiteral);
     assert_eq!(
-        tokens.spelling(&tokens[0]).as_bytes(),
-        "// café 变量".as_bytes()
-    );
-    assert_eq!(
-        tokens.spelling(&tokens[2]).as_bytes(),
-        "/* μέτρο */".as_bytes()
-    );
-    assert_eq!(tokens[4].kind, TokenKind::StringLiteral);
-    assert_eq!(
-        tokens.literal_bytes(&tokens[4]).unwrap().as_ref(),
+        tokens.literal_bytes(4).unwrap().as_ref(),
         "café😀".as_bytes()
     );
 }
@@ -139,11 +133,8 @@ fn tokenizes_cooked_byte_strings() {
         .tokenize()
         .expect("tokenization should succeed");
 
-    assert_eq!(cooked[0].kind, TokenKind::StringLiteral);
-    assert_eq!(
-        cooked.literal_bytes(&cooked[0]).unwrap().as_ref(),
-        b"line\nvalue"
-    );
+    assert_eq!(cooked.kind(0), TokenKind::StringLiteral);
+    assert_eq!(cooked.literal_bytes(0).unwrap().as_ref(), b"line\nvalue");
 }
 
 #[test]
@@ -153,8 +144,9 @@ fn string_decoding_copies_text_runs_between_every_escape_form() {
         .expect("tokenization should succeed");
     let literals: Vec<_> = tokens
         .iter()
-        .filter(|token| token.is_string_literal())
-        .map(|token| tokens.literal_bytes(token).unwrap().to_vec())
+        .enumerate()
+        .filter(|(_, token)| token.is_string_literal())
+        .map(|(token_index, _)| tokens.literal_bytes(token_index).unwrap().to_vec())
         .collect();
 
     assert_eq!(
@@ -179,9 +171,9 @@ fn hex_escapes_decode_to_exact_bytes() {
         .expect("tokenization should succeed");
     let expected: Vec<_> = (u8::MIN..=u8::MAX).collect();
 
-    assert_eq!(tokens[0].kind, TokenKind::StringLiteral);
-    assert_eq!(tokens.literal_bytes(&tokens[0]).unwrap().as_ref(), expected);
-    assert_eq!(tokens.spelling(&tokens[0]), source);
+    assert_eq!(tokens.kind(0), TokenKind::StringLiteral);
+    assert_eq!(tokens.literal_bytes(0).unwrap().as_ref(), expected);
+    assert_eq!(tokens.spelling(0), source);
 }
 
 #[test]
@@ -202,8 +194,9 @@ fn raw_prefix_fragments_remain_ordinary_ascii_tokens() {
     assert_eq!(
         tokens
             .iter()
-            .filter(|token| !token.is_trivia())
-            .map(|token| tokens.spelling(token))
+            .enumerate()
+            .filter(|(_, token)| !token.is_trivia())
+            .map(|(token_index, _)| tokens.spelling(token_index))
             .collect::<Vec<_>>(),
         ["r", "#", "1", "r", "#", "#", "#", "candidate"]
     );
@@ -331,7 +324,6 @@ fn assert_profile_rejection(source: &str, expected_start: usize, expected_end: u
     );
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 
 #[path = "../../../../../../../../tests/support/lexing.rs"]

@@ -69,8 +69,6 @@ mod resolver;
 mod selections;
 mod tables;
 
-#[cfg(test)]
-use source_admission::LoadedSource;
 use source_declarations::{declaration_selection, source_selections};
 #[cfg(test)]
 use source_lexer as lexing;

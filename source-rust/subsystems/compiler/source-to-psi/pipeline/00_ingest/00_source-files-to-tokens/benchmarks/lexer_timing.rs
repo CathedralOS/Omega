@@ -1,7 +1,6 @@
 //! Time the real lexer, optionally through parsing, with retained source inputs.
 //! The ordinary omega-bench runner owns pairing, resource capture and output checks.
 
-use source_files::LoadedSource;
 use source_text::SourceId;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -58,46 +57,51 @@ fn measure() -> Result<(), String> {
     let mut scratch = TokenScratch::default();
     for (source_index, source) in sources.iter().enumerate() {
         source.hash(&mut fingerprint);
-        let lexed = source_compiler::test_support::lexing::lex_file(
-            &mut loaded(source.clone()),
-            &mut scratch,
-        )
-        .map_err(|error| format!("{}: {}", arguments[source_index + 2], error.message))?;
-        let tokens = &lexed.tokens;
+        let tokens = source_compiler::test_support::lexing::lex_unit_reusing(source, &mut scratch)
+            .map_err(|error| format!("{}: {}", arguments[source_index + 2], error.message))?;
         tokens.len().hash(&mut fingerprint);
-        for token in tokens.iter() {
+        for (token_index, token) in tokens.iter().enumerate() {
             format!("{:?}", token.kind).hash(&mut fingerprint);
             token.span.start.hash(&mut fingerprint);
             token.span.end.hash(&mut fingerprint);
-            if let Some(bytes) = tokens.literal_bytes(token) {
-                bytes.as_ref().hash(&mut fingerprint);
+            if let Some(bytes) = tokens.literal_slice(token_index) {
+                bytes.hash(&mut fingerprint);
             } else {
-                tokens.spelling(token).as_bytes().hash(&mut fingerprint);
+                tokens
+                    .spelling(token_index)
+                    .as_bytes()
+                    .hash(&mut fingerprint);
             }
         }
-        lexed.tokens.recycle(&mut scratch);
+        tokens.recycle(&mut scratch);
     }
 
     let mut checksum = 0u64;
     let start = Instant::now();
     for _ in 0..black_box(repeats) {
         for source in &sources {
-            let mut lexed = source_compiler::test_support::lexing::lex_file(
-                &mut loaded(black_box(source.clone())),
+            let tokens = source_compiler::test_support::lexing::lex_unit_reusing(
+                black_box(source.as_ref()),
                 &mut scratch,
             )
             .map_err(|error| error.message)?;
-            checksum = checksum.wrapping_add(black_box(lexed.tokens.len()) as u64);
-            black_box(&lexed.tokens).as_slice();
+            checksum = checksum.wrapping_add(black_box(tokens.len()) as u64);
+            black_box(tokens.kinds_raw());
+            black_box(tokens.starts());
             if parse {
                 let mut syntax = SyntaxTrees::new(SourceId(1));
-                let parsed =
-                    source_compiler::test_support::parsing::parse_file(&mut syntax, &mut lexed)
-                        .map_err(|error| error.message)?;
-                checksum = checksum.wrapping_add(black_box(parsed.root_items.len()) as u64);
+                let parsed = source_compiler::test_support::parsing::parse_with_origin(
+                    &mut syntax,
+                    SourceId(1),
+                    source.clone(),
+                    None,
+                    &tokens,
+                )
+                .map_err(|error| error.message)?;
+                checksum = checksum.wrapping_add(black_box(parsed.items.len()) as u64);
                 black_box(&syntax);
             }
-            lexed.tokens.recycle(&mut scratch);
+            tokens.recycle(&mut scratch);
         }
     }
     let elapsed = start.elapsed().as_nanos();
@@ -106,12 +110,4 @@ fn measure() -> Result<(), String> {
         fingerprint.finish()
     );
     Ok(())
-}
-
-fn loaded(source: Arc<str>) -> LoadedSource {
-    LoadedSource {
-        source_id: SourceId(1),
-        source,
-        ..Default::default()
-    }
 }

@@ -1,20 +1,17 @@
 use crate::frontend_fixture::Lexer;
-use crate::{parse_file, parse_into as parse};
-use source_files::{DependencyScope, LoadedSource, SourceOrigin};
-use source_text::SourceId;
+use crate::{parse_into as parse, parse_with_origin};
+use source_text::{SourceId, SourcePosition};
+use std::path::PathBuf;
 use std::sync::Arc;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::Item;
 
-fn lexed_file(source_id: SourceId, path: &str, text: &str) -> tokens::LexedSource {
-    let mut loaded = LoadedSource {
-        source_id,
-        path: path.into(),
-        source: Arc::from(text),
-        origin: Some(SourceOrigin::User),
-        scope: DependencyScope::Build,
-    };
-    source_lexer::lex_file(&mut loaded, &mut tokens::TokenScratch::default()).unwrap()
+fn lex_owned(text: &str) -> (Arc<str>, tokens::TokenStream<'static>) {
+    let source: Arc<str> = Arc::from(text);
+    let tokens = source_lexer::lex_unit_reusing(&source, &mut tokens::TokenScratch::default())
+        .unwrap()
+        .retain_source(source.clone());
+    (source, tokens)
 }
 
 #[test]
@@ -27,17 +24,19 @@ fn appending_sources_preserves_root_handles_and_source_identity() {
         .unwrap()
         .items;
     let original = trees.root_item(first[0]).clone();
-    let mut lexed = lexed_file(SourceId(22), "second.omg", "data Second {} data Third {}");
-    let backing = lexed.tokens.source_owner().unwrap().clone();
+    let (backing, second_tokens) = lex_owned("data Second {} data Third {}");
+    assert!(Arc::ptr_eq(second_tokens.source_owner().unwrap(), &backing));
     let mut page = SyntaxTrees::new_with_generation(SourceId(22), 2);
-    let appended = parse_file(&mut page, &mut lexed).unwrap();
+    let appended = parse_with_origin(
+        &mut page,
+        SourceId(22),
+        backing.clone(),
+        Some(false),
+        &second_tokens,
+    )
+    .unwrap();
     trees.adopt_page(page);
-    assert_eq!(appended.source_id, SourceId(22));
-    assert_eq!(appended.path, std::path::PathBuf::from("second.omg"));
-    assert_eq!(appended.origin, Some(SourceOrigin::User));
-    assert_eq!(appended.scope, DependencyScope::Build);
-    assert!(Arc::ptr_eq(&appended.source, &backing));
-    let second = &appended.root_items;
+    let second = &appended.items;
 
     assert_eq!(first.len(), 1);
     assert_eq!(second.len(), 2);
@@ -128,9 +127,18 @@ fn parse_file_error_reports_source_location_without_affecting_adopted_trees() {
     assert_eq!(data.name.as_str(&trees), "Retained");
 
     let mut page = SyntaxTrees::new_with_generation(SourceId(33), 2);
-    let mut failing = lexed_file(SourceId(33), "appended.omg", "data Another {}\n  ;");
-    let error = parse_file(&mut page, &mut failing)
-        .unwrap_err()
+    let (failing_source, failing_tokens) = lex_owned("data Another {}\n  ;");
+    let parse_error = parse_with_origin(
+        &mut page,
+        SourceId(33),
+        failing_source.clone(),
+        Some(false),
+        &failing_tokens,
+    )
+    .unwrap_err();
+    let position = SourcePosition::of(&failing_source, parse_error.source_span.span.start);
+    let error = parse_error
+        .with_location(PathBuf::from("appended.omg"), position)
         .into_diagnostic();
     assert!(error.message.starts_with("appended.omg:2:3: "));
     assert_eq!(trees.root_item_count(), 1);
@@ -156,15 +164,16 @@ fn import_bounds_preserve_interleaved_root_ordinals() {
     ];
     for (text, expected_range, expected_ordinals) in cases {
         let mut trees = SyntaxTrees::default();
-        let mut lexed = lexed_file(SourceId(27), "imports.omg", text);
-        let source = parse_file(&mut trees, &mut lexed).unwrap();
-        assert_eq!(source.import_root_range, expected_range);
-        let actual = source.root_items[source.import_root_range.clone()]
+        let (source_arc, tokens) = lex_owned(text);
+        let roots =
+            parse_with_origin(&mut trees, SourceId(27), source_arc, Some(false), &tokens).unwrap();
+        assert_eq!(roots.import_range, expected_range);
+        let actual = roots.items[roots.import_range.clone()]
             .iter()
             .enumerate()
             .filter_map(|(offset, root)| {
                 matches!(trees.root_item(*root), Item::Use(_))
-                    .then_some(source.import_root_range.start + offset)
+                    .then_some(roots.import_range.start + offset)
             })
             .collect::<Vec<_>>();
         assert_eq!(actual, expected_ordinals);
@@ -173,11 +182,12 @@ fn import_bounds_preserve_interleaved_root_ordinals() {
 
 #[test]
 fn syntax_names_remain_valid_after_all_token_and_source_rows_are_released() {
-    let mut lexed = lexed_file(SourceId(55), "retained.omg", "data Retained {}");
+    let (source_arc, tokens) = lex_owned("data Retained {}");
     let mut syntax = SyntaxTrees::default();
-    let parsed = parse_file(&mut syntax, &mut lexed).unwrap();
-    let root = parsed.root_items[0];
-    drop(lexed);
+    let parsed =
+        parse_with_origin(&mut syntax, SourceId(55), source_arc, Some(false), &tokens).unwrap();
+    let root = parsed.items[0];
+    drop(tokens);
     drop(parsed);
     let Item::Data(data) = syntax.root_item(root) else {
         panic!("data root")

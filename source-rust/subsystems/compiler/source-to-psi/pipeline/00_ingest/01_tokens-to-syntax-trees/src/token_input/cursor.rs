@@ -1,12 +1,6 @@
 use crate::errors::expected as diagnostics;
 use crate::errors::parse_error::ParseError;
 use crate::literals::numbers::{parse_integer_literal, validate_float_literal};
-use crate::token_input::compact::{
-    KIND_IDENTIFIER, KIND_STRING_LITERAL, decode_float_literal_kind, decode_integer_literal_kind,
-    decode_punctuation, decode_token_kind, encode_keyword_code, encode_punctuation_code,
-    is_float_code, is_identifier_for_parser_code, is_identifier_or_keyword_code, is_integer_code,
-    is_trivia_code,
-};
 use crate::token_input::delimiters::find_top_level_punctuation;
 use arena::{Handle, HandleSpan};
 use language_core::ReferenceAccess;
@@ -15,128 +9,13 @@ use source_text::{SourceId, SourceSpan, Span};
 use std::sync::Arc;
 use syntax_trees::FloatSpelling;
 use syntax_trees::identifier::Identifier;
-use tokens::{KeywordKind, PunctuationKind, Token, TokenKind, TokenStream};
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind, TokenKind, TokenStream};
 
 pub(crate) type ParseResult<'tokens, 'source, T> = Result<(T, Input<'tokens, 'source>), ParseError>;
 
 pub(crate) const MAX_NESTING_DEPTH: u16 = 1024;
 
-/// Zero-copy view of a 5-byte/token Structure-of-Arrays token stream
-/// (`kinds: &[u8]`, `starts: &[u32]` with sentinel `source.len() as u32`).
-#[derive(Clone, Copy)]
-pub struct CompactTokenInput<'a> {
-    pub(crate) source: &'a str,
-    pub(crate) kinds: &'a [u8],
-    pub(crate) starts: &'a [u32],
-    pub(crate) literal_bytes: &'a dyn Fn(usize) -> Option<&'a [u8]>,
-}
-
-impl<'a> CompactTokenInput<'a> {
-    pub fn new(
-        source: &'a str,
-        kinds: &'a [u8],
-        starts: &'a [u32],
-        literal_bytes: &'a dyn Fn(usize) -> Option<&'a [u8]>,
-    ) -> Self {
-        assert_eq!(
-            starts.len(),
-            kinds.len() + 1,
-            "compact token starts must have len == kinds.len() + 1"
-        );
-        Self {
-            source,
-            kinds,
-            starts,
-            literal_bytes,
-        }
-    }
-
-    #[inline(always)]
-    pub fn source_text(&self) -> &'a str {
-        self.source
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum TokenSource<'tokens, 'source> {
-    Compact(&'tokens CompactTokenInput<'source>),
-    Legacy(&'tokens TokenStream<'source>),
-}
-
-impl<'tokens, 'source> TokenSource<'tokens, 'source> {
-    #[inline(always)]
-    fn source_text(self) -> &'tokens str {
-        match self {
-            Self::Compact(compact) => compact.source,
-            Self::Legacy(stream) => stream.source_text(),
-        }
-    }
-
-    #[inline(always)]
-    fn len(self) -> u32 {
-        match self {
-            Self::Compact(compact) => compact.kinds.len() as u32,
-            Self::Legacy(stream) => stream.as_slice().len() as u32,
-        }
-    }
-
-    #[inline(always)]
-    fn kind_at(self, index: u32) -> TokenKind {
-        match self {
-            Self::Compact(compact) => decode_token_kind(compact.kinds[index as usize]),
-            Self::Legacy(stream) => stream.as_slice()[index as usize].kind,
-        }
-    }
-
-    #[inline(always)]
-    fn span_at(self, index: u32) -> Span {
-        match self {
-            Self::Compact(compact) => {
-                let token_index = index as usize;
-                Span::new(
-                    compact.starts[token_index] as usize,
-                    compact.starts[token_index + 1] as usize,
-                )
-            }
-            Self::Legacy(stream) => stream.as_slice()[index as usize].span,
-        }
-    }
-
-    #[inline(always)]
-    fn spelling_at(self, index: u32) -> &'tokens str {
-        let span = self.span_at(index);
-        &self.source_text()[span.start..span.end]
-    }
-
-    #[inline(always)]
-    fn token_at(self, index: u32) -> TokenView {
-        TokenView {
-            index,
-            kind: self.kind_at(index),
-            span: self.span_at(index),
-        }
-    }
-
-    #[inline(always)]
-    fn literal_bytes_at(self, index: u32) -> Option<source_text::SourceBytes> {
-        match self {
-            Self::Compact(compact) => {
-                (compact.literal_bytes)(index as usize).map(source_text::SourceBytes::from)
-            }
-            Self::Legacy(stream) => stream.literal_bytes(&stream.as_slice()[index as usize]),
-        }
-    }
-
-    #[inline(always)]
-    fn literal_slice_at(self, index: u32) -> Option<&'tokens [u8]> {
-        match self {
-            Self::Compact(compact) => (compact.literal_bytes)(index as usize),
-            Self::Legacy(stream) => stream.literal_slice(&stream.as_slice()[index as usize]),
-        }
-    }
-}
-
-/// Value view of a single token at `index` in either a compact SoA stream or a legacy `TokenStream`.
+/// Value view of a single token at `index` in a [`TokenStream`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenView {
     pub(crate) index: u32,
@@ -147,23 +26,17 @@ pub(crate) struct TokenView {
 impl TokenView {
     #[inline(always)]
     pub(crate) fn keyword(&self) -> Option<KeywordKind> {
-        match self.kind {
-            TokenKind::Keyword(keyword) => Some(keyword),
-            _ => None,
-        }
+        self.kind.keyword()
     }
 
     #[inline(always)]
     pub(crate) fn punctuation(&self) -> Option<PunctuationKind> {
-        match self.kind {
-            TokenKind::Punctuation(punctuation) => Some(punctuation),
-            _ => None,
-        }
+        self.kind.punctuation()
     }
 
     #[inline(always)]
     pub(crate) fn is_trivia(&self) -> bool {
-        matches!(self.kind, TokenKind::Whitespace | TokenKind::Comment(_))
+        self.kind.is_trivia()
     }
 }
 
@@ -172,7 +45,7 @@ pub(crate) struct Input<'tokens, 'source> {
     pub(crate) source_id: SourceId,
     start: u32,
     end: u32,
-    stream: TokenSource<'tokens, 'source>,
+    stream: &'tokens TokenStream<'source>,
     pub(crate) file: Option<&'tokens crate::FileContext<'tokens, 'source>>,
     source_owner: Handle<syntax_trees::RetainedSource>,
     depth: u16,
@@ -183,20 +56,30 @@ pub(crate) struct Input<'tokens, 'source> {
 }
 
 impl<'tokens, 'source> Input<'tokens, 'source> {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
         syntax_trees: &mut syntax_trees::SyntaxTrees,
     ) -> Self {
-        let source_owner = syntax_trees.text.retain(stream.shared_source());
-        let token_source = TokenSource::Legacy(stream);
-        let end = token_source.len();
-        let start = skip_trivia(token_source, 0, end);
+        Self::with_shared_source(source_id, stream, None, syntax_trees)
+    }
+
+    pub(crate) fn with_shared_source(
+        source_id: SourceId,
+        stream: &'tokens TokenStream<'source>,
+        shared_source: Option<Arc<str>>,
+        syntax_trees: &mut syntax_trees::SyntaxTrees,
+    ) -> Self {
+        let retained = shared_source.unwrap_or_else(|| stream.shared_source());
+        let source_owner = syntax_trees.text.retain(retained);
+        let end = stream.len() as u32;
+        let start = skip_trivia_compact(stream.kinds_raw(), 0, end);
         Self {
             source_id,
             start,
             end,
-            stream: token_source,
+            stream,
             file: None,
             source_owner,
             depth: 0,
@@ -204,26 +87,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
-    pub(crate) fn new_compact(
-        source_id: SourceId,
-        compact: &'tokens CompactTokenInput<'source>,
-        shared_source: Option<Arc<str>>,
-        syntax_trees: &mut syntax_trees::SyntaxTrees,
-    ) -> Self {
-        let retained = shared_source.unwrap_or_else(|| Arc::from(compact.source));
-        let source_owner = syntax_trees.text.retain(retained);
-        let token_source = TokenSource::Compact(compact);
-        let end = token_source.len();
-        let start = skip_trivia_compact(compact.kinds, 0, end);
-        Self {
-            source_id,
-            start,
-            end,
-            stream: token_source,
-            file: None,
-            source_owner,
-            depth: 0,
-            constant_position: false,
+    #[inline(always)]
+    fn token_at(&self, index: u32) -> TokenView {
+        let token_index = index as usize;
+        TokenView {
+            index,
+            kind: self.stream.kind(token_index),
+            span: self.stream.span(token_index),
         }
     }
 
@@ -240,7 +110,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn first_token(&self) -> Option<TokenView> {
         if self.start < self.end {
-            Some(self.stream.token_at(self.start))
+            Some(self.token_at(self.start))
         } else {
             None
         }
@@ -251,7 +121,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start < self.end {
             Some(SourceSpan::new(
                 self.source_id,
-                self.stream.span_at(self.start),
+                self.stream.span(self.start as usize),
             ))
         } else {
             None
@@ -268,7 +138,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     fn advanced_range(&self, start: u32, end: u32) -> Self {
         Self {
-            start: skip_trivia(self.stream, start, end),
+            start: skip_trivia_compact(self.stream.kinds_raw(), start, end),
             end,
             ..*self
         }
@@ -278,7 +148,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn restarted_after_first(self) -> Self {
         let next = self.start.saturating_add(1).min(self.end);
         Self {
-            start: skip_trivia(self.stream, next, self.end),
+            start: skip_trivia_compact(self.stream.kinds_raw(), next, self.end),
             depth: 0,
             ..self
         }
@@ -288,7 +158,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn restarted_from(self, offset: usize) -> Self {
         let next = self.start.saturating_add(offset as u32).min(self.end);
         Self {
-            start: skip_trivia(self.stream, next, self.end),
+            start: skip_trivia_compact(self.stream.kinds_raw(), next, self.end),
             depth: 0,
             ..self
         }
@@ -306,21 +176,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn consumed_text_until(self, rest: Self) -> String {
         debug_assert!(rest.start >= self.start && rest.start <= self.end);
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                if self.start == rest.start {
-                    String::new()
-                } else {
-                    let byte_start = compact.starts[self.start as usize] as usize;
-                    let byte_end = compact.starts[rest.start as usize] as usize;
-                    compact.source[byte_start..byte_end].to_owned()
-                }
-            }
-            TokenSource::Legacy(stream) => stream.as_slice()
-                [self.start as usize..rest.start as usize]
-                .iter()
-                .map(|token| stream.spelling(token))
-                .collect(),
+        if self.start == rest.start {
+            String::new()
+        } else {
+            let starts = self.stream.starts();
+            let byte_start = starts[self.start as usize] as usize;
+            let byte_end = starts[rest.start as usize] as usize;
+            self.stream.source_text()[byte_start..byte_end].to_owned()
         }
     }
 
@@ -345,28 +207,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if token_index >= self.end {
             return None;
         }
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                let kinds = compact.kinds;
-                for _ in 0..lookahead_offset {
-                    token_index = skip_trivia_compact(kinds, token_index + 1, self.end);
-                    if token_index >= self.end {
-                        return None;
-                    }
-                }
-                Some(token_index)
-            }
-            TokenSource::Legacy(stream) => {
-                let tokens = stream.as_slice();
-                for _ in 0..lookahead_offset {
-                    token_index = skip_trivia_legacy(tokens, token_index + 1, self.end);
-                    if token_index >= self.end {
-                        return None;
-                    }
-                }
-                Some(token_index)
+        let kinds = self.stream.kinds_raw();
+        for _ in 0..lookahead_offset {
+            token_index = skip_trivia_compact(kinds, token_index + 1, self.end);
+            if token_index >= self.end {
+                return None;
             }
         }
+        Some(token_index)
     }
 
     pub(crate) fn depth(&self) -> u16 {
@@ -422,53 +270,27 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         );
         let consumed_start = self.start;
         let consumed_end = rest.start;
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                let kinds = compact.kinds;
-                let mut first_token_index = consumed_start;
-                while first_token_index < consumed_end
-                    && is_trivia_code(kinds[first_token_index as usize])
-                {
-                    first_token_index += 1;
-                }
-                assert!(
-                    first_token_index < consumed_end,
-                    "a consumed source span requires one semantic token"
-                );
-                let mut last_token_index = consumed_end - 1;
-                while last_token_index > first_token_index
-                    && is_trivia_code(kinds[last_token_index as usize])
-                {
-                    last_token_index -= 1;
-                }
-                let span_start = compact.starts[first_token_index as usize] as usize;
-                let span_end = compact.starts[last_token_index as usize + 1] as usize;
-                SourceSpan::new(self.source_id, Span::new(span_start, span_end))
-            }
-            TokenSource::Legacy(stream) => {
-                let consumed = &stream.as_slice()[consumed_start as usize..consumed_end as usize];
-                let first_token = match consumed.first() {
-                    Some(token) if !token.is_trivia() => token,
-                    _ => consumed
-                        .iter()
-                        .find(|token| !token.is_trivia())
-                        .expect("a consumed source span requires one semantic token"),
-                };
-                let last_token = if consumed.len() == 1 {
-                    first_token
-                } else {
-                    consumed
-                        .iter()
-                        .rev()
-                        .find(|token| !token.is_trivia())
-                        .expect("a consumed source span requires one semantic token")
-                };
-                SourceSpan::new(
-                    self.source_id,
-                    Span::new(first_token.span.start, last_token.span.end),
-                )
-            }
+        let kinds = self.stream.kinds_raw();
+        let starts = self.stream.starts();
+        let mut first_token_index = consumed_start;
+        while first_token_index < consumed_end
+            && CompactTokenKind(kinds[first_token_index as usize]).is_trivia()
+        {
+            first_token_index += 1;
         }
+        assert!(
+            first_token_index < consumed_end,
+            "a consumed source span requires one semantic token"
+        );
+        let mut last_token_index = consumed_end - 1;
+        while last_token_index > first_token_index
+            && CompactTokenKind(kinds[last_token_index as usize]).is_trivia()
+        {
+            last_token_index -= 1;
+        }
+        let span_start = starts[first_token_index as usize] as usize;
+        let span_end = starts[last_token_index as usize + 1] as usize;
+        SourceSpan::new(self.source_id, Span::new(span_start, span_end))
     }
 
     /// Where a source ends. An error about a token the source never
@@ -501,7 +323,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn expect_token(self) -> Result<(TokenView, Self), ParseError> {
         if self.start < self.end {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             let rest = self.advanced_range(self.start + 1, self.end);
             Ok((token, rest))
         } else {
@@ -518,18 +340,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let matched = match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[self.start as usize] == encode_keyword_code(keyword)
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].keyword() == Some(keyword)
-            }
-        };
-        if matched {
+        if self.stream.kinds_raw()[self.start as usize] == CompactTokenKind::encode_keyword(keyword)
+        {
             Ok(self.advanced_range(self.start + 1, self.end))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, format!("`{label}`")))
         }
     }
@@ -543,18 +358,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let matched = match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[self.start as usize] == encode_punctuation_code(punctuation)
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].punctuation() == Some(punctuation)
-            }
-        };
-        if matched {
+        if self.stream.kinds_raw()[self.start as usize]
+            == CompactTokenKind::encode_punctuation(punctuation)
+        {
             Ok(self.advanced_range(self.start + 1, self.end))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, format!("`{label}`")))
         }
     }
@@ -589,64 +398,35 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn leading_paren_group_has_top_level_comma(&self) -> bool {
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const RIGHT_BRACKET: u8 =
+            CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+        const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
+
         let mut paren_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                const LEFT_PAREN: u8 = encode_punctuation_code(PunctuationKind::LeftParen);
-                const RIGHT_PAREN: u8 = encode_punctuation_code(PunctuationKind::RightParen);
-                const LEFT_BRACKET: u8 = encode_punctuation_code(PunctuationKind::LeftBracket);
-                const RIGHT_BRACKET: u8 = encode_punctuation_code(PunctuationKind::RightBracket);
-                const LEFT_BRACE: u8 = encode_punctuation_code(PunctuationKind::LeftBrace);
-                const RIGHT_BRACE: u8 = encode_punctuation_code(PunctuationKind::RightBrace);
-                const COMMA: u8 = encode_punctuation_code(PunctuationKind::Comma);
-                for &code in &compact.kinds[self.start as usize..self.end as usize] {
-                    match code {
-                        LEFT_PAREN => paren_depth += 1,
-                        RIGHT_PAREN => {
-                            paren_depth = paren_depth.saturating_sub(1);
-                            if paren_depth == 0 {
-                                return false;
-                            }
-                        }
-                        LEFT_BRACKET => bracket_depth += 1,
-                        RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
-                        LEFT_BRACE => brace_depth += 1,
-                        RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
-                        COMMA if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 => {
-                            return true;
-                        }
-                        _ => {}
+        for &code in &self.stream.kinds_raw()[self.start as usize..self.end as usize] {
+            match code {
+                LEFT_PAREN => paren_depth += 1,
+                RIGHT_PAREN => {
+                    paren_depth = paren_depth.saturating_sub(1);
+                    if paren_depth == 0 {
+                        return false;
                     }
                 }
-            }
-            TokenSource::Legacy(stream) => {
-                for token in &stream.as_slice()[self.start as usize..self.end as usize] {
-                    match token.punctuation() {
-                        Some(PunctuationKind::LeftParen) => paren_depth += 1,
-                        Some(PunctuationKind::RightParen) => {
-                            paren_depth = paren_depth.saturating_sub(1);
-                            if paren_depth == 0 {
-                                return false;
-                            }
-                        }
-                        Some(PunctuationKind::LeftBracket) => bracket_depth += 1,
-                        Some(PunctuationKind::RightBracket) => {
-                            bracket_depth = bracket_depth.saturating_sub(1)
-                        }
-                        Some(PunctuationKind::LeftBrace) => brace_depth += 1,
-                        Some(PunctuationKind::RightBrace) => {
-                            brace_depth = brace_depth.saturating_sub(1)
-                        }
-                        Some(PunctuationKind::Comma)
-                            if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 =>
-                        {
-                            return true;
-                        }
-                        _ => {}
-                    }
+                LEFT_BRACKET => bracket_depth += 1,
+                RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
+                LEFT_BRACE => brace_depth += 1,
+                RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
+                COMMA if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 => {
+                    return true;
                 }
+                _ => {}
             }
         }
         false
@@ -656,19 +436,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let is_word = match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_or_keyword_code(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => matches!(
-                stream.as_slice()[self.start as usize].kind,
-                TokenKind::Identifier | TokenKind::Keyword(_)
-            ),
-        };
-        if is_word && self.stream.spelling_at(self.start) == name {
+        let is_word = self
+            .stream
+            .compact_kind(self.start as usize)
+            .is_identifier_or_keyword();
+        if is_word && self.stream.spelling(self.start as usize) == name {
             Ok(self.advanced_range(self.start + 1, self.end))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, format!("`{name}`")))
         }
     }
@@ -678,20 +453,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let is_ident = match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_for_parser_code(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => {
-                is_identifier_token_kind(stream.as_slice()[self.start as usize].kind)
-            }
-        };
-        if is_ident {
-            let span = SourceSpan::new(self.source_id, self.stream.span_at(self.start));
+        if self
+            .stream
+            .compact_kind(self.start as usize)
+            .is_identifier_for_parser()
+        {
+            let span = SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
             let rest = self.advanced_range(self.start + 1, self.end);
             Ok((Identifier::source_backed(self.source_owner, span), rest))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, "identifier"))
         }
     }
@@ -702,22 +473,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let matched = match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[self.start as usize]
-                    == encode_punctuation_code(PunctuationKind::DotDot)
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].punctuation()
-                    == Some(PunctuationKind::DotDot)
-            }
-        };
-        if matched {
-            let span = SourceSpan::new(self.source_id, self.stream.span_at(self.start));
+        if self.stream.kinds_raw()[self.start as usize]
+            == CompactTokenKind::encode_punctuation(PunctuationKind::DotDot)
+        {
+            let span = SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
             let rest = self.advanced_range(self.start + 1, self.end);
             Ok((Identifier::source_backed(self.source_owner, span), rest))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, "`..`"))
         }
     }
@@ -743,24 +506,20 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let integer_kind = match self.stream {
-            TokenSource::Compact(compact) => {
-                decode_integer_literal_kind(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].integer_literal_kind()
-            }
-        };
-        let Some(integer_kind) = integer_kind else {
-            let token = self.stream.token_at(self.start);
+        let Some(integer_kind) = self
+            .stream
+            .compact_kind(self.start as usize)
+            .decode_integer_literal_kind()
+        else {
+            let token = self.token_at(self.start);
             return Err(diagnostics::expected(self, token, expected));
         };
-        let integer_spelling = self.stream.spelling_at(self.start);
+        let integer_spelling = self.stream.spelling(self.start as usize);
         let literal = parse_integer_literal(integer_spelling, integer_kind).map_err(|message| {
             ParseError::with_kind(
                 crate::ParseRefusalKind::InvalidIntegerLiteral,
                 message,
-                SourceSpan::new(self.source_id, self.stream.span_at(self.start)),
+                SourceSpan::new(self.source_id, self.stream.span(self.start as usize)),
             )
         })?;
         Ok((literal, self.advanced_range(self.start + 1, self.end)))
@@ -794,12 +553,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        if let Some(bytes) = self.stream.literal_slice_at(self.start) {
+        if let Some(bytes) = self.stream.literal_slice(self.start as usize) {
             let value = std::str::from_utf8(bytes).map_err(|_| {
                 ParseError::with_kind(
                     crate::ParseRefusalKind::RawByteStringNotAllowed,
                     "raw byte string literal requires the terminal byte-sequence lowering path",
-                    SourceSpan::new(self.source_id, self.stream.span_at(self.start)),
+                    SourceSpan::new(self.source_id, self.stream.span(self.start as usize)),
                 )
             })?;
             Ok((
@@ -807,7 +566,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 self.advanced_range(self.start + 1, self.end),
             ))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, "string literal"))
         }
     }
@@ -816,10 +575,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        if let Some(bytes) = self.stream.literal_bytes_at(self.start) {
+        if let Some(bytes) = self.stream.literal_bytes(self.start as usize) {
             Ok((bytes, self.advanced_range(self.start + 1, self.end)))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, "string literal"))
         }
     }
@@ -828,18 +587,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let float_kind = match self.stream {
-            TokenSource::Compact(compact) => {
-                decode_float_literal_kind(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].float_literal_kind()
-            }
-        };
-        if let Some(float_kind) = float_kind {
+        if let Some(float_kind) = self
+            .stream
+            .compact_kind(self.start as usize)
+            .decode_float_literal_kind()
+        {
             let float_source_span =
-                SourceSpan::new(self.source_id, self.stream.span_at(self.start));
-            validate_float_literal(self.stream.spelling_at(self.start), float_kind).map_err(
+                SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
+            validate_float_literal(self.stream.spelling(self.start as usize), float_kind).map_err(
                 |message| {
                     ParseError::with_kind(
                         crate::ParseRefusalKind::InvalidFloatLiteral,
@@ -853,7 +608,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 self.advanced_range(self.start + 1, self.end),
             ))
         } else {
-            let token = self.stream.token_at(self.start);
+            let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, "float literal"))
         }
     }
@@ -864,58 +619,27 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     pub(crate) fn at_keyword(&self, keyword: KeywordKind) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[self.start as usize] == encode_keyword_code(keyword)
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].keyword() == Some(keyword)
-            }
-        }
+        self.start < self.end
+            && self.stream.kinds_raw()[self.start as usize]
+                == CompactTokenKind::encode_keyword(keyword)
     }
 
     #[inline(always)]
     pub(crate) fn at_punctuation(&self, punctuation: PunctuationKind) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[self.start as usize] == encode_punctuation_code(punctuation)
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].punctuation() == Some(punctuation)
-            }
-        }
+        self.start < self.end
+            && self.stream.kinds_raw()[self.start as usize]
+                == CompactTokenKind::encode_punctuation(punctuation)
     }
 
     #[inline(always)]
     pub(crate) fn at_identifier(&self) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => compact.kinds[self.start as usize] == KIND_IDENTIFIER,
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].kind == TokenKind::Identifier
-            }
-        }
+        self.start < self.end
+            && self.stream.kinds_raw()[self.start as usize] == CompactTokenKind::IDENTIFIER
     }
 
     #[inline(always)]
     pub(crate) fn at_float(&self) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => is_float_code(compact.kinds[self.start as usize]),
-            TokenSource::Legacy(stream) => stream.as_slice()[self.start as usize]
-                .float_literal_kind()
-                .is_some(),
-        }
+        self.start < self.end && self.stream.compact_kind(self.start as usize).is_float()
     }
 
     /// A right shift is two `>` with no byte between them; `> >` is not one
@@ -925,44 +649,25 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start + 1 >= self.end {
             return None;
         }
-        let first_idx = self.start;
-        let second_idx = self.start + 1;
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                const GT: u8 = encode_punctuation_code(PunctuationKind::Greater);
-                if compact.kinds[first_idx as usize] == GT
-                    && compact.kinds[second_idx as usize] == GT
-                    && compact.starts[first_idx as usize + 1] == compact.starts[second_idx as usize]
-                {
-                    let span = Span::new(
-                        compact.starts[first_idx as usize] as usize,
-                        compact.starts[second_idx as usize + 1] as usize,
-                    );
-                    Some((
-                        SourceSpan::new(self.source_id, span),
-                        self.advanced_range(second_idx + 1, self.end),
-                    ))
-                } else {
-                    None
-                }
-            }
-            TokenSource::Legacy(stream) => {
-                let tokens = stream.as_slice();
-                let first = &tokens[first_idx as usize];
-                let second = &tokens[second_idx as usize];
-                let touching = first.punctuation() == Some(PunctuationKind::Greater)
-                    && second.punctuation() == Some(PunctuationKind::Greater)
-                    && first.span.end == second.span.start;
-                touching.then(|| {
-                    (
-                        SourceSpan::new(
-                            self.source_id,
-                            Span::new(first.span.start, second.span.end),
-                        ),
-                        self.advanced_range(second_idx + 1, self.end),
-                    )
-                })
-            }
+        const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
+        let first_index = self.start as usize;
+        let second_index = first_index + 1;
+        let kinds = self.stream.kinds_raw();
+        let starts = self.stream.starts();
+        if kinds[first_index] == GREATER
+            && kinds[second_index] == GREATER
+            && starts[first_index + 1] == starts[second_index]
+        {
+            let span = Span::new(
+                starts[first_index] as usize,
+                starts[second_index + 1] as usize,
+            );
+            Some((
+                SourceSpan::new(self.source_id, span),
+                self.advanced_range(self.start + 2, self.end),
+            ))
+        } else {
+            None
         }
     }
 
@@ -973,14 +678,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let Some(next) = self.peek_semantic_index(1) else {
             return false;
         };
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[next as usize] == encode_punctuation_code(PunctuationKind::Less)
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[next as usize].punctuation() == Some(PunctuationKind::Less)
-            }
-        }
+        self.stream.kinds_raw()[next as usize]
+            == CompactTokenKind::encode_punctuation(PunctuationKind::Less)
     }
 
     /// The cursor after the `>` that closes the static argument list opened
@@ -1000,68 +699,35 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if !self.at_punctuation(PunctuationKind::Less) {
             return None;
         }
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+        const RIGHT_BRACKET: u8 =
+            CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
+        const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+        const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
+        const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+        const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
+
         let mut angles = 0usize;
         let mut groups = 0usize;
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                const LP: u8 = encode_punctuation_code(PunctuationKind::LeftParen);
-                const LB: u8 = encode_punctuation_code(PunctuationKind::LeftBracket);
-                const LBR: u8 = encode_punctuation_code(PunctuationKind::LeftBrace);
-                const RP: u8 = encode_punctuation_code(PunctuationKind::RightParen);
-                const RB: u8 = encode_punctuation_code(PunctuationKind::RightBracket);
-                const RBR: u8 = encode_punctuation_code(PunctuationKind::RightBrace);
-                const SEMI: u8 = encode_punctuation_code(PunctuationKind::Semicolon);
-                const LT: u8 = encode_punctuation_code(PunctuationKind::Less);
-                const GT: u8 = encode_punctuation_code(PunctuationKind::Greater);
-                for (offset, &code) in compact.kinds[self.start as usize..self.end as usize]
-                    .iter()
-                    .enumerate()
-                {
-                    match code {
-                        LP | LB | LBR => groups += 1,
-                        RP | RB | RBR => groups = groups.checked_sub(1)?,
-                        SEMI if groups == 0 => return None,
-                        LT if groups == 0 => angles += 1,
-                        GT if groups == 0 => {
-                            angles -= 1;
-                            if angles == 0 {
-                                return Some(
-                                    self.advanced_range(self.start + offset as u32 + 1, self.end),
-                                );
-                            }
-                        }
-                        _ => {}
+        for (offset, &code) in self.stream.kinds_raw()[self.start as usize..self.end as usize]
+            .iter()
+            .enumerate()
+        {
+            match code {
+                LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE => groups += 1,
+                RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE => groups = groups.checked_sub(1)?,
+                SEMICOLON if groups == 0 => return None,
+                LESS if groups == 0 => angles += 1,
+                GREATER if groups == 0 => {
+                    angles -= 1;
+                    if angles == 0 {
+                        return Some(self.advanced_range(self.start + offset as u32 + 1, self.end));
                     }
                 }
-            }
-            TokenSource::Legacy(stream) => {
-                for (offset, token) in stream.as_slice()[self.start as usize..self.end as usize]
-                    .iter()
-                    .enumerate()
-                {
-                    let Some(punctuation) = token.punctuation() else {
-                        continue;
-                    };
-                    match punctuation {
-                        PunctuationKind::LeftParen
-                        | PunctuationKind::LeftBracket
-                        | PunctuationKind::LeftBrace => groups += 1,
-                        PunctuationKind::RightParen
-                        | PunctuationKind::RightBracket
-                        | PunctuationKind::RightBrace => groups = groups.checked_sub(1)?,
-                        PunctuationKind::Semicolon if groups == 0 => return None,
-                        PunctuationKind::Less if groups == 0 => angles += 1,
-                        PunctuationKind::Greater if groups == 0 => {
-                            angles -= 1;
-                            if angles == 0 {
-                                return Some(
-                                    self.advanced_range(self.start + offset as u32 + 1, self.end),
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                _ => {}
             }
         }
         None
@@ -1094,7 +760,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if let Some(uses) = self.file_qualifiers() {
             uses.record(
                 self.source_span_until(rest).span.start,
-                after_bar.stream.spelling_at(after_bar.start),
+                after_bar.stream.spelling(after_bar.start as usize),
             );
         }
         let name = format!("|{}|::{}", alias.as_str(&self), declaration.as_str(&self));
@@ -1118,16 +784,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return None;
         }
-        let is_word = match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_or_keyword_code(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => matches!(
-                stream.as_slice()[self.start as usize].kind,
-                TokenKind::Identifier | TokenKind::Keyword(_)
-            ),
-        };
-        is_word.then(|| self.stream.spelling_at(self.start))
+        self.stream
+            .compact_kind(self.start as usize)
+            .is_identifier_or_keyword()
+            .then(|| self.stream.spelling(self.start as usize))
     }
 
     #[inline(always)]
@@ -1159,12 +819,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     /// The one clause that is, the installation bound
     /// `reaches <= Bound`, keeps its clause reading.
     pub(crate) fn clause_word_is_an_operand(&self) -> bool {
-        let Some(next_idx) = self.peek_semantic_index(1) else {
+        let Some(next_index) = self.peek_semantic_index(1) else {
             return false;
         };
-        let next_kind = self.stream.kind_at(next_idx);
+        let next_kind = self.stream.kind(next_index as usize);
         if next_kind == TokenKind::Keyword(KeywordKind::As)
-            || (next_kind == TokenKind::Identifier && self.stream.spelling_at(next_idx) == "in")
+            || (next_kind == TokenKind::Identifier
+                && self.stream.spelling(next_index as usize) == "in")
         {
             return true;
         }
@@ -1200,20 +861,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     pub(crate) fn take_binding_mutability(self) -> Result<(bool, Self), ParseError> {
         if self.at_contextual("mutable")
-            && self
-                .peek_semantic_index(1)
-                .is_some_and(|next_idx| match self.stream {
-                    TokenSource::Compact(compact) => {
-                        let code = compact.kinds[next_idx as usize];
-                        is_identifier_or_keyword_code(code)
-                            || code == encode_punctuation_code(PunctuationKind::At)
-                    }
-                    TokenSource::Legacy(stream) => {
-                        let token = &stream.as_slice()[next_idx as usize];
-                        matches!(token.kind, TokenKind::Identifier | TokenKind::Keyword(_))
-                            || token.punctuation() == Some(PunctuationKind::At)
-                    }
-                })
+            && self.peek_semantic_index(1).is_some_and(|next_index| {
+                let code = self.stream.compact_kind(next_index as usize);
+                code.is_identifier_or_keyword()
+                    || code.0 == CompactTokenKind::encode_punctuation(PunctuationKind::At)
+            })
         {
             Ok((true, self.take_contextual("mutable")?))
         } else {
@@ -1233,32 +885,19 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     pub(crate) fn at_contextual_then_string(&self, name: &str) -> bool {
         self.at_identifier()
-            && self.stream.spelling_at(self.start) == name
-            && self
-                .peek_semantic_index(1)
-                .is_some_and(|token_index| match self.stream {
-                    TokenSource::Compact(compact) => {
-                        compact.kinds[token_index as usize] == KIND_STRING_LITERAL
-                    }
-                    TokenSource::Legacy(stream) => {
-                        stream.as_slice()[token_index as usize].is_string_literal()
-                    }
-                })
+            && self.stream.spelling(self.start as usize) == name
+            && self.peek_semantic_index(1).is_some_and(|token_index| {
+                self.stream.kinds_raw()[token_index as usize] == CompactTokenKind::STRING_LITERAL
+            })
     }
 
     pub(crate) fn at_identifier_then_contextual(&self, name: &str) -> bool {
         self.at_identifier()
             && self.peek_semantic_index(1).is_some_and(|token_index| {
-                let is_word = match self.stream {
-                    TokenSource::Compact(compact) => {
-                        is_identifier_or_keyword_code(compact.kinds[token_index as usize])
-                    }
-                    TokenSource::Legacy(stream) => matches!(
-                        stream.as_slice()[token_index as usize].kind,
-                        TokenKind::Identifier | TokenKind::Keyword(_)
-                    ),
-                };
-                is_word && self.stream.spelling_at(token_index) == name
+                self.stream
+                    .compact_kind(token_index as usize)
+                    .is_identifier_or_keyword()
+                    && self.stream.spelling(token_index as usize) == name
             })
     }
 
@@ -1270,100 +909,62 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if !self.at_punctuation(PunctuationKind::LeftBrace) {
             return false;
         }
-        let Some(word_idx) = self.peek_semantic_index(1) else {
+        let Some(word_index) = self.peek_semantic_index(1) else {
             return false;
         };
-        let is_word = match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_or_keyword_code(compact.kinds[word_idx as usize])
-            }
-            TokenSource::Legacy(stream) => matches!(
-                stream.as_slice()[word_idx as usize].kind,
-                TokenKind::Identifier | TokenKind::Keyword(_)
-            ),
-        };
-        if !is_word || !matches!(self.stream.spelling_at(word_idx), "decreases" | "increases") {
+        let is_word = self
+            .stream
+            .compact_kind(word_index as usize)
+            .is_identifier_or_keyword();
+        if !is_word
+            || !matches!(
+                self.stream.spelling(word_index as usize),
+                "decreases" | "increases"
+            )
+        {
             return false;
         }
-        let after_word = skip_trivia(self.stream, word_idx + 1, self.end);
-        if after_word >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_for_parser_code(compact.kinds[after_word as usize])
-            }
-            TokenSource::Legacy(stream) => {
-                is_identifier_token_kind(stream.as_slice()[after_word as usize].kind)
-            }
-        }
+        let after_word = skip_trivia_compact(self.stream.kinds_raw(), word_index + 1, self.end);
+        after_word < self.end
+            && self
+                .stream
+                .compact_kind(after_word as usize)
+                .is_identifier_for_parser()
     }
 
     pub(crate) fn at_contextual_then_name(&self, name: &str) -> bool {
         self.at_contextual(name)
-            && self
-                .peek_semantic_index(1)
-                .is_some_and(|token_index| match self.stream {
-                    TokenSource::Compact(compact) => {
-                        is_identifier_for_parser_code(compact.kinds[token_index as usize])
-                    }
-                    TokenSource::Legacy(stream) => {
-                        is_identifier_token_kind(stream.as_slice()[token_index as usize].kind)
-                    }
-                })
+            && self.peek_semantic_index(1).is_some_and(|token_index| {
+                self.stream
+                    .compact_kind(token_index as usize)
+                    .is_identifier_for_parser()
+            })
     }
 
     #[inline(always)]
     pub(crate) fn at_name_like(&self) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_for_parser_code(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => {
-                is_identifier_token_kind(stream.as_slice()[self.start as usize].kind)
-            }
-        }
+        self.start < self.end
+            && self
+                .stream
+                .compact_kind(self.start as usize)
+                .is_identifier_for_parser()
     }
 
     #[inline(always)]
     pub(crate) fn at_integer(&self) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => is_integer_code(compact.kinds[self.start as usize]),
-            TokenSource::Legacy(stream) => stream.as_slice()[self.start as usize]
-                .integer_literal_kind()
-                .is_some(),
-        }
+        self.start < self.end && self.stream.compact_kind(self.start as usize).is_integer()
     }
 
     pub(crate) fn at_same_stack_demand(&self) -> bool {
         self.at_contextual("stack")
-            && self
-                .peek_semantic_index(1)
-                .is_some_and(|token_index| match self.stream {
-                    TokenSource::Compact(compact) => {
-                        is_integer_code(compact.kinds[token_index as usize])
-                    }
-                    TokenSource::Legacy(stream) => stream.as_slice()[token_index as usize]
-                        .integer_literal_kind()
-                        .is_some(),
-                })
+            && self.peek_semantic_index(1).is_some_and(|token_index| {
+                self.stream.compact_kind(token_index as usize).is_integer()
+            })
             && self.peek_semantic_index(2).is_some_and(|token_index| {
-                let is_word = match self.stream {
-                    TokenSource::Compact(compact) => {
-                        is_identifier_or_keyword_code(compact.kinds[token_index as usize])
-                    }
-                    TokenSource::Legacy(stream) => matches!(
-                        stream.as_slice()[token_index as usize].kind,
-                        TokenKind::Identifier | TokenKind::Keyword(_)
-                    ),
-                };
-                is_word && self.stream.spelling_at(token_index) == "bytes"
+                self.stream
+                    .compact_kind(token_index as usize)
+                    .is_identifier_or_keyword()
+                    && self.stream.spelling(token_index as usize) == "bytes"
             })
     }
 
@@ -1385,60 +986,33 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         &self,
         delimiter: PunctuationKind,
     ) -> Option<usize> {
+        let target = CompactTokenKind::encode_punctuation(delimiter);
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const RIGHT_BRACKET: u8 =
+            CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+
         let mut paren_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                let target = encode_punctuation_code(delimiter);
-                const LP: u8 = encode_punctuation_code(PunctuationKind::LeftParen);
-                const RP: u8 = encode_punctuation_code(PunctuationKind::RightParen);
-                const LB: u8 = encode_punctuation_code(PunctuationKind::LeftBracket);
-                const RB: u8 = encode_punctuation_code(PunctuationKind::RightBracket);
-                const LBR: u8 = encode_punctuation_code(PunctuationKind::LeftBrace);
-                const RBR: u8 = encode_punctuation_code(PunctuationKind::RightBrace);
-                for (index, &code) in compact.kinds[self.start as usize..self.end as usize]
-                    .iter()
-                    .enumerate()
-                {
-                    if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
-                        return Some(index);
-                    }
-                    match code {
-                        LP => paren_depth += 1,
-                        RP => paren_depth = paren_depth.saturating_sub(1),
-                        LB => bracket_depth += 1,
-                        RB => bracket_depth = bracket_depth.saturating_sub(1),
-                        LBR => brace_depth += 1,
-                        RBR => brace_depth = brace_depth.saturating_sub(1),
-                        _ => {}
-                    }
-                }
+        for (index, &code) in self.stream.kinds_raw()[self.start as usize..self.end as usize]
+            .iter()
+            .enumerate()
+        {
+            if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
+                return Some(index);
             }
-            TokenSource::Legacy(stream) => {
-                for (index, token) in stream.as_slice()[self.start as usize..self.end as usize]
-                    .iter()
-                    .enumerate()
-                {
-                    let Some(punctuation) = token.punctuation() else {
-                        continue;
-                    };
-                    if punctuation == delimiter && (paren_depth | bracket_depth | brace_depth) == 0
-                    {
-                        return Some(index);
-                    }
-                    match punctuation {
-                        PunctuationKind::LeftParen => paren_depth += 1,
-                        PunctuationKind::RightParen => paren_depth = paren_depth.saturating_sub(1),
-                        PunctuationKind::LeftBracket => bracket_depth += 1,
-                        PunctuationKind::RightBracket => {
-                            bracket_depth = bracket_depth.saturating_sub(1);
-                        }
-                        PunctuationKind::LeftBrace => brace_depth += 1,
-                        PunctuationKind::RightBrace => brace_depth = brace_depth.saturating_sub(1),
-                        _ => {}
-                    }
-                }
+            match code {
+                LEFT_PAREN => paren_depth += 1,
+                RIGHT_PAREN => paren_depth = paren_depth.saturating_sub(1),
+                LEFT_BRACKET => bracket_depth += 1,
+                RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
+                LEFT_BRACE => brace_depth += 1,
+                RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
             }
         }
         None
@@ -1453,15 +1027,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if index >= self.end {
             return None;
         }
-        match self.stream {
-            TokenSource::Compact(compact) => decode_punctuation(compact.kinds[index as usize]),
-            TokenSource::Legacy(stream) => stream.as_slice()[index as usize].punctuation(),
-        }
+        self.stream
+            .compact_kind(index as usize)
+            .decode_punctuation()
     }
 }
 
 pub(crate) struct TokenIter<'tokens, 'source> {
-    stream: TokenSource<'tokens, 'source>,
+    stream: &'tokens TokenStream<'source>,
     index: u32,
     end: u32,
 }
@@ -1472,7 +1045,12 @@ impl Iterator for TokenIter<'_, '_> {
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         if self.index < self.end {
-            let token = self.stream.token_at(self.index);
+            let token_index = self.index as usize;
+            let token = TokenView {
+                index: self.index,
+                kind: self.stream.kind(token_index),
+                span: self.stream.span(token_index),
+            };
             self.index += 1;
             Some(token)
         } else {
@@ -1482,36 +1060,11 @@ impl Iterator for TokenIter<'_, '_> {
 }
 
 #[inline(always)]
-pub(crate) fn is_identifier_token_kind(kind: TokenKind) -> bool {
-    match kind {
-        TokenKind::Identifier => true,
-        TokenKind::Keyword(keyword) => keyword != KeywordKind::SelfValue,
-        _ => false,
-    }
-}
-
-#[inline(always)]
 fn skip_trivia_compact(kinds: &[u8], mut index: u32, end: u32) -> u32 {
-    while index < end && is_trivia_code(kinds[index as usize]) {
+    while index < end && CompactTokenKind(kinds[index as usize]).is_trivia() {
         index += 1;
     }
     index
-}
-
-#[inline(always)]
-fn skip_trivia_legacy(tokens: &[Token], mut index: u32, end: u32) -> u32 {
-    while index < end && tokens[index as usize].is_trivia() {
-        index += 1;
-    }
-    index
-}
-
-#[inline(always)]
-fn skip_trivia(stream: TokenSource<'_, '_>, index: u32, end: u32) -> u32 {
-    match stream {
-        TokenSource::Compact(compact) => skip_trivia_compact(compact.kinds, index, end),
-        TokenSource::Legacy(legacy) => skip_trivia_legacy(legacy.as_slice(), index, end),
-    }
 }
 
 pub(crate) fn parse_path_handle_span<'tokens, 'source>(
@@ -1544,177 +1097,3 @@ impl syntax_trees::SyntaxTextContext for Input<'_, '_> {
 
 #[cfg(test)]
 mod storage_tests;
-
-#[cfg(test)]
-mod compact_codec_tests {
-    use crate::token_input::compact;
-    use tokens::{
-        CommentKind, FloatLiteralKind, IntegerLiteralKind, KeywordKind, NumericBase,
-        NumericLiteralKind, PunctuationKind, TokenKind,
-    };
-
-    #[test]
-    fn parser_compact_codec_matches_source_lexer_exhaustively() {
-        let mut all = vec![
-            TokenKind::Identifier,
-            TokenKind::StringLiteral,
-            TokenKind::Whitespace,
-            TokenKind::Comment(CommentKind::Line),
-            TokenKind::Comment(CommentKind::Block),
-        ];
-        for keyword in [
-            KeywordKind::As,
-            KeywordKind::CallingConvention,
-            KeywordKind::Capability,
-            KeywordKind::Contains,
-            KeywordKind::Data,
-            KeywordKind::Else,
-            KeywordKind::False,
-            KeywordKind::Foreign,
-            KeywordKind::Host,
-            KeywordKind::If,
-            KeywordKind::Let,
-            KeywordKind::Library,
-            KeywordKind::Loop,
-            KeywordKind::Machine,
-            KeywordKind::Match,
-            KeywordKind::Owns,
-            KeywordKind::Platform,
-            KeywordKind::Public,
-            KeywordKind::Return,
-            KeywordKind::SelfValue,
-            KeywordKind::State,
-            KeywordKind::Struct,
-            KeywordKind::Target,
-            KeywordKind::Transition,
-            KeywordKind::True,
-            KeywordKind::Use,
-            KeywordKind::When,
-            KeywordKind::While,
-        ] {
-            all.push(TokenKind::Keyword(keyword));
-        }
-        for punctuation in [
-            PunctuationKind::PlusWrapping,
-            PunctuationKind::PlusSaturating,
-            PunctuationKind::PlusTrapping,
-            PunctuationKind::PlusEqual,
-            PunctuationKind::Plus,
-            PunctuationKind::MinusWrapping,
-            PunctuationKind::MinusSaturating,
-            PunctuationKind::MinusTrapping,
-            PunctuationKind::Arrow,
-            PunctuationKind::MinusEqual,
-            PunctuationKind::Minus,
-            PunctuationKind::AsteriskWrapping,
-            PunctuationKind::AsteriskSaturating,
-            PunctuationKind::AsteriskTrapping,
-            PunctuationKind::AsteriskEqual,
-            PunctuationKind::Asterisk,
-            PunctuationKind::SlashWrapping,
-            PunctuationKind::SlashSaturating,
-            PunctuationKind::SlashTrapping,
-            PunctuationKind::SlashEqual,
-            PunctuationKind::Slash,
-            PunctuationKind::PercentWrapping,
-            PunctuationKind::PercentSaturating,
-            PunctuationKind::PercentTrapping,
-            PunctuationKind::PercentEqual,
-            PunctuationKind::Percent,
-            PunctuationKind::LessLessWrapping,
-            PunctuationKind::LessLessSaturating,
-            PunctuationKind::LessLessTrapping,
-            PunctuationKind::LessLess,
-            PunctuationKind::LessEqual,
-            PunctuationKind::Less,
-            PunctuationKind::ColonColon,
-            PunctuationKind::Colon,
-            PunctuationKind::DotDotEqual,
-            PunctuationKind::DotDot,
-            PunctuationKind::Dot,
-            PunctuationKind::EqualEqual,
-            PunctuationKind::Equal,
-            PunctuationKind::ExclamationEqual,
-            PunctuationKind::Exclamation,
-            PunctuationKind::GreaterEqual,
-            PunctuationKind::Greater,
-            PunctuationKind::Backslash,
-            PunctuationKind::Dollar,
-            PunctuationKind::At,
-            PunctuationKind::AndAnd,
-            PunctuationKind::Ampersand,
-            PunctuationKind::PipePipe,
-            PunctuationKind::Pipe,
-            PunctuationKind::Apostrophe,
-            PunctuationKind::Caret,
-            PunctuationKind::Comma,
-            PunctuationKind::Hash,
-            PunctuationKind::LeftBrace,
-            PunctuationKind::LeftBracket,
-            PunctuationKind::LeftParen,
-            PunctuationKind::RightBrace,
-            PunctuationKind::RightBracket,
-            PunctuationKind::RightParen,
-            PunctuationKind::Semicolon,
-            PunctuationKind::Question,
-            PunctuationKind::Tilde,
-        ] {
-            all.push(TokenKind::Punctuation(punctuation));
-        }
-        for base in [
-            NumericBase::Binary,
-            NumericBase::Octal,
-            NumericBase::Decimal,
-            NumericBase::Hexadecimal,
-        ] {
-            for empty_digits in [false, true] {
-                for has_suffix in [false, true] {
-                    all.push(TokenKind::NumericLiteral(NumericLiteralKind::Integer(
-                        IntegerLiteralKind {
-                            base,
-                            empty_digits,
-                            has_suffix,
-                        },
-                    )));
-                }
-            }
-        }
-        for has_exponent in [false, true] {
-            for empty_exponent in [false, true] {
-                for has_suffix in [false, true] {
-                    all.push(TokenKind::NumericLiteral(NumericLiteralKind::Float(
-                        FloatLiteralKind {
-                            has_exponent,
-                            empty_exponent,
-                            has_suffix,
-                        },
-                    )));
-                }
-            }
-        }
-
-        for kind in all {
-            let lexer_code = source_lexer::CompactTokenKind::from_token_kind(kind).0;
-            assert_eq!(compact::decode_token_kind(lexer_code), kind);
-            assert_eq!(
-                compact::is_trivia_code(lexer_code),
-                matches!(kind, TokenKind::Whitespace | TokenKind::Comment(_))
-            );
-            if let TokenKind::Keyword(keyword) = kind {
-                assert_eq!(compact::encode_keyword_code(keyword), lexer_code);
-            }
-            if let TokenKind::Punctuation(punctuation) = kind {
-                assert_eq!(compact::encode_punctuation_code(punctuation), lexer_code);
-                assert_eq!(compact::decode_punctuation(lexer_code), Some(punctuation));
-            }
-            if let TokenKind::NumericLiteral(NumericLiteralKind::Integer(int)) = kind {
-                assert!(compact::is_integer_code(lexer_code));
-                assert_eq!(compact::decode_integer_literal_kind(lexer_code), Some(int));
-            }
-            if let TokenKind::NumericLiteral(NumericLiteralKind::Float(flt)) = kind {
-                assert!(compact::is_float_code(lexer_code));
-                assert_eq!(compact::decode_float_literal_kind(lexer_code), Some(flt));
-            }
-        }
-    }
-}

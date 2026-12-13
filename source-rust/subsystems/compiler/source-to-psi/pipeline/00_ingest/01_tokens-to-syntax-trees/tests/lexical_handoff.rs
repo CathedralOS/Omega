@@ -69,11 +69,12 @@ fn grammar_tokens(source: &str) -> Vec<(tokens::TokenKind, String, usize, usize)
     let stream = Lexer::new(source).tokenize().expect("the source lexes");
     stream
         .iter()
-        .filter(|token| !token.is_trivia())
-        .map(|token| {
+        .enumerate()
+        .filter(|(_, token)| !token.is_trivia())
+        .map(|(token_index, token)| {
             (
                 token.kind,
-                stream.spelling(token).to_owned(),
+                stream.spelling(token_index).to_owned(),
                 token.span.start,
                 token.span.end,
             )
@@ -598,7 +599,6 @@ fn the_longest_operator_spelling_reaches_the_parser_as_one_operator() {
     );
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 use source_parser as parsing;
 

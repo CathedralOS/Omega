@@ -34,8 +34,6 @@ Per machine, discharge does five things (`wiki/drafts/designs/check_on_lowered_f
 #[cfg(test)]
 use prepared_typed_trees_to_lowered_program as lowering;
 #[cfg(test)]
-use source_admission::LoadedSource;
-#[cfg(test)]
 use source_declarations::declaration_selection;
 #[cfg(test)]
 use source_lexer as lexing;

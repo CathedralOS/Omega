@@ -18,6 +18,50 @@ pub enum TokenKind {
     Comment(CommentKind),
 }
 
+impl TokenKind {
+    #[inline]
+    pub const fn is_trivia(self) -> bool {
+        matches!(self, Self::Whitespace | Self::Comment(_))
+    }
+
+    #[inline]
+    pub const fn is_string_literal(self) -> bool {
+        matches!(self, Self::StringLiteral)
+    }
+
+    #[inline]
+    pub const fn keyword(self) -> Option<KeywordKind> {
+        match self {
+            Self::Keyword(keyword) => Some(keyword),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn punctuation(self) -> Option<PunctuationKind> {
+        match self {
+            Self::Punctuation(punctuation) => Some(punctuation),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn integer_literal_kind(self) -> Option<IntegerLiteralKind> {
+        match self {
+            Self::NumericLiteral(NumericLiteralKind::Integer(integer_kind)) => Some(integer_kind),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn float_literal_kind(self) -> Option<FloatLiteralKind> {
+        match self {
+            Self::NumericLiteral(NumericLiteralKind::Float(float_kind)) => Some(float_kind),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentKind {
     Line,

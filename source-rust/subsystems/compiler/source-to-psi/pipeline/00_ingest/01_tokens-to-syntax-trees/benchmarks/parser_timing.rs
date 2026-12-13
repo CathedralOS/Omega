@@ -1,7 +1,6 @@
 //! Time parsing of retained, pre-lexed token streams; omega-bench owns paired comparisons.
 //! Syntax record bytes and token fingerprints are checked outside the timed loop.
 
-use source_files::LoadedSource;
 use source_text::SourceId;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -42,37 +41,35 @@ fn measure() -> Result<(), String> {
             .checked_add(source.len() as u64)
             .ok_or("input size overflow")?;
         source.hash(&mut fingerprint);
-        let mut loaded = LoadedSource {
-            source_id: SourceId(1),
-            source: source.clone(),
-            ..Default::default()
-        };
-        let lexed = source_compiler::test_support::lexing::lex_file(
-            &mut loaded,
+        let tokens = source_compiler::test_support::lexing::lex_unit_reusing(
+            &source,
             &mut TokenScratch::default(),
         )
-        .map_err(|error| error.message)?;
-        let tokens = &lexed.tokens;
-        for token in tokens.iter() {
+        .map_err(|error| error.message)?
+        .retain_source(source.clone());
+        for (token_index, token) in tokens.iter().enumerate() {
             format!("{:?}", token.kind).hash(&mut fingerprint);
             token.span.start.hash(&mut fingerprint);
             token.span.end.hash(&mut fingerprint);
-            if let Some(bytes) = tokens.literal_bytes(token) {
-                bytes.as_ref().hash(&mut fingerprint);
+            if let Some(bytes) = tokens.literal_slice(token_index) {
+                bytes.hash(&mut fingerprint);
             } else {
-                tokens.spelling(token).as_bytes().hash(&mut fingerprint);
+                tokens
+                    .spelling(token_index)
+                    .as_bytes()
+                    .hash(&mut fingerprint);
             }
         }
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let roots =
-            source_compiler::test_support::parsing::parse_into(&mut syntax, SourceId(1), tokens)
+            source_compiler::test_support::parsing::parse_into(&mut syntax, SourceId(1), &tokens)
                 .map_err(|error| format!("{path}: {}", error.message))?;
         roots.items.len().hash(&mut fingerprint);
         roots.import_range.hash(&mut fingerprint);
         record_storage::encode(&syntax, record_storage::RecordLimits::default())
             .map_err(|error| error.to_string())?
             .hash(&mut fingerprint);
-        inputs.push(lexed.tokens);
+        inputs.push(tokens);
     }
     let work_units = bytes.checked_mul(repeats).ok_or("work size overflow")?;
     if work_units == 0 {

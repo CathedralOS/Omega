@@ -12,7 +12,6 @@ path = "src/lexer.rs"
 
 [dependencies]
 rayon-core = "1.13"
-source-files = { path = "../../../representations/source-files" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 source-text = { path = "../../../../../../foundation/source-text" }
 tokens = { path = "../../../representations/tokens" }

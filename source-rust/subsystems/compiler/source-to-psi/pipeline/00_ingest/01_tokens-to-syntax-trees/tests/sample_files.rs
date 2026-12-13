@@ -35,6 +35,35 @@ fn parses_dungeon_sample_project() {
 }
 
 #[test]
+fn parses_entire_source_corpus() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|directory| directory.join("rust-toolchain.toml").is_file())
+        .expect("parser tests need the Omega repository root");
+    let source_root = repo_root.join("source");
+    let mut omega_files = Vec::new();
+    collect_omega_files(&source_root, &mut omega_files);
+    omega_files.sort();
+    assert!(
+        omega_files.len() > 100,
+        "expected full source/ corpus, found {} files",
+        omega_files.len()
+    );
+
+    let mut scratch = tokens::TokenScratch::default();
+    for path in omega_files {
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let tokens = lexing::lex_unit_reusing(&source, &mut scratch)
+            .unwrap_or_else(|error| panic!("failed to tokenize {}: {error:?}", path.display()));
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId::default());
+        parsing::parse_into(&mut syntax, source_text::SourceId::default(), &tokens)
+            .unwrap_or_else(|error| panic!("failed to parse {}: {error:?}", path.display()));
+        tokens.recycle(&mut scratch);
+    }
+}
+
+#[test]
 fn sample_projects_ignore_local_build_output() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -171,7 +200,6 @@ fn collect_project_roots(path: &Path, projects: &mut Vec<PathBuf>, skip: &[PathB
     }
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 use source_parser as parsing;
 

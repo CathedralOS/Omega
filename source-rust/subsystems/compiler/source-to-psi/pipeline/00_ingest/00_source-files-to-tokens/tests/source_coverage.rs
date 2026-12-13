@@ -38,17 +38,17 @@ fn token_spans_reconstruct_the_file_and_each_token_lexes_on_its_own() {
     ] {
         let stream = lexing::lex_unit_reusing(source, &mut scratch).unwrap();
         let mut next = 0;
-        for token in stream.iter() {
+        for (token_index, token) in stream.iter().enumerate() {
             assert_eq!(token.span.start, next, "gap or overlap in {source:?}");
             assert!(token.span.end > next);
-            let spelling = stream.spelling(token);
+            let spelling = stream.spelling(token_index);
             let isolated = Lexer::new(spelling).tokenize().unwrap();
             assert_eq!(isolated.len(), 1, "{spelling:?}");
-            assert_eq!(isolated[0].kind, token.kind, "{spelling:?}");
-            assert_eq!(isolated.spelling(&isolated[0]), spelling);
+            assert_eq!(isolated.kind(0), token.kind, "{spelling:?}");
+            assert_eq!(isolated.spelling(0), spelling);
             assert_eq!(
-                isolated.literal_bytes(&isolated[0]),
-                stream.literal_bytes(token),
+                isolated.literal_bytes(0),
+                stream.literal_bytes(token_index),
                 "{spelling:?}"
             );
             next = token.span.end;
@@ -58,7 +58,6 @@ fn token_spans_reconstruct_the_file_and_each_token_lexes_on_its_own() {
     }
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 
 #[path = "../../../../../../../../tests/support/lexing.rs"]

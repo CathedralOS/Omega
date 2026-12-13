@@ -326,7 +326,6 @@ fn a_grouped_value_and_a_proof_output_binding_are_not_positional_patterns() {
     }
 }
 
-use source_files::LoadedSource;
 use source_lexer as lexing;
 use source_parser as parsing;
 

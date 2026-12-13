@@ -51,8 +51,6 @@ use lowered_program_to_checked_program as checking;
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 #[cfg(test)]
 use prepared_typed_trees_to_lowered_program as lowering;
-#[cfg(test)]
-use source_admission::LoadedSource;
 use source_declarations::declaration_selection;
 #[cfg(test)]
 use source_lexer as lexing;

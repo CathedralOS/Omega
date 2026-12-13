@@ -5,12 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use source_lexer::{
-    BitmaskTokenIndex, BitmaskTokenScratch, CompactTokenScratch, CompactTokenStream,
-    ParallelBitmaskScratch, ParallelCompactScratch, ParallelSimdCompactOffsetsScratch,
-    SimdCompactOffsets, SimdCompactOffsetsScratch, index_unit_bitmask_reusing,
-    index_units_bitmask_parallel, index_units_bitmask_parallel_reusing, lex_unit_compact_reusing,
+    BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch, ParallelCompactScratch,
+    ParallelSimdCompactOffsetsScratch, SimdCompactOffsets, SimdCompactOffsetsScratch,
+    index_unit_bitmask_reusing, index_units_bitmask_parallel, index_units_bitmask_parallel_reusing,
     lex_unit_reusing, lex_unit_scalar_oracle, lex_unit_simd_compact_offsets_reusing,
-    lex_units_compact_parallel, lex_units_compact_parallel_reusing, lex_units_parallel,
+    lex_units_compact_parallel, lex_units_compact_parallel_reusing,
     lex_units_simd_compact_offsets_parallel, lex_units_simd_compact_offsets_parallel_reusing,
 };
 use tokens::{TokenScratch, TokenStream};
@@ -63,29 +62,11 @@ fn load_real_omega_corpus_files() -> (String, Vec<String>) {
 fn fingerprint_stream(stream: &TokenStream<'_>) -> u64 {
     let mut hasher = DefaultHasher::new();
     stream.len().hash(&mut hasher);
-    for token in stream.iter() {
+    for (token_index, token) in stream.iter().enumerate() {
         format!("{:?}", token.kind).hash(&mut hasher);
         token.span.start.hash(&mut hasher);
         token.span.end.hash(&mut hasher);
-        if let Some(bytes) = stream.literal_bytes(token) {
-            bytes.as_ref().hash(&mut hasher);
-        } else {
-            stream.spelling(token).as_bytes().hash(&mut hasher);
-        }
-    }
-    hasher.finish()
-}
-
-fn fingerprint_compact_stream(stream: &CompactTokenStream<'_>) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    stream.len().hash(&mut hasher);
-    for token_index in 0..stream.len() {
-        let kind = stream.kind(token_index);
-        let span = stream.span(token_index);
-        format!("{kind:?}").hash(&mut hasher);
-        span.start.hash(&mut hasher);
-        span.end.hash(&mut hasher);
-        if let Some(bytes) = stream.literal_bytes(token_index) {
+        if let Some(bytes) = stream.literal_slice(token_index) {
             bytes.hash(&mut hasher);
         } else {
             stream.spelling(token_index).as_bytes().hash(&mut hasher);
@@ -158,13 +139,12 @@ fn assert_bitmask_matches_scalar(
             span, token.span,
             "bitmask vs scalar span mismatch at token {token_index} on {context}"
         );
-        let expected_bytes = scalar.literal_bytes(token);
+        let expected_bytes = scalar.literal_slice(token_index);
         let actual_bytes = cursor
             .decode_literal_bytes(span, &mut decoded)
             .map(|()| decoded.as_slice());
         assert_eq!(
-            actual_bytes,
-            expected_bytes.as_deref(),
+            actual_bytes, expected_bytes,
             "bitmask vs scalar literal_bytes mismatch at token {token_index} on {context}"
         );
     }
@@ -196,88 +176,46 @@ fn assert_simd_compact_matches_scalar(
             token.kind,
             "simd_compact vs scalar kind mismatch at token {token_index} on {context}"
         );
-        let expected_bytes = scalar.literal_bytes(token);
+        let expected_bytes = scalar.literal_slice(token_index);
         let actual_bytes = offsets
             .decode_literal_bytes(token_index, &mut decoded)
             .map(|()| decoded.as_slice());
         assert_eq!(
-            actual_bytes,
-            expected_bytes.as_deref(),
+            actual_bytes, expected_bytes,
             "simd_compact vs scalar literal_bytes mismatch at token {token_index} on {context}"
         );
     }
 }
 
-fn assert_compact_matches_scalar(
-    compact: &CompactTokenStream<'_>,
-    scalar: &TokenStream<'_>,
-    context: &str,
-) {
-    assert_eq!(
-        compact.len(),
-        scalar.len(),
-        "compact vs scalar token count mismatch on {context}"
-    );
-    for (token_index, token) in scalar.iter().enumerate() {
-        assert_eq!(
-            compact.kind(token_index),
-            token.kind,
-            "compact vs scalar kind mismatch at token {token_index} on {context}"
-        );
-        assert_eq!(
-            compact.span(token_index),
-            token.span,
-            "compact vs scalar span mismatch at token {token_index} on {context}"
-        );
-        let expected_bytes = scalar.literal_bytes(token);
-        assert_eq!(
-            compact.literal_bytes(token_index),
-            expected_bytes.as_deref(),
-            "compact vs scalar literal_bytes mismatch at token {token_index} on {context}"
-        );
-    }
-}
-
 #[test]
-fn parallel_compact_and_standard_lexers_match_scalar_oracle_on_real_omega_sources() {
+fn parallel_lexers_match_scalar_oracle_on_real_omega_sources() {
     let (_corpus, files) = load_real_omega_corpus_files();
     assert!(!files.is_empty(), "expected .omg files under source/");
     let refs: Vec<&str> = files.iter().map(String::as_str).collect();
 
     let compact_streams =
         lex_units_compact_parallel(&refs, 0).expect("parallel compact lex must succeed");
-    let standard_streams =
-        lex_units_parallel(&refs, 0).expect("parallel standard lex must succeed");
     assert_eq!(compact_streams.len(), refs.len());
-    assert_eq!(standard_streams.len(), refs.len());
 
     let mut scratch_scalar = TokenScratch::default();
-    for (source_index, ((&src, compact), standard)) in refs
-        .iter()
-        .zip(compact_streams.iter())
-        .zip(standard_streams.iter())
-        .enumerate()
-    {
+    for (source_index, (&src, compact)) in refs.iter().zip(compact_streams.iter()).enumerate() {
         let scalar = lex_unit_scalar_oracle(src, &mut scratch_scalar)
             .expect("valid corpus file must lex with scalar oracle");
         assert_eq!(
-            standard, &scalar,
-            "parallel standard vs scalar mismatch at file index {source_index}"
+            compact, &scalar,
+            "parallel compact vs scalar mismatch at file index {source_index}"
         );
-        assert_compact_matches_scalar(compact, &scalar, &format!("parallel file {source_index}"));
         scalar.recycle(&mut scratch_scalar);
     }
 
     // Verify deterministic lowest-index error reporting when multiple files fail in parallel.
     let bad_batch = ["let ok = 1;", "let bad1 = `x`;", "let bad2 = \0;"];
     let compact_source_error = lex_units_compact_parallel(&bad_batch, 4).unwrap_err();
-    let standard_source_error = lex_units_parallel(&bad_batch, 4).unwrap_err();
     let bitmask_source_error = index_units_bitmask_parallel(&bad_batch, 4).unwrap_err();
     let offset_source_error = lex_units_simd_compact_offsets_parallel(&bad_batch, 4).unwrap_err();
     let expected_source_error =
         lex_unit_scalar_oracle(bad_batch[1], &mut scratch_scalar).unwrap_err();
     assert_eq!(compact_source_error, (1, expected_source_error.clone()));
-    assert_eq!(standard_source_error, (1, expected_source_error.clone()));
     assert_eq!(bitmask_source_error, (1, expected_source_error.clone()));
     assert_eq!(offset_source_error, (1, expected_source_error));
 }
@@ -342,51 +280,6 @@ fn wave4_bitmask_and_simd_compact_match_scalar_oracle_on_real_omega_sources() {
 }
 
 #[test]
-fn compact_lexer_matches_scalar_oracle_on_real_omega_sources() {
-    let mut files = Vec::new();
-    collect_omg_files(&repo_source_dir(), &mut files);
-    files.sort();
-    assert!(!files.is_empty(), "expected .omg files under source/");
-
-    let mut scratch_compact = CompactTokenScratch::default();
-    let mut scratch_scalar = TokenScratch::default();
-    let mut checked_files = 0usize;
-    let mut checked_tokens = 0usize;
-
-    for path in &files {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        let compact_res = lex_unit_compact_reusing(&text, &mut scratch_compact);
-        let scalar_res = lex_unit_scalar_oracle(&text, &mut scratch_scalar);
-        match (compact_res, scalar_res) {
-            (Ok(compact), Ok(scalar)) => {
-                assert_compact_matches_scalar(&compact, &scalar, &path.display().to_string());
-                checked_tokens += compact.len();
-                compact.recycle(&mut scratch_compact);
-                scalar.recycle(&mut scratch_scalar);
-            }
-            (Err(c_err), Err(s_err)) => {
-                assert_eq!(
-                    c_err,
-                    s_err,
-                    "compact vs scalar error mismatch on {}",
-                    path.display()
-                );
-            }
-            (c, s) => panic!(
-                "compact vs scalar Ok/Err mismatch on {}: compact={:?} scalar={:?}",
-                path.display(),
-                c.err(),
-                s.err()
-            ),
-        }
-        checked_files += 1;
-    }
-    assert!(checked_files > 0 && checked_tokens > 0);
-}
-
-#[test]
 fn simd_and_scalar_lexers_agree_on_real_omega_sources() {
     let mut files = Vec::new();
     collect_omg_files(&repo_source_dir(), &mut files);
@@ -425,7 +318,6 @@ fn simd_and_scalar_lexers_agree_on_real_omega_sources() {
 #[test]
 fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes() {
     let mut scratch_simd = TokenScratch::default();
-    let mut scratch_compact = CompactTokenScratch::default();
     let mut scratch_bitmask = BitmaskTokenScratch::default();
     let mut scratch_offsets = SimdCompactOffsetsScratch::default();
     let mut scratch_scalar = TokenScratch::default();
@@ -469,7 +361,6 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
         for case in tricky_cases {
             let input = format!("{prefix}{case} tail_ident 99");
             let simd_res = lex_unit_reusing(&input, &mut scratch_simd);
-            let compact_res = lex_unit_compact_reusing(&input, &mut scratch_compact);
             let bitmask_res = index_unit_bitmask_reusing(&input, &mut scratch_bitmask);
             let offsets_res = lex_unit_simd_compact_offsets_reusing(&input, &mut scratch_offsets);
             let scalar_res = lex_unit_scalar_oracle(&input, &mut scratch_scalar);
@@ -477,22 +368,6 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
                 simd_res, scalar_res,
                 "SIMD vs scalar mismatch at pad={pad}, case={case:?}"
             );
-            match (&compact_res, &scalar_res) {
-                (Ok(compact), Ok(scalar)) => {
-                    assert_compact_matches_scalar(
-                        compact,
-                        scalar,
-                        &format!("pad={pad}, case={case:?}"),
-                    );
-                }
-                (Err(c_err), Err(s_err)) => {
-                    assert_eq!(
-                        c_err, s_err,
-                        "compact vs scalar error mismatch at pad={pad}, case={case:?}"
-                    );
-                }
-                _ => panic!("compact vs scalar Ok/Err mismatch at pad={pad}, case={case:?}"),
-            }
             match (&bitmask_res, &scalar_res) {
                 (Ok(bm), Ok(scalar)) => {
                     assert_bitmask_matches_scalar(bm, scalar, &format!("pad={pad}, case={case:?}"));
@@ -521,20 +396,17 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
                 }
                 _ => panic!("simd_compact vs scalar Ok/Err mismatch at pad={pad}, case={case:?}"),
             }
-            if let Ok(s) = simd_res {
-                s.recycle(&mut scratch_simd);
+            if let Ok(stream) = simd_res {
+                stream.recycle(&mut scratch_simd);
             }
-            if let Ok(c) = compact_res {
-                c.recycle(&mut scratch_compact);
+            if let Ok(bitmask) = bitmask_res {
+                bitmask.recycle(&mut scratch_bitmask);
             }
-            if let Ok(b) = bitmask_res {
-                b.recycle(&mut scratch_bitmask);
+            if let Ok(offsets) = offsets_res {
+                offsets.recycle(&mut scratch_offsets);
             }
-            if let Ok(o) = offsets_res {
-                o.recycle(&mut scratch_offsets);
-            }
-            if let Ok(s) = scalar_res {
-                s.recycle(&mut scratch_scalar);
+            if let Ok(stream) = scalar_res {
+                stream.recycle(&mut scratch_scalar);
             }
         }
     }
@@ -662,29 +534,16 @@ fn bench_lexer_throughput() {
     let fp = fingerprint_stream(&initial);
     initial.recycle(&mut scratch);
 
-    let mut compact_scratch = CompactTokenScratch::default();
-    let compact_init =
-        lex_unit_compact_reusing(&corpus, &mut compact_scratch).expect("compact corpus must lex");
-    assert_eq!(compact_init.len(), token_count);
-    let compact_fp = fingerprint_compact_stream(&compact_init);
-    assert_eq!(compact_fp, fp, "compact fingerprint must match Vec<Token>");
-    compact_init.recycle(&mut compact_scratch);
-
-    // Warmup both
+    // Warmup
     for _ in 0..5 {
         let stream = lex_unit_reusing(black_box(&corpus), &mut scratch).unwrap();
-        black_box(stream.as_slice());
+        black_box(stream.kinds_raw());
+        black_box(stream.starts());
         stream.recycle(&mut scratch);
-
-        let cstream = lex_unit_compact_reusing(black_box(&corpus), &mut compact_scratch).unwrap();
-        black_box(cstream.kinds_raw());
-        black_box(cstream.starts());
-        cstream.recycle(&mut compact_scratch);
     }
 
     let reps = 25;
     let mut durations_ns = Vec::with_capacity(reps);
-    let mut compact_durations_ns = Vec::with_capacity(reps);
     for _ in 0..reps {
         let start = Instant::now();
         let stream = lex_unit_reusing(black_box(&corpus), &mut scratch).unwrap();
@@ -693,25 +552,12 @@ fn bench_lexer_throughput() {
         assert_eq!(len, token_count);
         stream.recycle(&mut scratch);
         durations_ns.push(elapsed);
-
-        let cstart = Instant::now();
-        let cstream = lex_unit_compact_reusing(black_box(&corpus), &mut compact_scratch).unwrap();
-        let clen = black_box(cstream.len());
-        let celapsed = cstart.elapsed().as_nanos() as u64;
-        assert_eq!(clen, token_count);
-        cstream.recycle(&mut compact_scratch);
-        compact_durations_ns.push(celapsed);
     }
 
     durations_ns.sort_unstable();
     let min_ns = durations_ns[0] as f64;
     let max_ns = durations_ns[durations_ns.len() - 1] as f64;
     let avg_ns = durations_ns.iter().map(|&n| n as f64).sum::<f64>() / (reps as f64);
-
-    compact_durations_ns.sort_unstable();
-    let c_min = compact_durations_ns[0] as f64;
-    let c_max = compact_durations_ns[compact_durations_ns.len() - 1] as f64;
-    let c_avg = compact_durations_ns.iter().map(|&n| n as f64).sum::<f64>() / (reps as f64);
 
     let to_mibs = |ns: f64| (bytes / (1024.0 * 1024.0)) / (ns / 1e9);
     let to_gibs = |ns: f64| (bytes / (1024.0 * 1024.0 * 1024.0)) / (ns / 1e9);
@@ -722,7 +568,7 @@ fn bench_lexer_throughput() {
         corpus.len()
     );
     eprintln!(
-        "VEC<TOKEN> (25 reps): min={:.1} MiB/s ({:.3} GiB/s) | avg={:.1} MiB/s ({:.3} GiB/s) | max={:.1} MiB/s ({:.3} GiB/s) | min_ms={:.2} avg_ms={:.2} ns/tok={:.2}",
+        "COMPACT 1T (25 reps): min={:.1} MiB/s ({:.3} GiB/s) | avg={:.1} MiB/s ({:.3} GiB/s) | max={:.1} MiB/s ({:.3} GiB/s) | min_ms={:.2} avg_ms={:.2} ns/tok={:.2}",
         to_mibs(max_ns),
         to_gibs(max_ns),
         to_mibs(avg_ns),
@@ -732,19 +578,6 @@ fn bench_lexer_throughput() {
         min_ns / 1e6,
         avg_ns / 1e6,
         avg_ns / (token_count as f64),
-    );
-    eprintln!(
-        "COMPACT 1T (25 reps): min={:.1} MiB/s ({:.3} GiB/s) | avg={:.1} MiB/s ({:.3} GiB/s) | max={:.1} MiB/s ({:.3} GiB/s) | min_ms={:.2} avg_ms={:.2} ns/tok={:.2} | ratio={:.2}x",
-        to_mibs(c_max),
-        to_gibs(c_max),
-        to_mibs(c_avg),
-        to_gibs(c_avg),
-        to_mibs(c_min),
-        to_gibs(c_min),
-        c_min / 1e6,
-        c_avg / 1e6,
-        c_avg / (token_count as f64),
-        min_ns / c_min,
     );
 
     // Scalar oracle baseline (5 reps) on the same corpus for apples-to-apples comparison.
@@ -783,7 +616,7 @@ fn bench_lexer_throughput() {
     let mut par_scratch = ParallelCompactScratch::default();
     let par_init = lex_units_compact_parallel_reusing(&file_refs, threads, &mut par_scratch)
         .expect("parallel compact corpus must lex");
-    let file_tokens: usize = par_init.iter().map(CompactTokenStream::len).sum();
+    let file_tokens: usize = par_init.iter().map(TokenStream::len).sum();
     par_scratch.recycle(par_init);
 
     // Warmup
@@ -797,13 +630,12 @@ fn bench_lexer_throughput() {
 
     let mut par_reusing_ns = Vec::with_capacity(reps);
     let mut par_fresh_ns = Vec::with_capacity(reps);
-    let mut par_vec_ns = Vec::with_capacity(reps);
     for _ in 0..reps {
         let t0 = Instant::now();
         let streams =
             lex_units_compact_parallel_reusing(black_box(&file_refs), threads, &mut par_scratch)
                 .unwrap();
-        let tok_sum: usize = black_box(streams.iter().map(CompactTokenStream::len).sum());
+        let tok_sum: usize = black_box(streams.iter().map(TokenStream::len).sum());
         let dt = t0.elapsed().as_nanos() as u64;
         assert_eq!(tok_sum, file_tokens);
         par_scratch.recycle(streams);
@@ -811,20 +643,11 @@ fn bench_lexer_throughput() {
 
         let t1 = Instant::now();
         let streams_fresh = lex_units_compact_parallel(black_box(&file_refs), threads).unwrap();
-        let tok_sum_fresh: usize =
-            black_box(streams_fresh.iter().map(CompactTokenStream::len).sum());
+        let tok_sum_fresh: usize = black_box(streams_fresh.iter().map(TokenStream::len).sum());
         let dt_fresh = t1.elapsed().as_nanos() as u64;
         assert_eq!(tok_sum_fresh, file_tokens);
         drop(streams_fresh);
         par_fresh_ns.push(dt_fresh);
-
-        let t2 = Instant::now();
-        let streams_vec = lex_units_parallel(black_box(&file_refs), threads).unwrap();
-        let tok_sum_vec: usize = black_box(streams_vec.iter().map(|s| s.len()).sum());
-        let dt_vec = t2.elapsed().as_nanos() as u64;
-        assert_eq!(tok_sum_vec, file_tokens);
-        drop(streams_vec);
-        par_vec_ns.push(dt_vec);
     }
 
     let report_mt = |label: &str, mut times: Vec<u64>| {
@@ -850,7 +673,6 @@ fn bench_lexer_throughput() {
 
     report_mt("COMPACT MT (reuse)", par_reusing_ns);
     report_mt("COMPACT MT (fresh)", par_fresh_ns);
-    report_mt("VEC<TOK> MT (fresh)", par_vec_ns);
 
     // =========================================================================
     // Wave 4 Mode B (SIMD-Compacted Offsets) & Mode A (BitmaskTokenIndex Stage 1)

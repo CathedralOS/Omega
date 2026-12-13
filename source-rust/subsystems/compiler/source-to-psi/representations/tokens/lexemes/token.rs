@@ -1,51 +1,39 @@
-use crate::DecodedRange;
-use crate::{
-    FloatLiteralKind, IntegerLiteralKind, KeywordKind, NumericLiteralKind, PunctuationKind, Span,
-    TokenKind,
-};
-use arena::Handle;
+use crate::{FloatLiteralKind, IntegerLiteralKind, KeywordKind, PunctuationKind, Span, TokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Token {
     pub kind: TokenKind,
-    pub(crate) decoded: Handle<DecodedRange>,
     pub span: Span,
 }
 
 impl Token {
-    pub fn is_string_literal(&self) -> bool {
-        matches!(self.kind, TokenKind::StringLiteral)
+    #[inline]
+    pub const fn is_string_literal(&self) -> bool {
+        self.kind.is_string_literal()
     }
 
-    pub fn keyword(&self) -> Option<KeywordKind> {
-        match self.kind {
-            TokenKind::Keyword(keyword) => Some(keyword),
-            _ => None,
-        }
+    #[inline]
+    pub const fn keyword(&self) -> Option<KeywordKind> {
+        self.kind.keyword()
     }
 
-    pub fn punctuation(&self) -> Option<PunctuationKind> {
-        match self.kind {
-            TokenKind::Punctuation(punctuation) => Some(punctuation),
-            _ => None,
-        }
+    #[inline]
+    pub const fn punctuation(&self) -> Option<PunctuationKind> {
+        self.kind.punctuation()
     }
 
-    pub fn integer_literal_kind(&self) -> Option<IntegerLiteralKind> {
-        match self.kind {
-            TokenKind::NumericLiteral(NumericLiteralKind::Integer(kind)) => Some(kind),
-            _ => None,
-        }
+    #[inline]
+    pub const fn integer_literal_kind(&self) -> Option<IntegerLiteralKind> {
+        self.kind.integer_literal_kind()
     }
 
-    pub fn float_literal_kind(&self) -> Option<FloatLiteralKind> {
-        match self.kind {
-            TokenKind::NumericLiteral(NumericLiteralKind::Float(kind)) => Some(kind),
-            _ => None,
-        }
+    #[inline]
+    pub const fn float_literal_kind(&self) -> Option<FloatLiteralKind> {
+        self.kind.float_literal_kind()
     }
 
-    pub fn is_trivia(&self) -> bool {
-        matches!(self.kind, TokenKind::Whitespace | TokenKind::Comment(_))
+    #[inline]
+    pub const fn is_trivia(&self) -> bool {
+        self.kind.is_trivia()
     }
 }

@@ -9,6 +9,4 @@ name = "tokens"
 path = "token_stream.rs"
 
 [dependencies]
-source-files = { path = "../source-files" }
 source-text = { path = "../../../../../foundation/source-text" }
-arena = { path = "../../../../../foundation/arena" }
