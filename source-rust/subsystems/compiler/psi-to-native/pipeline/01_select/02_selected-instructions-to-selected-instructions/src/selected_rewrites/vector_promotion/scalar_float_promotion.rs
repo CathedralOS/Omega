@@ -654,7 +654,7 @@ fn collect_non_escaping_frame_addrs(
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
 ) -> StampMap<(LocalStorageSlotId, u32)> {
     let mut map: StampMap<(LocalStorageSlotId, u32)> = StampMap::new();
-    let mut has_root = false;
+    let mut roots: Vec<VirtualRegisterId> = Vec::new();
     let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -666,9 +666,9 @@ fn collect_non_escaping_frame_addrs(
                     byte_offset,
                 } if inst.operands.len() == 1 && is_non_escaping_slot(slot) => {
                     let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst) {
+                    if !is_multi_def(dst) && !map.contains_key(dst.0) {
                         map.insert(dst.0, (slot, byte_offset));
-                        has_root = true;
+                        roots.push(dst);
                     }
                 }
                 SelectedInstructionKind::AddressOffset { byte_offset }
@@ -691,24 +691,39 @@ fn collect_non_escaping_frame_addrs(
             }
         }
     }
-    if has_root && !prop_edges.is_empty() {
-        loop {
-            let mut changed = false;
-            for &(src, dst, byte_offset) in &prop_edges {
-                if !map.contains_key(dst.0)
-                    && let Some(&(slot, base_off)) = map.get(src.0)
-                    && let Some(sum) = base_off.checked_add(byte_offset)
-                {
-                    map.insert(dst.0, (slot, sum));
-                    changed = true;
-                }
-            }
-            if !changed {
+    propagate_frame_addr_edges_worklist(roots, &mut prop_edges, &mut map);
+    map
+}
+
+fn propagate_frame_addr_edges_worklist(
+    mut worklist: Vec<VirtualRegisterId>,
+    prop_edges: &mut [(VirtualRegisterId, VirtualRegisterId, u32)],
+    map: &mut StampMap<(LocalStorageSlotId, u32)>,
+) {
+    if worklist.is_empty() || prop_edges.is_empty() {
+        return;
+    }
+    prop_edges.sort_by_key(|edge| edge.0.0);
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_vreg = worklist[head_index];
+        head_index += 1;
+        let Some(&(slot, base_offset)) = map.get(src_vreg.0) else {
+            continue;
+        };
+        let start_edge = prop_edges.partition_point(|edge| edge.0.0 < src_vreg.0);
+        for &(edge_src, dst_vreg, byte_offset) in &prop_edges[start_edge..] {
+            if edge_src != src_vreg {
                 break;
+            }
+            if !map.contains_key(dst_vreg.0)
+                && let Some(sum) = base_offset.checked_add(byte_offset)
+            {
+                map.insert(dst_vreg.0, (slot, sum));
+                worklist.push(dst_vreg);
             }
         }
     }
-    map
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2847,5 +2862,38 @@ pub(super) fn promote_scalar_floats(
                 .virtual_registers
                 .retain(|r| !dead_set.contains(r.id.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_addr_worklist_tests {
+    use super::*;
+
+    #[test]
+    fn frame_addr_worklist_propagates_reverse_chains_and_guards_overflow_and_cycles() {
+        let slot = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(3).unwrap(),
+        };
+        let mut map: StampMap<(LocalStorageSlotId, u32)> = StampMap::new();
+        map.insert(1, (slot, 4));
+        // Reverse-ordered chain 1 -> 2 (+8) -> 3 (+0) -> 4 (+16), cycle 4 -> 2,
+        // overflow 4 -> 5 (+u32::MAX), disconnected cycle 8 <-> 9.
+        let mut edges = vec![
+            (VirtualRegisterId(3), VirtualRegisterId(4), 16),
+            (VirtualRegisterId(2), VirtualRegisterId(3), 0),
+            (VirtualRegisterId(1), VirtualRegisterId(2), 8),
+            (VirtualRegisterId(4), VirtualRegisterId(2), 4),
+            (VirtualRegisterId(4), VirtualRegisterId(5), u32::MAX),
+            (VirtualRegisterId(8), VirtualRegisterId(9), 4),
+            (VirtualRegisterId(9), VirtualRegisterId(8), 4),
+        ];
+        propagate_frame_addr_edges_worklist(vec![VirtualRegisterId(1)], &mut edges, &mut map);
+        assert_eq!(map.get(1), Some(&(slot, 4)));
+        assert_eq!(map.get(2), Some(&(slot, 12)));
+        assert_eq!(map.get(3), Some(&(slot, 12)));
+        assert_eq!(map.get(4), Some(&(slot, 28)));
+        assert_eq!(map.get(5), None);
+        assert_eq!(map.get(8), None);
+        assert_eq!(map.get(9), None);
     }
 }

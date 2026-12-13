@@ -41,8 +41,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -472,4 +471,181 @@ machine test_pair_safety_guards_reject_hazards(
     require_true(res.new_inst_count == 9u64);
     require_true(res.origin_remap_count == 0u64);
     require_true(res.mem_remap_count == 0u64);
+}
+
+// Test 4: Global non-escaping local pointer BFS propagates deep reverse-ordered chains and rejects overflow/multi-def.
+machine test_global_local_ptr_worklist_deep_chain(
+    bufs: @mutable TestBufs
+)
+    satisfies PairMemoryTests::run
+    crashes? Trap
+{
+    _ = clear_bufs(bufs);
+    bufs.non_escaping_locals[2u64] = 1u8;
+    bufs.multi_def[7u64] = 1u8;
+
+    // Reverse-ordered 5-hop chain: v0 (local 2 + 8) -> v1 (+0) -> v2 (+8) -> v3 (+8) -> v4 (+0) -> v5 (+16),
+    // plus overflow v5 -> v6 (+u32::MAX) and multi-def target v5 -> v7 (+8).
+    bufs.insts[0u64] = |pm|::InstRec {
+        id: 1u32,
+        kind: |pm|::IK_ADDRESS_OFFSET,
+        op0: 4u32,
+        op1: 5u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 16u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[1u64] = |pm|::InstRec {
+        id: 2u32,
+        kind: |pm|::IK_COPY_I64,
+        op0: 3u32,
+        op1: 4u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 0u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[2u64] = |pm|::InstRec {
+        id: 3u32,
+        kind: |pm|::IK_ADDRESS_OFFSET,
+        op0: 2u32,
+        op1: 3u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 8u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[3u64] = |pm|::InstRec {
+        id: 4u32,
+        kind: |pm|::IK_ADDRESS_OFFSET,
+        op0: 1u32,
+        op1: 2u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 8u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[4u64] = |pm|::InstRec {
+        id: 5u32,
+        kind: |pm|::IK_COPY_I64,
+        op0: 0u32,
+        op1: 1u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 0u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[5u64] = |pm|::InstRec {
+        id: 6u32,
+        kind: |pm|::IK_ADDRESS_OFFSET,
+        op0: 5u32,
+        op1: 6u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 4294967295u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[6u64] = |pm|::InstRec {
+        id: 7u32,
+        kind: |pm|::IK_ADDRESS_OFFSET,
+        op0: 5u32,
+        op1: 7u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 8u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[7u64] = |pm|::InstRec {
+        id: 8u32,
+        kind: |pm|::IK_FRAME_ADDRESS,
+        op0: 0u32,
+        op1: |pm|::NONE_U32,
+        op2: |pm|::NONE_U32,
+        op_count: 1u8,
+        op0_reads: 0u8,
+        op0_writes: 1u8,
+        op1_reads: 0u8,
+        op1_writes: 0u8,
+        byte_offset: 8u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_LOCAL,
+        slot_id: 2u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+
+    |pp|::collect_global_non_escaping_local_ptrs(
+        @bufs.insts[..],
+        8u64,
+        @bufs.non_escaping_locals[..],
+        @bufs.multi_def[..],
+        @mutable bufs.global_kind[..],
+        @mutable bufs.global_id[..],
+        @mutable bufs.global_off[..]
+    );
+    require_true(bufs.global_kind[0u64] == |pm|::SLOT_LOCAL && bufs.global_id[0u64] == 2u32 && bufs.global_off[0u64] == 8u32);
+    require_true(bufs.global_kind[1u64] == |pm|::SLOT_LOCAL && bufs.global_id[1u64] == 2u32 && bufs.global_off[1u64] == 8u32);
+    require_true(bufs.global_kind[2u64] == |pm|::SLOT_LOCAL && bufs.global_id[2u64] == 2u32 && bufs.global_off[2u64] == 16u32);
+    require_true(bufs.global_kind[3u64] == |pm|::SLOT_LOCAL && bufs.global_id[3u64] == 2u32 && bufs.global_off[3u64] == 24u32);
+    require_true(bufs.global_kind[4u64] == |pm|::SLOT_LOCAL && bufs.global_id[4u64] == 2u32 && bufs.global_off[4u64] == 24u32);
+    require_true(bufs.global_kind[5u64] == |pm|::SLOT_LOCAL && bufs.global_id[5u64] == 2u32 && bufs.global_off[5u64] == 40u32);
+    require_true(bufs.global_kind[6u64] == |pm|::SLOT_NONE);
+    require_true(bufs.global_kind[7u64] == |pm|::SLOT_NONE);
 }

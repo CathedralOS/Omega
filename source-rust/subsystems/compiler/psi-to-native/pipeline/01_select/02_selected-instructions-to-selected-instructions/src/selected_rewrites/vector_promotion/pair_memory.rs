@@ -569,6 +569,7 @@ fn collect_global_non_escaping_local_ptrs(
         return map;
     }
     map.prepare_len(function.virtual_registers.len());
+    let mut roots: Vec<VirtualRegisterId> = Vec::new();
     let mut edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -582,8 +583,9 @@ fn collect_global_non_escaping_local_ptrs(
                     && non_escaping_locals.binary_search(&local).is_ok() =>
                 {
                     let dst = inst.operands[0].virtual_register;
-                    if !multi_def.contains(dst.0) {
+                    if !multi_def.contains(dst.0) && !map.contains_key(dst.0) {
                         map.insert(dst.0, (local, byte_offset));
+                        roots.push(dst);
                     }
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
@@ -606,22 +608,39 @@ fn collect_global_non_escaping_local_ptrs(
             }
         }
     }
-    for _ in 0..3 {
-        let mut changed = false;
-        for &(src, dst, delta) in &edges {
-            if map.get(dst.0).is_none()
-                && let Some(&(local, off)) = map.get(src.0)
-                && let Some(sum) = off.checked_add(delta)
+    propagate_local_slot_ptr_edges_worklist(roots, &mut edges, &mut map);
+    map
+}
+
+fn propagate_local_slot_ptr_edges_worklist(
+    mut worklist: Vec<VirtualRegisterId>,
+    edges: &mut [(VirtualRegisterId, VirtualRegisterId, u32)],
+    map: &mut StampMap<(LocalStorageSlotId, u32)>,
+) {
+    if worklist.is_empty() || edges.is_empty() {
+        return;
+    }
+    edges.sort_by_key(|edge| edge.0.0);
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_vreg = worklist[head_index];
+        head_index += 1;
+        let Some(&(local, base_offset)) = map.get(src_vreg.0) else {
+            continue;
+        };
+        let start_edge = edges.partition_point(|edge| edge.0.0 < src_vreg.0);
+        for &(edge_src, dst_vreg, delta) in &edges[start_edge..] {
+            if edge_src != src_vreg {
+                break;
+            }
+            if !map.contains_key(dst_vreg.0)
+                && let Some(sum) = base_offset.checked_add(delta)
             {
-                map.insert(dst.0, (local, sum));
-                changed = true;
+                map.insert(dst_vreg.0, (local, sum));
+                worklist.push(dst_vreg);
             }
         }
-        if !changed {
-            break;
-        }
     }
-    map
 }
 
 fn remap_vreg_origin_instruction(
@@ -1071,4 +1090,34 @@ pub(super) fn pair_aarch64_loads_and_stores(
     }
 
     changed
+}
+
+#[cfg(test)]
+mod local_ptr_worklist_tests {
+    use super::*;
+
+    #[test]
+    fn local_ptr_worklist_propagates_deep_reverse_chains_and_guards_overflow() {
+        let slot = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        };
+        let mut map: StampMap<(LocalStorageSlotId, u32)> = StampMap::new();
+        map.insert(0, (slot, 8));
+        // 5-hop reverse-ordered chain 0 -> 1 -> 2 -> 3 -> 4 -> 5 plus overflow edge 5 -> 6.
+        let mut edges = vec![
+            (VirtualRegisterId(4), VirtualRegisterId(5), 16),
+            (VirtualRegisterId(3), VirtualRegisterId(4), 0),
+            (VirtualRegisterId(2), VirtualRegisterId(3), 8),
+            (VirtualRegisterId(1), VirtualRegisterId(2), 8),
+            (VirtualRegisterId(0), VirtualRegisterId(1), 0),
+            (VirtualRegisterId(5), VirtualRegisterId(6), u32::MAX),
+        ];
+        propagate_local_slot_ptr_edges_worklist(vec![VirtualRegisterId(0)], &mut edges, &mut map);
+        assert_eq!(map.get(1), Some(&(slot, 8)));
+        assert_eq!(map.get(2), Some(&(slot, 16)));
+        assert_eq!(map.get(3), Some(&(slot, 24)));
+        assert_eq!(map.get(4), Some(&(slot, 24)));
+        assert_eq!(map.get(5), Some(&(slot, 40)));
+        assert_eq!(map.get(6), None);
+    }
 }

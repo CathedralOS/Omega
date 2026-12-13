@@ -520,3 +520,91 @@ public machine test_sorted_vec128_store_lane_range_lookup()
     let miss_slot: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 5u32, 0u32);
     require_true(!miss_slot.matched);
 }
+
+public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    // Reverse-ordered chain 1 -> 2 (+8) -> 3 (+0) -> 4 (+16), cycle 4 -> 2,
+    // overflow 4 -> 5 (+4294967295), disconnected cycle 7 <-> 8.
+    let insts: [|sfp|::FrameAddrInst; 8] = [
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 16u32,
+            src_vreg: 3u32,
+            dst_vreg: 4u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_COPY_I64,
+            slot: 0u32,
+            byte_offset: 0u32,
+            src_vreg: 2u32,
+            dst_vreg: 3u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 8u32,
+            src_vreg: 1u32,
+            dst_vreg: 2u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 4u32,
+            src_vreg: 4u32,
+            dst_vreg: 2u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 4294967295u32,
+            src_vreg: 4u32,
+            dst_vreg: 5u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 4u32,
+            src_vreg: 7u32,
+            dst_vreg: 8u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 4u32,
+            src_vreg: 8u32,
+            dst_vreg: 7u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_FRAME_ADDRESS,
+            slot: 3u32,
+            byte_offset: 4u32,
+            src_vreg: 0u32,
+            dst_vreg: 1u32
+        }
+    ];
+    let non_escaping: [bool; 4] = [false, false, false, true];
+    let multi_def: [bool; 10] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable addrs: [|sfp|::FrameAddrEntry; 10];
+    |sfp|::collect_non_escaping_frame_addrs(@insts[..], 8u64, @non_escaping[..], @multi_def[..], @mutable addrs[..]);
+    require_true(addrs[1u64].known && addrs[1u64].slot == 3u32 && addrs[1u64].byte_offset == 4u32);
+    require_true(addrs[2u64].known && addrs[2u64].slot == 3u32 && addrs[2u64].byte_offset == 12u32);
+    require_true(addrs[3u64].known && addrs[3u64].slot == 3u32 && addrs[3u64].byte_offset == 12u32);
+    require_true(addrs[4u64].known && addrs[4u64].slot == 3u32 && addrs[4u64].byte_offset == 28u32);
+    require_true(!addrs[5u64].known);
+    require_true(!addrs[7u64].known);
+    require_true(!addrs[8u64].known);
+}
