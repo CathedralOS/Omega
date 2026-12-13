@@ -1,0 +1,7 @@
+public trait Step {
+    machine run(
+        x: u64
+    ) -> u64
+        requires x <= 8
+        ensures result == x;
+}
