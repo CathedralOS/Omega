@@ -1,0 +1,560 @@
+// Live OS worker-pool and CPU-topology host adapter wired to bundled
+// `{system}/worker_pool.omg`, `{system}/cpu_topology.omg`, and `{system}/thread.omg`.
+// Mirrors the OS thread-pool execution layer of
+// `source-rust/subsystems/compiler/foundation/worker-budget/` while keeping
+// `source/subsystems/compiler/foundation/worker-budget/` pure and boundary-free.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/cpu_topology.omg as sys_topo;
+use {system}/thread.omg as sys_thread;
+use {system}/wait_wake.omg as sys_wait;
+use {system}/worker_pool.omg as sys_pool;
+use {system}/worker_pool_state.omg as sys_pool_state;
+
+public const WORKER_STACK_BYTES: u64 = 8388608u64;
+public const DEFAULT_MAX_WORKERS: u64 = 16u64;
+public const HARD_MAX_WORKERS: u64 = 64u64;
+public const WORKER_MAILBOX_FIELDS: u64 = 4u64;
+
+public data HostTopologyProfile [copy] {
+    logical_cores: u64;
+    physical_cores: u64;
+    performance_cores: u64;
+    efficiency_cores: u64;
+    cache_line_bytes: u64;
+    l1d_cache_bytes: u64;
+    l2_cache_bytes: u64;
+    default_worker_budget: u64;
+}
+
+public data WorkerHostConfig [copy] {
+    requested_workers: u64;
+    max_workers: u64;
+    prefer_performance_cores: bool;
+    set_high_priority: bool;
+}
+
+public data WorkerBatchPlan [copy] {
+    total_items: u64;
+    chunk_size: u64;
+    total_chunks: u64;
+    active_workers: u64;
+    runs_inline: bool;
+}
+
+public data WorkerDispatchSummary [copy] {
+    started_workers: u64;
+    total_tickets: u64;
+    completed_tickets: u64;
+    shared_sum: u64;
+    executed_inline: bool;
+}
+
+public data WorkerPoolSession {
+    handles: |sys_pool_state|::WorkerPoolHandles;
+    configured_workers: u64;
+    active: bool;
+}
+
+// --- Budget clamping and indexed batch planning ---
+
+public machine clamp_default_workers(
+    available_cores: u64
+) -> u64
+    reaches none
+{
+    match available_cores == 0u64 {
+        true -> 1u64,
+        false ->
+            match available_cores > DEFAULT_MAX_WORKERS {
+                true -> DEFAULT_MAX_WORKERS,
+                false -> available_cores
+            }
+    }
+}
+
+public machine clamp_pool_workers(
+    requested_workers: u64,
+    ceiling_workers: u64
+) -> u64
+    ensures result >= 1u64 && result <= HARD_MAX_WORKERS
+    reaches none
+{
+    let effective_ceiling: u64 = match ceiling_workers == 0u64 || ceiling_workers > HARD_MAX_WORKERS {
+        true -> HARD_MAX_WORKERS,
+        false -> ceiling_workers
+    };
+    match requested_workers == 0u64 {
+        true -> 1u64,
+        false ->
+            match requested_workers > effective_ceiling {
+                true -> effective_ceiling,
+                false -> requested_workers
+            }
+    }
+}
+
+public machine resolve_worker_count(
+    has_override: bool,
+    override_workers: u64,
+    available_cores: u64,
+    max_workers: u64
+) -> u64
+    reaches none
+{
+    let chosen: u64 = match has_override && override_workers > 0u64 {
+        true -> override_workers,
+        false -> clamp_default_workers(available_cores)
+    };
+    clamp_pool_workers(chosen, max_workers)
+}
+
+public machine div_ceil_positive(
+    total_items: u64,
+    chunk_size: u64
+) -> u64
+    reaches none
+{
+    match total_items == 0u64 || chunk_size == 0u64 {
+        true -> 0u64,
+        false -> ((total_items - 1u64) / chunk_size) + 1u64
+    }
+}
+
+public machine plan_worker_batch(
+    total_items: u64,
+    min_chunk_size: u64,
+    worker_count: u64
+) -> WorkerBatchPlan
+    reaches none
+{
+    let effective_chunk: u64 = match min_chunk_size == 0u64 {
+        true -> 1u64,
+        false -> min_chunk_size
+    };
+    let effective_workers: u64 = clamp_pool_workers(worker_count, HARD_MAX_WORKERS);
+    match total_items == 0u64 {
+        true -> WorkerBatchPlan {
+                total_items: 0u64,
+                chunk_size: effective_chunk,
+                total_chunks: 0u64,
+                active_workers: 1u64,
+                runs_inline: true
+            },
+        false -> {
+            let chunk_count: u64 = div_ceil_positive(total_items, effective_chunk);
+            match effective_workers <= 1u64 || chunk_count <= 1u64 {
+                true ->
+                    WorkerBatchPlan {
+                        total_items: total_items,
+                        chunk_size: effective_chunk,
+                        total_chunks: chunk_count,
+                        active_workers: 1u64,
+                        runs_inline: true
+                    },
+                false -> {
+                    let participants: u64 = match chunk_count < effective_workers {
+                        true -> chunk_count,
+                        false -> effective_workers
+                    };
+                    WorkerBatchPlan {
+                        total_items: total_items,
+                        chunk_size: effective_chunk,
+                        total_chunks: chunk_count,
+                        active_workers: participants,
+                        runs_inline: false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Live `{system}/thread.omg`, `{system}/cpu_topology.omg`, and `{system}/worker_pool.omg` probes ---
+
+public machine probe_logical_concurrency(
+) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap
+    crashes? Abort
+{
+    |sys_pool|::hardware_concurrency()
+}
+
+public machine probe_physical_concurrency(
+) -> u64
+    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    |sys_pool|::physical_concurrency()
+}
+
+public machine probe_performance_concurrency(
+) -> u64
+    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    |sys_pool|::performance_concurrency()
+}
+
+public machine probe_host_topology(
+) -> HostTopologyProfile
+    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    let topology: |sys_topo|::CpuTopology = |sys_topo|::query();
+    let default_budget: u64 = clamp_default_workers(topology.logical_cores);
+    HostTopologyProfile {
+        logical_cores: topology.logical_cores,
+        physical_cores: topology.physical_cores,
+        performance_cores: topology.performance_cores,
+        efficiency_cores: topology.efficiency_cores,
+        cache_line_bytes: topology.cache_line_bytes,
+        l1d_cache_bytes: topology.l1d_cache_bytes,
+        l2_cache_bytes: topology.l2_cache_bytes,
+        default_worker_budget: default_budget
+    }
+}
+
+public machine hint_current_worker_high_priority(
+) -> bool
+    reaches |core_wait|::WaitWake
+    crashes? Trap
+    crashes? Abort
+{
+    |sys_thread|::set_current_thread_high_priority()
+}
+
+public machine select_host_worker_budget(
+    config: @WorkerHostConfig
+) -> u64
+    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    let available: u64 = match config.prefer_performance_cores {
+        true -> probe_performance_concurrency(),
+        false -> probe_logical_concurrency()
+    };
+    resolve_worker_count(config.requested_workers > 0u64, config.requested_workers, available, config.max_workers)
+}
+
+// --- Live OS thread-pool lifecycle, mailbox, and dispatch wrappers ---
+
+public machine initialize_pool_state(
+    pool_state: @mutable |sys_pool_state|::WorkerPoolState
+)
+    reaches none
+{
+    |sys_pool|::initialize(pool_state);
+}
+
+public machine store_worker_mailbox(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    slot_index: u64,
+    field_index: u64,
+    value: u64
+)
+    reaches none
+{
+    |sys_pool|::store_slot_arg(pool_state, slot_index, field_index, value);
+}
+
+public machine load_worker_mailbox(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    slot_index: u64,
+    field_index: u64
+) -> u64
+    reaches none
+{
+    |sys_pool|::load_slot_arg(pool_state, slot_index, field_index)
+}
+
+public machine store_worker_result(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    slot_index: u64,
+    value: u64
+)
+    reaches none
+{
+    |sys_pool|::store_task_result(pool_state, slot_index, value);
+}
+
+public machine load_worker_result(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    slot_index: u64
+) -> u64
+    reaches none
+{
+    |sys_pool|::load_task_result(pool_state, slot_index)
+}
+
+public machine start_worker_pool(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    requested_workers: u64,
+    high_priority_hint: bool
+) -> WorkerPoolSession
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    match high_priority_hint {
+        true -> {
+            let _hinted: bool = |sys_thread|::set_current_thread_high_priority();
+        },
+        false -> {}
+    };
+    let effective_workers: u64 = clamp_pool_workers(requested_workers, HARD_MAX_WORKERS);
+    let handles: |sys_pool_state|::WorkerPoolHandles = blocks? |sys_pool|::start(pool_state, effective_workers);
+    let started_count: u64 = handles.worker_count;
+    WorkerPoolSession {
+        handles: move handles,
+        configured_workers: effective_workers,
+        active: started_count > 0u64
+    }
+}
+
+public machine start_task_worker_pool(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    requested_workers: u64,
+    high_priority_hint: bool
+) -> WorkerPoolSession
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    match high_priority_hint {
+        true -> {
+            let _hinted: bool = |sys_thread|::set_current_thread_high_priority();
+        },
+        false -> {}
+    };
+    let effective_workers: u64 = clamp_pool_workers(requested_workers, HARD_MAX_WORKERS);
+    mutable handles: |sys_pool_state|::WorkerPoolHandles;
+    handles.worker_count = 0u64;
+    let started_count: u64 = spawn_task_workers(pool_state, @mutable handles, 0u64, effective_workers);
+    handles.worker_count = started_count;
+    blocks? wait_for_started_workers(pool_state, started_count);
+    WorkerPoolSession {
+        handles: move handles,
+        configured_workers: effective_workers,
+        active: started_count > 0u64
+    }
+
+    machine spawn_task_workers(
+        target_pool: @|sys_pool_state|::WorkerPoolState,
+        out_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
+        worker_index: u64,
+        remaining_workers: u64
+    ) -> u64
+        requires worker_index <= HARD_MAX_WORKERS
+        requires remaining_workers <= HARD_MAX_WORKERS
+        terminates by remaining_workers
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        transition remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS {
+            false -> worker_index,
+            true -> {
+                let os_handle: u64 = |sys_thread|::TaskThreadHost::spawn_task_worker(target_pool);
+                match os_handle == 0u64 {
+                    true -> worker_index,
+                    false -> {
+                        out_handles.handles[worker_index] = os_handle;
+                        spawn_task_workers(target_pool, out_handles, worker_index + 1u64, remaining_workers - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine wait_for_started_workers(
+        target_pool: @|sys_pool_state|::WorkerPoolState,
+        expected_workers: u64
+    )
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let observed: u64 = target_pool.started_workers.load(Receive);
+        transition observed >= expected_workers {
+            true -> {},
+            false -> {
+                let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@target_pool.started_workers, observed);
+                blocks? wait_for_started_workers(target_pool, expected_workers)
+            }
+        }
+    }
+}
+
+public machine shutdown_worker_pool(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    session: WorkerPoolSession
+)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    match session.active {
+        true -> blocks? |sys_pool|::shutdown_and_join(pool_state, move session.handles),
+        false -> {}
+    };
+}
+
+// Deterministic single-thread fallback using the exact same `WorkerPoolState`
+// atomic accumulator and worker slot 0 counters.
+public machine run_inline_fetch_add_batch(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    ticket_count: u64,
+    delta: u64
+) -> WorkerDispatchSummary
+    reaches none
+{
+    inline_loop(pool_state, ticket_count, delta, 0u64);
+    let accumulated: u64 = |sys_pool|::shared_sum(pool_state);
+    let completed: u64 = |sys_pool|::total_completed(pool_state, 1u64);
+    WorkerDispatchSummary {
+        started_workers: 1u64,
+        total_tickets: ticket_count,
+        completed_tickets: completed,
+        shared_sum: accumulated,
+        executed_inline: true
+    }
+
+    machine inline_loop(
+        target_pool: @|sys_pool_state|::WorkerPoolState,
+        remaining_tickets: u64,
+        step_delta: u64,
+        processed_count: u64
+    )
+        terminates by remaining_tickets
+        reaches none
+    {
+        transition remaining_tickets > 0u64 {
+            true -> {
+                let _prev_sum: u64 = target_pool.shared_accumulator.fetch_add(step_delta, ReceivePublish);
+                let slot: @|sys_pool_state|::WorkerSlot = @target_pool.slots[0u64];
+                let _prev_done: u64 = slot.completed.fetch_add(1u64, NoOrdering);
+                let _prev_acc: u64 = slot.accumulator.fetch_add(step_delta, NoOrdering);
+                inline_loop(target_pool, remaining_tickets - 1u64, step_delta, processed_count +% 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine dispatch_fetch_add_batch(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    session: @WorkerPoolSession,
+    ticket_count: u64,
+    delta: u64
+) -> WorkerDispatchSummary
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let worker_count: u64 = session.handles.worker_count;
+    match !session.active || worker_count <= 1u64 {
+        true -> run_inline_fetch_add_batch(pool_state, ticket_count, delta),
+        false -> {
+            blocks? |sys_pool|::dispatch_fetch_add(pool_state, worker_count, ticket_count, delta);
+            let accumulated: u64 = |sys_pool|::shared_sum(pool_state);
+            let completed: u64 = |sys_pool|::total_completed(pool_state, worker_count);
+            WorkerDispatchSummary {
+                started_workers: worker_count,
+                total_tickets: ticket_count,
+                completed_tickets: completed,
+                shared_sum: accumulated,
+                executed_inline: false
+            }
+        }
+    }
+}
+
+public machine run_inline_range_batch(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    total_items: u64,
+    chunk_size: u64,
+    task_arg: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    let job: |sys_pool_state|::SharedBufferJob = |sys_pool_state|::SharedBufferJob {
+        worker_count: 1u64,
+        total_items: total_items,
+        chunk_size: chunk_size,
+        task_arg: task_arg
+    };
+    |sys_pool|::parallel_for_ranges_inline(pool_state, job);
+    |sys_pool|::shared_sum(pool_state)
+}
+
+public machine dispatch_range_batch(
+    pool_state: @|sys_pool_state|::WorkerPoolState,
+    session: @WorkerPoolSession,
+    total_items: u64,
+    chunk_size: u64,
+    task_arg: u64
+) -> u64
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let worker_count: u64 = match session.active {
+        true -> session.handles.worker_count,
+        false -> 1u64
+    };
+    let job: |sys_pool_state|::SharedBufferJob = |sys_pool_state|::SharedBufferJob {
+        worker_count: worker_count,
+        total_items: total_items,
+        chunk_size: chunk_size,
+        task_arg: task_arg
+    };
+    blocks? |sys_pool|::parallel_for_ranges(pool_state, job);
+    |sys_pool|::shared_sum(pool_state)
+}
+
+// One-shot scoped execution: executes inline when `requested_workers <= 1`,
+// or starts OS worker threads, runs the batch, and deterministically joins all
+// threads before returning.
+public machine execute_scoped_fetch_add(
+    requested_workers: u64,
+    ticket_count: u64,
+    delta: u64
+) -> WorkerDispatchSummary
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable pool_state: |sys_pool_state|::WorkerPoolState;
+    initialize_pool_state(@mutable pool_state);
+    match requested_workers <= 1u64 {
+        true -> run_inline_fetch_add_batch(@pool_state, ticket_count, delta),
+        false -> {
+            let session: WorkerPoolSession = blocks? start_worker_pool(@pool_state, requested_workers, false);
+            let summary: WorkerDispatchSummary = blocks? dispatch_fetch_add_batch(@pool_state, @session, ticket_count, delta);
+            blocks? shutdown_worker_pool(@pool_state, move session);
+            summary
+        }
+    }
+}

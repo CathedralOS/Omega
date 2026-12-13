@@ -1,0 +1,1267 @@
+// Live OS host capability filesystem adapter wired to bundled `{system}/filesystem.omg`,
+// paired with the policy validators in `capability_and_custody.omg` and `file_publication.omg`.
+// Ports the host execution layer corresponding to
+// `source-rust/foundation/filesystem/capability/{unix.rs, windows.rs}` in the
+// self-host Omega subset.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/filesystem.omg as sys_fs;
+use {system}/filesystem_host.omg as sys_paths;
+use capability_and_custody.omg as cap;
+use file_publication.omg as pub_mod;
+use record_file.omg as rec;
+
+public const HOST_CAP_MAX_PATH: u64 = 512u64;
+
+public const HOST_OK: u8 = 0u8;
+public const HOST_ERR_INVALID_ROOT: u8 = 1u8;
+public const HOST_ERR_INVALID_PATH: u8 = 2u8;
+public const HOST_ERR_ESCAPES_ROOT: u8 = 3u8;
+public const HOST_ERR_CAPACITY: u8 = 4u8;
+public const HOST_ERR_OPEN_POLICY: u8 = 5u8;
+public const HOST_ERR_SYMLINK: u8 = 6u8;
+public const HOST_ERR_NOT_REGULAR: u8 = 7u8;
+public const HOST_ERR_OS_IO: u8 = 8u8;
+public const HOST_ERR_TRUNCATED: u8 = 9u8;
+
+public data CapabilityRoot [copy] {
+    path_bytes: [u8; 512];
+    path_length: u64;
+    valid: bool;
+}
+
+public data ResolvedHostPath [copy] {
+    status: u8;
+    bytes: [u8; 512];
+    length: u64;
+    is_dot: bool;
+}
+
+public data HostOpenOutcome {
+    status: u8;
+    os_error: |sys_fs|::ErrorKind;
+    file: |sys_fs|::File;
+}
+
+public data HostIoOutcome [copy] {
+    status: u8;
+    os_error: |sys_fs|::ErrorKind;
+    byte_count: u64;
+}
+
+public data HostUnitOutcome [copy] {
+    status: u8;
+    os_error: |sys_fs|::ErrorKind;
+}
+
+public data HostStatOutcome [copy] {
+    status: u8;
+    os_error: |sys_fs|::ErrorKind;
+    file_type: u8;
+    size_bytes: u64;
+    readonly: bool;
+    nlink: u64;
+    modified_seconds: i64;
+    has_identity: bool;
+    identity: |cap|::ObjectIdentity;
+}
+
+public data HostDirSummary [copy] {
+    status: u8;
+    os_error: |sys_fs|::ErrorKind;
+    entry_count: u64;
+    file_count: u64;
+    directory_count: u64;
+}
+
+machine invalid_capability_root(
+) -> CapabilityRoot {
+    mutable root: CapabilityRoot;
+    root.path_length = 0u64;
+    root.valid = false;
+    root
+}
+
+machine copy_bytes_into_path_buffer(
+    source_bytes: @[u8],
+    destination: @mutable [u8; 512],
+    destination_offset: u64,
+    byte_index: u64
+)
+    requires source_bytes.length <= HOST_CAP_MAX_PATH
+    requires destination_offset <= HOST_CAP_MAX_PATH
+    requires source_bytes.length <= HOST_CAP_MAX_PATH - destination_offset
+    requires byte_index <= source_bytes.length
+    terminates by source_bytes.length - byte_index
+{
+    transition byte_index < source_bytes.length {
+        true -> {
+            destination[destination_offset + byte_index] = source_bytes[byte_index];
+            copy_bytes_into_path_buffer(source_bytes, destination, destination_offset, byte_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine trim_trailing_slashes(
+    path_bytes: @[u8],
+    current_length: u64
+) -> u64
+    requires current_length <= path_bytes.length
+    ensures result <= current_length
+    terminates by current_length
+{
+    transition current_length > 1u64 {
+        true ->
+            match path_bytes[current_length - 1u64] == 47u8 {
+                true -> trim_trailing_slashes(path_bytes, current_length - 1u64),
+                false -> current_length
+            },
+        false -> current_length
+    }
+}
+
+machine root_is_dot(
+    root: @CapabilityRoot
+) -> bool {
+    root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 46u8
+}
+
+machine root_is_slash(
+    root: @CapabilityRoot
+) -> bool {
+    root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 47u8
+}
+
+machine map_file_kind_to_capability_type(
+    kind: |sys_fs|::FileKind
+) -> u8 {
+    match kind {
+        |sys_fs|::FileKind::File -> |cap|::FILE_TYPE_REGULAR,
+        |sys_fs|::FileKind::Directory -> |cap|::FILE_TYPE_DIRECTORY,
+        |sys_fs|::FileKind::Symlink -> |cap|::FILE_TYPE_SYMLINK,
+        |sys_fs|::FileKind::Fifo -> |cap|::FILE_TYPE_FIFO,
+        |sys_fs|::FileKind::Socket -> |cap|::FILE_TYPE_SOCKET,
+        |sys_fs|::FileKind::BlockDevice -> |cap|::FILE_TYPE_BLOCK_DEVICE,
+        |sys_fs|::FileKind::CharacterDevice -> |cap|::FILE_TYPE_CHAR_DEVICE,
+        |sys_fs|::FileKind::Other -> |cap|::FILE_TYPE_UNKNOWN
+    }
+}
+
+machine stat_outcome_from_metadata(
+    meta: @|sys_fs|::Metadata
+) -> HostStatOutcome {
+    let size_bytes: u64 = match meta.length > 0i64 {
+        true -> meta.length as u64,
+        false -> 0u64
+    };
+    let identity: |cap|::ObjectIdentity = match meta.posix {
+        |sys_fs|::PosixMetadataResult::Ok { details } -> |cap|::ObjectIdentity {
+                has_identity: true,
+                volume_id: details.dev,
+                object_id: details.ino
+            },
+        |sys_fs|::PosixMetadataResult::Error { kind } -> {
+            let _unused_kind: |sys_fs|::ErrorKind = kind;
+            |cap|::ObjectIdentity { has_identity: false, volume_id: 0u64, object_id: 0u64 }
+        }
+    };
+    HostStatOutcome {
+        status: HOST_OK,
+        os_error: |sys_fs|::ErrorKind::Other,
+        file_type: map_file_kind_to_capability_type(meta.kind),
+        size_bytes: size_bytes,
+        readonly: |sys_fs|::metadata_readonly(meta),
+        nlink: meta.nlink,
+        modified_seconds: meta.modified_secs,
+        has_identity: identity.has_identity,
+        identity: identity
+    }
+}
+
+machine failed_stat_outcome(
+    status: u8,
+    os_error: |sys_fs|::ErrorKind
+) -> HostStatOutcome {
+    HostStatOutcome {
+        status: status,
+        os_error: os_error,
+        file_type: |cap|::FILE_TYPE_UNKNOWN,
+        size_bytes: 0u64,
+        readonly: false,
+        nlink: 0u64,
+        modified_seconds: 0i64,
+        has_identity: false,
+        identity: |cap|::ObjectIdentity { has_identity: false, volume_id: 0u64, object_id: 0u64 }
+    }
+}
+
+machine failed_open_outcome(
+    status: u8,
+    os_error: |sys_fs|::ErrorKind
+) -> HostOpenOutcome {
+    HostOpenOutcome {
+        status: status,
+        os_error: os_error,
+        file: |sys_fs|::File { handle: 0u64 }
+    }
+}
+
+machine failed_resolved_path(
+    status: u8
+) -> ResolvedHostPath {
+    mutable resolved: ResolvedHostPath;
+    resolved.status = status;
+    resolved.length = 0u64;
+    resolved.is_dot = false;
+    resolved
+}
+
+// Verify that `root_path` names an existing directory on the live host and
+// anchor a `CapabilityRoot` value to it.
+public machine capability_root_open(
+    root_path: @[u8]
+) -> CapabilityRoot
+    blocks?
+    reaches |fsauth|::FilesystemMetadataQuery
+{
+    match root_path.length == 0u64 || root_path.length > HOST_CAP_MAX_PATH {
+        true -> invalid_capability_root(),
+        false ->
+            match |byte_obs|::no_nul(root_path) {
+                false -> invalid_capability_root(),
+                true -> blocks? open_verified_root(root_path)
+            }
+    }
+
+    machine open_verified_root(
+        verified_path: @[u8]
+    ) -> CapabilityRoot
+        requires verified_path.length > 0u64
+        requires verified_path.length <= HOST_CAP_MAX_PATH
+        requires |byte_obs|::no_nul(verified_path)
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+    {
+        let meta_result: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::metadata_path(verified_path as + |sys_paths|::Path);
+        match meta_result {
+            |sys_fs|::MetadataResult::Ok { meta } ->
+                match |sys_fs|::metadata_is_dir(@meta) {
+                    false -> invalid_capability_root(),
+                    true -> {
+                        let trimmed_length: u64 = trim_trailing_slashes(verified_path, verified_path.length);
+                        mutable root: CapabilityRoot;
+                        copy_bytes_into_path_buffer(@verified_path[0u64..trimmed_length], @mutable root.path_bytes, 0u64, 0u64);
+                        root.path_length = trimmed_length;
+                        root.valid = true;
+                        root
+                    }
+                },
+            |sys_fs|::MetadataResult::Error { kind } -> {
+                let _unused_kind: |sys_fs|::ErrorKind = kind;
+                invalid_capability_root()
+            }
+        }
+    }
+}
+
+// Create `root_path` (including parents) if absent and anchor a `CapabilityRoot`.
+public machine capability_root_create_and_open(
+    root_path: @[u8]
+) -> CapabilityRoot
+    blocks?
+    reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+{
+    match root_path.length == 0u64 || root_path.length > HOST_CAP_MAX_PATH {
+        true -> invalid_capability_root(),
+        false ->
+            match |byte_obs|::no_nul(root_path) {
+                false -> invalid_capability_root(),
+                true -> blocks? create_then_open(root_path)
+            }
+    }
+
+    machine create_then_open(
+        verified_path: @[u8]
+    ) -> CapabilityRoot
+        requires verified_path.length > 0u64
+        requires verified_path.length <= HOST_CAP_MAX_PATH
+        requires |byte_obs|::no_nul(verified_path)
+        blocks?
+        reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    {
+        let created: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::create_dir_all(verified_path as + |sys_paths|::Path);
+        match created {
+            |sys_fs|::UnitResult::Ok -> blocks? capability_root_open(verified_path),
+            |sys_fs|::UnitResult::Error { kind } -> {
+                let _unused_kind: |sys_fs|::ErrorKind = kind;
+                invalid_capability_root()
+            }
+        }
+    }
+}
+
+// Validate `relative_path` through `capability_and_custody::plan_capability_relative_path`
+// and join it onto `root`, failing closed on empty, interior NUL, leading `/`,
+// or `..` traversal components.
+public machine resolve_confined_path(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> ResolvedHostPath {
+    match !root.valid || root.path_length == 0u64 || root.path_length > HOST_CAP_MAX_PATH {
+        true -> failed_resolved_path(HOST_ERR_INVALID_ROOT),
+        false -> {
+            let plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path(relative_path);
+            match plan.status {
+                0u8 -> {
+                    mutable resolved_dot: ResolvedHostPath;
+                    copy_bytes_into_path_buffer(@root.path_bytes[0u64..root.path_length], @mutable resolved_dot.bytes, 0u64, 0u64);
+                    resolved_dot.status = HOST_OK;
+                    resolved_dot.length = root.path_length;
+                    resolved_dot.is_dot = true;
+                    resolved_dot
+                },
+                1u8 -> join_relative_to_root(root, relative_path),
+                3u8 -> failed_resolved_path(HOST_ERR_ESCAPES_ROOT),
+                _ -> failed_resolved_path(HOST_ERR_INVALID_PATH)
+            }
+        }
+    }
+
+    machine join_relative_to_root(
+        checked_root: @CapabilityRoot,
+        checked_relative: @[u8]
+    ) -> ResolvedHostPath
+        requires checked_root.path_length > 0u64
+        requires checked_root.path_length <= HOST_CAP_MAX_PATH
+    {
+        match checked_relative.length > HOST_CAP_MAX_PATH {
+            true -> failed_resolved_path(HOST_ERR_CAPACITY),
+            false ->
+                match root_is_dot(checked_root) {
+                    true -> {
+                        mutable resolved_direct: ResolvedHostPath;
+                        copy_bytes_into_path_buffer(checked_relative, @mutable resolved_direct.bytes, 0u64, 0u64);
+                        resolved_direct.status = HOST_OK;
+                        resolved_direct.length = checked_relative.length;
+                        resolved_direct.is_dot = false;
+                        resolved_direct
+                    },
+                    false -> {
+                        let needs_separator: bool = !root_is_slash(checked_root);
+                        let separator_bytes: u64 = match needs_separator {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let available_for_relative: u64 = HOST_CAP_MAX_PATH - checked_root.path_length;
+                        match separator_bytes > available_for_relative || checked_relative.length > available_for_relative - separator_bytes {
+                            true -> failed_resolved_path(HOST_ERR_CAPACITY),
+                            false -> {
+                                mutable resolved_joined: ResolvedHostPath;
+                                copy_bytes_into_path_buffer(
+                                    @checked_root.path_bytes[0u64..checked_root.path_length],
+                                    @mutable resolved_joined.bytes,
+                                    0u64,
+                                    0u64
+                                );
+                                let relative_offset: u64 = match needs_separator && checked_root.path_length < HOST_CAP_MAX_PATH {
+                                    true -> {
+                                        resolved_joined.bytes[checked_root.path_length] = 47u8;
+                                        checked_root.path_length + 1u64
+                                    },
+                                    false -> checked_root.path_length
+                                };
+                                copy_bytes_into_path_buffer(checked_relative, @mutable resolved_joined.bytes, relative_offset, 0u64);
+                                resolved_joined.status = HOST_OK;
+                                resolved_joined.length = relative_offset + checked_relative.length;
+                                resolved_joined.is_dot = false;
+                                resolved_joined
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine to_system_open_options(
+    options: @|cap|::OpenOptionsSpec
+) -> |sys_fs|::OpenOptions {
+    |sys_fs|::OpenOptions {
+        read: options.read,
+        write: options.write,
+        append: options.append,
+        truncate: options.truncate,
+        create: options.create,
+        create_new: options.create_new
+    }
+}
+
+// Open a file confined to `root` according to `capability_and_custody::plan_capability_open`
+// and `{system}/filesystem.omg::Filesystem::open_with`.
+public machine open_file_with(
+    root: @CapabilityRoot,
+    relative_path: @[u8],
+    options: @|cap|::OpenOptionsSpec
+) -> HostOpenOutcome
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+{
+    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match resolved.status != HOST_OK {
+        true -> failed_open_outcome(resolved.status, |sys_fs|::ErrorKind::InvalidInput),
+        false -> {
+            let open_plan: |cap|::OpenPlanResult = |cap|::plan_capability_open(resolved.is_dot, options);
+            match open_plan.status != |cap|::OPEN_OK {
+                true -> failed_open_outcome(HOST_ERR_OPEN_POLICY, |sys_fs|::ErrorKind::InvalidInput),
+                false ->
+                    match resolved.length <= HOST_CAP_MAX_PATH {
+                        false -> failed_open_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                        true -> blocks? open_resolved_path(@resolved.bytes[0u64..resolved.length], options)
+                    }
+            }
+        }
+    }
+
+    machine open_resolved_path(
+        host_path: @[u8],
+        open_options: @|cap|::OpenOptionsSpec
+    ) -> HostOpenOutcome
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    {
+        match |byte_obs|::no_nul(host_path) {
+            false -> failed_open_outcome(HOST_ERR_INVALID_PATH, |sys_fs|::ErrorKind::InvalidInput),
+            true -> blocks? check_symlink_then_open(host_path, open_options)
+        }
+    }
+
+    machine check_symlink_then_open(
+        host_path: @[u8],
+        open_options: @|cap|::OpenOptionsSpec
+    ) -> HostOpenOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    {
+        match !open_options.follow_symlinks {
+            true -> {
+                let sym_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path);
+                match sym_meta {
+                    |sys_fs|::MetadataResult::Ok { meta } ->
+                        match |sys_fs|::metadata_is_symlink(@meta) {
+                            true -> failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied),
+                            false -> blocks? invoke_system_open(host_path, open_options)
+                        },
+                    |sys_fs|::MetadataResult::Error { kind } ->
+                        match kind {
+                            |sys_fs|::ErrorKind::NotFound -> blocks? invoke_system_open(host_path, open_options),
+                            _ -> failed_open_outcome(HOST_ERR_OS_IO, kind)
+                        }
+                }
+            },
+            false -> blocks? invoke_system_open(host_path, open_options)
+        }
+    }
+
+    machine invoke_system_open(
+        host_path: @[u8],
+        open_options: @|cap|::OpenOptionsSpec
+    ) -> HostOpenOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    {
+        let sys_opts: |sys_fs|::OpenOptions = to_system_open_options(open_options);
+        let opened: |sys_fs|::OpenResult = blocks? |sys_fs|::Filesystem::open_with(host_path as + |sys_paths|::Path, sys_opts);
+        match opened {
+            |sys_fs|::OpenResult::Ok { file } -> HostOpenOutcome {
+                    status: HOST_OK,
+                    os_error: |sys_fs|::ErrorKind::Other,
+                    file: file
+                },
+            |sys_fs|::OpenResult::Error { kind } -> failed_open_outcome(HOST_ERR_OS_IO, kind)
+        }
+    }
+}
+
+public machine read_file(
+    file: |sys_fs|::File,
+    buffer: @mutable [u8],
+    max_bytes: u64
+) -> HostIoOutcome
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+{
+    let bounded_count: u64 = match max_bytes <= buffer.length {
+        true -> max_bytes,
+        false -> buffer.length
+    };
+    let io_result: |sys_fs|::IoResult = blocks? |sys_fs|::Filesystem::read(file, buffer, bounded_count);
+    match io_result {
+        |sys_fs|::IoResult::Ok { count } -> HostIoOutcome {
+                status: HOST_OK,
+                os_error: |sys_fs|::ErrorKind::Other,
+                byte_count: count
+            },
+        |sys_fs|::IoResult::Error { kind } -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: 0u64 }
+    }
+}
+
+public machine write_file(
+    file: |sys_fs|::File,
+    payload: @[u8]
+) -> HostIoOutcome
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite
+{
+    let io_result: |sys_fs|::IoResult = blocks? |sys_fs|::Filesystem::write(file, payload);
+    match io_result {
+        |sys_fs|::IoResult::Ok { count } -> HostIoOutcome {
+                status: HOST_OK,
+                os_error: |sys_fs|::ErrorKind::Other,
+                byte_count: count
+            },
+        |sys_fs|::IoResult::Error { kind } -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: 0u64 }
+    }
+}
+
+public machine write_all_to_file(
+    file: |sys_fs|::File,
+    payload: @[u8]
+) -> HostUnitOutcome
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentWrite
+{
+    blocks? write_loop(file, payload, 0u64)
+
+    machine write_loop(
+        target_file: |sys_fs|::File,
+        source_bytes: @[u8],
+        written_offset: u64
+    ) -> HostUnitOutcome
+        requires written_offset <= source_bytes.length
+        blocks?
+        terminates?
+        reaches |fsauth|::FilesystemContentWrite
+    {
+        transition written_offset < source_bytes.length {
+            false -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+            true -> {
+                let remaining_slice: @[u8] = @source_bytes[written_offset..source_bytes.length];
+                let step: |sys_fs|::IoResult = blocks? |sys_fs|::Filesystem::write(target_file, remaining_slice);
+                match step {
+                    |sys_fs|::IoResult::Ok { count } ->
+                        match count > 0u64 && count <= source_bytes.length - written_offset {
+                            true -> blocks? write_loop(target_file, source_bytes, written_offset + count),
+                            false -> HostUnitOutcome {
+                                    status: HOST_ERR_OS_IO,
+                                    os_error: |sys_fs|::ErrorKind::WriteZero
+                                }
+                        },
+                    |sys_fs|::IoResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+                }
+            }
+        }
+    }
+}
+
+public machine sync_file(
+    file: |sys_fs|::File
+) -> HostUnitOutcome
+    blocks?
+    reaches none
+{
+    let synced: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::sync(file);
+    match synced {
+        |sys_fs|::UnitResult::Ok -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+        |sys_fs|::UnitResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+    }
+}
+
+public machine close_file(
+    file: |sys_fs|::File
+) -> HostUnitOutcome
+    blocks?
+    reaches none
+{
+    let closed: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::close(file);
+    match closed {
+        |sys_fs|::UnitResult::Ok -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+        |sys_fs|::UnitResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+    }
+}
+
+public machine stat_open_file(
+    file: |sys_fs|::File
+) -> HostStatOutcome
+    blocks?
+    reaches |fsauth|::FilesystemMetadataQuery
+{
+    let meta_result: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::metadata(file);
+    match meta_result {
+        |sys_fs|::MetadataResult::Ok { meta } -> stat_outcome_from_metadata(@meta),
+        |sys_fs|::MetadataResult::Error { kind } -> failed_stat_outcome(HOST_ERR_OS_IO, kind)
+    }
+}
+
+public machine stat_path(
+    root: @CapabilityRoot,
+    relative_path: @[u8],
+    follow_symlinks: bool
+) -> HostStatOutcome
+    blocks?
+    reaches |fsauth|::FilesystemMetadataQuery
+{
+    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match resolved.status != HOST_OK {
+        true -> failed_stat_outcome(resolved.status, |sys_fs|::ErrorKind::InvalidInput),
+        false ->
+            match resolved.length <= HOST_CAP_MAX_PATH {
+                false -> failed_stat_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                true -> blocks? stat_resolved_path(@resolved.bytes[0u64..resolved.length], follow_symlinks)
+            }
+    }
+
+    machine stat_resolved_path(
+        host_path: @[u8],
+        should_follow: bool
+    ) -> HostStatOutcome
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+    {
+        match |byte_obs|::no_nul(host_path) {
+            false -> failed_stat_outcome(HOST_ERR_INVALID_PATH, |sys_fs|::ErrorKind::InvalidInput),
+            true -> blocks? query_host_metadata(host_path, should_follow)
+        }
+    }
+
+    machine query_host_metadata(
+        host_path: @[u8],
+        should_follow: bool
+    ) -> HostStatOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+    {
+        let meta_result: |sys_fs|::MetadataResult = match should_follow {
+            true -> blocks? |sys_fs|::Filesystem::metadata_path(host_path as + |sys_paths|::Path),
+            false -> blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path)
+        };
+        match meta_result {
+            |sys_fs|::MetadataResult::Ok { meta } -> stat_outcome_from_metadata(@meta),
+            |sys_fs|::MetadataResult::Error { kind } -> failed_stat_outcome(HOST_ERR_OS_IO, kind)
+        }
+    }
+}
+
+public machine path_exists(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemMetadataQuery
+{
+    let stat_result: HostStatOutcome = blocks? stat_path(root, relative_path, false);
+    stat_result.status == HOST_OK
+}
+
+// Read an entire regular non-symlink file confined to `root` into `buffer`.
+public machine read_regular_file_bytes(
+    root: @CapabilityRoot,
+    relative_path: @[u8],
+    buffer: @mutable [u8]
+) -> HostIoOutcome
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+{
+    let pre_stat: HostStatOutcome = blocks? stat_path(root, relative_path, false);
+    match pre_stat.status != HOST_OK {
+        true -> HostIoOutcome {
+                status: pre_stat.status,
+                os_error: pre_stat.os_error,
+                byte_count: 0u64
+            },
+        false ->
+            match pre_stat.file_type != |cap|::FILE_TYPE_REGULAR {
+                true -> HostIoOutcome {
+                        status: HOST_ERR_NOT_REGULAR,
+                        os_error: |sys_fs|::ErrorKind::InvalidInput,
+                        byte_count: 0u64
+                    },
+                false -> {
+                    mutable read_options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+                    read_options.read = true;
+                    read_options.follow_symlinks = false;
+                    let opened: HostOpenOutcome = blocks? open_file_with(root, relative_path, @read_options);
+                    match opened.status != HOST_OK {
+                        true -> HostIoOutcome {
+                                status: opened.status,
+                                os_error: opened.os_error,
+                                byte_count: 0u64
+                            },
+                        false -> {
+                            let handle_stat: HostStatOutcome = blocks? stat_open_file(opened.file);
+                            match handle_stat.status != HOST_OK || handle_stat.file_type != |cap|::FILE_TYPE_REGULAR {
+                                true -> {
+                                    let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                    HostIoOutcome {
+                                        status: HOST_ERR_NOT_REGULAR,
+                                        os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                        byte_count: 0u64
+                                    }
+                                },
+                                false -> {
+                                    let read_result: HostIoOutcome = blocks? drain_file_into_buffer(opened.file, buffer, 0u64);
+                                    let close_result: HostUnitOutcome = blocks? close_file(opened.file);
+                                    match read_result.status != HOST_OK {
+                                        true -> read_result,
+                                        false ->
+                                            match close_result.status != HOST_OK {
+                                                true ->
+                                                    HostIoOutcome {
+                                                        status: close_result.status,
+                                                        os_error: close_result.os_error,
+                                                        byte_count: read_result.byte_count
+                                                    },
+                                                false -> read_result
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine drain_file_into_buffer(
+        open_file: |sys_fs|::File,
+        destination: @mutable [u8],
+        offset: u64
+    ) -> HostIoOutcome
+        requires offset <= destination.length
+        blocks?
+        terminates?
+        reaches |fsauth|::FilesystemContentRead
+    {
+        transition offset < destination.length {
+            false -> {
+                mutable probe: [u8; 1];
+                let eof_probe: |sys_fs|::IoResult = blocks? |sys_fs|::Filesystem::read(open_file, @mutable probe[..], 1u64);
+                match eof_probe {
+                    |sys_fs|::IoResult::Ok { count } ->
+                        match count == 0u64 {
+                            true -> HostIoOutcome {
+                                    status: HOST_OK,
+                                    os_error: |sys_fs|::ErrorKind::Other,
+                                    byte_count: offset
+                                },
+                            false -> HostIoOutcome {
+                                    status: HOST_ERR_TRUNCATED,
+                                    os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                    byte_count: offset
+                                }
+                        },
+                    |sys_fs|::IoResult::Error { kind } -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: offset }
+                }
+            },
+            true -> {
+                let remaining: u64 = destination.length - offset;
+                let step: |sys_fs|::IoResult = blocks? |sys_fs|::Filesystem::read(open_file, @mutable destination[offset..destination.length], remaining);
+                match step {
+                    |sys_fs|::IoResult::Ok { count } ->
+                        match count == 0u64 {
+                            true -> HostIoOutcome {
+                                    status: HOST_OK,
+                                    os_error: |sys_fs|::ErrorKind::Other,
+                                    byte_count: offset
+                                },
+                            false ->
+                                match count <= remaining {
+                                    true -> blocks? drain_file_into_buffer(open_file, destination, offset + count),
+                                    false -> HostIoOutcome {
+                                            status: HOST_ERR_OS_IO,
+                                            os_error: |sys_fs|::ErrorKind::Other,
+                                            byte_count: offset
+                                        }
+                                }
+                        },
+                    |sys_fs|::IoResult::Error { kind } -> HostIoOutcome { status: HOST_ERR_OS_IO, os_error: kind, byte_count: offset }
+                }
+            }
+        }
+    }
+}
+
+public machine create_directory(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> HostUnitOutcome
+    blocks?
+    reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+{
+    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match resolved.status != HOST_OK {
+        true -> HostUnitOutcome {
+                status: resolved.status,
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false ->
+            match resolved.is_dot {
+                true -> HostUnitOutcome {
+                        status: HOST_ERR_INVALID_PATH,
+                        os_error: |sys_fs|::ErrorKind::InvalidInput
+                    },
+                false ->
+                    match resolved.length <= HOST_CAP_MAX_PATH {
+                        false -> HostUnitOutcome {
+                                status: HOST_ERR_CAPACITY,
+                                os_error: |sys_fs|::ErrorKind::InvalidInput
+                            },
+                        true -> blocks? create_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                    }
+            }
+    }
+
+    machine create_resolved_dir(
+        host_path: @[u8]
+    ) -> HostUnitOutcome
+        blocks?
+        reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    {
+        match |byte_obs|::no_nul(host_path) {
+            false -> HostUnitOutcome {
+                    status: HOST_ERR_INVALID_PATH,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                },
+            true -> blocks? call_create_dir(host_path)
+        }
+    }
+
+    machine call_create_dir(
+        host_path: @[u8]
+    ) -> HostUnitOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    {
+        let created: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::create_dir(host_path as + |sys_paths|::Path);
+        match created {
+            |sys_fs|::UnitResult::Ok -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+            |sys_fs|::UnitResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+        }
+    }
+}
+
+public machine remove_file(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> HostUnitOutcome
+    blocks?
+    reaches |fsauth|::FilesystemNamespaceMutation
+{
+    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match resolved.status != HOST_OK {
+        true -> HostUnitOutcome {
+                status: resolved.status,
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false ->
+            match resolved.is_dot {
+                true -> HostUnitOutcome {
+                        status: HOST_ERR_INVALID_PATH,
+                        os_error: |sys_fs|::ErrorKind::InvalidInput
+                    },
+                false ->
+                    match resolved.length <= HOST_CAP_MAX_PATH {
+                        false -> HostUnitOutcome {
+                                status: HOST_ERR_CAPACITY,
+                                os_error: |sys_fs|::ErrorKind::InvalidInput
+                            },
+                        true -> blocks? remove_resolved_file(@resolved.bytes[0u64..resolved.length])
+                    }
+            }
+    }
+
+    machine remove_resolved_file(
+        host_path: @[u8]
+    ) -> HostUnitOutcome
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        match |byte_obs|::no_nul(host_path) {
+            false -> HostUnitOutcome {
+                    status: HOST_ERR_INVALID_PATH,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                },
+            true -> blocks? call_remove(host_path)
+        }
+    }
+
+    machine call_remove(
+        host_path: @[u8]
+    ) -> HostUnitOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        let removed: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::remove(host_path as + |sys_paths|::Path);
+        match removed {
+            |sys_fs|::UnitResult::Ok -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+            |sys_fs|::UnitResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+        }
+    }
+}
+
+public machine remove_directory(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> HostUnitOutcome
+    blocks?
+    reaches |fsauth|::FilesystemNamespaceMutation
+{
+    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match resolved.status != HOST_OK {
+        true -> HostUnitOutcome {
+                status: resolved.status,
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false ->
+            match resolved.is_dot {
+                true -> HostUnitOutcome {
+                        status: HOST_ERR_INVALID_PATH,
+                        os_error: |sys_fs|::ErrorKind::InvalidInput
+                    },
+                false ->
+                    match resolved.length <= HOST_CAP_MAX_PATH {
+                        false -> HostUnitOutcome {
+                                status: HOST_ERR_CAPACITY,
+                                os_error: |sys_fs|::ErrorKind::InvalidInput
+                            },
+                        true -> blocks? remove_resolved_dir(@resolved.bytes[0u64..resolved.length])
+                    }
+            }
+    }
+
+    machine remove_resolved_dir(
+        host_path: @[u8]
+    ) -> HostUnitOutcome
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        match |byte_obs|::no_nul(host_path) {
+            false -> HostUnitOutcome {
+                    status: HOST_ERR_INVALID_PATH,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                },
+            true -> blocks? call_remove_dir(host_path)
+        }
+    }
+
+    machine call_remove_dir(
+        host_path: @[u8]
+    ) -> HostUnitOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        let removed: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::remove_dir(host_path as + |sys_paths|::Path);
+        match removed {
+            |sys_fs|::UnitResult::Ok -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+            |sys_fs|::UnitResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+        }
+    }
+}
+
+public machine rename_entry(
+    root: @CapabilityRoot,
+    source_relative: @[u8],
+    target_relative: @[u8]
+) -> HostUnitOutcome
+    blocks?
+    reaches |fsauth|::FilesystemNamespaceMutation
+{
+    let source_resolved: ResolvedHostPath = resolve_confined_path(root, source_relative);
+    let target_resolved: ResolvedHostPath = resolve_confined_path(root, target_relative);
+    match source_resolved.status != HOST_OK {
+        true -> HostUnitOutcome {
+                status: source_resolved.status,
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false ->
+            match target_resolved.status != HOST_OK {
+                true -> HostUnitOutcome {
+                        status: target_resolved.status,
+                        os_error: |sys_fs|::ErrorKind::InvalidInput
+                    },
+                false ->
+                    match source_resolved.is_dot || target_resolved.is_dot {
+                        true -> HostUnitOutcome {
+                                status: HOST_ERR_INVALID_PATH,
+                                os_error: |sys_fs|::ErrorKind::InvalidInput
+                            },
+                        false ->
+                            match source_resolved.length <= HOST_CAP_MAX_PATH && target_resolved.length <= HOST_CAP_MAX_PATH {
+                                false -> HostUnitOutcome {
+                                        status: HOST_ERR_CAPACITY,
+                                        os_error: |sys_fs|::ErrorKind::InvalidInput
+                                    },
+                                true ->
+                                    blocks? rename_resolved_pair(
+                                        @source_resolved.bytes[0u64..source_resolved.length],
+                                        @target_resolved.bytes[0u64..target_resolved.length]
+                                    )
+                            }
+                    }
+            }
+    }
+
+    machine rename_resolved_pair(
+        source_path: @[u8],
+        target_path: @[u8]
+    ) -> HostUnitOutcome
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        match |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(target_path) {
+            false -> HostUnitOutcome {
+                    status: HOST_ERR_INVALID_PATH,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                },
+            true -> blocks? call_rename(source_path, target_path)
+        }
+    }
+
+    machine call_rename(
+        source_path: @[u8],
+        target_path: @[u8]
+    ) -> HostUnitOutcome
+        requires |byte_obs|::no_nul(source_path)
+        requires |byte_obs|::no_nul(target_path)
+        blocks?
+        reaches |fsauth|::FilesystemNamespaceMutation
+    {
+        let renamed: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::rename(source_path as + |sys_paths|::Path, target_path as + |sys_paths|::Path);
+        match renamed {
+            |sys_fs|::UnitResult::Ok -> HostUnitOutcome { status: HOST_OK, os_error: |sys_fs|::ErrorKind::Other },
+            |sys_fs|::UnitResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+        }
+    }
+}
+
+// Enumerate entries inside a directory confined to `root`, closing the linear
+// `ReadDir` cursor cleanly on every exit path.
+public machine summarize_directory(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> HostDirSummary
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |fsauth|::FilesystemMetadataQuery
+{
+    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match resolved.status != HOST_OK {
+        true ->
+            HostDirSummary {
+                status: resolved.status,
+                os_error: |sys_fs|::ErrorKind::InvalidInput,
+                entry_count: 0u64,
+                file_count: 0u64,
+                directory_count: 0u64
+            },
+        false ->
+            match resolved.length <= HOST_CAP_MAX_PATH {
+                false ->
+                    HostDirSummary {
+                        status: HOST_ERR_CAPACITY,
+                        os_error: |sys_fs|::ErrorKind::InvalidInput,
+                        entry_count: 0u64,
+                        file_count: 0u64,
+                        directory_count: 0u64
+                    },
+                true -> blocks? enumerate_resolved_dir(@resolved.bytes[0u64..resolved.length])
+            }
+    }
+
+    machine enumerate_resolved_dir(
+        host_path: @[u8]
+    ) -> HostDirSummary
+        blocks?
+        terminates?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |fsauth|::FilesystemMetadataQuery
+    {
+        match |byte_obs|::no_nul(host_path) {
+            false ->
+                HostDirSummary {
+                    status: HOST_ERR_INVALID_PATH,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput,
+                    entry_count: 0u64,
+                    file_count: 0u64,
+                    directory_count: 0u64
+                },
+            true -> blocks? open_and_drain(host_path)
+        }
+    }
+
+    machine open_and_drain(
+        host_path: @[u8]
+    ) -> HostDirSummary
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        terminates?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |fsauth|::FilesystemMetadataQuery
+    {
+        let opened: |sys_fs|::OpenDirResult = blocks? |sys_fs|::Filesystem::open_dir(host_path as + |sys_paths|::Path);
+        match opened {
+            |sys_fs|::OpenDirResult::Ok { directory } -> {
+                mutable cursor: |sys_fs|::ReadDir = directory;
+                let drained: HostDirSummary = blocks? drain_entries(@mutable cursor, 0u64, 0u64, 0u64);
+                let closed: |sys_fs|::UnitResult = blocks? |sys_fs|::Filesystem::close_dir(cursor);
+                match drained.status != HOST_OK {
+                    true -> drained,
+                    false ->
+                        match closed {
+                            |sys_fs|::UnitResult::Ok -> drained,
+                            |sys_fs|::UnitResult::Error { kind } ->
+                                HostDirSummary {
+                                    status: HOST_ERR_OS_IO,
+                                    os_error: kind,
+                                    entry_count: drained.entry_count,
+                                    file_count: drained.file_count,
+                                    directory_count: drained.directory_count
+                                }
+                        }
+                }
+            },
+            |sys_fs|::OpenDirResult::Error { kind } ->
+                HostDirSummary {
+                    status: HOST_ERR_OS_IO,
+                    os_error: kind,
+                    entry_count: 0u64,
+                    file_count: 0u64,
+                    directory_count: 0u64
+                }
+        }
+    }
+
+    machine drain_entries(
+        cursor: @mutable |sys_fs|::ReadDir,
+        entry_count: u64,
+        file_count: u64,
+        directory_count: u64
+    ) -> HostDirSummary
+        blocks?
+        terminates?
+        reaches |fsauth|::DirectoryEnumeration + |fsauth|::FilesystemMetadataQuery
+    {
+        let next_entry: |sys_fs|::DirEntryResult = blocks? |sys_fs|::Filesystem::read_dir_next(cursor);
+        transition next_entry {
+            |sys_fs|::DirEntryResult::End ->
+                HostDirSummary {
+                    status: HOST_OK,
+                    os_error: |sys_fs|::ErrorKind::Other,
+                    entry_count: entry_count,
+                    file_count: file_count,
+                    directory_count: directory_count
+                },
+            |sys_fs|::DirEntryResult::Ok { entry } -> {
+                let next_files: u64 = match entry.is_file {
+                    true -> file_count +% 1u64,
+                    false -> file_count
+                };
+                let next_dirs: u64 = match entry.is_dir {
+                    true -> directory_count +% 1u64,
+                    false -> directory_count
+                };
+                blocks? drain_entries(cursor, entry_count +% 1u64, next_files, next_dirs)
+            },
+            |sys_fs|::DirEntryResult::Error { kind } ->
+                HostDirSummary {
+                    status: HOST_ERR_OS_IO,
+                    os_error: kind,
+                    entry_count: entry_count,
+                    file_count: file_count,
+                    directory_count: directory_count
+                }
+        }
+    }
+}
+
+// Atomically publish exact bytes into `root/<file_name>`:
+// 1. Validate single-component `file_name` and format `.<file_name>.<pid>.tmp`
+//    via `file_publication::format_staged_publication_name`.
+// 2. Create the staged temp file exclusively (`create_new`, `follow_symlinks = false`).
+// 3. Write all payload bytes, flush via `sync_file`, and close the handle.
+// 4. Atomically rename the staged file into `<file_name>`, removing the staged
+//    temp file on any write, sync, or rename error.
+public machine publish_exact_bytes_atomic(
+    root: @CapabilityRoot,
+    file_name: @[u8],
+    process_id: u64,
+    payload: @[u8]
+) -> HostUnitOutcome
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+{
+    mutable staged_name_buffer: [u8; 256];
+    let formatted: |rec|::FormatNameResult = |pub_mod|::format_staged_publication_name(file_name, process_id, @mutable staged_name_buffer[..]);
+    match formatted.status != |pub_mod|::PUB_OK || formatted.len == 0u64 || formatted.len > 256u64 {
+        true -> HostUnitOutcome {
+                status: HOST_ERR_INVALID_PATH,
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false -> {
+            let staged_name: @[u8] = @staged_name_buffer[0u64..formatted.len];
+            mutable create_options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+            create_options.write = true;
+            create_options.create_new = true;
+            create_options.follow_symlinks = false;
+            let opened: HostOpenOutcome = blocks? open_file_with(root, staged_name, @create_options);
+            match opened.status != HOST_OK {
+                true -> HostUnitOutcome { status: opened.status, os_error: opened.os_error },
+                false -> {
+                    let wrote: HostUnitOutcome = blocks? write_all_to_file(opened.file, payload);
+                    match wrote.status != HOST_OK {
+                        true -> {
+                            let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                            let _removed: HostUnitOutcome = blocks? remove_file(root, staged_name);
+                            wrote
+                        },
+                        false -> {
+                            let synced: HostUnitOutcome = blocks? sync_file(opened.file);
+                            let closed: HostUnitOutcome = blocks? close_file(opened.file);
+                            match synced.status != HOST_OK {
+                                true -> {
+                                    let _removed: HostUnitOutcome = blocks? remove_file(root, staged_name);
+                                    synced
+                                },
+                                false ->
+                                    match closed.status != HOST_OK {
+                                        true -> {
+                                            let _removed: HostUnitOutcome = blocks? remove_file(root, staged_name);
+                                            closed
+                                        },
+                                        false -> {
+                                            let renamed: HostUnitOutcome = blocks? rename_entry(root, staged_name, file_name);
+                                            match renamed.status != HOST_OK {
+                                                true -> {
+                                                    let _removed: HostUnitOutcome = blocks? remove_file(root, staged_name);
+                                                    renamed
+                                                },
+                                                false -> renamed
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
