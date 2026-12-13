@@ -431,8 +431,7 @@ machine compare_params_step(
             mutable next_failures: u64 = failure_count;
             mutable cap_err: bool = false;
             match req_p.mode_tag == act_p.mode_tag {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     match next_failures < failures_out.length {
                         false -> {
@@ -596,8 +595,7 @@ public machine check_bound_callable_shape(
                                                             mutable bitset_ret: TypeVisitBitset = res_act.bitset;
                                                             mutable ret_ok: bool = true;
                                                             match required_spec.has_return_type {
-                                                                false -> {
-                                                                },
+                                                                false -> {},
                                                                 true -> {
                                                                     let rr: MarkTypeResult = mark_type_visited(bitset_ret, required_spec.return_type_id);
                                                                     ret_ok = rr.ok;
@@ -605,8 +603,7 @@ public machine check_bound_callable_shape(
                                                                 }
                                                             };
                                                             match ret_ok && actual_spec.has_return_type {
-                                                                false -> {
-                                                                },
+                                                                false -> {},
                                                                 true -> {
                                                                     let ra: MarkTypeResult = mark_type_visited(bitset_ret, actual_spec.return_type_id);
                                                                     ret_ok = ra.ok;
@@ -624,8 +621,7 @@ public machine check_bound_callable_shape(
                                                                     mutable fail_count: u64 = 0u64;
                                                                     mutable cap_err: bool = false;
                                                                     match required_spec.generic_arity == actual_spec.generic_arity {
-                                                                        true -> {
-                                                                        },
+                                                                        true -> {},
                                                                         false -> {
                                                                             match fail_count < failures_out.length {
                                                                                 false -> {
@@ -681,8 +677,7 @@ public machine check_bound_callable_shape(
                                                                                     );
                                                                                     fail_count = cmp_res.failure_count;
                                                                                     match cmp_res.defect_code == DEFECT_OK {
-                                                                                        true -> {
-                                                                                        },
+                                                                                        true -> {},
                                                                                         false -> {
                                                                                             cap_err = true;
                                                                                         }
@@ -890,42 +885,164 @@ machine schema_bsearch_step(
     }
 }
 
-machine binding_bsearch_step(
-    bindings: @[RecordBindingLocation],
-    lo: u64,
-    span: u64,
+public const RECORD_BINDING_INLINE_LIMIT: u64 = 16u64;
+public const RECORD_BINDING_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data RecordBindingTable [copy] {
+    binding_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_record_binding_table(
+) -> RecordBindingTable {
+    RecordBindingTable { binding_count: 0u64, using_open_slots: false }
+}
+
+machine record_binding_key_hash(
     parameter: SymbolKey
-) -> BinarySearchResult
-    requires lo <= bindings.length
-    requires span <= bindings.length - lo
-    terminates by span
+) -> u64 {
+    let step_one: u64 = parameter.arena_index ^ ((parameter.generation & 4294967295u64) << 17u64) ^ (parameter.generation >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_binding_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
 {
-    match span > 0u64 {
-        false -> BinarySearchResult { found: false, position: lo },
-        true -> {
-            let half: u64 = span / 2u64;
-            match half < span {
-                false -> BinarySearchResult { found: false, position: lo },
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = RECORD_BINDING_EMPTY_SLOT;
+            clear_binding_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_binding_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    binding_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == RECORD_BINDING_EMPTY_SLOT {
                 true -> {
-                    let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match rem >= 1u64 {
-                        false -> BinarySearchResult { found: false, position: lo },
-                        true -> {
-                            match half <= bindings.length - lo {
-                                false -> BinarySearchResult { found: false, position: lo },
-                                true -> {
-                                    let cmp: u64 = compare_symbol_key(bindings[mid].parameter, parameter);
-                                    match cmp {
-                                        1u64 -> BinarySearchResult { found: true, position: mid },
-                                        0u64 -> binding_bsearch_step(bindings, mid + 1u64, rem - 1u64, parameter),
-                                        _ -> binding_bsearch_step(bindings, lo, half, parameter)
-                                    }
+                    slots[slot_index] = binding_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_binding_slot_step(probe_step + 1u64, next_slot, slot_count, binding_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_binding_slots_step(
+    binding_index: u64,
+    binding_limit: u64,
+    slot_count: u64,
+    record_bindings: @[RecordBindingLocation],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires binding_limit <= record_bindings.length
+    requires binding_index <= binding_limit
+    terminates by binding_limit - binding_index
+{
+    transition binding_index == binding_limit {
+        true -> binding_limit,
+        false -> {
+            let start_slot: u64 = record_binding_key_hash(record_bindings[binding_index].parameter) % slot_count;
+            _ = place_binding_slot_step(0u64, start_slot, slot_count, binding_index, slots);
+            rebuild_binding_slots_step(binding_index + 1u64, binding_limit, slot_count, record_bindings, slots)
+        }
+    }
+}
+
+machine find_binding_inline_step(
+    binding_index: u64,
+    binding_limit: u64,
+    record_bindings: @[RecordBindingLocation],
+    parameter: SymbolKey
+) -> u64
+    requires binding_limit <= record_bindings.length
+    requires binding_index <= binding_limit
+    terminates by binding_limit - binding_index
+{
+    transition binding_index == binding_limit {
+        true -> RECORD_BINDING_EMPTY_SLOT,
+        false ->
+            match symbol_keys_equal(record_bindings[binding_index].parameter, parameter) {
+                true -> binding_index,
+                false -> find_binding_inline_step(binding_index + 1u64, binding_limit, record_bindings, parameter)
+            }
+    }
+}
+
+machine find_binding_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    binding_limit: u64,
+    record_bindings: @[RecordBindingLocation],
+    slots: @[u64],
+    parameter: SymbolKey
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires binding_limit <= record_bindings.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> RECORD_BINDING_EMPTY_SLOT,
+        false -> {
+            let stored_index: u64 = slots[slot_index];
+            match stored_index == RECORD_BINDING_EMPTY_SLOT {
+                true -> RECORD_BINDING_EMPTY_SLOT,
+                false ->
+                    match stored_index < binding_limit && stored_index < record_bindings.length {
+                        true ->
+                            match symbol_keys_equal(record_bindings[stored_index].parameter, parameter) {
+                                true -> stored_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_binding_open_step(probe_step + 1u64, next_slot, slot_count, binding_limit, record_bindings, slots, parameter)
                                 }
-                            }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_binding_open_step(probe_step + 1u64, next_slot, slot_count, binding_limit, record_bindings, slots, parameter)
                         }
                     }
-                }
             }
         }
     }
@@ -934,51 +1051,39 @@ machine binding_bsearch_step(
 public machine record_binding_position(
     schemas: @[SchemaHeaderRow],
     schema_count: u64,
+    table: RecordBindingTable,
     record_bindings: @[RecordBindingLocation],
-    binding_count: u64,
+    slots: @[u64],
     parameter: SymbolKey
 ) -> RecordBindingLookup
     requires schema_count <= schemas.length
-    requires binding_count <= record_bindings.length
+    requires slots.length > 0u64
 {
-    let bind_res: BinarySearchResult = binding_bsearch_step(record_bindings, 0u64, binding_count, parameter);
-    match bind_res.found {
+    let binding_limit: u64 = match table.binding_count <= record_bindings.length {
+        true -> table.binding_count,
+        false -> record_bindings.length
+    };
+    let slot_count: u64 = slots.length;
+    let found_index: u64 = match table.using_open_slots {
+        false -> find_binding_inline_step(0u64, binding_limit, record_bindings, parameter),
+        true -> {
+            let start_slot: u64 = record_binding_key_hash(parameter) % slot_count;
+            find_binding_open_step(0u64, start_slot, slot_count, binding_limit, record_bindings, slots, parameter)
+        }
+    };
+    match found_index < binding_limit && found_index < record_bindings.length {
         false -> RecordBindingLookup { found: false, schema_position: 0u64, binding_ordinal: 0u64 },
         true -> {
-            match bind_res.position < binding_count {
+            let loc: RecordBindingLocation = record_bindings[found_index];
+            let schema_res: BinarySearchResult = schema_bsearch_step(schemas, 0u64, schema_count, loc.schema);
+            match schema_res.found {
                 false -> RecordBindingLookup { found: false, schema_position: 0u64, binding_ordinal: 0u64 },
-                true -> {
-                    let loc: RecordBindingLocation = record_bindings[bind_res.position];
-                    let schema_res: BinarySearchResult = schema_bsearch_step(schemas, 0u64, schema_count, loc.schema);
-                    match schema_res.found {
-                        false -> RecordBindingLookup { found: false, schema_position: 0u64, binding_ordinal: 0u64 },
-                        true -> RecordBindingLookup {
-                                found: true,
-                                schema_position: schema_res.position,
-                                binding_ordinal: loc.binding_ordinal
-                            }
+                true -> RecordBindingLookup {
+                        found: true,
+                        schema_position: schema_res.position,
+                        binding_ordinal: loc.binding_ordinal
                     }
-                }
             }
-        }
-    }
-}
-
-machine shift_bindings_right_step(
-    record_bindings: @mutable [RecordBindingLocation],
-    cursor: u64,
-    insert_pos: u64
-)
-    requires insert_pos <= cursor
-    requires cursor < record_bindings.length
-    terminates by cursor - insert_pos
-{
-    match cursor > insert_pos {
-        false -> {
-        },
-        true -> {
-            record_bindings[cursor] = record_bindings[cursor - 1u64];
-            shift_bindings_right_step(record_bindings, cursor - 1u64, insert_pos)
         }
     }
 }
@@ -986,77 +1091,94 @@ machine shift_bindings_right_step(
 public machine insert_record_binding(
     schemas: @mutable [SchemaHeaderRow],
     schema_count: u64,
+    table: @mutable RecordBindingTable,
     record_bindings: @mutable [RecordBindingLocation],
-    binding_count: u64,
+    slots: @mutable [u64],
     declaration: SymbolKey,
     parameter: SymbolKey
 ) -> InsertBindingResult
     requires schema_count <= schemas.length
-    requires binding_count <= record_bindings.length
+    requires slots.length > 0u64
 {
-    let schema_res: BinarySearchResult = schema_bsearch_step(schemas, 0u64, schema_count, declaration);
-    match schema_res.found {
+    let binding_limit: u64 = match table.binding_count <= record_bindings.length {
+        true -> table.binding_count,
+        false -> record_bindings.length
+    };
+    let slot_count: u64 = slots.length;
+    let schema_res: BinarySearchResult = schema_bsearch_step(@schemas[..], 0u64, schema_count, declaration);
+    match schema_res.found && schema_res.position < schema_count {
         false -> InsertBindingResult {
                 status: BINDING_STATUS_MISSING_SCHEMA,
-                new_binding_count: binding_count,
+                new_binding_count: binding_limit,
                 assigned_ordinal: 0u64
             },
         true -> {
-            match schema_res.position < schema_count {
-                false -> InsertBindingResult {
-                        status: BINDING_STATUS_MISSING_SCHEMA,
-                        new_binding_count: binding_count,
+            let existing_index: u64 = match table.using_open_slots {
+                false -> find_binding_inline_step(0u64, binding_limit, @record_bindings[..], parameter),
+                true -> {
+                    let start_slot: u64 = record_binding_key_hash(parameter) % slot_count;
+                    find_binding_open_step(0u64, start_slot, slot_count, binding_limit, @record_bindings[..], @slots[..], parameter)
+                }
+            };
+            match existing_index < binding_limit {
+                true -> InsertBindingResult {
+                        status: BINDING_STATUS_DUPLICATE_PARAMETER,
+                        new_binding_count: binding_limit,
                         assigned_ordinal: 0u64
                     },
-                true -> {
-                    let bind_res: BinarySearchResult = binding_bsearch_step(record_bindings, 0u64, binding_count, parameter);
-                    match bind_res.found {
-                        true -> InsertBindingResult {
-                                status: BINDING_STATUS_DUPLICATE_PARAMETER,
-                                new_binding_count: binding_count,
+                false ->
+                    match binding_limit < record_bindings.length {
+                        false -> InsertBindingResult {
+                                status: BINDING_STATUS_CAPACITY_EXCEEDED,
+                                new_binding_count: binding_limit,
                                 assigned_ordinal: 0u64
                             },
-                        false -> {
-                            match binding_count < record_bindings.length && bind_res.position <= binding_count {
+                        true -> {
+                            let current_schema: SchemaHeaderRow = schemas[schema_res.position];
+                            let assigned_ordinal: u64 = current_schema.binding_count;
+                            match assigned_ordinal < MAX_U64_COUNT {
                                 false ->
                                     InsertBindingResult {
                                         status: BINDING_STATUS_CAPACITY_EXCEEDED,
-                                        new_binding_count: binding_count,
+                                        new_binding_count: binding_limit,
                                         assigned_ordinal: 0u64
                                     },
                                 true -> {
-                                    let current_schema: SchemaHeaderRow = schemas[schema_res.position];
-                                    let assigned_ordinal: u64 = current_schema.binding_count;
-                                    match assigned_ordinal < MAX_U64_COUNT {
+                                    schemas[schema_res.position] = SchemaHeaderRow {
+                                        declaration: current_schema.declaration,
+                                        binding_count: assigned_ordinal + 1u64
+                                    };
+                                    record_bindings[binding_limit] = RecordBindingLocation {
+                                        parameter: parameter,
+                                        schema: declaration,
+                                        binding_ordinal: assigned_ordinal
+                                    };
+                                    let next_count: u64 = binding_limit + 1u64;
+                                    table.binding_count = next_count;
+                                    match table.using_open_slots {
                                         false ->
-                                            InsertBindingResult {
-                                                status: BINDING_STATUS_CAPACITY_EXCEEDED,
-                                                new_binding_count: binding_count,
-                                                assigned_ordinal: 0u64
+                                            match next_count > RECORD_BINDING_INLINE_LIMIT {
+                                                true -> {
+                                                    _ = clear_binding_slots_step(0u64, slot_count, slots);
+                                                    _ = rebuild_binding_slots_step(0u64, next_count, slot_count, @record_bindings[..], slots);
+                                                    table.using_open_slots = true;
+                                                },
+                                                false -> {}
                                             },
                                         true -> {
-                                            schemas[schema_res.position] = SchemaHeaderRow {
-                                                declaration: current_schema.declaration,
-                                                binding_count: assigned_ordinal + 1u64
-                                            };
-                                            shift_bindings_right_step(record_bindings, binding_count, bind_res.position);
-                                            record_bindings[bind_res.position] = RecordBindingLocation {
-                                                parameter: parameter,
-                                                schema: declaration,
-                                                binding_ordinal: assigned_ordinal
-                                            };
-                                            InsertBindingResult {
-                                                status: BINDING_STATUS_OK,
-                                                new_binding_count: binding_count + 1u64,
-                                                assigned_ordinal: assigned_ordinal
-                                            }
+                                            let start_slot: u64 = record_binding_key_hash(parameter) % slot_count;
+                                            _ = place_binding_slot_step(0u64, start_slot, slot_count, binding_limit, slots);
                                         }
+                                    };
+                                    InsertBindingResult {
+                                        status: BINDING_STATUS_OK,
+                                        new_binding_count: next_count,
+                                        assigned_ordinal: assigned_ordinal
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -1148,8 +1270,7 @@ machine insertion_sort_u64_step(
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let key: u64 = values[idx];
             insertion_shift_u64_step(values, idx, key);
@@ -1208,8 +1329,7 @@ public machine publish_static_invocations(
                         true -> PublishInvocationsResult { ok: true, count: count },
                         false -> {
                             match is_sorted_u64_step(out_invocations, count, 1u64) {
-                                true -> {
-                                },
+                                true -> {},
                                 false -> {
                                     insertion_sort_u64_step(out_invocations, count, 1u64);
                                 }
