@@ -580,3 +580,132 @@ public machine test_site_effects_position_bucket_csr_and_hash()
     let h2: u64 = |lt|::cleanup_site_slot_hash(5u64, 2u32);
     fail_if(h1 == h2);
 }
+
+machine insert_arrival_lineages_loop(
+    table: @mutable |lt|::SeenLineageTable,
+    overflow_slots: @mutable [|lt|::ArrivalLineageSlot],
+    segment_count: u64,
+    remaining: u64
+)
+    requires overflow_slots.length > 0u64 && segment_count <= 10u64 && remaining <= 64u64
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey {
+                root_place: remaining,
+                segment_count: segment_count,
+                segment_digest: segment_count * 100u64 + remaining
+            };
+            fail_if(!|lt|::seen_lineage_table_insert(table, overflow_slots, key));
+            fail_if(|lt|::seen_lineage_table_insert(table, overflow_slots, key));
+            insert_arrival_lineages_loop(table, overflow_slots, segment_count, remaining - 1u64)
+        }
+    }
+}
+
+public machine test_arrivals_seen_lineage_inline_and_spill()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    mutable seen: |lt|::SeenLineageTable = |lt|::seen_lineage_table_new();
+    let empty_slot: |lt|::ArrivalLineageSlot = |lt|::ArrivalLineageSlot {
+        occupied: false,
+        key_hash: 0u64,
+        key: |lt|::ArrivalLineageKey { root_place: 0u64, segment_count: 0u64, segment_digest: 0u64 }
+    };
+    mutable overflow_slots: [|lt|::ArrivalLineageSlot; 64] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+
+    // First 16 root-only lineages stay inline.
+    insert_arrival_lineages_loop(@mutable seen, @mutable overflow_slots[..], 0u64, 16u64);
+    fail_if(seen.spilled || seen.inline_count != 16u64 || seen.occupied_count != 16u64);
+
+    // 17th lineage triggers open-addressed spill while preserving earlier inline entries.
+    let spill_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey {
+        root_place: 17u64,
+        segment_count: 0u64,
+        segment_digest: 17u64
+    };
+    fail_if(!|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key));
+    fail_if(!seen.spilled || seen.occupied_count != 17u64);
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key));
+
+    let earlier_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey { root_place: 5u64, segment_count: 0u64, segment_digest: 5u64 };
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], earlier_key));
+
+    // Same root_place with non-empty segments is distinct.
+    let segmented_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey {
+        root_place: 5u64,
+        segment_count: 1u64,
+        segment_digest: 105u64
+    };
+    fail_if(!|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], segmented_key));
+    fail_if(seen.occupied_count != 18u64);
+}

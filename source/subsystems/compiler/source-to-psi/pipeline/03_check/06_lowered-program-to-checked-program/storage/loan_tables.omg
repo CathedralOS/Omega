@@ -1653,3 +1653,256 @@ public machine cleanup_site_slot_hash(
     let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
     mixed_b ^ (mixed_b >> 16u64)
 }
+
+/*
+    1:1 mirror of `structure/arrivals.rs::SeenLineageSet`:
+    16-entry inline fast path that spills into a power-of-two open-addressed
+    slot table keyed by `(root_place, segment_count, segment_digest)`.
+*/
+public const INLINE_SEEN_LINEAGE_LIMIT: u64 = 16u64;
+
+public data ArrivalLineageKey [copy] {
+    root_place: u64;
+    segment_count: u64;
+    segment_digest: u64;
+}
+
+public data ArrivalLineageSlot [copy] {
+    occupied: bool;
+    key_hash: u64;
+    key: ArrivalLineageKey;
+}
+
+public data SeenLineageTable [copy] {
+    inline_hashes: [u64; 16];
+    inline_keys: [ArrivalLineageKey; 16];
+    inline_count: u64;
+    spilled: bool;
+    occupied_count: u64;
+}
+
+public machine arrival_lineage_key_equal(
+    left: ArrivalLineageKey,
+    right: ArrivalLineageKey
+) -> bool {
+    left.root_place == right.root_place && left.segment_count == right.segment_count && left.segment_digest == right.segment_digest
+}
+
+machine mix_arrival_lineage_u64(
+    hash: u64,
+    value: u64
+) -> u64 {
+    let low: u64 = value & 4294967295u64;
+    let high: u64 = value >> 32u64;
+    let hash_low: u64 = hash & 144115188075855871u64;
+    let mixed: u64 = (hash_low << 7u64) ^ (hash >> 11u64) ^ (low << 13u64) ^ (high << 23u64) ^ low ^ high;
+    mixed ^ (mixed >> 31u64)
+}
+
+public machine arrival_lineage_hash(
+    key: ArrivalLineageKey
+) -> u64 {
+    let step_0: u64 = mix_arrival_lineage_u64(key.root_place, key.segment_count);
+    let step_1: u64 = mix_arrival_lineage_u64(step_0, key.segment_digest);
+    step_1 ^ (step_1 >> 33u64) ^ (step_1 >> 16u64)
+}
+
+public machine seen_lineage_table_new(
+) -> SeenLineageTable {
+    let empty_key: ArrivalLineageKey = ArrivalLineageKey { root_place: 0u64, segment_count: 0u64, segment_digest: 0u64 };
+    SeenLineageTable {
+        inline_hashes: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        inline_keys: [
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key
+        ],
+        inline_count: 0u64,
+        spilled: false,
+        occupied_count: 0u64
+    }
+}
+
+machine find_inline_lineage_loop(
+    hashes: @[u64],
+    keys: @[ArrivalLineageKey],
+    count: u64,
+    key_hash: u64,
+    key: ArrivalLineageKey,
+    entry_index: u64
+) -> bool
+    requires count <= hashes.length && count <= keys.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> false,
+        true ->
+            match hashes[entry_index] == key_hash && arrival_lineage_key_equal(keys[entry_index], key) {
+                true -> true,
+                false -> find_inline_lineage_loop(hashes, keys, count, key_hash, key, entry_index + 1u64)
+            }
+    }
+}
+
+machine insert_open_lineage_slot_loop(
+    slots: @mutable [ArrivalLineageSlot],
+    key_hash: u64,
+    key: ArrivalLineageKey,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false -> {
+            let current: ArrivalLineageSlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = ArrivalLineageSlot { occupied: true, key_hash: key_hash, key: key };
+                    true
+                },
+                true ->
+                    match current.key_hash == key_hash && arrival_lineage_key_equal(current.key, key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            insert_open_lineage_slot_loop(slots, key_hash, key, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_open_lineage_slot(
+    slots: @mutable [ArrivalLineageSlot],
+    key_hash: u64,
+    key: ArrivalLineageKey
+) -> bool
+    requires slots.length > 0u64
+{
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = key_hash % slot_count;
+    insert_open_lineage_slot_loop(slots, key_hash, key, start_slot, slot_count)
+}
+
+machine spill_inline_lineages_loop(
+    hashes: @[u64],
+    keys: @[ArrivalLineageKey],
+    count: u64,
+    slots: @mutable [ArrivalLineageSlot],
+    entry_index: u64
+)
+    requires slots.length > 0u64 && count <= hashes.length && count <= keys.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
+        true -> {
+            let ignored: bool = insert_open_lineage_slot(slots, hashes[entry_index], keys[entry_index]);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_lineages_loop(hashes, keys, count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine seen_lineage_table_insert(
+    table: @mutable SeenLineageTable,
+    overflow_slots: @mutable [ArrivalLineageSlot],
+    key: ArrivalLineageKey
+) -> bool
+    requires overflow_slots.length > 0u64
+{
+    let key_hash: u64 = arrival_lineage_hash(key);
+    match table.spilled {
+        false -> {
+            let current_inline: u64 = match table.inline_count <= INLINE_SEEN_LINEAGE_LIMIT {
+                true -> table.inline_count,
+                false -> INLINE_SEEN_LINEAGE_LIMIT
+            };
+            match find_inline_lineage_loop(@table.inline_hashes[..], @table.inline_keys[..], current_inline, key_hash, key, 0u64) {
+                true -> false,
+                false ->
+                    match current_inline < INLINE_SEEN_LINEAGE_LIMIT {
+                        true -> {
+                            table.inline_hashes[current_inline] = key_hash;
+                            table.inline_keys[current_inline] = key;
+                            table.inline_count = current_inline + 1u64;
+                            table.occupied_count = table.inline_count;
+                            true
+                        },
+                        false -> {
+                            spill_inline_lineages_loop(@table.inline_hashes[..], @table.inline_keys[..], current_inline, overflow_slots, 0u64);
+                            table.spilled = true;
+                            let inserted: bool = insert_open_lineage_slot(overflow_slots, key_hash, key);
+                            match inserted {
+                                true -> {
+                                    match table.occupied_count < 18446744073709551615u64 {
+                                        true -> {
+                                            table.occupied_count = table.occupied_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            inserted
+                        }
+                    }
+            }
+        },
+        true -> {
+            let inserted: bool = insert_open_lineage_slot(overflow_slots, key_hash, key);
+            match inserted {
+                true -> {
+                    match table.occupied_count < 18446744073709551615u64 {
+                        true -> {
+                            table.occupied_count = table.occupied_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            inserted
+        }
+    }
+}
