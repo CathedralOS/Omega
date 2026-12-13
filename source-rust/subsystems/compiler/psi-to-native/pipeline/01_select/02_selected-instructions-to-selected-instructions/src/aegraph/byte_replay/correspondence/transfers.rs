@@ -33,6 +33,245 @@ fn price(row: &Row<'_>, copy: u32) -> Check<u32> {
     Ok(price)
 }
 
+// Use distinct low registers. x86 XOR and IMUL follow a three-byte
+// copy. A positive low mask uses MOV ECX,EAX then AND ECX,imm8/32.
+// Two separated, different nonzero halfwords ruled out as a repeated
+// bit pattern need MOVZ/MOVK on ARM.
+fn mixed_price(instructions: &[Row<'_>], copy: u32) -> Check<u32> {
+    let mut total = 0;
+    for row in instructions {
+        let cost = match (row.kind, row.reads.as_slice()) {
+            ("CopyI64", [_]) => copy,
+            ("BitwiseXorI64", [_, _]) => {
+                if copy == 3 {
+                    6
+                } else {
+                    4
+                }
+            }
+            ("WrappingMultiplyI64", [_, _]) => {
+                if copy == 3 {
+                    7
+                } else {
+                    4
+                }
+            }
+            (kind, [_]) => {
+                let width = kind
+                    .strip_prefix("BitwiseAndI64Mask{width:")
+                    .and_then(|text| text.strip_suffix('}'))
+                    .and_then(|text| text.parse::<u8>().ok())
+                    .ok_or(Invalid("unproved transfer mask"))?;
+                match (copy, width) {
+                    (3, 1..=7) => 5,
+                    (3, 8..=31) => 8,
+                    (4, 1..=63) => 4,
+                    _ => return Err(Invalid("unencodable transfer mask")),
+                }
+            }
+            (kind, []) => {
+                let bits = kind
+                    .strip_prefix("MaterializeI64{value:Unsigned(")
+                    .and_then(|text| text.strip_suffix(")}"))
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .ok_or(Invalid("unproved transfer literal"))?;
+                if copy == 3 {
+                    if bits <= u64::from(u32::MAX) {
+                        5
+                    } else if bits < i64::from(i32::MIN) as u64 {
+                        10
+                    } else {
+                        return Err(Invalid("unproved signed move"));
+                    }
+                } else if bits <= u64::from(u16::MAX) {
+                    4
+                } else if bits >> 48 == 0
+                    && bits >> 32 != 0
+                    && (bits >> 16) & 0xffff == 0
+                    && bits & 0xffff != 0
+                    && (bits & 0xffff) != (bits >> 32)
+                    && bits & 0xffff != 0xffff
+                    && bits >> 32 != 0xffff
+                {
+                    8
+                } else {
+                    return Err(Invalid("unproved wide move"));
+                }
+            }
+            _ => return Err(Invalid("unknown mixed transfer operation")),
+        };
+        if row.bytes != Some(cost) {
+            return Err(Invalid("wrong mixed operation price"));
+        }
+        total += cost;
+    }
+    Ok(total)
+}
+
+// A zero copy group may be interleaved with unrelated computation.
+// Authorize only a closed group of demanded destinations. No retained
+// computation may consume its raw producers or any of its copies.
+// Ordinary symbolic replay still checks every surrounding instruction,
+// the graph, prices, output positions, liveness and all other inputs.
+fn isolated_zeros(
+    original: &[Row<'_>],
+    retained: &[Row<'_>],
+    premises: &Premises,
+    external: &str,
+    payload: &str,
+    copy: u32,
+) -> Check<Vec<u32>> {
+    let mut sources = Vec::new();
+    let mut zeros = Vec::new();
+    let mut outputs = Vec::new();
+    let mut members = Vec::new();
+    for (position, row) in original.iter().enumerate() {
+        let mut zero_copy = false;
+        for &register in &row.reads {
+            if original.iter().any(|other| other.destination == register) {
+                if zeros.contains(&register) {
+                    if row.kind != "CopyI64" {
+                        return Err(Invalid("computed use of group result"));
+                    }
+                    zero_copy = true;
+                }
+            } else if premises
+                .literals
+                .iter()
+                .any(|&(input, bits, _)| input == register && bits == 0)
+            {
+                if !sources.contains(&register) {
+                    sources.push(register);
+                }
+                match row.kind {
+                    "CopyI64" => zero_copy = true,
+                    // Only allow the group to disappear from a computation
+                    // through an identity. Rechecking the word is mandatory.
+                    "BitwiseXorI64" => (),
+                    _ => return Err(Invalid("unproved use of external zero")),
+                }
+            }
+        }
+        if matches!(
+            row.kind,
+            "MaterializeI64{value:Unsigned(0)}" | "MaterializeI64{value:Signed(0)}"
+        ) {
+            zero_copy = true;
+        }
+        if zero_copy {
+            zeros.push(row.destination);
+        }
+        let reads = original
+            .iter()
+            .flat_map(|other| &other.reads)
+            .filter(|&&source| source == row.destination)
+            .count();
+        if row.uses > reads {
+            if zero_copy {
+                members.push(outputs.len());
+            }
+            outputs.push((row.destination, position));
+        }
+    }
+    if sources.len() < 2
+        || members.is_empty()
+        || sources.iter().any(|&source| {
+            !members
+                .iter()
+                .any(|&index| original[outputs[index].1].reads == [source])
+        })
+    {
+        return Err(Invalid("incomplete zero group"));
+    }
+    let (proposal, key) = payload
+        .split_once(' ')
+        .ok_or(Invalid("missing group graph"))?;
+    let graph = super::graph(key);
+    if outputs.len() != graph.roots.len() {
+        return Err(Invalid("group demand count"));
+    }
+    let primary = members[0];
+    let root = graph.roots[primary];
+    let class = graph
+        .classes
+        .get(root)
+        .ok_or(Invalid("missing group root"))?;
+    let inputs = graph.classes[..root]
+        .iter()
+        .flatten()
+        .filter(|choice| choice.name.starts_with("input~"))
+        .count();
+    let leaves = external
+        .split_terminator(',')
+        .skip(inputs)
+        .take(sources.len());
+    let selected = proposal
+        .split_once('/')
+        .and_then(|(plan, _)| plan.split(',').nth(root));
+    if leaves.ne(sources.iter().map(u32::to_string))
+        || selected != Some("1")
+        || class.len() != sources.len() + 1
+        || class[0].name != "Const(0)~1"
+        || class[0].bytes != Some(if copy == 3 { 5 } else { 4 })
+        || class[1..]
+            .iter()
+            .any(|choice| choice.name != "input~0" || choice.bytes != Some(0))
+        || class.iter().any(|choice| !choice.children.is_empty())
+        || graph
+            .classes
+            .iter()
+            .flatten()
+            .any(|choice| choice.children.contains(&root))
+        || graph
+            .roots
+            .iter()
+            .enumerate()
+            .any(|(index, &owner)| (owner == root) != members.contains(&index))
+    {
+        return Err(Invalid("changed zero group membership"));
+    }
+    let mut limits = sources
+        .iter()
+        .map(|&source| {
+            let last = original
+                .iter()
+                .rposition(|row| row.reads.contains(&source))
+                .unwrap();
+            (
+                outputs.partition_point(|&(_, position)| position < last),
+                source,
+            )
+        })
+        .collect::<Vec<_>>();
+    limits.sort_unstable();
+    let (limit, survivor) = limits.pop().unwrap();
+    if limits.last().is_some_and(|&(other, _)| other == limit) {
+        return Err(Invalid("ambiguous last zero"));
+    }
+    let destination = outputs[primary].0;
+    for row in retained {
+        if let Some(index) = outputs.iter().position(|item| item.0 == row.destination)
+            && members.contains(&index)
+        {
+            let source = if index == primary {
+                survivor
+            } else {
+                destination
+            };
+            if row.kind != "CopyI64" || row.reads != [source] {
+                return Err(Invalid("wrong zero copy"));
+            }
+        } else if row
+            .reads
+            .iter()
+            .any(|register| sources.contains(register) || zeros.contains(register))
+        {
+            return Err(Invalid("group feeds another computation"));
+        }
+    }
+    Ok(sources)
+}
+
 pub(crate) fn verify(
     witness: &str,
     width: usize,
@@ -70,6 +309,7 @@ pub(crate) fn verify(
     if retained.iter().any(|row| row.uses != 0) {
         return Err(Invalid("retained row claims original uses"));
     }
+    let mixed = original.iter().any(|row| row.kind == "BitwiseXorI64");
     // The first placed row carries the set of references for the whole
     // rewrite. Each later output must retain its own original list.
     let mut references = incoming
@@ -91,7 +331,9 @@ pub(crate) fn verify(
             let mut originals = incoming
                 .split_terminator(';')
                 .filter(|text| text.split('~').next() == id);
-            if originals.next().and_then(|row| row.split('~').next_back()) != Some(found)
+            let prior = originals.next().and_then(|row| row.split('~').next_back());
+            if (!mixed && prior.is_none())
+                || prior.unwrap_or("") != found
                 || originals.next().is_some()
             {
                 return Err(Invalid("changed output references"));
@@ -101,7 +343,12 @@ pub(crate) fn verify(
     for text in [incoming, emitted] {
         for instruction in text.split_terminator(';') {
             let fields = instruction.split('~').collect::<Vec<_>>();
-            let clobbers = if copy == 3 && fields[1] == "WrappingSubtractI64" {
+            let clobbers = if copy == 3
+                && (fields[1] == "WrappingSubtractI64"
+                    || (mixed
+                        && (matches!(fields[1], "BitwiseXorI64" | "WrappingMultiplyI64")
+                            || fields[1].starts_with("BitwiseAndI64Mask{"))))
+            {
                 "[RegisterUnitId(96)]"
             } else {
                 "[]"
@@ -110,6 +357,59 @@ pub(crate) fn verify(
                 return Err(Invalid("wrong transfer effects"));
             }
         }
+    }
+    if mixed {
+        let sources = isolated_zeros(&original, &retained, premises, external, payload, copy)?;
+        let initial = mixed_price(&original, copy)?;
+        let placed = mixed_price(&retained, copy)?;
+        if initial <= placed || bytes(before) != Some(initial) || bytes(after) != Some(placed) {
+            return Err(Invalid("wrong mixed transfer cost"));
+        }
+        let mut identities = Vec::new();
+        for (index, instruction) in retained.iter().enumerate() {
+            let id = emitted
+                .split_terminator(';')
+                .nth(index)
+                .unwrap()
+                .split('~')
+                .next();
+            let number = id
+                .and_then(|text| text.parse::<u32>().ok())
+                .ok_or(Invalid("invalid mixed instruction identity"))?;
+            if id != Some(number.to_string().as_str()) || identities.contains(&number) {
+                return Err(Invalid("ambiguous mixed instruction identity"));
+            }
+            identities.push(number);
+            let original_index = original
+                .iter()
+                .position(|item| item.destination == instruction.destination);
+            if let Some(position) = original_index {
+                if incoming
+                    .split_terminator(';')
+                    .nth(position)
+                    .unwrap()
+                    .split('~')
+                    .next()
+                    != id
+                {
+                    return Err(Invalid("wrong mixed output identity"));
+                }
+            } else if !retained[index + 1..]
+                .iter()
+                .any(|later| later.reads.contains(&instruction.destination))
+                || incoming
+                    .split_terminator(';')
+                    .any(|row| row.split('~').next() == id)
+            {
+                return Err(Invalid("reused scratch instruction"));
+            }
+        }
+        if super::verify_with_transfers(witness, width, observation, premises, false, &sources)?
+            != [0; 3]
+        {
+            return Err(Invalid("unproved exact transfer"));
+        }
+        return Ok(());
     }
     // A single select with two independently proved identical literals
     // has tied cutoffs. Require both leaves in operand order and the

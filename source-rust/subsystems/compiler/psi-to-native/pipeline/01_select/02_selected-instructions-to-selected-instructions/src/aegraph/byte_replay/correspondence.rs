@@ -284,6 +284,8 @@ pub(crate) struct Premises {
 // their bits. Never apply this rule to a replacement instruction.
 fn verify_kept_copies(
     original: &[Row<'_>],
+    demands: &[(u32, usize)],
+    constants: &str,
     external: &str,
     payload: &str,
     premises: &Premises,
@@ -291,10 +293,8 @@ fn verify_kept_copies(
 ) -> Check<()> {
     if original.len() < 2
         || original.iter().any(|row| {
-            row.kind != "CopyI64"
-                || row.reads.len() != 1
-                || row.uses == 0
-                || !inputs.iter().any(|item| item.0 == row.reads[0])
+            !(row.kind == "CopyI64" && row.reads.len() == 1
+                || row.kind.starts_with("MaterializeI64{value:") && row.reads.is_empty())
         })
     {
         return Ok(());
@@ -310,7 +310,7 @@ fn verify_kept_copies(
                 })
             })
     };
-    let (_, key) = payload
+    let (proposal, key) = payload
         .split_once(' ')
         .ok_or(Invalid("missing copy graph"))?;
     let parsed = graph(key);
@@ -323,36 +323,121 @@ fn verify_kept_copies(
     if !parsed.classes.iter().any(|choices| leaf_count(choices) > 1) {
         return Ok(());
     }
-    let mut groups: Vec<Vec<u32>> = Vec::new();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Origin {
+        Input(u32),
+        Literal(u64),
+    }
+    let origin = |source| literal(source).map_or(Origin::Input(source), Origin::Literal);
+    let mut state: Vec<_> = inputs
+        .iter()
+        .map(|&(source, _)| (source, origin(source)))
+        .collect();
+    let mut groups: Vec<(Origin, Vec<u32>)> = Vec::new();
     let mut roots = Vec::new();
-    for row in original {
-        let source = row.reads[0];
+    for (position, row) in original.iter().enumerate() {
+        let value = if let [source] = row.reads.as_slice() {
+            state
+                .iter()
+                .find(|item| item.0 == *source)
+                .ok_or(Invalid("forward copy read"))?
+                .1
+        } else {
+            let bits = row
+                .kind
+                .strip_prefix("MaterializeI64{value:Unsigned(")
+                .and_then(|value| value.strip_suffix(")}"))
+                .and_then(|value| value.parse::<u64>().ok())
+                .or_else(|| {
+                    row.kind
+                        .strip_prefix("MaterializeI64{value:Signed(")
+                        .and_then(|value| value.strip_suffix(")}"))
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .map(|value| value as u64)
+                })
+                .ok_or(Invalid("malformed copy literal"))?;
+            Origin::Literal(bits)
+        };
+        state.push((row.destination, value));
+        if !demands.iter().any(|&(_, output)| position == output) {
+            continue;
+        }
         let index = groups
             .iter()
-            .position(|members| {
-                members.contains(&source)
-                    || literal(source).is_some_and(|bits| literal(members[0]) == Some(bits))
-            })
+            .position(|item| item.0 == value)
             .unwrap_or(groups.len());
         if index == groups.len() {
-            groups.push(Vec::new());
-        }
-        if !groups[index].contains(&source) {
-            groups[index].push(source);
+            groups.push((value, Vec::new()));
         }
         roots.push(index);
+    }
+    // Direct materializations are known at insertion. A copy that
+    // proves the same value only at saturation joins the direct leaves
+    // later. Within each group preserve the original first-read order.
+    let direct: Vec<u32> = constants
+        .split_terminator(',')
+        .filter_map(|entry| entry.split_once('=')?.0.parse().ok())
+        .collect();
+    for &(source, _) in inputs.iter() {
+        let value = origin(source);
+        let Some((_, members)) = groups.iter_mut().find(|item| item.0 == value) else {
+            return Err(Invalid("undemanded copy input"));
+        };
+        members.push(source);
+    }
+    for (_, members) in &mut groups {
+        if members
+            .first()
+            .is_some_and(|source| direct.contains(source))
+        {
+            members.sort_by_key(|source| !direct.contains(source));
+        }
     }
     if parsed.roots != roots || parsed.classes.len() != groups.len() {
         return Err(Invalid("copy root identities"));
     }
-    let expected: Vec<_> = groups.iter().flatten().map(u32::to_string).collect();
+    let expected: Vec<_> = groups
+        .iter()
+        .flat_map(|item| &item.1)
+        .map(u32::to_string)
+        .collect();
     if external
         .split_terminator(',')
         .ne(expected.iter().map(String::as_str))
     {
         return Err(Invalid("copy source order"));
     }
-    for (members, choices) in groups.iter().zip(&parsed.classes) {
+    let picks = proposal
+        .split_once('/')
+        .ok_or(Invalid("missing copy picks"))?
+        .0
+        .split(',')
+        .collect::<Vec<_>>();
+    if picks.len() != groups.len() {
+        return Err(Invalid("wrong copy pick count"));
+    }
+    for (((origin, members), choices), pick) in groups.iter().zip(&parsed.classes).zip(picks) {
+        if members.len() > 1 {
+            let Origin::Literal(bits) = origin else {
+                return Err(Invalid("unknown copy literal"));
+            };
+            let price = match premises.flags {
+                Some("RegisterUnitId(96)") if *bits <= u64::from(u32::MAX) => 5,
+                Some("RegisterUnitId(97)") if *bits <= u64::from(u16::MAX) => 4,
+                _ => return Err(Invalid("unproved copy literal cost")),
+            };
+            if pick != "1"
+                || choices.first().is_none_or(|choice| {
+                    choice.name != format!("Const({})~1", *bits as i64)
+                        || choice.bytes != Some(price)
+                })
+                || choices[1..]
+                    .iter()
+                    .any(|choice| choice.name != "input~0" || choice.bytes != Some(0))
+            {
+                return Err(Invalid("wrong copy pick or literal"));
+            }
+        }
         if choices.iter().any(|choice| {
             !choice.children.is_empty()
                 || !(choice.name.starts_with("input~") || choice.name.starts_with("Const("))
@@ -376,6 +461,24 @@ pub(crate) fn verify(
     observation: &str,
     premises: &Premises,
     use_parameter_ranges: bool,
+) -> Check<[usize; 3]> {
+    verify_with_transfers(
+        witness,
+        width,
+        observation,
+        premises,
+        use_parameter_ranges,
+        &[],
+    )
+}
+
+fn verify_with_transfers(
+    witness: &str,
+    width: usize,
+    observation: &str,
+    premises: &Premises,
+    use_parameter_ranges: bool,
+    authorized_zeros: &[u32],
 ) -> Check<[usize; 3]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
@@ -456,15 +559,25 @@ pub(crate) fn verify(
         }
     }
     for &(source, bits, producer) in &known {
-        if known.iter().any(|&(other, value, origin)| {
-            other != source && value == bits && (producer.is_none() || origin != producer)
-        }) {
+        if !(bits == 0 && authorized_zeros.contains(&source))
+            && known.iter().any(|&(other, value, origin)| {
+                other != source && value == bits && (producer.is_none() || origin != producer)
+            })
+        {
             continue;
         }
         inputs.iter_mut().find(|item| item.0 == source).unwrap().1 = Value::literal(bits);
     }
     if *mode == "keep" && *emitted == "=" {
-        verify_kept_copies(&original, external, payload, premises, &mut inputs)?;
+        verify_kept_copies(
+            &original,
+            &demands,
+            constants,
+            external,
+            payload,
+            premises,
+            &mut inputs,
+        )?;
     }
     let mut incoming_facts = Vec::new();
     let reference = execute(

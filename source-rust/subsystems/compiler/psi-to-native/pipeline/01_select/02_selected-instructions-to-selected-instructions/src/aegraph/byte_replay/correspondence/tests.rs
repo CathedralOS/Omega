@@ -764,6 +764,103 @@ fn equal_select_keeps_both_leaves_and_copies_only_the_first() {
 }
 
 #[test]
+fn kept_copy_chains_follow_demands_and_the_order_of_proved_literals() {
+    let premises = super::Premises {
+        literals: vec![(1, 0, 1), (2, 0, 8), (3, 0, 3)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let witness = concat!(
+        "0![]!1=0,3=0,!",
+        "0~CopyI64~1.0.Use,4.0.Def,~2~3~[]~[]~[]~;",
+        "1~CopyI64~2.0.Use,5.0.Def,~1~3~[]~[]~[]~;",
+        "2~CopyI64~3.0.Use,6.0.Def,~1~3~[]~[]~[]~;",
+        "3~CopyI64~4.0.Use,7.0.Def,~1~3~[]~[]~[]~;",
+        "4~MaterializeI64{value:Unsigned(1)}~9.0.Def,~1~5~[]~[]~[]~;!1,3,2,!="
+    );
+    let graph =
+        "keep 17 17 1,0/,0,2,1 0,0,0,0,1 Const(0)~1@5;input~0@0;input~0@0;input~0@0|Const(1)~1@5";
+    let check = |text: &str, proposal: &str| super::verify(text, 5, proposal, &premises, false);
+    check(witness, graph).unwrap();
+    for changed in [
+        graph.replace("1,0/", "2,0/"),
+        graph.replace("Const(0)~1@5;input~0@0", "input~0@0;Const(0)~1@5"),
+        graph.replace("Const(0)~1@5", "Const(0)~1@4"),
+    ] {
+        assert!(check(witness, &changed).is_err());
+    }
+    assert!(
+        check(
+            &witness.replace("!1,3,2,!", "!1,2,3,!"),
+            &graph.replace("/,0,2,1", "/,0,1,2")
+        )
+        .is_err()
+    );
+    assert!(check(&witness.replace("Unsigned(1)", "Unsigned(0)"), graph).is_err());
+    assert!(check(&witness.replace("4.0.Def,~2", "4.0.Def,~1"), graph).is_err());
+    assert!(check(witness, &graph.replace("0,0,0,0,1 ", "0,0,0,1,0 ")).is_err());
+}
+
+#[test]
+fn a_closed_zero_group_can_eliminate_xor_but_never_change_its_other_input() {
+    let premises = super::Premises {
+        literals: vec![(1, 0, 1), (2, 0, 2)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let witness = concat!(
+        "0![]!1=0,1=0,2=0,!",
+        "0~BitwiseXorI64~0.0.Use,1.0.Use,3.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~1,;",
+        "1~MaterializeI64{value:Unsigned(0)}~4.0.Def,~1~5~[]~[]~[]~1,;",
+        "2~CopyI64~1.0.Use,5.0.Def,~1~3~[]~[]~[]~1,;",
+        "3~CopyI64~2.0.Use,6.0.Def,~1~3~[]~[]~[]~1,;!0,1,2,!",
+        "0~CopyI64~0.0.Use,3.0.Def,~0~3~[]~[]~[]~1,;",
+        "1~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~1,;",
+        "2~CopyI64~4.0.Use,5.0.Def,~0~3~[]~[]~[]~1,;",
+        "3~CopyI64~4.0.Use,6.0.Def,~0~3~[]~[]~[]~1,;"
+    );
+    let proposal = "rewrite 17 12 0,1/,0,2,3 0,1,1,1 input~0@0|Const(0)~1@5;input~0@0;input~0@0";
+    let check = |text: &str, graph: &str| super::transfers::verify(text, 4, graph, &premises);
+    check(witness, proposal).unwrap();
+    let expanded = witness.replace("3.0.Def,~1", "3.0.Def,~2").replace(
+        "!0,1,2,!",
+        "4~CopyI64~3.0.Use,7.0.Def,~0~3~[]~[]~[]~;!0,1,2,!",
+    );
+    for id in ["bogus", "00", "5"] {
+        let changed = format!("{expanded}{id}~CopyI64~3.0.Use,1000.0.Def,~0~3~[]~[]~[]~;");
+        assert!(
+            super::transfers::verify(
+                &changed,
+                5,
+                &proposal.replace("17 12 ", "20 15 "),
+                &premises
+            )
+            .is_err()
+        );
+    }
+    for changed in [
+        witness.replace("0~CopyI64~0.", "0~CopyI64~1."),
+        witness.replace("1~CopyI64~2.", "1~CopyI64~1."),
+        witness.replace("3~CopyI64~4.", "3~CopyI64~5."),
+        witness.replace("BitwiseXorI64", "BitwiseAndI64"),
+        witness.replace("[RegisterUnitId(96)]", "[]"),
+        witness.replace("!0,1,2,!", "!0,2,1,!"),
+        witness.replace("Unsigned(0)", "Unsigned(1)"),
+        witness.replace("1~CopyI64~2.", "3~CopyI64~2."),
+    ] {
+        assert!(check(&changed, proposal).is_err());
+    }
+    for altered in [
+        proposal.replace("Const(0)", "Const(1)"),
+        proposal.replace("0,1/,", "0,2/,"),
+        proposal.replace("2,3 ", "3,2 "),
+        proposal.replace(";input~0@0", ""),
+    ] {
+        assert!(check(witness, &altered).is_err());
+    }
+}
+
+#[test]
 fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
     let premises = super::Premises {
         literals: vec![(5, 0, 5), (6, 0, 6)],
