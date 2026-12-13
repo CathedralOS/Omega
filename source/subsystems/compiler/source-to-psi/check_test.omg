@@ -5739,6 +5739,33 @@ machine check_slice_field_frames(
     require_true(!compile_and_check_mono(after_join, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_slice_parameter_length_after_call(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let after_forward: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine f(x:@mutable [u32],n:u64) requires n > 0, n <= x.length { touch(x); take(x,n); }";
+    require_true(compile_and_check_mono(after_forward, tokens, program, mono, ir, state) && state.ok);
+    let after_index: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine f(x:@mutable [u32],i:u64) requires i < x.length { touch(x); x[i] = 10; }";
+    require_true(compile_and_check_mono(after_index, tokens, program, mono, ir, state) && state.ok);
+    let after_join: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine f(x:@mutable [u32],n:u64, yes:bool) requires n > 0, n <= x.length { match yes { true -> touch(x), _ -> {} }; take(x,n); }";
+    require_true(compile_and_check_mono(after_join, tokens, program, mono, ir, state) && state.ok);
+    let after_other: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine f(x:@mutable [u32], y:@mutable [u32],n:u64) requires n > 0, n <= x.length { touch(x); take(y,n); }";
+    require_true(!compile_and_check_mono(after_other, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let after_value: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine check(v:u32) requires v == 0 {} machine f(x:@mutable [u32]) requires x.length > 0 { match x[0] == 0 { true -> { touch(x); check(x[0]); }, _ -> {} }; }";
+    require_true(!compile_and_check_mono(after_value, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let after_strict: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine f(x:@mutable [u32],i:u64) requires x.length > 0, i <= x.length { touch(x); x[i] = 10; }";
+    require_true(!compile_and_check_mono(after_strict, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let after_unproved: @[u8] = "machine touch(x:@mutable [u32]) requires x.length > 0 { x[0] = 42; } machine take(x:@mutable [u32],n:u64) requires n <= x.length {} machine f(x:@mutable [u32],n:u64) requires x.length > 0, n > 0 { touch(x); take(x,n); }";
+    require_true(!compile_and_check_mono(after_unproved, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_slice_field_lengths(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
