@@ -43,8 +43,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -1288,4 +1287,132 @@ public machine test_dynamic_relocation_linkage_operands_and_got_init(
         bufs.table_buf[30u64],
         bufs.table_buf[31u64]
     ) == addrs.plt_address);
+}
+
+public machine test_unbounded_slice_dynamic_hashes(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // Build 48 distinct dynamic symbol names ("sym_00".."sym_47"), exceeding the old 32-symbol cap.
+    mutable pool: [u8; 384];
+    mutable spans: [|dt|::NameSpan; 48];
+    fill_names(@mutable pool[..], @mutable spans[..], 0u64);
+
+    mutable buckets: [u32; 48];
+    mutable chains: [u32; 49];
+    mutable tails: [u32; 48];
+    let shdr: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(@pool[..], @spans[..], @mutable buckets[..], @mutable chains[..], @mutable tails[..]);
+    require_ok(shdr.ok && shdr.bucket_count == 48u32 && shdr.chain_count == 49u32);
+    // Verify every single symbol 1..=48 is reachable by walking its SysV hash bucket + chain.
+    require_ok(verify_all_sysv(@pool[..], @spans[..], @buckets[..], @chains[..], 0u64));
+    // Encoded .hash size: (2 header + 48 buckets + 49 chains) * 4 = 396 bytes.
+    let w_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, shdr, @buckets[..], @chains[..]);
+    require_ok(w_sysv.ok && w_sysv.next_pos == 396u64);
+
+    // Build & encode .gnu.hash for all 48 symbols.
+    mutable gnu_chains: [u32; 48];
+    let ghdr: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
+    require_ok(ghdr.ok && ghdr.bucket_count == 1u32 && ghdr.symbol_offset == 1u32 && ghdr.bucket0 == 1u32 && ghdr.chain_count == 48u64 && ghdr.bloom0 != 0u64);
+    require_ok((gnu_chains[0u64] & 1u32) == 0u32 && (gnu_chains[46u64] & 1u32) == 0u32 && (gnu_chains[47u64] & 1u32) == 1u32);
+    // Encoded .gnu.hash size: 28B header + 48 * 4 = 220 bytes.
+    let w_gnu: |cb|::WriteResult = |dt|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, ghdr, @gnu_chains[..]);
+    require_ok(w_gnu.ok && w_gnu.next_pos == 220u64);
+
+    // Negative twin 1: SysV chains slice 1 slot too small (48 instead of 49) fails closed.
+    let bad_sysv: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(
+        @pool[..],
+        @spans[..],
+        @mutable buckets[..],
+        @mutable chains[0u64..48u64],
+        @mutable tails[..]
+    );
+    require_ok(!bad_sysv.ok);
+
+    // Negative twin 2: GNU chains slice 1 slot too small (47 instead of 48) fails closed.
+    let bad_gnu: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[0u64..47u64]);
+    require_ok(!bad_gnu.ok);
+
+    // Negative twin 3: output buffer 1 byte too short for SysV table (395 < 396) fails closed.
+    let short_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[0u64..395u64], 0u64, shdr, @buckets[..], @chains[..]);
+    require_ok(!short_sysv.ok);
+
+    machine fill_names(
+        pool: @mutable [u8],
+        spans: @mutable [|dt|::NameSpan],
+        i: u64
+    )
+        requires pool.length == 384u64 && spans.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                let off: u64 = i * 8u64;
+                pool[off] = 115u8; // 's'
+                pool[off + 1u64] = 121u8; // 'y'
+                pool[off + 2u64] = 109u8; // 'm'
+                pool[off + 3u64] = 95u8; // '_'
+                pool[off + 4u64] = (48u64 + (i / 10u64)) as u8;
+                pool[off + 5u64] = (48u64 + (i % 10u64)) as u8;
+                spans[i] = |dt|::NameSpan { start: off, len: 6u64 };
+                fill_names(pool, spans, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine walk_chain(
+        chains: @[u32],
+        cur: u32,
+        target: u32,
+        steps: u64
+    ) -> bool
+        requires chains.length == 49u64
+        terminates by steps
+    {
+        transition {
+            cur == target -> true,
+            cur == 0u32 || steps == 0u64 -> false,
+            _ -> {
+                let cidx: u64 = cur as u64;
+                match cidx < 49u64 {
+                    true -> walk_chain(chains, chains[cidx], target, steps - 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine verify_all_sysv(
+        pool: @[u8],
+        spans: @[|dt|::NameSpan],
+        buckets: @[u32],
+        chains: @[u32],
+        i: u64
+    ) -> bool
+        requires pool.length == 384u64 && spans.length == 48u64 && buckets.length == 48u64 && chains.length == 49u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> true,
+            true -> {
+                let sp: |dt|::NameSpan = spans[i];
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= 384u64 && ln <= 384u64 - st {
+                    false -> false,
+                    true -> {
+                        let h: u32 = |dt|::elf_hash(@pool[st..st + ln]);
+                        let bidx: u64 = (h as u64) % 48u64;
+                        let target: u32 = (i + 1u64) as u32;
+                        match walk_chain(chains, buckets[bidx], target, 49u64) {
+                            true -> verify_all_sysv(pool, spans, buckets, chains, i + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
