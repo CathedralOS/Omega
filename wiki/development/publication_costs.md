@@ -165,7 +165,7 @@ Psi files matched. Do not infer a kernel elapsed-time win from the profile.
 The byte check still validates declarations and edges but builds the type
 index only on a matching transfer. Its accumulated time fell from 18.98
 to 0.44 worker-seconds on the compiler. Run the isolated scaling probe
-with `mbx test -p terminal-semantics --lib byte_check -- --include-ignored --nocapture --test-threads=1`.
+with `mbx test -p terminal-semantics --lib byte_check -- --nocapture --test-threads=1`.
 At 4,096 types, 2,048 no-change calls previously initialized 7 GiB of
 logical slot payload on this host (eight 112-byte cells per declaration
 per call). The probe now constructs none of those indexes. This measures

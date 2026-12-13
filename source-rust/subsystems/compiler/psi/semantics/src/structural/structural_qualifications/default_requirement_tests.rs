@@ -153,7 +153,6 @@ fn byte_checks_validate_declarations_even_without_matching_changes() {
 }
 
 #[test]
-#[ignore = "manual scaling measurement for byte qualification checks"]
 fn byte_check_scaling_without_changes() {
     use crate::descriptors::descriptor_lifetimes::locations::SlotInventoryTemplate;
     use std::hint::black_box;
