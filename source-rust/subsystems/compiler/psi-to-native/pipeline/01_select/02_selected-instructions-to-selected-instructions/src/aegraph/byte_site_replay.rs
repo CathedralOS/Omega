@@ -1,6 +1,7 @@
 //! Reconstruct maximal spans from the admission roster before considering
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
+mod sealed;
 mod visits;
 
 type Audit<'line> = (&'line str, &'line str, Result<Evidence, String>);
@@ -54,6 +55,7 @@ impl std::fmt::Display for Evidence {
 #[derive(Default)]
 pub(super) struct Coverage {
     calls: Option<visits::Visits>,
+    sealed: sealed::Audit,
     pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
@@ -227,6 +229,9 @@ fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u
 }
 
 impl Coverage {
+    pub(super) fn require_sealed_invocations(&mut self) {
+        self.sealed.enable();
+    }
     pub(super) fn require_call_rosters(&mut self) {
         self.calls = Some(Default::default());
     }
@@ -309,6 +314,13 @@ impl Coverage {
     // Keep the cost problem even for a rejected expression. The aggregate
     // verifier must report and fail every such verdict after the census.
     pub(super) fn audit<'line>(&mut self, line: &'line str) -> Option<Audit<'line>> {
+        if ["DAGEXEC", "DAGSEALED", "DAGREACH", "DAGINVOKE"]
+            .iter()
+            .any(|tag| line.starts_with(tag))
+        {
+            self.sealed.record(line);
+            return None;
+        }
         if line.starts_with("DAGVISIT") {
             if let Some(calls) = &mut self.calls {
                 calls.record(line);
@@ -394,6 +406,10 @@ impl Coverage {
                 instructions: fields.next().unwrap().parse().unwrap(),
                 functions: fields.next().unwrap().parse().unwrap(),
             });
+            let plan = self.plans.last().unwrap();
+            if plan.owner == serial {
+                self.sealed.input(serial, plan.target);
+            }
             assert!(fields.next().is_none());
         } else if let Some(row) = line.strip_prefix("DAGARGS2 ") {
             let (owner, table) = row.split_once(' ').unwrap();
@@ -605,6 +621,7 @@ impl Coverage {
         );
         assert!(self.pending.is_empty(), "missing witnessed region");
         self.reconcile_plans();
+        std::mem::take(&mut self.sealed).finish();
         self.compare_operations();
         self.expected.sort_unstable();
         self.observed.sort_unstable();
