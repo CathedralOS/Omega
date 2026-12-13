@@ -2854,8 +2854,8 @@ machine publish_forward_call(
     mutable publication: |cli|::PsiPublication;
     |arena|::reset_providers(@mutable providers, |cli|::TGT_LINUX_X86_64);
     let owner: [u8; 32] = "0123456789abcdef0123456789abcdef";
-    let source: [u8; 77] = "machine main() { _ = identity(23u32); } machine identity(x: u32) -> u32 { x }";
-    |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
+    let source: [u8; 86] = "main.omg machine main() { _ = identity(23u32); } machine identity(x: u32) -> u32 { x }";
+    |fix|::require_true(scan(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Artifact { package_key: owner },
         @source[..],
         0,
@@ -2889,7 +2889,7 @@ machine publish_forward_call(
 
     // Selecting the second declaration keeps its independent caller. A
     // fabricated parent must not select the first matching leaf.
-    |fix|::require_true(|index|::scan_file(@source[..], tokens, program));
+    |fix|::require_true(scan(@source[..], tokens, program));
     |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "other::identity") == 0);
     |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "identity") == 2);
     let selected: |ptab|::Decl = program.decls[2];
@@ -2925,7 +2925,7 @@ machine publish_forward_call(
     };
     |fix|::require_true(named_ok && publication.canonical.entry_decl_id == 2 && module.machine_count == 0);
 
-    |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
+    |fix|::require_true(scan(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Execution,
         @source[..],
         0,
@@ -2943,6 +2943,18 @@ machine publish_forward_call(
     ));
     |fix|::require_true(publication.bytes.len == 0 && module.ok);
     |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
+
+    // Publication derives nominal identity from the package-relative path.
+    machine scan(
+        source: @[u8],
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        |arena|::reset_program(program);
+        |index|::scan_file_append(source, 0, 8, 9, 77, tokens, program)
+    }
 }
 
 machine m19_g9_exclude_svc_part1(
