@@ -140,11 +140,14 @@ pub fn result_claim_paths_match_returns<'returns>(
     catalogue: &[Vec<StructuralPathSegment>],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    if catalogue.is_sorted() {
+    if catalogue.is_sorted_by(|left, right| left < right) {
         return matches_ordered_paths(catalogue, Vec::as_slice, returns);
     }
     let mut sorted: Vec<_> = catalogue.iter().map(Vec::as_slice).collect();
     sorted.sort_unstable();
+    if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
+        return false;
+    }
     matches_ordered_paths(&sorted, |path| path, returns)
 }
 
@@ -154,13 +157,31 @@ struct ClaimCoverage {
     seen: u64,
 }
 
+fn claims_increasing(bindings: &[StructuralResultClaimBinding]) -> bool {
+    bindings.is_sorted_by(|left, right| left.claim < right.claim)
+}
+
+// Both callers supply strictly increasing, unique catalogue paths.
 fn matches_ordered_paths<'returns, Entry>(
     catalogue: &[Entry],
     path_of: impl Fn(&Entry) -> &[StructuralPathSegment],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    if catalogue.is_empty() {
-        return returns.into_iter().all(|bindings| bindings.is_empty());
+    // A complete return in catalogue order covers each path exactly once.
+    // Only prepare coverage masks if some return needs a membership lookup.
+    let mut remaining = returns
+        .into_iter()
+        .filter(|bindings| {
+            bindings.len() != catalogue.len()
+                || !bindings
+                    .iter()
+                    .map(|binding| binding.path.as_slice())
+                    .eq(catalogue.iter().map(&path_of))
+                || !claims_increasing(bindings)
+        })
+        .peekable();
+    if remaining.peek().is_none() {
+        return true;
     }
     // Keep one word pair inline. Wider catalogues share one allocation
     // across all returns, with one bit per path in each mask.
@@ -175,9 +196,6 @@ fn matches_ordered_paths<'returns, Entry>(
     let mut required_count = 0;
     for (index, entry) in catalogue.iter().enumerate() {
         let path = path_of(entry);
-        if index > 0 && path == path_of(&catalogue[index - 1]) {
-            return false;
-        }
         if !path
             .iter()
             .any(|segment| matches!(segment, StructuralPathSegment::Case(_)))
@@ -186,12 +204,10 @@ fn matches_ordered_paths<'returns, Entry>(
             required_count += 1;
         }
     }
-    for bindings in returns {
+    for bindings in remaining {
         if bindings.len() < required_count
             || bindings.len() > catalogue.len()
-            || bindings
-                .windows(2)
-                .any(|pair| pair[0].claim >= pair[1].claim)
+            || !claims_increasing(bindings)
         {
             return false;
         }

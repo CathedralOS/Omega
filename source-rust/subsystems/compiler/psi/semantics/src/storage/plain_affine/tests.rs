@@ -397,6 +397,47 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
 }
 
 #[test]
+fn ordered_return_claims_still_require_unique_paths_and_increasing_claims() {
+    use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
+    let catalogue = (1..=65)
+        .map(|case| vec![Path::Case(id(case))])
+        .collect::<Vec<_>>();
+    let mut ordered = catalogue
+        .iter()
+        .enumerate()
+        .map(|(index, path)| Binding {
+            claim: id(index as u64 + 1),
+            path: path.clone(),
+        })
+        .collect::<Vec<_>>();
+    let mut reordered = ordered.clone();
+    let [first, rest @ ..] = reordered.as_mut_slice() else {
+        unreachable!()
+    };
+    std::mem::swap(&mut first.path, &mut rest[63].path);
+    assert!(crate::result_claim_paths_match_returns(
+        &catalogue,
+        [ordered.as_slice(), &ordered[1..], &reordered, &ordered]
+    ));
+    reordered[0].path = reordered[1].path.clone();
+    assert!(!crate::result_claim_paths_match_returns(
+        &catalogue,
+        [ordered.as_slice(), &reordered]
+    ));
+    ordered[64].claim = ordered[63].claim;
+    assert!(!crate::result_claim_paths_match_returns(
+        &catalogue,
+        [ordered.as_slice()]
+    ));
+    let repeated = [catalogue[0].clone(), catalogue[0].clone()];
+    assert!(!crate::result_claim_paths_match_returns(&repeated, []));
+    assert!(!crate::result_claim_paths_match_returns(
+        &repeated,
+        [&ordered[..1]]
+    ));
+}
+
+#[test]
 fn return_claim_masks_reset_and_cover_word_boundaries() {
     use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
     for count in [64, 65] {

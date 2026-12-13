@@ -275,6 +275,35 @@ public machine test_claim_path_overlap_and_return_catalog()
     assert_true(!|ctc|::return_matches_catalog(cat, 3u64, ret_bad_order, 2u64));
 }
 
+public machine test_ordered_and_reordered_return_claims()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+{
+    let required: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 2u64, unconditional: true };
+    let optional: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 9u64, unconditional: false };
+    let first: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 2u64 };
+    let second: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 9u64 };
+    mutable catalogue: [|ctc|::CatalogEntry; 8];
+    mutable bindings: [|ctc|::ReturnBinding; 8];
+    catalogue[0u64] = required;
+    catalogue[1u64] = optional;
+    bindings[0u64] = first;
+    bindings[1u64] = second;
+    assert_true(|ctc|::return_matches_catalog(catalogue, 0u64, bindings, 0u64));
+    assert_true(|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    bindings[1u64] = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 9u64 };
+    assert_true(!|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    bindings[1u64] = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 2u64 };
+    assert_true(!|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    bindings[1u64] = second;
+    catalogue[0u64] = optional;
+    catalogue[1u64] = required;
+    assert_true(|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    assert_true(|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 1u64));
+    catalogue[2u64] = optional;
+    assert_true(!|ctc|::return_matches_catalog(catalogue, 3u64, bindings, 1u64));
+}
+
 public machine test_claim_catalogue_orders_only_the_requested_prefix()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap
