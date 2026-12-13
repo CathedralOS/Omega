@@ -2885,7 +2885,7 @@ machine publish_forward_call(
         _ -> false
     };
     |fix|::require_true(inspected);
-    |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
+    |fix|::require_true(module.machine_count == 0 && publication.canonical.assembled == 2 && publication.canonical.entry_decl_id == 1);
 
     // Selecting the second declaration keeps its independent caller. A
     // fabricated parent must not select the first matching leaf.
@@ -2923,7 +2923,7 @@ machine publish_forward_call(
             },
         _ -> false
     };
-    |fix|::require_true(named_ok);
+    |fix|::require_true(named_ok && publication.canonical.entry_decl_id == 2 && module.machine_count == 0);
 
     |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Execution,

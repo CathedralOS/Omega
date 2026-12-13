@@ -2035,7 +2035,7 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
         },
-        selected_did != 0 && pm.entry_machine_id != selected_did -> {
+        selected_did != 0 && publication.canonical.entry_decl_id != selected_did -> {
             |lr_hlp|::report_err_simple(command, selected, "published entry does not match the selected machine");
             1
         },
