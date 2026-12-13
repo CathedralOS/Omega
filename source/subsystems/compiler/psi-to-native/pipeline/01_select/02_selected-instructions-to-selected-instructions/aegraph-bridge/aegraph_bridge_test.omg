@@ -5,9 +5,11 @@ use region_partition.omg as rp;
 use pressure_and_accept.omg as pa;
 use visibility.omg as vis;
 use placement.omg as pl;
+use flow_dominance.omg as fd;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
+    flow_ws: |fd|::FlowWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -1095,4 +1097,274 @@ machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
     require_true(res4.ok);
     require_true(bufs.placement_ws.replacements[1u64].kind == |pl|::REPLACEMENT_EQUIVALENT && bufs.placement_ws.replacements[1u64].equivalent_node == 2u32);
     require_true(!bufs.placement_ws.deferred[0u64] && !bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[3u64]);
+}
+
+machine mk_flow_block(
+    succ_count: u8,
+    succ0: u64,
+    succ1: u64,
+    has_test: bool,
+    test_source: u64,
+    test_limit: u16,
+    test_flags: u32,
+    test_taken_less: bool,
+    test_unsigned: bool
+) -> |fd|::FlowBlockSpec {
+    |fd|::FlowBlockSpec {
+        succ_count: succ_count,
+        succ0: succ0,
+        succ1: succ1,
+        has_test: has_test,
+        test_source: test_source,
+        test_limit: test_limit,
+        test_flags: test_flags,
+        test_taken_less: test_taken_less,
+        test_unsigned: test_unsigned
+    }
+}
+
+machine test_flow_dominates_and_branch_bounds(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Comparison classification (x86_64 zero cmp, arm64 u16 cmp, invalid flags/arity).
+    let cmp_x86: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
+        compare_read_count: 1u8,
+        compare_source: 7u64,
+        compare_write_count: 0u8,
+        branch_read_count: 0u8,
+        branch_write_count: 0u8,
+        defined_flags: |fd|::FLOW_FLAGS_X86,
+        used_flags: |fd|::FLOW_FLAGS_X86,
+        used_pc: |fd|::FLOW_PC_X86,
+        counter_pc: |fd|::FLOW_PC_X86,
+        branch_kind: |fd|::FLOW_BRANCH_I64_LT,
+        compare_kind: |fd|::FLOW_CMP_ZERO,
+        compare_imm: 99u16
+    });
+    require_true(cmp_x86.valid && cmp_x86.source == 7u64 && cmp_x86.limit == 0u16 && cmp_x86.flags == |fd|::FLOW_FLAGS_X86 && cmp_x86.taken_less
+        && !cmp_x86.unsigned);
+
+    let cmp_arm: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
+        compare_read_count: 1u8,
+        compare_source: 9u64,
+        compare_write_count: 0u8,
+        branch_read_count: 0u8,
+        branch_write_count: 0u8,
+        defined_flags: |fd|::FLOW_FLAGS_ARM64,
+        used_flags: |fd|::FLOW_FLAGS_ARM64,
+        used_pc: |fd|::FLOW_PC_ARM64,
+        counter_pc: |fd|::FLOW_PC_ARM64,
+        branch_kind: |fd|::FLOW_BRANCH_U64_GE,
+        compare_kind: |fd|::FLOW_CMP_IMM_U16,
+        compare_imm: 10u16
+    });
+    require_true(cmp_arm.valid && cmp_arm.source == 9u64 && cmp_arm.limit == 10u16 && cmp_arm.flags == |fd|::FLOW_FLAGS_ARM64 && !cmp_arm.taken_less
+        && cmp_arm.unsigned);
+
+    let cmp_bad_flags: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
+        compare_read_count: 1u8,
+        compare_source: 7u64,
+        compare_write_count: 0u8,
+        branch_read_count: 0u8,
+        branch_write_count: 0u8,
+        defined_flags: |fd|::FLOW_FLAGS_X86,
+        used_flags: |fd|::FLOW_FLAGS_ARM64,
+        used_pc: |fd|::FLOW_PC_X86,
+        counter_pc: |fd|::FLOW_PC_X86,
+        branch_kind: |fd|::FLOW_BRANCH_I64_LT,
+        compare_kind: |fd|::FLOW_CMP_ZERO,
+        compare_imm: 0u16
+    });
+    require_true(!cmp_bad_flags.valid);
+
+    let cmp_bad_arity: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
+        compare_read_count: 2u8,
+        compare_source: 7u64,
+        compare_write_count: 0u8,
+        branch_read_count: 0u8,
+        branch_write_count: 0u8,
+        defined_flags: |fd|::FLOW_FLAGS_X86,
+        used_flags: |fd|::FLOW_FLAGS_X86,
+        used_pc: |fd|::FLOW_PC_X86,
+        counter_pc: |fd|::FLOW_PC_X86,
+        branch_kind: |fd|::FLOW_BRANCH_I64_LT,
+        compare_kind: |fd|::FLOW_CMP_ZERO,
+        compare_imm: 0u16
+    });
+    require_true(!cmp_bad_arity.valid);
+
+    // 2. CFG dominance on 6-block diamond + loop-back:
+    //    0 -> 1 -> {2, 3} -> 4 -> {2, 5}, 5 -> none
+    let dom_cfg: [|fd|::FlowBlockSpec; 6] = [
+        mk_flow_block(1u8, 1u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(2u8, 2u64, 3u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 4u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 4u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(2u8, 2u64, 5u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    require_true(|fd|::flow_dominates(0u64, 6u64, @dom_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+    require_true(!|fd|::flow_dominates(0u64, 6u64, @dom_cfg[..], 1u64, 1u64, @mutable bufs.flow_ws));
+    require_true(!|fd|::flow_dominates(5u64, 6u64, @dom_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+
+    // Bypass 0 -> {1, 2} breaks dominance of 1 over 4.
+    let bypass_cfg: [|fd|::FlowBlockSpec; 6] = [
+        mk_flow_block(2u8, 1u64, 2u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(2u8, 2u64, 3u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 4u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 4u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(2u8, 2u64, 5u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    require_true(!|fd|::flow_dominates(0u64, 6u64, @bypass_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+
+    // Alternate entry 5 -> 1 preserves dominance of 1 over 4 from entry 5.
+    let alt_entry_cfg: [|fd|::FlowBlockSpec; 6] = [
+        mk_flow_block(1u8, 1u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(2u8, 2u64, 3u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 4u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 4u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 2u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 1u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    require_true(|fd|::flow_dominates(5u64, 6u64, @alt_entry_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+
+    // 3. Signed comparison-interval derivation + entry def_pos guard + join invalidation.
+    //    block 0: x < 0 ? 1 : 2
+    //    block 1: -> 5 (join)
+    //    block 2: x < 10 ? 3 : 4
+    //    block 3: -> 5 (join)
+    //    block 4: none
+    //    block 5: none (two predecessors: 1 and 3 -> invalidated)
+    let signed_cfg: [|fd|::FlowBlockSpec; 6] = [
+        mk_flow_block(2u8, 1u64, 2u64, true, 7u64, 0u16, |fd|::FLOW_FLAGS_X86, true, false),
+        mk_flow_block(1u8, 5u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(2u8, 3u64, 4u64, true, 7u64, 10u16, |fd|::FLOW_FLAGS_X86, true, false),
+        mk_flow_block(1u8, 5u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    let signed_starts: [u64; 7] = [0u64, 4u64, 5u64, 8u64, 9u64, 10u64, 11u64];
+    require_true(|fd|::flow_build_predecessors(0u64, 6u64, @signed_cfg[..], @mutable bufs.flow_ws));
+
+    // Block 3 gets x >= 0 (from block 0 fallthrough) and x < 10 (from block 2 taken) -> [0, 9].
+    let b3: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        6u64,
+        @signed_cfg[..],
+        @signed_starts[..],
+        3u64,
+        7u64,
+        |fd|::FLOW_FLAGS_X86,
+        true,
+        1u64,
+        @bufs.flow_ws
+    );
+    require_true(b3.valid && b3.low == 0i64 && b3.high == 9i64);
+
+    // Block 1 gets x < 0 -> [FLOW_I64_MIN, -1].
+    let b1: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        6u64,
+        @signed_cfg[..],
+        @signed_starts[..],
+        1u64,
+        7u64,
+        |fd|::FLOW_FLAGS_X86,
+        true,
+        1u64,
+        @bufs.flow_ws
+    );
+    require_true(b1.valid && b1.low == |fd|::FLOW_I64_MIN && b1.high == -1i64);
+
+    // def_pos = 2 with entry_end = 4 fails `def_pos + 2 < entry_end` check for block 0's test.
+    let b3_late_def: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        6u64,
+        @signed_cfg[..],
+        @signed_starts[..],
+        3u64,
+        7u64,
+        |fd|::FLOW_FLAGS_X86,
+        true,
+        2u64,
+        @bufs.flow_ws
+    );
+    require_true(!b3_late_def.valid);
+
+    // Join block 5 has two predecessors (1 and 3) -> invalidated.
+    let b5_join: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        6u64,
+        @signed_cfg[..],
+        @signed_starts[..],
+        5u64,
+        7u64,
+        |fd|::FLOW_FLAGS_X86,
+        true,
+        1u64,
+        @bufs.flow_ws
+    );
+    require_true(!b5_join.valid);
+
+    // 4. Unsigned bounds: u64 x < 10 yields [0, 9] on taken branch, unconstrained on fallthrough.
+    let unsigned_cfg: [|fd|::FlowBlockSpec; 3] = [
+        mk_flow_block(2u8, 1u64, 2u64, true, 9u64, 10u16, |fd|::FLOW_FLAGS_ARM64, true, true),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    let unsigned_starts: [u64; 4] = [0u64, 4u64, 5u64, 6u64];
+    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @unsigned_cfg[..], @mutable bufs.flow_ws));
+
+    let u_taken: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        3u64,
+        @unsigned_cfg[..],
+        @unsigned_starts[..],
+        1u64,
+        9u64,
+        |fd|::FLOW_FLAGS_ARM64,
+        true,
+        0u64,
+        @bufs.flow_ws
+    );
+    require_true(u_taken.valid && u_taken.low == 0i64 && u_taken.high == 9i64);
+
+    let u_fall: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        3u64,
+        @unsigned_cfg[..],
+        @unsigned_starts[..],
+        2u64,
+        9u64,
+        |fd|::FLOW_FLAGS_ARM64,
+        true,
+        0u64,
+        @bufs.flow_ws
+    );
+    require_true(!u_fall.valid);
+
+    // Contradictory unsigned u64 x < 0 on taken branch -> invalid.
+    let contra_cfg: [|fd|::FlowBlockSpec; 3] = [
+        mk_flow_block(2u8, 1u64, 2u64, true, 9u64, 0u16, |fd|::FLOW_FLAGS_ARM64, true, true),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @contra_cfg[..], @mutable bufs.flow_ws));
+    let u_contra: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
+        0u64,
+        3u64,
+        @contra_cfg[..],
+        @unsigned_starts[..],
+        1u64,
+        9u64,
+        |fd|::FLOW_FLAGS_ARM64,
+        true,
+        0u64,
+        @bufs.flow_ws
+    );
+    require_true(!u_contra.valid);
 }
