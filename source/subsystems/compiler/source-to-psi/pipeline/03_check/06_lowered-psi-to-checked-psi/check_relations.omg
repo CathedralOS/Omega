@@ -3260,7 +3260,7 @@ public machine invalidate_rel_place(
                     },
                     _ -> {}
                 };
-                let lhs: u64 = cs.place_ge_val[s] as u64;
+                let lhs: u64 = (cs.place_ge_val[s] & 32767) as u64;
                 match lhs > 0 && val_reads_place(ir, lhs, pid) {
                     true -> {
                         cs.place_ge_val[s] = 0;

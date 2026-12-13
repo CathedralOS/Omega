@@ -70,33 +70,27 @@ public machine store_cfg_state(
     cs.cfg.cg_cnt[slot] = cs.cg_cnt;
     match cgc > 0 {
         true -> st_cg(cs, bcg, cgc, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     match max_p > 0 {
         true -> st_p(cs, bp, max_p, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     match max_v > 0 {
         true -> st_v(cs, bv, max_v, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     match lc > 0 {
         true -> st_l(cs, br, lc, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     match rmax > 0 {
         true -> st_r(cs, br, rmax, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     match sc > 0 {
         true -> st_s(cs, bs, sc, 0),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine st_cg(
@@ -119,8 +113,7 @@ public machine store_cfg_state(
                 cs.cfg.cg_hi[idx] = cs.cg_hi[i];
                 st_cg(cs, bcg, cgc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -169,13 +162,11 @@ public machine store_cfg_state(
                     true -> {
                         cs.cfg.param_field_written[pfw_idx] = cs.param_field_written[i];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 st_p(cs, bp, max_p, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine st_v(
@@ -196,8 +187,7 @@ public machine store_cfg_state(
                 copy_v1(cs, bv, i);
                 st_v(cs, bv, max_v, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine copy_v4(
@@ -295,8 +285,7 @@ public machine store_cfg_state(
                 cs.cfg.loan_origin_param[idx] = cs.loan_origin_param[i];
                 st_l(cs, bl, lc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine st_r(
@@ -317,8 +306,7 @@ public machine store_cfg_state(
                 cs.cfg.rel_le_rhs[idx] = (cs.rel_le_rhs[i] & 65535) as u16;
                 st_r(cs, br, rmax, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine st_s(
@@ -339,8 +327,7 @@ public machine store_cfg_state(
                 cs.cfg.sum_endpoint[idx] = cs.sum_endpoint[i];
                 st_s(cs, bs, smax, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -402,8 +389,7 @@ public machine load_cfg_state(
     cs.cg_cnt = cs.cfg.cg_cnt[slot];
     match cgc > 0 {
         true -> ld_cg(cs, bcg, cgc, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     cs.dirty_loans = match lc > cs.dirty_loans {
         true -> lc,
@@ -412,34 +398,28 @@ public machine load_cfg_state(
     cs.blk_dead = 0;
     match max_p > 0 {
         true -> ld_p(cs, bp, max_p, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     match cmv > 0 {
         true -> ld_v(cs, bv, cmv, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     match prev_v > cmv && cmv < 1024 {
         true -> clr_tail_v(cs, cmv + 1, prev_v),
-        _ -> {
-        }
+        _ -> {}
     };
     cs.cur_val_max = cmv;
     match lc > 0 {
         true -> ld_l(cs, br, lc, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     match rmax > 0 {
         true -> ld_r(cs, br, rmax, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     match sc > 0 {
         true -> ld_s(cs, bs, sc, 0),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clr_tail_v(
@@ -456,8 +436,7 @@ public machine load_cfg_state(
                 cs.val_flt_flags[i] = 0;
                 clr_tail_v(cs, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -481,8 +460,7 @@ public machine load_cfg_state(
                 cs.cg_hi[i] = cs.cfg.cg_hi[idx];
                 ld_cg(cs, bcg, cgc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -526,13 +504,11 @@ public machine load_cfg_state(
                     true -> {
                         cs.param_field_written[i] = cs.cfg.param_field_written[pfw_idx];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ld_p(cs, bp, max_p, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine ld_v(
@@ -553,8 +529,7 @@ public machine load_cfg_state(
                 load_v1(cs, bv, i);
                 ld_v(cs, bv, max_v, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine load_v4(
@@ -679,8 +654,7 @@ public machine load_cfg_state(
                 cs.loan_origin_param[i] = cs.cfg.loan_origin_param[idx];
                 ld_l(cs, bl, lc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine ld_r(
@@ -701,8 +675,7 @@ public machine load_cfg_state(
                 cs.rel_le_rhs[i] = cs.cfg.rel_le_rhs[idx] as u64;
                 ld_r(cs, br, rmax, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine ld_s(
@@ -723,8 +696,7 @@ public machine load_cfg_state(
                 cs.sum_endpoint[i] = cs.cfg.sum_endpoint[idx];
                 ld_s(cs, bs, smax, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -765,8 +737,7 @@ machine join_case_keys(
                 joined[i] = value;
                 visit(cs, bp, limit, i + 1, joined)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
     machine intersection(
@@ -816,8 +787,7 @@ machine join_case_keys(
                 cs.cfg.place_case[bp + i].identity = joined[i];
                 install(cs, bp, limit, i + 1, joined)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -862,8 +832,7 @@ machine merge_cfg_state(
     cs.cfg.elem_cnt[slot] = 0;
     match cs.next_case_key != 0 {
         true -> join_case_keys(cs, bp, max_p),
-        false -> {
-        }
+        false -> {}
     };
     merge_cg_guards(slot, bp, max_p, cs);
     let ok_p: bool = merge_p(ir, bp, bv, cs, max_p, 1);
@@ -996,8 +965,7 @@ machine merge_cfg_state(
             cs.cfg.cg_cnt[slot] = n3 as u8;
             match n3 > 0 {
                 true -> write_out(bcg, n3, 0, @og, @og2, @oq, @ofl, @olo, @ohi, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         }
 
@@ -1449,8 +1417,7 @@ machine merge_cfg_state(
                     cs.cfg.cg_hi[idx] = ohi[i];
                     write_out(bcg, cnt, i + 1, og, og2, oq, ofl, olo, ohi, cs)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1469,23 +1436,19 @@ machine merge_cfg_state(
     {
         match max_v > 0 {
             true -> merge_v(ir, bv, cs, max_v, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         match new_lc > 0 {
             true -> merge_l(br, cs, new_lc, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         match rcnt > 0 {
             true -> merge_r(ir, br, rcnt, cs, 0),
-            _ -> {
-            }
+            _ -> {}
         };
         match rle_cnt > 0 {
             true -> merge_rle(ir, br, rle_cnt, cs, 0),
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1963,8 +1926,7 @@ machine merge_cfg_state(
             true -> {
                 cs.cfg.param_field_written[pfw_idx] = cs.cfg.param_field_written[pfw_idx] | cs.param_field_written[i];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.cfg.arr_est_mask[idx] = cs.cfg.arr_est_mask[idx] & cs.arr_est_mask[i];
         let d_pl: u8 = cs.cfg.place_loan_id[idx];
@@ -2018,8 +1980,14 @@ machine merge_cfg_state(
             _ -> 0
         };
         cs.cfg.place_le_val[idx] = join_place_le(ir, bp, bv, idx, i, both_live, d_pv, i_pv, d_hi, i_hi, cs);
-        let d_pge: u64 = cs.cfg.place_ge_val[idx] as u64;
-        let i_pge: u64 = cs.place_ge_val[i] as u64;
+        // A strict lower bound survives a join only for a common witness
+        // strict on every edge. Equality and interval fallbacks are weak.
+        let d_raw: u16 = cs.cfg.place_ge_val[idx];
+        let i_raw: u16 = cs.place_ge_val[i];
+        let d_bound: u16 = d_raw & 32767;
+        let i_bound: u16 = i_raw & 32767;
+        let d_pge: u64 = d_bound as u64;
+        let i_pge: u64 = i_bound as u64;
         let d_pge_hi_i: |cint|::SmOpt = match both_live && d_pge > 0 {
             true -> val_hi_in_cs(ir, cs, d_pge),
             _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
@@ -2032,16 +2000,15 @@ machine merge_cfg_state(
             true ->
                 match {
                     d_pge > 0 && i_pge > 0 && (|crel|::same_leaf_source(ir, cs, d_pge, i_pge) || |crel|::same_val_cs(ir, cs, d_pge, i_pge)) ->
-                        cs.cfg.place_ge_val[idx],
-                    d_pge > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, cs, d_pge, i_pv) || |crel|::same_val_cs(ir, cs, d_pge, i_pv)) ->
-                        cs.cfg.place_ge_val[idx],
-                    i_pge > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_pge, d_pv) || |crel|::same_val_cs(ir, cs, i_pge, d_pv)) -> cs.place_ge_val[i],
-                    d_pge > 0 && d_pge_hi_i.ok && |cint|::sm_le(d_pge_hi_i.val, i_lo) -> cs.cfg.place_ge_val[idx],
-                    i_pge > 0 && i_pge_hi_d.ok && |cint|::sm_le(i_pge_hi_d.val, d_lo) -> cs.place_ge_val[i],
+                        d_bound | (d_raw & i_raw & 32768),
+                    d_pge > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, cs, d_pge, i_pv) || |crel|::same_val_cs(ir, cs, d_pge, i_pv)) -> d_bound,
+                    i_pge > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_pge, d_pv) || |crel|::same_val_cs(ir, cs, i_pge, d_pv)) -> i_bound,
+                    d_pge > 0 && d_pge_hi_i.ok && |cint|::sm_le(d_pge_hi_i.val, i_lo) -> d_bound,
+                    i_pge > 0 && i_pge_hi_d.ok && |cint|::sm_le(i_pge_hi_d.val, d_lo) -> i_bound,
                     exact_add_lower_bound(ir, cs, d_pge, i_pv) -> (i_pv & 65535) as u16,
                     exact_add_lower_bound(ir, cs, i_pge, d_pv) -> (d_pv & 65535) as u16,
-                    exact_add_lower_bound(ir, cs, d_pge, i_pge) -> cs.place_ge_val[i],
-                    exact_add_lower_bound(ir, cs, i_pge, d_pge) -> cs.cfg.place_ge_val[idx],
+                    exact_add_lower_bound(ir, cs, d_pge, i_pge) -> i_bound,
+                    exact_add_lower_bound(ir, cs, i_pge, d_pge) -> d_bound,
                     _ -> 0
                 },
             _ -> 0
@@ -2265,8 +2232,7 @@ machine merge_cfg_state(
                 };
                 merge_l(bl, cs, lc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2289,8 +2255,7 @@ machine merge_cfg_state(
                 merge_v1(ir, bv, cs, i);
                 merge_v(ir, bv, cs, max_v, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine merge_v4(
@@ -2316,8 +2281,7 @@ machine merge_cfg_state(
                     true -> {
                         cs.cfg.val_flags[i0] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         match (vf1 & 1) == 1 && cs.val_known[i + 1] == 1 {
@@ -2327,8 +2291,7 @@ machine merge_cfg_state(
                     true -> {
                         cs.cfg.val_flags[i1] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         match (vf2 & 1) == 1 && cs.val_known[i + 2] == 1 {
@@ -2338,8 +2301,7 @@ machine merge_cfg_state(
                     true -> {
                         cs.cfg.val_flags[i2] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         match (vf3 & 1) == 1 && cs.val_known[i + 3] == 1 {
@@ -2349,8 +2311,7 @@ machine merge_cfg_state(
                     true -> {
                         cs.cfg.val_flags[i3] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
     }
@@ -2371,8 +2332,7 @@ machine merge_cfg_state(
                     true -> {
                         cs.cfg.val_flags[idx] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
     }
@@ -2399,8 +2359,7 @@ machine merge_cfg_state(
         let vty: u16 = ir.vals[i].type_id;
         let is_flt_v: bool = vty == |psi|::TY_F32 || vty == |psi|::TY_F64;
         transition {
-            d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm && d_ff == m_ff -> {
-            },
+            d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm && d_ff == m_ff -> {},
             is_flt_v -> write_mv_flt(cs, idx, vty == |psi|::TY_F64, d_ln, d_lm, d_ff, i_ln, i_lm, i_ff, d_hn, d_hm, i_hn, i_hm, m_ff),
             _ -> write_mv(cs, idx, d_ln, d_lm, i_ln, i_lm, d_hn, d_hm, i_hn, i_hm, m_ff)
         }
@@ -2508,8 +2467,7 @@ machine merge_cfg_state(
                 };
                 merge_r(ir, br, rcnt, cs, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2539,8 +2497,7 @@ machine merge_cfg_state(
                 };
                 merge_rle(ir, br, rcnt, cs, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2576,8 +2533,7 @@ public machine free_cfg_slot(
 ) {
     transition s > 0 && s < 16 {
         true -> clr_s(cs, s),
-        _ -> {
-        }
+        _ -> {}
     }
     machine clr_s(
         cs: @mutable |cst|::CheckState,
