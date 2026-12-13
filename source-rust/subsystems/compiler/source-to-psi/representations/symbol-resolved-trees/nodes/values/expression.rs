@@ -451,17 +451,50 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         occurrences: impl IntoIterator<Item = AuthoredDeclarationSelectionOccurrenceId>,
     ) {
-        let mut combined = self
-            .authored_selection_occurrences(handle)
-            .collect::<Vec<_>>();
-
+        let mut combined: Option<Vec<AuthoredDeclarationSelectionOccurrenceId>> = None;
+        let mut existing_slots: Option<Box<[Option<usize>]>> = None;
+        let mut combined_slots: Option<Box<[Option<usize>]>> = None;
+        let existing_span =
+            self.nodes.metadata.authored_selection_occurrences[source_span_index(handle)];
         for occurrence in occurrences {
-            if !combined.contains(&occurrence) {
-                combined.push(occurrence);
+            if let Some(combined) = &mut combined {
+                push_unique_occurrence(combined, &mut combined_slots, occurrence);
+            } else {
+                let existing = self
+                    .spans
+                    .authored_selection_occurrence_ids
+                    .span_or_empty(existing_span);
+                let already_present = if existing.len() > EXPRESSION_INLINE_DEDUP_LIMIT {
+                    let slots = existing_slots
+                        .get_or_insert_with(|| build_stored_occurrence_slots(existing));
+                    stored_occurrence_slots_contains(existing, slots, occurrence)
+                } else {
+                    existing
+                        .iter()
+                        .any(|stored| stored.occurrence() == occurrence)
+                };
+                if already_present {
+                    continue;
+                }
+                let mut next = Vec::with_capacity(existing.len() + 1);
+                next.extend(existing.iter().map(|stored| stored.occurrence()));
+                next.push(occurrence);
+                if next.len() > EXPRESSION_INLINE_DEDUP_LIMIT {
+                    combined_slots = Some(build_occurrence_slots(&next));
+                }
+                combined = Some(next);
             }
         }
+        let Some(combined) = combined else {
+            return;
+        };
 
-        self.replace_authored_selection_occurrences(handle, combined);
+        Arc::make_mut(&mut self.nodes.metadata).authored_selection_occurrences
+            [source_span_index(handle)] = self.spans.authored_selection_occurrence_ids.insert_many(
+            combined
+                .into_iter()
+                .map(StoredAuthoredSelectionOccurrenceId::new),
+        );
     }
 
     pub fn replace_authored_selection_occurrences(
@@ -470,10 +503,9 @@ impl ExpressionTable {
         occurrences: impl IntoIterator<Item = AuthoredDeclarationSelectionOccurrenceId>,
     ) {
         let mut unique = Vec::new();
+        let mut slots: Option<Box<[Option<usize>]>> = None;
         for occurrence in occurrences {
-            if !unique.contains(&occurrence) {
-                unique.push(occurrence);
-            }
+            push_unique_occurrence(&mut unique, &mut slots, occurrence);
         }
         Arc::make_mut(&mut self.nodes.metadata).authored_selection_occurrences
             [source_span_index(handle)] = self.spans.authored_selection_occurrence_ids.insert_many(
@@ -806,6 +838,7 @@ impl ExpressionTable {
     /// Append the block values `expression` evaluates without entering
     /// another block: each found block is reported once and not entered.
     pub fn direct_blocks(&self, expression: ExpressionHandle, blocks: &mut Vec<ExpressionHandle>) {
+        let mut seen_slots: Option<Box<[Option<usize>]>> = None;
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             if !expression.is_valid() {
@@ -813,9 +846,7 @@ impl ExpressionTable {
             }
             match self.expression(expression) {
                 ExpressionNode::Block(_) => {
-                    if !blocks.contains(&expression) {
-                        blocks.push(expression);
-                    }
+                    push_unique_expression_handle(blocks, &mut seen_slots, expression);
                 }
                 node => self.visit_children(node, |child| pending.push(child)),
             }
@@ -1341,6 +1372,151 @@ pub enum MatchFieldAction {
     Equal(ExpressionHandle),
     #[default]
     Waive,
+}
+
+const EXPRESSION_INLINE_DEDUP_LIMIT: usize = 16;
+
+fn dedup_hash_u64(value: u64) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(value) as usize
+}
+
+fn dedup_slot_capacity(entry_count: usize) -> usize {
+    entry_count
+        .saturating_mul(2)
+        .max(EXPRESSION_INLINE_DEDUP_LIMIT * 2)
+        .next_power_of_two()
+}
+
+fn insert_dedup_slot(slots: &mut [Option<usize>], hash: usize, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = hash & mask;
+    while slots[slot_position].is_some() {
+        slot_position = (slot_position + 1) & mask;
+    }
+    slots[slot_position] = Some(entry_index);
+}
+
+fn build_stored_occurrence_slots(
+    existing: &[StoredAuthoredSelectionOccurrenceId],
+) -> Box<[Option<usize>]> {
+    let mut slots = vec![None; dedup_slot_capacity(existing.len())].into_boxed_slice();
+    for (entry_index, stored) in existing.iter().enumerate() {
+        insert_dedup_slot(
+            &mut slots,
+            dedup_hash_u64(stored.occurrence().ordinal()),
+            entry_index,
+        );
+    }
+    slots
+}
+
+fn stored_occurrence_slots_contains(
+    existing: &[StoredAuthoredSelectionOccurrenceId],
+    slots: &[Option<usize>],
+    occurrence: AuthoredDeclarationSelectionOccurrenceId,
+) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_position = dedup_hash_u64(occurrence.ordinal()) & mask;
+    while let Some(entry_index) = slots[slot_position] {
+        if existing[entry_index].occurrence() == occurrence {
+            return true;
+        }
+        slot_position = (slot_position + 1) & mask;
+    }
+    false
+}
+
+fn build_occurrence_slots(
+    items: &[AuthoredDeclarationSelectionOccurrenceId],
+) -> Box<[Option<usize>]> {
+    let mut slots = vec![None; dedup_slot_capacity(items.len())].into_boxed_slice();
+    for (entry_index, item) in items.iter().enumerate() {
+        insert_dedup_slot(&mut slots, dedup_hash_u64(item.ordinal()), entry_index);
+    }
+    slots
+}
+
+fn push_unique_occurrence(
+    items: &mut Vec<AuthoredDeclarationSelectionOccurrenceId>,
+    slots: &mut Option<Box<[Option<usize>]>>,
+    occurrence: AuthoredDeclarationSelectionOccurrenceId,
+) {
+    if slots.is_none() && items.len() > EXPRESSION_INLINE_DEDUP_LIMIT {
+        *slots = Some(build_occurrence_slots(items));
+    }
+    if let Some(table) = slots.as_mut() {
+        let hash = dedup_hash_u64(occurrence.ordinal());
+        let mask = table.len() - 1;
+        let mut slot_position = hash & mask;
+        while let Some(entry_index) = table[slot_position] {
+            if items[entry_index] == occurrence {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let entry_index = items.len();
+        items.push(occurrence);
+        if items.len() * 2 >= table.len() {
+            *table = build_occurrence_slots(items);
+        } else {
+            insert_dedup_slot(table, hash, entry_index);
+        }
+    } else if !items.contains(&occurrence) {
+        items.push(occurrence);
+        if items.len() > EXPRESSION_INLINE_DEDUP_LIMIT {
+            *slots = Some(build_occurrence_slots(items));
+        }
+    }
+}
+
+fn expression_handle_key(handle: ExpressionHandle) -> u64 {
+    ((handle.arena_index() as u64) << 32) | (handle.generation() as u64)
+}
+
+fn build_expression_handle_slots(items: &[ExpressionHandle]) -> Box<[Option<usize>]> {
+    let mut slots = vec![None; dedup_slot_capacity(items.len())].into_boxed_slice();
+    for (entry_index, &item) in items.iter().enumerate() {
+        insert_dedup_slot(
+            &mut slots,
+            dedup_hash_u64(expression_handle_key(item)),
+            entry_index,
+        );
+    }
+    slots
+}
+
+fn push_unique_expression_handle(
+    items: &mut Vec<ExpressionHandle>,
+    slots: &mut Option<Box<[Option<usize>]>>,
+    handle: ExpressionHandle,
+) {
+    if slots.is_none() && items.len() > EXPRESSION_INLINE_DEDUP_LIMIT {
+        *slots = Some(build_expression_handle_slots(items));
+    }
+    if let Some(table) = slots.as_mut() {
+        let hash = dedup_hash_u64(expression_handle_key(handle));
+        let mask = table.len() - 1;
+        let mut slot_position = hash & mask;
+        while let Some(entry_index) = table[slot_position] {
+            if items[entry_index] == handle {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let entry_index = items.len();
+        items.push(handle);
+        if items.len() * 2 >= table.len() {
+            *table = build_expression_handle_slots(items);
+        } else {
+            insert_dedup_slot(table, hash, entry_index);
+        }
+    } else if !items.contains(&handle) {
+        items.push(handle);
+        if items.len() > EXPRESSION_INLINE_DEDUP_LIMIT {
+            *slots = Some(build_expression_handle_slots(items));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -362,24 +362,34 @@ impl ExpressionTable {
         occurrences: impl IntoIterator<Item = AuthoredDeclarationSelectionOccurrenceId>,
     ) {
         let mut combined: Option<Vec<AuthoredDeclarationSelectionOccurrenceId>> = None;
+        let mut existing_slots: Option<Box<[Option<usize>]>> = None;
+        let mut combined_slots: Option<Box<[Option<usize>]>> = None;
+        let existing_span = self.metadata(handle).authored_selection_occurrences;
         for occurrence in occurrences {
             if let Some(combined) = &mut combined {
-                if !combined.contains(&occurrence) {
-                    combined.push(occurrence);
-                }
+                push_unique_typed_occurrence(combined, &mut combined_slots, occurrence);
             } else {
                 let existing = self
                     .authored_selection_occurrence_ids
-                    .span_or_empty(self.metadata(handle).authored_selection_occurrences);
-                if existing
-                    .iter()
-                    .any(|stored| stored.occurrence() == occurrence)
-                {
+                    .span_or_empty(existing_span);
+                let already_present = if existing.len() > TYPED_OCCURRENCE_INLINE_LIMIT {
+                    let slots = existing_slots
+                        .get_or_insert_with(|| build_typed_stored_occurrence_slots(existing));
+                    typed_stored_occurrence_slots_contains(existing, slots, occurrence)
+                } else {
+                    existing
+                        .iter()
+                        .any(|stored| stored.occurrence() == occurrence)
+                };
+                if already_present {
                     continue;
                 }
                 let mut next = Vec::with_capacity(existing.len() + 1);
                 next.extend(existing.iter().map(|stored| stored.occurrence()));
                 next.push(occurrence);
+                if next.len() > TYPED_OCCURRENCE_INLINE_LIMIT {
+                    combined_slots = Some(build_typed_occurrence_slots(&next));
+                }
                 combined = Some(next);
             }
         }
@@ -769,5 +779,105 @@ impl ExpressionTable {
         (parameter.symbol.is_valid()
             && (path.symbol == parameter.symbol || path.head_symbol == parameter.symbol))
             || name.as_str() == parameter.name.as_str()
+    }
+}
+
+const TYPED_OCCURRENCE_INLINE_LIMIT: usize = 16;
+
+fn typed_occurrence_hash(ordinal: u64) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(ordinal) as usize
+}
+
+fn typed_occurrence_slot_capacity(entry_count: usize) -> usize {
+    entry_count
+        .saturating_mul(2)
+        .max(TYPED_OCCURRENCE_INLINE_LIMIT * 2)
+        .next_power_of_two()
+}
+
+fn insert_typed_occurrence_slot(slots: &mut [Option<usize>], hash: usize, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = hash & mask;
+    while slots[slot_position].is_some() {
+        slot_position = (slot_position + 1) & mask;
+    }
+    slots[slot_position] = Some(entry_index);
+}
+
+fn build_typed_stored_occurrence_slots(
+    existing: &[StoredAuthoredSelectionOccurrenceId],
+) -> Box<[Option<usize>]> {
+    let mut slots = vec![None; typed_occurrence_slot_capacity(existing.len())].into_boxed_slice();
+    for (entry_index, stored) in existing.iter().enumerate() {
+        insert_typed_occurrence_slot(
+            &mut slots,
+            typed_occurrence_hash(stored.occurrence().ordinal()),
+            entry_index,
+        );
+    }
+    slots
+}
+
+fn typed_stored_occurrence_slots_contains(
+    existing: &[StoredAuthoredSelectionOccurrenceId],
+    slots: &[Option<usize>],
+    occurrence: AuthoredDeclarationSelectionOccurrenceId,
+) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_position = typed_occurrence_hash(occurrence.ordinal()) & mask;
+    while let Some(entry_index) = slots[slot_position] {
+        if existing[entry_index].occurrence() == occurrence {
+            return true;
+        }
+        slot_position = (slot_position + 1) & mask;
+    }
+    false
+}
+
+fn build_typed_occurrence_slots(
+    items: &[AuthoredDeclarationSelectionOccurrenceId],
+) -> Box<[Option<usize>]> {
+    let mut slots = vec![None; typed_occurrence_slot_capacity(items.len())].into_boxed_slice();
+    for (entry_index, item) in items.iter().enumerate() {
+        insert_typed_occurrence_slot(
+            &mut slots,
+            typed_occurrence_hash(item.ordinal()),
+            entry_index,
+        );
+    }
+    slots
+}
+
+fn push_unique_typed_occurrence(
+    items: &mut Vec<AuthoredDeclarationSelectionOccurrenceId>,
+    slots: &mut Option<Box<[Option<usize>]>>,
+    occurrence: AuthoredDeclarationSelectionOccurrenceId,
+) {
+    if slots.is_none() && items.len() > TYPED_OCCURRENCE_INLINE_LIMIT {
+        *slots = Some(build_typed_occurrence_slots(items));
+    }
+    if let Some(table) = slots.as_mut() {
+        let hash = typed_occurrence_hash(occurrence.ordinal());
+        let mask = table.len() - 1;
+        let mut slot_position = hash & mask;
+        while let Some(entry_index) = table[slot_position] {
+            if items[entry_index] == occurrence {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let entry_index = items.len();
+        items.push(occurrence);
+        if items.len() * 2 >= table.len() {
+            *table = build_typed_occurrence_slots(items);
+        } else {
+            insert_typed_occurrence_slot(table, hash, entry_index);
+        }
+    } else if !items.contains(&occurrence) {
+        items.push(occurrence);
+        if items.len() > TYPED_OCCURRENCE_INLINE_LIMIT {
+            *slots = Some(build_typed_occurrence_slots(items));
+        }
     }
 }

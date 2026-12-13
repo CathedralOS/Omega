@@ -244,6 +244,7 @@ impl crate::source_state::TypedTreeTables {
             atomic_results: true,
             pattern_dependencies: true,
         };
+        let mut seen_slots: Option<Box<[Option<usize>]>> = None;
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             if !expression.is_valid() {
@@ -251,9 +252,7 @@ impl crate::source_state::TypedTreeTables {
             }
             match self.expression_table.expression(expression) {
                 ExpressionNode::Block(_) => {
-                    if !blocks.contains(&expression) {
-                        blocks.push(expression);
-                    }
+                    push_unique_subtree_block(blocks, &mut seen_slots, expression);
                 }
                 node => self.operand_children(node, edges, |child| {
                     pending.push(child);
@@ -313,5 +312,95 @@ impl crate::source_state::TypedTreeTables {
             position += 1;
         }
         blocks
+    }
+}
+
+const SUBTREE_BLOCK_INLINE_LIMIT: usize = 16;
+
+fn subtree_block_hash(handle: ExpressionHandle) -> usize {
+    use std::hash::BuildHasher;
+    let key = ((handle.arena_index() as u64) << 32) | (handle.generation() as u64);
+    arena::BuildIndexHasher.hash_one(key) as usize
+}
+
+fn build_subtree_block_slots(items: &[ExpressionHandle]) -> Box<[Option<usize>]> {
+    let capacity = items
+        .len()
+        .saturating_mul(2)
+        .max(SUBTREE_BLOCK_INLINE_LIMIT * 2)
+        .next_power_of_two();
+    let mut slots = vec![None; capacity].into_boxed_slice();
+    let mask = capacity - 1;
+    for (entry_index, &item) in items.iter().enumerate() {
+        let mut slot_position = subtree_block_hash(item) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+    slots
+}
+
+fn push_unique_subtree_block(
+    items: &mut Vec<ExpressionHandle>,
+    slots: &mut Option<Box<[Option<usize>]>>,
+    handle: ExpressionHandle,
+) {
+    if slots.is_none() && items.len() > SUBTREE_BLOCK_INLINE_LIMIT {
+        *slots = Some(build_subtree_block_slots(items));
+    }
+    if let Some(table) = slots.as_mut() {
+        let hash = subtree_block_hash(handle);
+        let mask = table.len() - 1;
+        let mut slot_position = hash & mask;
+        while let Some(entry_index) = table[slot_position] {
+            if items[entry_index] == handle {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let entry_index = items.len();
+        items.push(handle);
+        if items.len() * 2 >= table.len() {
+            *table = build_subtree_block_slots(items);
+        } else {
+            table[slot_position] = Some(entry_index);
+        }
+    } else if !items.contains(&handle) {
+        items.push(handle);
+        if items.len() > SUBTREE_BLOCK_INLINE_LIMIT {
+            *slots = Some(build_subtree_block_slots(items));
+        }
+    }
+}
+
+#[cfg(test)]
+mod subtree_dedup_tests {
+    use super::push_unique_subtree_block;
+    use crate::source_state::expression::ExpressionHandle;
+
+    #[test]
+    fn push_unique_subtree_block_preserves_order_past_inline_limit() {
+        let mut blocks = Vec::new();
+        let mut slots = None;
+        for index in 0u32..28 {
+            push_unique_subtree_block(
+                &mut blocks,
+                &mut slots,
+                ExpressionHandle::from_parts(index, 1),
+            );
+        }
+        assert!(slots.is_some());
+        for index in 0u32..28 {
+            push_unique_subtree_block(
+                &mut blocks,
+                &mut slots,
+                ExpressionHandle::from_parts(index, 1),
+            );
+        }
+        assert_eq!(blocks.len(), 28);
+        for (position, handle) in blocks.iter().enumerate() {
+            assert_eq!(handle.arena_index(), position as u32);
+        }
     }
 }
