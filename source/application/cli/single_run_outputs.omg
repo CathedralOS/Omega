@@ -99,7 +99,7 @@ public machine write(
     let record: Termination = termination(result, trap, @mutable line[..]);
     transition directory.length > 0 && |bytes|::no_nul(directory) && record.len > 0 && record.len <= 128 && env.stdout_len <= 2048 && env.stderr_len <= 1024 {
         true ->
-            match blocks? |fs|::Filesystem::create_dir(directory as + |paths|::Path) {
+            match blocks? create_directory(directory) {
                 |fs|::UnitResult::Ok -> {
                     let streams: bool = !record.complete || (blocks? write_file(directory, "stdout", @env.stdout_buf[0..env.stdout_len]) && blocks? write_file(
                         directory,
@@ -115,6 +115,16 @@ public machine write(
             },
         _ -> Publication::Failed
     }
+
+    machine create_directory(
+        path: @[u8]
+    ) -> |fs|::UnitResult
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        blocks? |fs|::Filesystem::create_dir(path as + |paths|::Path)
+    }
 }
 
 machine write_file(
@@ -128,9 +138,9 @@ machine write_file(
 {
     mutable path: [u8; 2080];
     let size: u64 = |helpers|::join_dir_file(directory, name, @mutable path[..]);
-    transition size > 0 && size <= 2080 && |bytes|::no_nul(@path[0..size]) {
+    transition size > 0 && size <= 2080 {
         true ->
-            match blocks? |fs|::Filesystem::create_new(@path[0..size] as + |paths|::Path) {
+            match blocks? |output|::create_new(@path[0..size]) {
                 |fs|::OpenResult::Ok { file } -> {
                     let written: bool = blocks? |output|::write_bytes(file, data);
                     match blocks? |fs|::Filesystem::close(file) {
