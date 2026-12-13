@@ -154,7 +154,7 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     assert!(record.call.binding.same_stack_contribution().is_none());
     let transport = resolve(&function, &block, &record).unwrap();
     assert_eq!(
-        save_position(&function, &block, &record, transport.call_position),
+        save_position(&function, &block, &record, transport.call_position, None),
         Some(0)
     );
     assert_eq!(transport.restore_position, Some(2));
@@ -182,6 +182,24 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
         operation,
     );
     load.provenance = Default::default();
+    let row = register_model::RegisterInstructionConstraint {
+        id: register_model::RegisterConstraintId(1),
+        key: RegisterConstraintKey::instruction(7),
+        operands: vec![register_model::RegisterOperandConstraint {
+            operand: 0,
+            access: RegisterOperandAccess::Def,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: vec![register_model::RegisterUnitId(4)],
+        implicit_defs: Vec::new(),
+        clobbers: vec![register_model::RegisterUnitId(5)],
+    };
+    load.constraint = row.key;
+    load.implicit_uses.clone_from(&row.implicit_uses);
+    load.clobbers.clone_from(&row.clobbers);
     load.operands.push(SelectedOperand {
         operand: 0,
         virtual_register: reload,
@@ -220,7 +238,22 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
             alignment: 8,
         });
     block.instructions.insert(1, load.clone());
-    assert_eq!(save_position(&function, &block, &record, 2), Some(0));
+    let position = |function: &SelectedFunction, block: &SelectedBlock| {
+        save_position(function, block, &record, 2, Some(&row))
+    };
+    assert_eq!(position(&function, &block), Some(0));
+    assert_eq!(save_position(&function, &block, &record, 2, None), None);
+    block.instructions[1]
+        .clobbers
+        .push(register_model::RegisterUnitId(6));
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
+    block.instructions[1].implicit_uses.clear();
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
+    block.instructions[1].constraint = RegisterConstraintKey::instruction(8);
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = load.clone();
 
     for (slot, byte_offset) in [
         (LocalStorageSlotId::Boundary { operation }, 0),
@@ -231,20 +264,58 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
             slot: Local(slot),
             byte_offset,
         };
-        assert_eq!(save_position(&function, &block, &record, 2), None);
+        assert_eq!(position(&function, &block), None);
     }
     block.instructions[1] = load.clone();
     block.instructions[1]
         .provenance
         .operations
         .push(OperationId::new(8).unwrap());
-    assert_eq!(save_position(&function, &block, &record, 2), None);
+    assert_eq!(position(&function, &block), None);
     block.instructions[1] = load.clone();
     block.instructions[1].operands[0].access = RegisterOperandAccess::Use;
-    assert_eq!(save_position(&function, &block, &record, 2), None);
+    assert_eq!(position(&function, &block), None);
     block.instructions[1] = load;
+    let origin = function.virtual_registers[1].origin;
+    std::sync::Arc::make_mut(&mut function.contracts).virtual_registers[1].origin =
+        VirtualRegisterOrigin::InstructionResult {
+            instruction: block.instructions[1].id,
+            source_value: ValueId::new(18).unwrap(),
+        };
+    assert_eq!(position(&function, &block), None);
+    std::sync::Arc::make_mut(&mut function.contracts).virtual_registers[1].origin = origin;
     std::sync::Arc::make_mut(&mut function.contracts).local_storage_slots[1].byte_size = 4;
-    assert_eq!(save_position(&function, &block, &record, 2), None);
+    assert_eq!(position(&function, &block), None);
+}
+
+#[test]
+fn private_spills_preserve_structural_offsets_and_scratch_origins() {
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let observed = |byte_offset| VirtualRegisterOrigin::StructuralObservation {
+        instruction: SelectedInstructionId(9),
+        place,
+        byte_offset,
+    };
+    let parameter = VirtualRegisterOrigin::StructuralParameter {
+        place,
+        parameter_index: 0,
+    };
+    let transport = VirtualRegisterOrigin::AbiTransport {
+        instruction: SelectedInstructionId(6),
+        place,
+        byte_offset: 8,
+    };
+    assert!(restates_spill(parameter, observed(0)));
+    assert!(!restates_spill(parameter, observed(8)));
+    assert!(restates_spill(transport, observed(8)));
+    assert!(!restates_spill(transport, observed(0)));
+    let scratch = |operand| VirtualRegisterOrigin::InstructionScratch {
+        instruction: SelectedInstructionId(12),
+        operand,
+    };
+    assert!(restates_spill(scratch(1), scratch(0)));
+    assert!(!restates_spill(scratch(0), scratch(1)));
+    assert!(!restates_spill(parameter, scratch(0)));
 }
 
 #[test]
