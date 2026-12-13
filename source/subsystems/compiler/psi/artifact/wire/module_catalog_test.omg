@@ -257,11 +257,12 @@ machine put_populated_full_module(
 ) -> PopulatedModuleOffsets
     crashes? Trap
 {
-    let identity_text: @[u8] = "mainServiceAAddress";
-    mutable live_identities: [|prefix|::IdentitySlot; 3];
+    let identity_text: @[u8] = "mainServiceAAddressBorrow";
+    mutable live_identities: [|prefix|::IdentitySlot; 4];
     live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 };
     live_identities[1u64] = |prefix|::IdentitySlot { start: 4u64, end: 12u64 };
     live_identities[2] = |prefix|::IdentitySlot { start: 12, end: 19 };
+    live_identities[3] = |prefix|::IdentitySlot { start: 19, end: 25 };
     let prefix_write: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(
         target,
         |prefix|::CallableEntry::Machine { id: first_machine_id },
@@ -286,13 +287,19 @@ machine put_populated_full_module(
     put_bool(@mutable writer, target, false); // unscoped_recipe
     put_zero_u32_list(@mutable writer, target, 8u64); // plan (5) + call_summaries + comp_count + pending
 
-    // Stage 3: structural_types (2 valid types from structural_catalog_test.omg, 70 bytes)
+    // Stage 3: structural_types (wrapped record, address and borrowed reference)
     let types_offset: u64 = writer.offset;
+    put_u32(@mutable writer, target, 3);
     put_bytes(
         @mutable writer,
         target,
-        "\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
     );
+
+    // Structural ID 3, name 4, shared borrow of identity-only type 7.
+    put_bytes(@mutable writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
+    put_id(@mutable writer, target, 7);
+    put_u8(@mutable writer, target, 2);
 
     // Stage 4: structural_referents (1 referent)
     let referents_offset: u64 = writer.offset;
@@ -420,7 +427,7 @@ machine verify_populated_full_semantic_module(
             );
             require_true(decoded.status == |codec|::CODEC_OK);
             require_true(decoded.failed_section == |catalog|::SECTION_NONE);
-            require_true(decoded.identity_count == 4u64);
+            require_true(decoded.identity_count == 5u64);
             require_true(decoded.first_table_offset == offsets.first_table_offset);
             require_true(decoded.next == total_length);
             match decoded.entry {
@@ -432,7 +439,7 @@ machine verify_populated_full_semantic_module(
                 }
             };
             require_true(decoded.counts.folded_constant_has_target);
-            require_true(decoded.counts.structural_type_count == 2u64);
+            require_true(decoded.counts.structural_type_count == 3u64);
             require_true(decoded.counts.structural_referent_count == 1u64);
             require_true(decoded.counts.service_count == 1u64);
             require_true(decoded.counts.concrete_reach_count == 1u64);
@@ -483,7 +490,7 @@ machine verify_trailing_bytes_rejected_at_eof(
             let catalog_only: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..extended_length],
                 offsets.first_table_offset,
-                4u64,
+                5u64,
                 @mutable buffers.tables
             );
             require_true(catalog_only.status == |codec|::CODEC_ERR_TRAILING_BYTES);
@@ -531,7 +538,7 @@ machine verify_non_canonical_machine_id_order_rejected(
             let dec_result: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..dec_length],
                 dec_offsets.first_table_offset,
-                4u64,
+                5u64,
                 @mutable buffers.tables
             );
             require_true(dec_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -588,7 +595,7 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             let tail_trunc: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..tail_cut],
                 offsets.first_table_offset,
-                4u64,
+                5u64,
                 @mutable buffers.tables
             );
             require_true(tail_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -610,7 +617,7 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
     };
 }
 
-public machine test_structural_name_table_boundary(
+public machine test_structural_catalog_links(
     buffers: @mutable ModuleCatalogTestBuffers
 )
     satisfies ModuleCatalogTests::run
@@ -637,18 +644,34 @@ public machine test_structural_name_table_boundary(
             require_true(short.next == offsets.first_table_offset);
             verify_zero_counts(short.counts);
 
-            // Names are 2, 3, 1 across types and referents. Reuse across
+            // Names are 2, 3, 4, 1 across types and referents. Reuse across
             // the two lists must fail even when the duplicate is nonadjacent.
-            bad_name(buffers, offsets, true, 13, 0);
-            bad_name(buffers, offsets, true, 13, 3);
-            bad_name(buffers, offsets, true, 17, 4); // source declaration
-            bad_name(buffers, offsets, false, 12, 0);
-            bad_name(buffers, offsets, false, 12, 4);
-            bad_name(buffers, offsets, false, 12, 2);
+            bad_row(buffers, offsets, true, 13, 0);
+            bad_row(buffers, offsets, true, 13, 3);
+            bad_row(buffers, offsets, true, 17, 5); // source declaration
+            bad_row(buffers, offsets, false, 12, 0);
+            bad_row(buffers, offsets, false, 12, 5);
+            bad_row(buffers, offsets, false, 12, 2);
+            bad_row(buffers, offsets, true, 94, 8); // missing target
+            bad_row(buffers, offsets, true, 102, 1); // owned reference
+
+            // Retarget the borrow to concrete type 1. An identity-only
+            // declaration is then either unused (8) or overlaps storage (1).
+            let target: u64 = offsets.types_offset +% 94;
+            transition target < 4096 {
+                true -> {
+                    buffers.encoded[target] = 1;
+                    bad_row(buffers, offsets, false, 4, 8);
+                    bad_row(buffers, offsets, false, 4, 1);
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
         }
     }
 
-    machine bad_name(
+    machine bad_row(
         buffers: @mutable ModuleCatalogTestBuffers,
         offsets: PopulatedModuleOffsets,
         in_types: bool,
