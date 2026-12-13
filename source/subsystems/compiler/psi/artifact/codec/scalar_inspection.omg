@@ -1,9 +1,6 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/operation_evidence.omg as evidence;
-use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
-use {psi_artifact_wire}/declaration_foundations/declaration_foundations.omg as declarations;
-use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
@@ -11,6 +8,7 @@ use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use inspection_records.omg as records;
+use module_inspection.omg as mod_insp;
 use closed_module.omg as closed;
 use {psi_artifact_wire}/observation_profile.omg as profile;
 
@@ -123,7 +121,7 @@ machine close_scalar(
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         // One operand per key still cannot prove site ID uniqueness, types or goal equality.
         layout.seal_count != 0 -> Inspection::UnsupportedShape,
-        !declaration_references(bytes, identities, @module.counts, @tables) ->
+        !|mod_insp|::validate_declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
@@ -143,38 +141,6 @@ machine close_scalar(
                 _ -> Inspection::Program { summary: move summary }
             }
         }
-    }
-}
-
-machine declaration_references(
-    bytes: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
-) -> bool {
-    mutable visits: [|foundation|::ServiceVisit; 128];
-    let services: u64 = counts.service_count;
-    let parents: u64 = counts.service_parent_count;
-    let roots: u64 = counts.concrete_reach_count;
-    let schemas: u64 = counts.service_schema_count;
-    let entries: u64 = counts.program_entry_contract_count;
-    let machines: u64 = counts.machine_count;
-    transition schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length && machines <= tables.machines.length
-            && services <= tables.services.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
-        true ->
-            |declarations|::validate_root_services(
-                @tables.services[..services],
-                @tables.service_parents[..parents],
-                @mutable visits[..],
-                @tables.concrete_reach[..roots]
-            ) == |declarations|::OK && |contracts|::validate_references(
-                bytes,
-                identities,
-                @tables.service_schemas[..schemas],
-                @tables.program_entry_contracts[..entries],
-                @tables.machines[..machines]
-            ),
-        _ -> false
     }
 }
 
@@ -415,97 +381,7 @@ public machine validate_attached_publication(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
-    let entries: u64 = counts.program_entry_contract_count;
-    let requests: u64 = counts.calling_policy_request_count;
-    let machines: u64 = counts.machine_count;
-    transition entries <= tables.program_entry_contracts.length && requests <= tables.calling_policy_requests.length && machines <= tables.machines.length {
-        true -> {
-            mutable entry: [u32; 256];
-            mutable calling: [u32; 256];
-            mutable known: [u64; 512];
-            let ec: u64 = declarations(tables, true, @mutable entry, entries, 0, 0);
-            let cc: u64 = declarations(tables, false, @mutable calling, requests, 0, 0);
-            machine_ids(tables, @mutable known, machines);
-            |publication|::pub_validate_declarations(metadata, @entry[..ec], @calling[..cc], @known[..machines])
-        },
-        _ -> false
-    }
-
-    // The catalog decoder enforces strictly increasing machine IDs.
-    machine machine_ids(
-        tables: @|catalog|::ModuleCatalogTables,
-        known: @mutable [u64; 512],
-        remaining: u64
-    )
-        requires remaining <= 512
-        terminates by remaining
-    {
-        transition remaining == 0 {
-            true -> {},
-            _ -> {
-                let i: u64 = remaining - 1;
-                known[i] = tables.machines[i].body.machine_id;
-                machine_ids(tables, known, i)
-            }
-        }
-    }
-
-    // Several targets can share one schema. Only successfully resolved
-    // calling declarations have owners, independent of instance selection.
-    machine declarations(
-        tables: @|catalog|::ModuleCatalogTables,
-        entry: bool,
-        ids: @mutable [u32; 256],
-        count: u64,
-        i: u64,
-        used: u64
-    ) -> u64
-        requires used <= i, i <= count, count <= 256, !entry || count <= 64
-        ensures result <= count
-        terminates by count - i
-    {
-        transition {
-            i >= count || used >= 256 -> used,
-            !entry && !tables.calling_policy_requests[i].declaration_ok -> declarations(tables, entry, ids, count, i + 1, used),
-            _ -> {
-                let id: u32 = match entry {
-                    true -> tables.program_entry_contracts[i].schema_declaration,
-                    _ -> tables.calling_policy_requests[i].declaration_identity
-                };
-                let next: u64 = match insert(ids, used, id, 0) {
-                    true -> used + 1,
-                    _ -> used
-                };
-                declarations(tables, entry, ids, count, i + 1, next)
-            }
-        }
-    }
-
-    // The prefix is strictly increasing. Once a key displaces a larger
-    // one, the displaced key precedes every remaining key.
-    machine insert(
-        ids: @mutable [u32; 256],
-        used: u64,
-        id: u32,
-        at: u64
-    ) -> bool
-        requires at <= used, used < 256
-        terminates by used - at
-    {
-        transition {
-            at == used -> {
-                ids[at] = id;
-                true
-            },
-            ids[at] == id -> false,
-            ids[at] < id -> insert(ids, used, id, at + 1),
-            _ -> {
-                let displaced: u32 = ids[at];
-                ids[at] = id;
-                insert(ids, used, displaced, at + 1)
-            }
-        }
-    }
+    |mod_insp|::validate_attached_publication(metadata, counts, tables)
 }
 
 machine linked(
