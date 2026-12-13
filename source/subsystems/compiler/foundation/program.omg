@@ -1931,7 +1931,7 @@ public machine stream_decl_record_batch(
             true ->
                 match d.kind == |ptab|::DECL_DOMAIN {
                     true -> record_domain_one(src, prog, d, pkg_id, fhash, sidx),
-                    _ -> record_one(src, prog, d, pkg_id, fhash, sidx)
+                    _ -> record_one(src, prog, did, pkg_id, fhash, sidx)
                 },
             _ -> {}
         };
@@ -2053,16 +2053,19 @@ public machine stream_decl_record_batch(
     machine record_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        d: |ptab|::Decl,
+        did: u64,
         pkg_id: u16,
         fhash: u32,
         sidx: @mutable |pops|::StreamDeclIndex
-    ) {
+    )
+        requires did < |ptab|::MAX_DECLS
+    {
+        let d: |ptab|::Decl = prog.decls[did];
         let nh: u64 = |ptab|::fnv1a_span(src, d.name_start, d.name_len);
         let dup: u64 = |pops|::stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
         transition {
             dup > 0 -> {},
-            sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
+            sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, did, nh, pkg_id, fhash, sidx),
             _ -> {
                 note_overflow(sidx);
             }
@@ -2975,14 +2978,15 @@ public machine stream_decl_record_batch(
     machine insert_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        d: |ptab|::Decl,
+        did: u64,
         nh: u64,
         pkg_id: u16,
         fhash: u32,
         sidx: @mutable |pops|::StreamDeclIndex
     )
-        requires sidx.count < |ptab|::MAX_STREAM_DECLS - 1
+        requires did < |ptab|::MAX_DECLS, sidx.count < |ptab|::MAX_STREAM_DECLS - 1
     {
+        let d: |ptab|::Decl = prog.decls[did];
         let slot: u64 = sidx.count + 1;
         let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
         let has_array_initializer: bool = d.kind == |ptab|::DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length;
@@ -3126,7 +3130,10 @@ public machine stream_decl_record_batch(
             pkg_id: pkg_id,
             ret_ty: rty,
             kind: d.kind,
-            flags: d.flags,
+            flags: match d.kind == |ptab|::DECL_MACHINE && (d.body_len == 0 || (prog.decl_proof_flags[did] & |ptab|::FLAG_ASM_BODY) != 0) {
+                true -> d.flags & (~|ptab|::FLAG_HAS_BODY),
+                _ -> d.flags
+            },
             copy_kind: d.copy_kind,
             trait_parameter_count: trait_parameter_count,
             ret_valid: match is_trait_decl {
