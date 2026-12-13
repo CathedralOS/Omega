@@ -366,7 +366,7 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
         pool_caps.sort_unstable();
         pool_caps.dedup_by_key(|(id, _)| *id);
     }
-    let mut pc = vec![0usize; participants.len()];
+    let mut positions = vec![0usize; participants.len()];
     // Publications reachable without consuming capacity are guaranteed even
     // if every contested pool is exhausted. Keep this set apart from signals
     // observed only on the successful schedule.
@@ -374,20 +374,33 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
         Vec::new()
     } else {
         let mut guaranteed = enabled.clone();
-        advance_protocols(participants, &mut pc, &mut guaranteed, &mut []);
-        pc.fill(0);
+        advance_protocols(participants, &mut positions, &mut guaranteed, &mut []);
+        positions.fill(0);
         guaranteed
     };
-    advance_protocols(participants, &mut pc, &mut enabled, &mut pool_caps.clone());
+    let complete = advance_protocols(
+        participants,
+        &mut positions,
+        &mut enabled,
+        &mut pool_caps.clone(),
+    );
+    if !complete && let Some(failure) = classify_stuck(participants, &positions) {
+        return Some(failure);
+    }
+    check_pool_order(&pool_caps, participants)
+        .or_else(|| check_capacity_interleaving_sorted(&guaranteed, &pool_caps, participants))
+}
 
+fn classify_stuck(
+    participants: &[ParticipantProtocol],
+    positions: &[usize],
+) -> Option<PrivateWaitFailure> {
     // Classify any stuck participant in deterministic order: capacity
     // exhaustion takes precedence over signal waits blocked on that
     // exhausted participant, and both precede opaque unknown steps.
-    let mut first_capacity = None;
-    let mut first_circular = None;
-    let mut first_unknown = None;
-    for (idx, participant) in participants.iter().enumerate() {
-        let Some(stuck) = participant.steps.get(pc[idx]) else {
+    let mut failure: Option<PrivateWaitFailure> = None;
+    for (participant, &position) in participants.iter().zip(positions) {
+        let Some(stuck) = participant.steps.get(position) else {
             continue;
         };
         match stuck {
@@ -400,7 +413,7 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
                 operation,
                 ..
             } => {
-                first_capacity.get_or_insert(PrivateWaitFailure {
+                return Some(PrivateWaitFailure {
                     machine: *machine,
                     operation: *operation,
                     cause: ProgressFailure::CapacityExhausted,
@@ -415,14 +428,18 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
                 operation,
                 ..
             } => {
-                first_circular.get_or_insert(PrivateWaitFailure {
-                    machine: *machine,
-                    operation: *operation,
-                    cause: ProgressFailure::CircularCompletion,
-                });
+                if failure
+                    .is_none_or(|previous| previous.cause != ProgressFailure::CircularCompletion)
+                {
+                    failure = Some(PrivateWaitFailure {
+                        machine: *machine,
+                        operation: *operation,
+                        cause: ProgressFailure::CircularCompletion,
+                    });
+                }
             }
             ProtocolStep::OpaqueUnknown { machine, operation } => {
-                first_unknown.get_or_insert(PrivateWaitFailure {
+                failure.get_or_insert(PrivateWaitFailure {
                     machine: *machine,
                     operation: *operation,
                     cause: ProgressFailure::UnprovedContinuation,
@@ -432,56 +449,47 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
         }
     }
 
-    if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
-        return Some(failure);
-    }
-    check_pool_order(&pool_caps, participants)
-        .or_else(|| check_capacity_interleaving_sorted(&guaranteed, &pool_caps, participants))
+    failure
 }
 
+/// A later participant can unblock an earlier one. Repeat only while
+/// someone advanced and another step remains.
 fn advance_protocols(
     participants: &[ParticipantProtocol],
-    pc: &mut [usize],
+    positions: &mut [usize],
     enabled: &mut Vec<SignalId>,
     available: &mut [(PoolId, usize)],
-) {
+) -> bool {
     loop {
         let mut progressed = false;
-        for (idx, participant) in participants.iter().enumerate() {
-            while let Some(step) = participant.steps.get(pc[idx]) {
+        let mut complete = true;
+        for (participant, position) in participants.iter().zip(positions.iter_mut()) {
+            let start = *position;
+            while let Some(step) = participant.steps.get(*position) {
                 match step {
                     ProtocolStep::EnableSignal(signal) => {
                         if enabled.last().is_none_or(|last| last < signal) {
                             enabled.push(*signal);
-                        } else if let Err(pos) = enabled.binary_search(signal) {
-                            enabled.insert(pos, *signal);
+                        } else if let Err(index) = enabled.binary_search(signal) {
+                            enabled.insert(index, *signal);
                         }
-                        pc[idx] += 1;
-                        progressed = true;
                     }
                     ProtocolStep::ReleaseCapacity { pool, permits } => {
-                        if let Ok(pos) = available.binary_search_by_key(pool, |(id, _)| *id) {
-                            available[pos].1 = available[pos].1.saturating_add(*permits);
+                        if let Ok(index) = available.binary_search_by_key(pool, |(id, _)| *id) {
+                            available[index].1 = available[index].1.saturating_add(*permits);
                         }
-                        pc[idx] += 1;
-                        progressed = true;
                     }
                     ProtocolStep::AcquireCapacity { pool, permits, .. } => {
-                        if let Ok(pos) = available.binary_search_by_key(pool, |(id, _)| *id)
-                            && available[pos].1 >= *permits
+                        if let Ok(index) = available.binary_search_by_key(pool, |(id, _)| *id)
+                            && available[index].1 >= *permits
                         {
-                            available[pos].1 -= *permits;
-                            pc[idx] += 1;
-                            progressed = true;
+                            available[index].1 -= *permits;
                         } else {
                             break;
                         }
                     }
                     ProtocolStep::WaitSignal { signal, .. } => {
-                        if enabled.binary_search(signal).is_ok() {
-                            pc[idx] += 1;
-                            progressed = true;
-                        } else {
+                        if enabled.binary_search(signal).is_err() {
                             break;
                         }
                     }
@@ -490,27 +498,27 @@ fn advance_protocols(
                         timeout_pool,
                         ..
                     } => {
-                        let any_signal = signals.iter().any(|s| enabled.binary_search(s).is_ok());
+                        let any_signal = signals
+                            .iter()
+                            .any(|signal| enabled.binary_search(signal).is_ok());
                         let timeout_runnable = timeout_pool.is_some_and(|pool| {
                             available
                                 .binary_search_by_key(&pool, |(id, _)| *id)
-                                .is_ok_and(|pos| available[pos].1 > 0)
+                                .is_ok_and(|index| available[index].1 > 0)
                         });
-                        if any_signal || timeout_runnable {
-                            pc[idx] += 1;
-                            progressed = true;
-                        } else {
+                        if !any_signal && !timeout_runnable {
                             break;
                         }
                     }
-                    ProtocolStep::OpaqueUnknown { .. } => {
-                        break;
-                    }
+                    ProtocolStep::OpaqueUnknown { .. } => break,
                 }
+                *position += 1;
             }
+            progressed |= *position != start;
+            complete &= *position == participant.steps.len();
         }
-        if !progressed {
-            break;
+        if complete || !progressed {
+            return complete;
         }
     }
 }
@@ -1176,6 +1184,46 @@ mod tests {
                 "unsafe waker ({may_diverge}, {may_crash}, {has_unknown_call}) must not discharge wait"
             );
         }
+    }
+
+    #[test]
+    fn later_publications_resume_earlier_waiters_before_classification() {
+        use ProtocolStep::{AcquireCapacity, EnableSignal, WaitSignal};
+
+        let wait = |signal, site| WaitSignal {
+            signal: SignalId(signal),
+            machine: machine(1),
+            operation: op(site),
+        };
+        let mut participants = [
+            ParticipantProtocol {
+                steps: vec![wait(2, 1)],
+            },
+            ParticipantProtocol {
+                steps: vec![wait(1, 2), EnableSignal(SignalId(2))],
+            },
+            ParticipantProtocol {
+                steps: vec![EnableSignal(SignalId(1))],
+            },
+        ];
+        assert_eq!(check_protocol_composition(&[], &[], &participants), None);
+
+        // The last participant can no longer start the chain. Its capacity
+        // failure takes precedence over both earlier signal waits.
+        participants[2].steps[0] = AcquireCapacity {
+            pool: PoolId(0),
+            permits: 1,
+            machine: machine(3),
+            operation: op(4),
+        };
+        assert_eq!(
+            check_protocol_composition(&[], &[], &participants),
+            Some(PrivateWaitFailure {
+                machine: machine(3),
+                operation: op(4),
+                cause: ProgressFailure::CapacityExhausted,
+            })
+        );
     }
 
     #[test]
