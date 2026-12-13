@@ -3,6 +3,7 @@ use calls.omg;
 use control_flow.omg as cf;
 use quotients.omg as quot;
 use replay_requirements.omg as rreq;
+use storage_mutations.omg as sm;
 
 public data AoTestBufs {
     ws: |ac|::AtomicWorkspace;
@@ -733,4 +734,185 @@ public machine test_sort_dedup_reaching_writes_heapsort(
             }
         }
     }
+}
+
+public machine test_storage_mutations_inventory_and_carrier_conflicts(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    let empty_args: [|sm|::StructuralArgumentDescriptor; 0] = [];
+    mutable out_mutations: [|sm|::StorageMutationRecord; 4];
+
+    // 1. AtomicEvent joining modification order with location emits 1 mutation; load (not joining MO) emits 0.
+    let atomic_store: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_ATOMIC_EVENT,
+        joins_modification_order: true,
+        has_location: true,
+        primary_place_id: 10u64,
+        primary_access: |sm|::ACCESS_OWNED,
+        primary_segment_start: 0u64,
+        primary_segment_count: 2u64,
+        has_field: false,
+        field_id: 0u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 0u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@atomic_store, @empty_args[..], @mutable out_mutations[..]) == 1u64);
+    require_ok(out_mutations[0u64].place_id == 10u64 && out_mutations[0u64].segment_count == 2u64 && !out_mutations[0u64].has_field);
+
+    let atomic_load: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_ATOMIC_EVENT,
+        joins_modification_order: false,
+        has_location: true,
+        primary_place_id: 10u64,
+        primary_access: |sm|::ACCESS_SHARED_BORROW,
+        primary_segment_start: 0u64,
+        primary_segment_count: 2u64,
+        has_field: false,
+        field_id: 0u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 0u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@atomic_load, @empty_args[..], @mutable out_mutations[..]) == 0u64);
+
+    // 2. EstablishReference emits only for exclusive borrows (MutableBorrow / WriteOnlyBorrow), not SharedBorrow/Owned.
+    let shared_ref: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_ESTABLISH_REFERENCE,
+        joins_modification_order: false,
+        has_location: false,
+        primary_place_id: 11u64,
+        primary_access: |sm|::ACCESS_SHARED_BORROW,
+        primary_segment_start: 0u64,
+        primary_segment_count: 1u64,
+        has_field: false,
+        field_id: 0u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 0u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@shared_ref, @empty_args[..], @mutable out_mutations[..]) == 0u64);
+
+    let write_only_ref: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_ESTABLISH_ACCESS_REFERENCE,
+        joins_modification_order: false,
+        has_location: false,
+        primary_place_id: 12u64,
+        primary_access: |sm|::ACCESS_WRITE_ONLY_BORROW,
+        primary_segment_start: 1u64,
+        primary_segment_count: 1u64,
+        has_field: false,
+        field_id: 0u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 0u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@write_only_ref, @empty_args[..], @mutable out_mutations[..]) == 1u64);
+    require_ok(out_mutations[0u64].place_id == 12u64 && out_mutations[0u64].segment_start == 1u64);
+
+    // 3. StructuralScalarFieldStore preserves attached field_id; MoveStructuralField forwards optional field_id.
+    let field_store: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        joins_modification_order: false,
+        has_location: false,
+        primary_place_id: 15u64,
+        primary_access: |sm|::ACCESS_MUTABLE_BORROW,
+        primary_segment_start: 0u64,
+        primary_segment_count: 1u64,
+        has_field: false,
+        field_id: 42u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 0u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@field_store, @empty_args[..], @mutable out_mutations[..]) == 1u64);
+    require_ok(out_mutations[0u64].has_field && out_mutations[0u64].field_id == 42u64);
+
+    let move_no_field: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_MOVE_STRUCTURAL_FIELD,
+        joins_modification_order: false,
+        has_location: false,
+        primary_place_id: 16u64,
+        primary_access: |sm|::ACCESS_OWNED,
+        primary_segment_start: 0u64,
+        primary_segment_count: 0u64,
+        has_field: false,
+        field_id: 99u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 0u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@move_no_field, @empty_args[..], @mutable out_mutations[..]) == 1u64);
+    require_ok(out_mutations[0u64].place_id == 16u64 && !out_mutations[0u64].has_field);
+
+    // 4. Invocation fallback collects only MutableBorrow and WriteOnlyBorrow arguments.
+    let call_args: [|sm|::StructuralArgumentDescriptor; 4] = [
+        |sm|::StructuralArgumentDescriptor {
+            place_id: 1u64,
+            access: |sm|::ACCESS_OWNED,
+            segment_start: 0u64,
+            segment_count: 0u64
+        },
+        |sm|::StructuralArgumentDescriptor {
+            place_id: 2u64,
+            access: |sm|::ACCESS_MUTABLE_BORROW,
+            segment_start: 0u64,
+            segment_count: 1u64
+        },
+        |sm|::StructuralArgumentDescriptor {
+            place_id: 3u64,
+            access: |sm|::ACCESS_SHARED_BORROW,
+            segment_start: 0u64,
+            segment_count: 0u64
+        },
+        |sm|::StructuralArgumentDescriptor {
+            place_id: 4u64,
+            access: |sm|::ACCESS_WRITE_ONLY_BORROW,
+            segment_start: 2u64,
+            segment_count: 1u64
+        }
+    ];
+    let call_op: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
+        op_kind: |sm|::OP_INVOCATION_OTHER,
+        joins_modification_order: false,
+        has_location: false,
+        primary_place_id: 0u64,
+        primary_access: |sm|::ACCESS_OWNED,
+        primary_segment_start: 0u64,
+        primary_segment_count: 0u64,
+        has_field: false,
+        field_id: 0u64,
+        invocation_arg_start: 0u64,
+        invocation_arg_count: 4u64
+    };
+    require_ok(|sm|::collect_storage_mutations(@call_op, @call_args[..], @mutable out_mutations[..]) == 2u64);
+    require_ok(out_mutations[0u64].place_id == 2u64 && out_mutations[1u64].place_id == 4u64);
+
+    // 5. Carrier segment conflict checking: distinct sibling fields or fixed indices are disjoint;
+    //    fixed-vs-runtime index or referent conservatively invalidates.
+    // Layout of `segments`:
+    //   [0..2]: Field(1), FixedIndex(0)
+    //   [2..4]: Field(2), FixedIndex(0)
+    //   [4..6]: Field(1), FixedIndex(1)
+    //   [6..8]: Field(1), RuntimeIndex(0)
+    //   [8..10]: Field(1), Referent
+    let segments: [|sm|::CarrierSegment; 10] = [
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 0u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 2u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 0u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 1u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_RUNTIME_INDEX, payload: 0u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_REFERENT, payload: 0u64 }
+    ];
+    // Distinct fields: disjoint for StructuralScalarFieldStore, conservative true for ByteSequenceWrite.
+    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 0u64, 2u64, 2u64, 2u64));
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_BYTE_SEQUENCE_WRITE, @segments[..], 0u64, 2u64, 2u64, 2u64));
+    // Same field, distinct fixed indices: disjoint.
+    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 4u64, 2u64));
+    // Same field, fixed index vs runtime index: conflicts.
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 0u64, 2u64, 6u64, 2u64));
+    // Referent segment always conflicts even if sibling field differs.
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 2u64, 2u64, 8u64, 2u64));
+    bufs.ws.visited_block[0u64] = false;
 }
