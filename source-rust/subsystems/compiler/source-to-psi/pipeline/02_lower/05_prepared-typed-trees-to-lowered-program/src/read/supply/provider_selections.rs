@@ -34,6 +34,95 @@ fn inherited_scopes_refusal(
     }
 }
 
+const SUPPLIED_REQUIREMENT_KEYS_INLINE_LIMIT: usize = 16;
+
+type SuppliedRequirementKey = ((u32, u32), (u32, u32), MachineId);
+
+enum SuppliedRequirementKeySet {
+    Inline(Vec<SuppliedRequirementKey>),
+    Table {
+        slots: Box<[Option<SuppliedRequirementKey>]>,
+        occupied: usize,
+    },
+}
+
+impl SuppliedRequirementKeySet {
+    fn new() -> Self {
+        Self::Inline(Vec::new())
+    }
+
+    fn key_hash(key: SuppliedRequirementKey) -> usize {
+        let ((provider_slot, provider_gen), (req_slot, req_gen), machine) = key;
+        let provider_bits = (u64::from(provider_slot) << 32) | u64::from(provider_gen);
+        let req_bits = (u64::from(req_slot) << 32) | u64::from(req_gen);
+        let machine_bits = machine.get();
+        let mixed = provider_bits.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ req_bits.wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            ^ machine_bits.wrapping_mul(0x94d0_49bb_1331_11eb);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0x9e37_79b9_7f4a_7c15) as usize
+    }
+
+    fn insert(&mut self, key: SuppliedRequirementKey) -> bool {
+        match self {
+            Self::Inline(entries) => {
+                if entries.contains(&key) {
+                    return false;
+                }
+                if entries.len() < SUPPLIED_REQUIREMENT_KEYS_INLINE_LIMIT {
+                    entries.push(key);
+                    return true;
+                }
+                let mut slots =
+                    vec![None; SUPPLIED_REQUIREMENT_KEYS_INLINE_LIMIT * 4].into_boxed_slice();
+                let mut occupied = 0usize;
+                for existing in entries.drain(..) {
+                    if Self::insert_into_slots(&mut slots, existing) {
+                        occupied += 1;
+                    }
+                }
+                let inserted = Self::insert_into_slots(&mut slots, key);
+                if inserted {
+                    occupied += 1;
+                }
+                *self = Self::Table { slots, occupied };
+                inserted
+            }
+            Self::Table { slots, occupied } => {
+                if (*occupied + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2].into_boxed_slice();
+                    for existing in slots.iter().flatten().copied() {
+                        Self::insert_into_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = Self::insert_into_slots(slots, key);
+                if inserted {
+                    *occupied += 1;
+                }
+                inserted
+            }
+        }
+    }
+
+    fn insert_into_slots(
+        slots: &mut [Option<SuppliedRequirementKey>],
+        key: SuppliedRequirementKey,
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(key);
+                    return true;
+                }
+                Some(existing) if existing == key => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+}
+
 impl<'source> Program<'source> {
     /// Record each boundary requirement that every Build selection in this
     /// compilation supplies with one unique fused provider machine. Any
@@ -148,9 +237,10 @@ impl<'source> Program<'source> {
                 row.machine,
             )
         };
-        let mut supplied_keys: Vec<_> = self.supplied.iter().map(supply_key).collect();
-        supplied_keys.sort_unstable();
-        supplied_keys.dedup();
+        let mut supplied_keys = SuppliedRequirementKeySet::new();
+        for row in &self.supplied {
+            supplied_keys.insert(supply_key(row));
+        }
         for selected in selected.choices {
             if matches!(&selected.use_as, ProviderUse::Selection { target, .. } if target.is_empty())
                 || !typed.symbols.symbols().nodes().is_valid(selected.provider)
@@ -391,8 +481,7 @@ impl<'source> Program<'source> {
                         machine,
                     };
                     let key = supply_key(&row);
-                    if let Err(insert_at) = supplied_keys.binary_search(&key) {
-                        supplied_keys.insert(insert_at, key);
+                    if supplied_keys.insert(key) {
                         self.supplied.push(row);
                     }
                     prepared.rows.push(SourceProviderSelection {
@@ -508,8 +597,7 @@ impl<'source> Program<'source> {
                     machine,
                 };
                 let key = supply_key(&row);
-                if let Err(insert_at) = supplied_keys.binary_search(&key) {
-                    supplied_keys.insert(insert_at, key);
+                if supplied_keys.insert(key) {
                     self.supplied.push(row);
                 }
                 if matches!(selected.use_as, ProviderUse::Export) {
@@ -716,5 +804,30 @@ mod tests {
             refusal.detail,
             "provider does not give the supplied requirement exactly one machine"
         );
+    }
+
+    #[test]
+    fn supplied_requirement_key_set_deduplicates_across_inline_and_table_growth() {
+        let mut keys = SuppliedRequirementKeySet::new();
+        for entry_index in 0u32..48 {
+            let machine =
+                MachineId::new(u64::from((entry_index % 7) + 1)).expect("nonzero machine id");
+            let key = ((entry_index, 1), (entry_index + 100, 2), machine);
+            assert!(keys.insert(key), "first insert of {entry_index}");
+            assert!(!keys.insert(key), "duplicate insert of {entry_index}");
+        }
+        assert!(matches!(keys, SuppliedRequirementKeySet::Table { .. }));
+        for entry_index in 0u32..48 {
+            let machine =
+                MachineId::new(u64::from((entry_index % 7) + 1)).expect("nonzero machine id");
+            let existing = ((entry_index, 1), (entry_index + 100, 2), machine);
+            assert!(!keys.insert(existing), "re-check existing {entry_index}");
+            let distinct_generation = ((entry_index, 2), (entry_index + 100, 2), machine);
+            assert!(
+                keys.insert(distinct_generation),
+                "distinct generation {entry_index}"
+            );
+            assert!(!keys.insert(distinct_generation));
+        }
     }
 }
