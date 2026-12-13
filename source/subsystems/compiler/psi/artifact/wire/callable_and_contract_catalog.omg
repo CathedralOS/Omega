@@ -1932,7 +1932,7 @@ machine decode_proof_node_rows(
     }
 }
 
-machine decode_proof_evidence_envelope(
+public machine decode_proof_evidence_envelope(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -3641,11 +3641,12 @@ machine decode_propositions_loop(
     }
 }
 
-machine decode_propositions_list(
+public machine decode_propositions_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> |wire|::ReadU64Result {
-    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    // Every proposition has at least a u32 row count and one row tag.
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 5u64);
     match count_result.status != |codec|::CODEC_OK {
         true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
         false -> {

@@ -1,0 +1,114 @@
+// Rust verification/obligation_evidence.rs. Receipt checks the companion
+// against the semantic identity and the recorded bytes of each seal. A caller
+// still has to establish site ownership and goal equality before attachment.
+use {wire}/cursor.omg;
+use {wire}/digest_encoder.omg as digest;
+use {wire}/record_views.omg as views;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use callable_and_contract_catalog.omg as contracts;
+use loading_and_sections.omg as loading;
+
+public data Receipt {
+    case Invalid;
+    case ResourceLimit;
+    case Intact(seal_count: u64);
+}
+
+public machine read(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity
+) -> Receipt {
+    mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
+    let magic: [u8; 8] = "PSIOEVD\0";
+    let markers: u32 = 1u32 | (143u32 << 16u32);
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable pos, @magic, markers);
+    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable pos, 32);
+    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(bytes, @mutable pos, 48);
+    transition {
+        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok -> Receipt::Invalid,
+        module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable enc: |digest|::DomainDigestEncoder;
+            let status: u8 = read_seals(bytes, @mutable reader, @mutable enc, count.value);
+            transition {
+                status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count.value },
+                status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
+                _ -> Receipt::Invalid
+            }
+        }
+    }
+}
+
+machine matches_digest(
+    bytes: @[u8],
+    start: u64,
+    expected: @[u8]
+) -> bool {
+    |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: 32 }, expected)
+}
+
+machine read_seals(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    enc: @mutable |digest|::DomainDigestEncoder,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let start: u64 = reader.offset;
+    transition {
+        remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
+        remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
+        _ -> {
+            let status: u8 = read_parts(reader, bytes);
+            let end: u64 = reader.offset;
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                end < start || end > bytes.length || bytes.length - end < 32 -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    // The fingerprint binds the little-endian u64 length and the
+                    // original parts, excluding the stored digest itself.
+                    |digest|::dde_init(enc, "psi-obligation-evidence-fingerprint\0");
+                    |digest|::dde_bytes(enc, @bytes[start..end]);
+                    let expected: [u8; 32] = |digest|::dde_finish(enc);
+                    match matches_digest(bytes, end, @expected[..]) {
+                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                        true -> {
+                            reader.offset = end + 32;
+                            read_seals(bytes, reader, enc, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_parts(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let owner: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition {
+        owner.status != |codec|::CODEC_OK -> owner.status,
+        obligation.status != |codec|::CODEC_OK -> obligation.status,
+        _ -> {
+            let goal: u8 = |contracts|::decode_proposition_stream(reader, bytes);
+            let assumptions: u8 = match goal == |codec|::CODEC_OK {
+                true -> |contracts|::decode_propositions_list(reader, bytes).status,
+                false -> goal
+            };
+            let axioms: u8 = match assumptions == |codec|::CODEC_OK {
+                true -> |contracts|::decode_propositions_list(reader, bytes).status,
+                false -> assumptions
+            };
+            match axioms == |codec|::CODEC_OK {
+                true -> |contracts|::decode_proof_evidence_envelope(reader, bytes),
+                false -> axioms
+            }
+        }
+    }
+}

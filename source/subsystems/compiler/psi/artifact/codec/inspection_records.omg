@@ -1,6 +1,6 @@
 // Decode the independently framed records a saved-program inspector needs before
 // closing the semantic module and attaching publication declarations and seals.
-use {wire}/cursor.omg;
+use {psi_artifact_wire}/operation_evidence.omg as evidence;
 use {wire}/digest_encoder.omg as digest;
 use {omega_record_storage}/limits.omg;
 use {omega_record_storage}/reader.omg;
@@ -12,7 +12,7 @@ use closed_module.omg as closed;
 use envelope.omg;
 
 // A caller must still close the semantic tables, validate debug rows and
-// declaration attachments, then read and attach every counted evidence seal.
+// declaration attachments, then attach each intact seal to its execution site.
 public data RecordLayout [copy] {
     sections: |envelope|::EnvelopeSlices;
     entry: |prefix|::CallableEntry;
@@ -134,7 +134,16 @@ machine read_publication(
                     transition {
                         !at.has_pub_evidence -> InspectionRecords::PendingModuleValidation { layout: layout },
                         at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> InspectionRecords::InvalidEnvelope,
-                        _ -> evidence_header(@bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len], layout)
+                        _ ->
+                            match |evidence|::read(@bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len], layout.semantic_identity) {
+                                |evidence|::Receipt::Invalid -> InspectionRecords::InvalidEvidence,
+                                |evidence|::Receipt::ResourceLimit -> InspectionRecords::ResourceLimit,
+                                |evidence|::Receipt::Intact { seal_count } -> {
+                                    mutable read: RecordLayout = layout;
+                                    read.seal_count = seal_count;
+                                    InspectionRecords::PendingModuleValidation { layout: read }
+                                }
+                            }
                     }
                 }
             }
@@ -177,29 +186,6 @@ machine read_declarations(
                 w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,
                 _ -> DeclarationResult::Invalid
             }
-        }
-    }
-}
-
-machine evidence_header(
-    bytes: @[u8],
-    layout: RecordLayout
-) -> InspectionRecords {
-    mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
-    let magic: [u8; 8] = "PSIOEVD\0";
-    let markers: u32 = 1u32 | (143u32 << 16u32);
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable pos, @magic, markers);
-    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable pos, 32);
-    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(bytes, @mutable pos, 48);
-    transition {
-        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok -> InspectionRecords::InvalidEvidence,
-        fingerprint.end > bytes.length || fingerprint.start > fingerprint.end -> InspectionRecords::InvalidEvidence,
-        !same(@bytes[fingerprint.start..fingerprint.end], @layout.semantic_identity.program_fingerprint[..], 0) -> InspectionRecords::InvalidEvidence,
-        count.value == 0 && |cursor|::cursor_remaining(bytes, @pos) != 0 -> InspectionRecords::InvalidEvidence,
-        _ -> {
-            mutable read: RecordLayout = layout;
-            read.seal_count = count.value;
-            InspectionRecords::PendingModuleValidation { layout: read }
         }
     }
 }

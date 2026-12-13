@@ -25,7 +25,6 @@ use {psi_declaration_encoding}/terms_table_and_fields.omg as term_table;
 
 const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
 const PSICORE_FORMAT_MARKER: u16 = 5u16;
-const WIDE_TERM_STACK_CAP: u64 = 256u64;
 const PREDICATE_KIND_CAP: u64 = 256u64;
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -160,13 +159,6 @@ data MathEvidenceSummary [copy] {
     expected_root: u32;
     term_is_two_zero: bool;
     expected_is_two: bool;
-}
-
-data WideTermStack {
-    row_count: u32;
-    current_row: u32;
-    len: u64;
-    handles: [u32; 256];
 }
 
 data MathTwoRowTracker [copy] {
@@ -4503,71 +4495,6 @@ public machine decode_folded_constants(
 // Section 10c: proof_scope (`proof_scope_wire.rs`, Marker 317+ layout)
 // ============================================================================
 
-machine wide_stack_take_n(
-    stack: @mutable WideTermStack,
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    child_count: u64
-) -> u8 {
-    let current_len: u64 = stack.len;
-    let has_enough: bool = current_len >= child_count;
-    let base_index: u64 = match has_enough {
-        true -> current_len - child_count,
-        false -> 0u64
-    };
-    let check_status: u8 = verify_handles(stack, reader, bytes, has_enough, base_index, 0u64, child_count);
-    transition {
-        check_status != |codec|::CODEC_OK -> check_status,
-        !has_enough -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-        _ -> {
-            stack.len = base_index;
-            |codec|::CODEC_OK
-        }
-    }
-
-    machine verify_handles(
-        stack: @WideTermStack,
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        has_enough: bool,
-        base_index: u64,
-        position: u64,
-        child_count: u64
-    ) -> u8
-        requires position <= child_count
-        terminates by child_count - position
-    {
-        match position == child_count {
-            true -> |codec|::CODEC_OK,
-            false -> {
-                let handle: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                transition {
-                    handle.status != |codec|::CODEC_OK -> handle.status,
-                    handle.value >= stack.current_row -> |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
-                    !has_enough || base_index > WIDE_TERM_STACK_CAP || position >= WIDE_TERM_STACK_CAP - base_index ->
-                        |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                    stack.handles[base_index + position] != handle.value -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                    _ -> verify_handles(stack, reader, bytes, has_enough, base_index, position + 1u64, child_count)
-                }
-            }
-        }
-    }
-}
-
-machine wide_stack_push_row(
-    stack: @mutable WideTermStack
-) -> u8 {
-    transition {
-        stack.len >= WIDE_TERM_STACK_CAP || stack.current_row >= stack.row_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-        _ -> {
-            stack.handles[stack.len] = stack.current_row;
-            stack.len = stack.len + 1u64;
-            stack.current_row = stack.current_row + 1u32;
-            |codec|::CODEC_OK
-        }
-    }
-}
-
 public machine decode_proof_scope(
     bytes: @[u8],
     offset: u64,
@@ -5090,17 +5017,12 @@ public machine decode_proof_scope(
         bytes: @[u8],
         decl_count: u64
     ) -> u8 {
-        let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
-        transition {
-            row_count.status != |codec|::CODEC_OK -> row_count.status,
-            row_count.value == 0u64 -> |codec|::CODEC_OK,
-            row_count.value > |wire|::U32_MAX_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-            _ -> {
-                mutable wide_stack: WideTermStack;
-                wide_stack.row_count = row_count.value as u32;
-                wide_stack.current_row = 0u32;
-                wide_stack.len = 0u64;
-                read_binding_rows(reader, bytes, decl_count, @mutable wide_stack, row_count.value as u32)
+        let begin: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 12u64);
+        match begin.status == |codec|::CODEC_OK {
+            false -> begin.status,
+            true -> {
+                mutable stack: |term_table|::TermTableStack = begin.stack;
+                read_binding_rows(reader, bytes, decl_count, @mutable stack, begin.stack.row_count)
             }
         }
     }
@@ -5109,7 +5031,7 @@ public machine decode_proof_scope(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        wide_stack: @mutable WideTermStack,
+        stack: @mutable |term_table|::TermTableStack,
         remaining_rows: u32
     ) -> u8
         terminates by remaining_rows
@@ -5127,16 +5049,16 @@ public machine decode_proof_scope(
                     false -> |wire|::ReadU64Result { status: selected_decl.status, value: 0u64 }
                 };
                 let take_status: u8 = match arg_count.status == |codec|::CODEC_OK {
-                    true -> wide_stack_take_n(wide_stack, reader, bytes, arg_count.value),
+                    true -> |term_table|::term_table_take_n(stack, reader, bytes, arg_count.value),
                     false -> arg_count.status
                 };
                 let push_status: u8 = match take_status == |codec|::CODEC_OK {
-                    true -> wide_stack_push_row(wide_stack),
+                    true -> |term_table|::term_table_push_row(stack),
                     false -> take_status
                 };
                 match push_status != |codec|::CODEC_OK {
                     true -> push_status,
-                    false -> read_binding_rows(reader, bytes, decl_count, wide_stack, remaining_rows - 1u32)
+                    false -> read_binding_rows(reader, bytes, decl_count, stack, remaining_rows - 1u32)
                 }
             }
         }
