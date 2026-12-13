@@ -54,7 +54,7 @@ pub(super) fn build(
         ));
     }
     let report = fs::read_to_string(report).map_err(|e| e.to_string())?;
-    let path = application::published_executable(root, &build, &report)?;
+    let (path, _) = application::publication(root, &build, &report)?;
     let record = serde_json::json!({"path": path, "sha256": execution::digest(&path)?, "host": host_target(), "source": producer.source});
     execution::write_json(&directory.join("compiler.json"), &record)?;
     producer.executables.push(record);
@@ -128,12 +128,16 @@ mod tests {
         let file = build.join("cli");
         fs::write(&file, b"binary").unwrap();
         fs::write(root.join("outside"), b"other").unwrap();
-        let report = "published native output to build/cli\n";
-        let parse = |text: &str| application::published_executable(&root, &build, text);
-        assert_eq!(parse(report).unwrap(), file.canonicalize().unwrap());
-        assert!(parse(&report.repeat(2)).is_err());
-        assert!(parse("published native output to build/../outside\n").is_err());
-        assert!(parse("published native output to build\n").is_err());
+        let lines = "published native output to build/cli\nprocess-exit-excluded\ntrap-presentation: signal 4\n";
+        let json = r#"{"status":"ok","native":{"executable":"build/cli","process_exit":"excluded","trap":"signal 4"}}"#;
+        let parse =
+            |text: &str| application::publication(&root, &build, text).map(|(path, _)| path);
+        for report in [lines, json] {
+            assert_eq!(parse(report).unwrap(), file.canonicalize().unwrap());
+            assert!(parse(&report.repeat(2)).is_err());
+            assert!(parse(&report.replace("build/cli", "build/../outside")).is_err());
+            assert!(parse(&report.replace("build/cli", "build")).is_err());
+        }
         assert!(parse("compiled without publishing\n").is_err());
         fs::remove_dir_all(root).unwrap();
     }

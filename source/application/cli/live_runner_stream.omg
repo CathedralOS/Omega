@@ -1,3 +1,4 @@
+use cli/build_report.omg;
 use {omega}/language/core/memory/unsafe.omg as foreign_authority;
 // CLI live runner streaming build/check/run orchestration.
 use {omega_source}/lexer.omg as lex;
@@ -648,9 +649,25 @@ public machine os_handle_build_multi_target(
             true -> bd_s + bd_l,
             _ -> 0
         };
+        mutable publication: |build_report|::NativePublication;
         let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
             true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, pool, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
-            _ -> blocks? |lr_pol|::os_handle_build_loaded(path, fname, pool, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog)
+            _ ->
+                blocks? |lr_pol|::os_handle_build_loaded(
+                    path,
+                    fname,
+                    pool,
+                    t_fid,
+                    t_ns,
+                    t_nl,
+                    tgt,
+                    disable_opt_mask,
+                    plan.validator_mask,
+                    pol,
+                    ts,
+                    prog,
+                    @mutable publication
+                )
         };
         pol.prov.active_target = orig_at;
         transition rc == 0 {
@@ -681,6 +698,7 @@ public machine os_handle_build_multi_target(
     {
         mutable out_buf: [u8; 512];
         let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
+        mutable publication: |build_report|::NativePublication;
         transition olen > 0 && olen <= 512 {
             true ->
                 blocks? |lr_pol|::os_handle_build_loaded(
@@ -695,7 +713,8 @@ public machine os_handle_build_multi_target(
                     validator_mask,
                     pol,
                     ts,
-                    prog
+                    prog,
+                    @mutable publication
                 ),
             _ -> {
                 |lr_hlp|::report_err_simple("build", build_dir, "--build-dir path too long");
@@ -727,6 +746,7 @@ public machine os_handle_build_compare_tests(
 {
     let src: @[u8] = @pool.buf[0..pool.len];
     // Leaf 1: compile & emit native executable, then verify on-disk executable header magic.
+    mutable publication: |build_report|::NativePublication;
     let native_rc: i32 = blocks? |lr_pol|::os_handle_build_loaded(
         path,
         out_path,
@@ -739,7 +759,8 @@ public machine os_handle_build_compare_tests(
         plan.validator_mask,
         pol,
         ts,
-        prog
+        prog,
+        @mutable publication
     );
     let native_ok: bool = match native_rc == 0 {
         true -> blocks? |lr_hlp|::verify_emitted_native_header(out_path, target),

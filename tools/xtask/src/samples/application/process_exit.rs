@@ -38,11 +38,11 @@ pub(super) fn run(
     scratch: &Path,
     stdin: Stdio,
     evidence: &Path,
-    report: &str,
+    report: &super::native_report::Publication,
     fixture: Option<&crate::samples::foreign_fixture::Fixture>,
 ) -> Result<(Output, Option<ExitEvidence>), String> {
     #[cfg(target_os = "macos")]
-    if report.lines().any(|line| line == "process-exit-possible") {
+    if report.process_exit == "possible" {
         return super::super::darwin_exit::run(artifact, scratch, stdin, evidence, fixture);
     }
     let address = |s: &str| u64::from_str_radix(s.strip_prefix("0x")?, 16).ok();
@@ -51,7 +51,7 @@ pub(super) fn run(
         foreign_returns: Vec::new(),
         loads: Vec::new(),
     };
-    for line in report.lines() {
+    for line in report.records.lines() {
         if let Some(line) = line.strip_prefix(SITE) {
             let (start, end) = line.split_once("..").ok_or("invalid process exit site")?;
             let start = address(start).ok_or("invalid process exit start address")?;

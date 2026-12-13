@@ -1,0 +1,228 @@
+use cli/target_names.omg as targets;
+use {backend_target}/target_profile.omg as profile;
+use {build_planning}/observations.omg as obs;
+
+public const UNKNOWN: u8 = 0;
+public const EXCLUDED: u8 = 1;
+public const POSSIBLE: u8 = 2;
+
+// The CLI supplies the output path only after publication succeeds.
+public data NativePublication [copy] {
+    target: u8;
+    process_exit: u8;
+}
+
+// An argument fits the 2048-byte command buffer. Control characters
+// expand to six bytes in JSON. The build directory adds a filename.
+public const CAPACITY: u64 = 16384;
+
+public data Report {
+    bytes: [u8; 16384];
+    len: u64;
+}
+
+machine push(
+    report: @mutable Report,
+    byte: u8
+) {
+    let i: u64 = report.len;
+    match i < CAPACITY {
+        true -> {
+            report.bytes[i] = byte;
+            report.len = i + 1;
+        },
+        _ -> {
+            report.len = CAPACITY + 1;
+        }
+    };
+}
+
+machine hex_digit(
+    value: u8
+) -> u8 {
+    transition {
+        value < 10 -> (48u8 + value),
+        value < 16 -> (87u8 + value),
+        _ -> 0
+    }
+}
+
+machine append(
+    report: @mutable Report,
+    text: @[u8],
+    escape: bool
+)
+    terminates?
+{
+    walk(report, text, escape, 0)
+    machine walk(
+        report: @mutable Report,
+        text: @[u8],
+        escape: bool,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < text.length && report.len <= CAPACITY {
+            true -> {
+                let byte: u8 = text[i];
+                match {
+                    escape && byte < 32 -> {
+                        push(report, 92);
+                        push(report, 117);
+                        push(report, 48);
+                        push(report, 48);
+                        push(report, hex_digit(byte >> 4));
+                        push(report, hex_digit(byte & 15));
+                    },
+                    escape && (byte == 34 || byte == 92) -> {
+                        push(report, 92);
+                        push(report, byte);
+                    },
+                    _ -> push(report, byte)
+                };
+                walk(report, text, escape, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine number(
+    report: @mutable Report,
+    value: u64
+)
+    terminates?
+{
+    digits(report, value, 10000000000000000000, false)
+    machine digits(
+        report: @mutable Report,
+        value: u64,
+        place: u64,
+        started: bool
+    )
+        terminates?
+    {
+        transition place > 0 {
+            true -> {
+                let digit: u64 = (value / place) % 10;
+                let visible: bool = started || digit != 0 || place == 1;
+                match visible {
+                    true -> push(report, (48 + digit) as u8),
+                    _ -> {}
+                };
+                digits(report, value, place / 10, visible)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine boolean(
+    report: @mutable Report,
+    value: bool
+)
+    terminates?
+{
+    match value {
+        true -> append(report, "true", false),
+        _ -> append(report, "false", false)
+    };
+}
+
+machine target_profile(
+    target: u8
+) -> u8 {
+    transition target {
+        |targets|::TGT_LINUX_X86_64 -> |profile|::PROFILE_LINUX_X64,
+        |targets|::TGT_LINUX_ARM64 -> |profile|::PROFILE_LINUX_ARM64,
+        |targets|::TGT_MACOS_X86_64 -> |profile|::PROFILE_MACOS_X64,
+        |targets|::TGT_MACOS_ARM64 -> |profile|::PROFILE_MACOS_ARM64,
+        |targets|::TGT_WINDOWS_X86_64 -> |profile|::PROFILE_WINDOWS_X64,
+        |targets|::TGT_WINDOWS_ARM64 -> |profile|::PROFILE_WINDOWS_ARM64,
+        |targets|::TGT_WASM32_WASI -> |profile|::PROFILE_WASM32_WASI,
+        |targets|::TGT_WASM32_WASI_P2 -> |profile|::PROFILE_WASM32_WASI_P2,
+        |targets|::TGT_WASM32_FREESTANDING -> |profile|::PROFILE_WASM32_FREESTANDING,
+        |targets|::TGT_WASM64_WASI -> |profile|::PROFILE_WASM64_WASI,
+        |targets|::TGT_WASM64_FREESTANDING -> |profile|::PROFILE_WASM64_FREESTANDING,
+        |targets|::TGT_UEFI_X86_64 -> |profile|::PROFILE_UEFI_X64,
+        _ -> 0
+    }
+}
+
+machine append_trap(
+    report: @mutable Report,
+    target: u8
+)
+    terminates?
+{
+    let trap: |obs|::OptExitObservation = |obs|::trap_presentation(target_profile(target));
+    transition {
+        !trap.some -> append(report, "unknown", false),
+        trap.obs.kind == |obs|::EXIT_OBS_WASM_TRAP -> append(report, "wasm trap", false),
+        trap.obs.kind == |obs|::EXIT_OBS_SIGNALED || trap.obs.kind == |obs|::EXIT_OBS_EXITED -> {
+            match trap.obs.kind == |obs|::EXIT_OBS_SIGNALED {
+                true -> append(report, "signal ", false),
+                _ -> append(report, "exit ", false)
+            };
+            let value: i64 = trap.obs.value as i64;
+            match value < 0 {
+                true -> {
+                    push(report, 45);
+                    number(report, (0i64 - value) as u64);
+                },
+                _ -> number(report, value as u64)
+            };
+        },
+        _ -> append(report, "unknown", false)
+    }
+}
+
+public machine render(
+    input: @[u8],
+    output: @[u8],
+    files: u64,
+    bytes: u64,
+    floor_only: bool,
+    verify: bool,
+    success: bool,
+    native: NativePublication,
+    report: @mutable Report
+) -> bool
+    terminates?
+{
+    report.len = 0;
+    append(report, "{\"status\":\"", false);
+    match success {
+        true -> append(report, "ok", false),
+        _ -> append(report, "fail", false)
+    };
+    append(report, "\",\"input\":\"", false);
+    append(report, input, true);
+    append(report, "\",\"files\":", false);
+    number(report, files);
+    append(report, ",\"bytes\":", false);
+    number(report, bytes);
+    append(report, ",\"floor_only\":", false);
+    boolean(report, floor_only);
+    append(report, ",\"verify\":", false);
+    boolean(report, verify);
+    match success && native.target != |targets|::TGT_NONE {
+        true -> {
+            append(report, ",\"native\":{\"executable\":\"", false);
+            append(report, output, true);
+            append(report, "\",\"process_exit\":\"", false);
+            match native.process_exit {
+                EXCLUDED -> append(report, "excluded", false),
+                POSSIBLE -> append(report, "possible", false),
+                _ -> append(report, "unknown", false)
+            };
+            append(report, "\",\"trap\":\"", false);
+            append_trap(report, native.target);
+            append(report, "\"}", false);
+        },
+        _ -> {}
+    };
+    append(report, "}\n", false);
+    report.len <= CAPACITY
+}
