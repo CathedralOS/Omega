@@ -20,30 +20,25 @@ public data ReachParameterSlot [copy] {
     local_index: u64;
 }
 
-// Mirrors O(1) `ClosedReachApplication::parameter(position)` across optional capture + own telescope.
+// Captured parameters precede the method's own parameters. Position zero
+// is valid in either slice, so a missing slot has the default invalid value.
 public machine resolve_reach_parameter_slot(
     has_capture: bool,
-    capture_len: u64,
-    telescope_len: u64,
+    capture_count: u64,
+    local_count: u64,
     position: u64
 ) -> ReachParameterSlot {
-    transition has_capture {
-        true -> {
-            transition position < capture_len {
-                true -> ReachParameterSlot { in_capture: true, valid: true, local_index: position },
-                false -> {
-                    let rem: u64 = position - capture_len;
-                    transition rem < telescope_len {
-                        true -> ReachParameterSlot { in_capture: false, valid: true, local_index: rem },
-                        false -> ReachParameterSlot { in_capture: false, valid: false, local_index: 0u64 }
-                    }
-                }
-            }
-        },
+    let prefix: u64 = match has_capture {
+        true -> capture_count,
+        false -> 0u64
+    };
+    transition position < prefix {
+        true -> ReachParameterSlot { in_capture: true, valid: true, local_index: position },
         false -> {
-            transition position < telescope_len {
-                true -> ReachParameterSlot { in_capture: false, valid: true, local_index: position },
-                false -> ReachParameterSlot { in_capture: false, valid: false, local_index: 0u64 }
+            let local_index: u64 = position - prefix;
+            transition local_index < local_count {
+                true -> ReachParameterSlot { valid: true, local_index: local_index, .. },
+                false -> ReachParameterSlot { .. }
             }
         }
     }
