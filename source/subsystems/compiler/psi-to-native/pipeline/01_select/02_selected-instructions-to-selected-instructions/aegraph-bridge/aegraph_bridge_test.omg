@@ -17,6 +17,7 @@ use correspondence_checks.omg as cc;
 use known_bits_and_entry_ranges.omg as kb;
 use bindings_and_arguments_audit.omg as ba;
 use visits_and_arm_inputs_audit.omg as va;
+use sealed_invocations_audit.omg as sa;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -31,6 +32,7 @@ public data TestBufs {
     kb_ws: |kb|::KnownBitsWorkspace;
     bind_ws: |ba|::BindingsWorkspace;
     visit_ws: |va|::VisitsWorkspace;
+    sealed_ws: |sa|::SealedAuditWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -4644,4 +4646,346 @@ machine test_visits_and_arm_inputs_audit(
         @v_regs[..],
         @mutable bufs.visit_ws
     ).status == |va|::VISIT_STATUS_WRONG_CALL_OPERATIONS);
+}
+
+machine encode_nibble_ascii(
+    nibble: u8
+) -> u8 {
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false ->
+            match nibble < 16u8 {
+                true -> 87u8 + nibble,
+                false -> 48u8
+            }
+    }
+}
+
+machine fill_sealed_domain_bytes_loop(
+    out_bytes: @mutable [u8],
+    byte_cursor: u64
+) -> u64
+    requires byte_cursor <= |sa|::SEALED_DOMAIN_LEN
+    requires |sa|::SEALED_DOMAIN_LEN <= out_bytes.length
+    terminates by |sa|::SEALED_DOMAIN_LEN - byte_cursor
+{
+    match byte_cursor >= |sa|::SEALED_DOMAIN_LEN {
+        true -> byte_cursor,
+        false -> {
+            out_bytes[byte_cursor] = |sa|::sealed_domain_byte(byte_cursor);
+            fill_sealed_domain_bytes_loop(out_bytes, byte_cursor + 1u64)
+        }
+    }
+}
+
+machine encode_bytes_to_hex_loop(
+    raw_bytes: @[u8],
+    byte_cursor: u64,
+    byte_limit: u64,
+    out_hex: @mutable [u8]
+) -> u64
+    requires byte_cursor <= byte_limit
+    requires byte_limit <= raw_bytes.length
+    terminates by byte_limit - byte_cursor
+{
+    match byte_cursor >= byte_limit {
+        true -> byte_cursor,
+        false ->
+            match byte_cursor <= 0x7FFFFFFFFFFFFFFEu64 {
+                false -> byte_cursor,
+                true -> {
+                    let out_hi: u64 = byte_cursor * 2u64;
+                    let out_lo: u64 = out_hi + 1u64;
+                    match out_hi < out_hex.length && out_lo < out_hex.length {
+                        false -> byte_cursor,
+                        true -> {
+                            let b: u8 = raw_bytes[byte_cursor];
+                            out_hex[out_hi] = encode_nibble_ascii((b >> 4u8) & 15u8);
+                            out_hex[out_lo] = encode_nibble_ascii(b & 15u8);
+                            encode_bytes_to_hex_loop(raw_bytes, byte_cursor + 1u64, byte_limit, out_hex)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Test 21: Sealed callable invocation audit (`sealed_invocations_audit.omg`), mirroring
+// `aegraph/byte_site_replay/sealed.rs` (`independent_entry_and_ordered_invocation_are_required`
+// and `bytes_and_projection_must_agree`).
+machine test_sealed_invocations_audit(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Build canonical 182-byte envelope prefix: 32-byte domain + 142-byte metadata + 8-byte LE entry machine id (1).
+    mutable envelope_raw: [u8; 182];
+    _ = zero_u8_buf(@mutable envelope_raw[..], 0u64);
+    _ = fill_sealed_domain_bytes_loop(@mutable envelope_raw[..], 0u64);
+    envelope_raw[174u64] = 1u8;
+    let expected_digest: u64 = |sa|::compute_payload_digest(@envelope_raw[..], 182u64);
+
+    mutable envelope_hex: [u8; 364];
+    _ = zero_u8_buf(@mutable envelope_hex[..], 0u64);
+    _ = encode_bytes_to_hex_loop(@envelope_raw[..], 0u64, 182u64, @mutable envelope_hex[..]);
+
+    let main_roots: [u64; 2] = [1u64, 2u64];
+    let main_reached: [u64; 2] = [1u64, 2u64];
+    let main_scalar_args: [u64; 3] = [5u64, 7u64, 5u64];
+    let main_selected: [u64; 1] = [2u64];
+    let main_call: |sa|::SealedInvocationRow = |sa|::SealedInvocationRow {
+        caller_machine_id: 1u64,
+        site_kind: 1u8,
+        site_id: 3u64,
+        has_operation: true,
+        operation_id: 3u64,
+        has_boundary: false,
+        boundary_id: 0u64,
+        invocation_target_kind: 1u8,
+        invocation_target_id: 2u64,
+        reached_target_kind: 1u8,
+        reached_target_id: 2u64,
+        has_successor: false,
+        successor_id: 0u64,
+        position_block_id: 1u64,
+        position_offset: 4u64,
+        scalar_args_start: 0u64,
+        scalar_args_count: 3u64,
+        selected_start: 0u64,
+        selected_count: 1u64,
+        targets_are_resolved: true
+    };
+    let main_invocations: [|sa|::SealedInvocationRow; 1] = [main_call];
+    let other_roots: [u64; 1] = [2u64];
+    let other_reached: [u64; 1] = [2u64];
+    let empty_invocations: [|sa|::SealedInvocationRow; 0] = [];
+    let empty_u64s: [u64; 0] = [];
+    let independent_entries: [u64; 1] = [2u64];
+
+    // 1. Happy path: DAGEXEC1 -> DAGSEALED1 -> unpack & push scopes -> DAGREACH1(main) ->
+    //    DAGINVOKE1(main, 0) -> DAGREACH1(2) -> finish.
+    |sa|::reset_sealed_workspace(|sa|::SEALED_TARGET_ARCH_AARCH64, @mutable bufs.sealed_ws);
+    require_true(|sa|::record_execution_header(
+        1u64,
+        182u64,
+        expected_digest,
+        |sa|::SEALED_TARGET_ARCH_AARCH64,
+        |sa|::SEALED_TARGET_FORMAT_ELF,
+        8u8,
+        8u8,
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_OK);
+    // Duplicate header rejected.
+    require_true(|sa|::record_execution_header(
+        1u64,
+        182u64,
+        expected_digest,
+        |sa|::SEALED_TARGET_ARCH_AARCH64,
+        |sa|::SEALED_TARGET_FORMAT_ELF,
+        8u8,
+        8u8,
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_DUPLICATE_HEADER);
+    // Wrong chunk index rejected.
+    require_true(|sa|::record_sealed_chunk(1u64, @envelope_hex[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_CHUNK_INDEX);
+    // Valid chunk 0 accepted.
+    require_true(|sa|::record_sealed_chunk(0u64, @envelope_hex[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_OK);
+
+    mutable entry_machine_id: u64 = 0u64;
+    require_true(|sa|::verify_sealed_envelope_prefix(@bufs.sealed_ws, @mutable entry_machine_id) == |sa|::SEALED_STATUS_OK);
+    require_true(entry_machine_id == 1u64);
+
+    // Push independent scope (2) first, then main scope (1) on top of LIFO stack.
+    require_true(|sa|::push_validated_scope(
+        false,
+        2u64,
+        @other_roots[..],
+        @other_reached[..],
+        @empty_invocations[..],
+        @empty_u64s[..],
+        @empty_u64s[..],
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_OK);
+    require_true(|sa|::push_validated_scope(
+        true,
+        1u64,
+        @main_roots[..],
+        @main_reached[..],
+        @main_invocations[..],
+        @main_scalar_args[..],
+        @main_selected[..],
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_OK);
+    require_true(|sa|::finalize_unpacked_scopes(entry_machine_id, @main_roots[..], @independent_entries[..], 1u64, false, @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_OK);
+    // Chunk after decoding rejected.
+    require_true(|sa|::record_sealed_chunk(0u64, @envelope_hex[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_CHUNK_AFTER_DECODING);
+    // DAGINVOKE1 before DAGREACH1 rejected.
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, main_call, @main_scalar_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_MISSING_REACH_HEADER);
+
+    // Wrong slot count and wrong roots rejected before valid DAGREACH1(main).
+    require_true(|sa|::record_reach_header(true, 1u64, 1u64, 2u64, @main_roots[..], @main_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_SLOT_COUNT);
+    require_true(|sa|::record_reach_header(true, 1u64, 1u64, 3u64, @other_roots[..], @main_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_ROOTS);
+    require_true(|sa|::record_reach_header(true, 1u64, 1u64, 3u64, @main_roots[..], @main_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_OK);
+    // Duplicate DAGREACH1 rejected.
+    require_true(|sa|::record_reach_header(true, 1u64, 1u64, 3u64, @main_roots[..], @main_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_DUPLICATE_REACH_HEADER);
+
+    // Mismatched scalar args order/length, caller, operation, selected machines, and position rejected.
+    let swapped_args: [u64; 3] = [7u64, 5u64, 5u64];
+    let short_args: [u64; 2] = [5u64, 7u64];
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, main_call, @swapped_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_SCALAR_ARGUMENTS);
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, main_call, @short_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_SCALAR_ARGUMENTS);
+    mutable bad_caller: |sa|::SealedInvocationRow = main_call;
+    bad_caller.caller_machine_id = 2u64;
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, bad_caller, @main_scalar_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_CALLER);
+    mutable bad_op: |sa|::SealedInvocationRow = main_call;
+    bad_op.operation_id = 4u64;
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, bad_op, @main_scalar_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_INVOCATION_FIELD);
+    let wrong_selected: [u64; 1] = [1u64];
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, main_call, @main_scalar_args[..], @wrong_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_INVOCATION_FIELD);
+    mutable bad_pos: |sa|::SealedInvocationRow = main_call;
+    bad_pos.position_offset = 5u64;
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, bad_pos, @main_scalar_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_INVOCATION_FIELD);
+
+    // Valid DAGINVOKE1(main, 0) pops main scope, exposing independent scope 2.
+    require_true(|sa|::record_invocation_row(true, 1u64, 0u64, main_call, @main_scalar_args[..], @main_selected[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_OK);
+    // Finishing before independent scope 2 is incomplete.
+    require_true(|sa|::finish_sealed_input_audit(@bufs.sealed_ws).status == |sa|::SEALED_STATUS_INCOMPLETE_INVENTORY);
+    // Wrong independent scope id (1 vs 2) rejected.
+    require_true(|sa|::record_reach_header(false, 1u64, 0u64, 0u64, @other_roots[..], @other_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_WRONG_SCOPE_NAME);
+    // Valid DAGREACH1(2) completes inventory and empties scope stack.
+    require_true(|sa|::record_reach_header(false, 2u64, 0u64, 0u64, @other_roots[..], @other_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_OK);
+    // Extra projection after completion rejected.
+    require_true(|sa|::record_reach_header(false, 2u64, 0u64, 0u64, @other_roots[..], @other_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_UNEXPECTED_PROJECTION);
+
+    let totals: |sa|::SealedAuditTotals = |sa|::finish_sealed_input_audit(@bufs.sealed_ws);
+    require_true(totals.status == |sa|::SEALED_STATUS_OK && totals.independent_entry_count == 1u64 && totals.checked_calls == 1u64 && totals.checked_slots == 3u64
+        && totals.unresolved_calls == 0u64);
+
+    // 2. Target validation, multi-chunk 4096-byte framing, domain & digest corruption checks.
+    |sa|::reset_sealed_workspace(|sa|::SEALED_TARGET_ARCH_AARCH64, @mutable bufs.sealed_ws);
+    require_true(|sa|::record_execution_header(
+        1u64,
+        182u64,
+        expected_digest,
+        |sa|::SEALED_TARGET_ARCH_X86_64,
+        |sa|::SEALED_TARGET_FORMAT_ELF,
+        8u8,
+        8u8,
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_FOREIGN_TARGET);
+    require_true(|sa|::record_execution_header(1u64, 182u64, expected_digest, |sa|::SEALED_TARGET_ARCH_AARCH64, 0u8, 8u8, 8u8, @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_FOREIGN_TARGET);
+    require_true(|sa|::validate_sealed_chunk_frame(5000u64, 0u64, 0u64, 8192u64) == |sa|::SEALED_STATUS_OK);
+    require_true(|sa|::validate_sealed_chunk_frame(5000u64, 4096u64, 1u64, 1808u64) == |sa|::SEALED_STATUS_OK);
+    require_true(|sa|::validate_sealed_chunk_frame(5000u64, 4096u64, 1u64, 1806u64) == |sa|::SEALED_STATUS_WRONG_CHUNK_SIZE);
+    require_true(|sa|::validate_sealed_chunk_frame(5000u64, 4096u64, 0u64, 1808u64) == |sa|::SEALED_STATUS_WRONG_CHUNK_INDEX);
+
+    // Corrupted domain byte (0x6c instead of 0x6d) triggers digest mismatch when header expects original digest,
+    // and WRONG_DOMAIN when header expects the corrupted payload's digest.
+    mutable bad_domain_raw: [u8; 182] = envelope_raw;
+    bad_domain_raw[1u64] = 108u8;
+    let bad_domain_digest: u64 = |sa|::compute_payload_digest(@bad_domain_raw[..], 182u64);
+    mutable bad_domain_hex: [u8; 364];
+    _ = zero_u8_buf(@mutable bad_domain_hex[..], 0u64);
+    _ = encode_bytes_to_hex_loop(@bad_domain_raw[..], 0u64, 182u64, @mutable bad_domain_hex[..]);
+    require_true(|sa|::record_execution_header(
+        1u64,
+        182u64,
+        bad_domain_digest,
+        |sa|::SEALED_TARGET_ARCH_AARCH64,
+        |sa|::SEALED_TARGET_FORMAT_ELF,
+        8u8,
+        8u8,
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_OK);
+    require_true(|sa|::record_sealed_chunk(0u64, @bad_domain_hex[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_OK);
+    require_true(|sa|::verify_sealed_envelope_prefix(@bufs.sealed_ws, @mutable entry_machine_id) == |sa|::SEALED_STATUS_WRONG_DOMAIN);
+
+    // 3. Canonical summary invariant rejections (`sealed.rs:54-76`).
+    let unordered_roots: [u64; 2] = [2u64, 1u64];
+    require_true(|sa|::validate_scope_summary(
+        1u64,
+        @unordered_roots[..],
+        0u64,
+        2u64,
+        @main_reached[..],
+        0u64,
+        2u64,
+        @empty_invocations[..],
+        0u64,
+        0u64,
+        @empty_u64s[..]
+    ) == |sa|::SEALED_STATUS_UNORDERED_ROOTS);
+    require_true(|sa|::validate_scope_summary(
+        9u64,
+        @main_roots[..],
+        0u64,
+        2u64,
+        @main_reached[..],
+        0u64,
+        2u64,
+        @empty_invocations[..],
+        0u64,
+        0u64,
+        @empty_u64s[..]
+    ) == |sa|::SEALED_STATUS_MISSING_EXECUTION_ROOT);
+    let partial_reached: [u64; 1] = [1u64];
+    require_true(|sa|::validate_scope_summary(
+        1u64,
+        @main_roots[..],
+        0u64,
+        2u64,
+        @partial_reached[..],
+        0u64,
+        1u64,
+        @empty_invocations[..],
+        0u64,
+        0u64,
+        @empty_u64s[..]
+    ) == |sa|::SEALED_STATUS_ROOT_NOT_REACHED);
+    let dup_invocations: [|sa|::SealedInvocationRow; 2] = [main_call, main_call];
+    require_true(|sa|::validate_scope_summary(
+        1u64,
+        @main_roots[..],
+        0u64,
+        2u64,
+        @main_reached[..],
+        0u64,
+        2u64,
+        @dup_invocations[..],
+        0u64,
+        2u64,
+        @main_selected[..]
+    ) == |sa|::SEALED_STATUS_UNORDERED_INVOCATIONS);
+    let unreachable_call: [|sa|::SealedInvocationRow; 1] = [bad_caller];
+    require_true(|sa|::validate_scope_summary(
+        1u64,
+        @partial_reached[..],
+        0u64,
+        1u64,
+        @partial_reached[..],
+        0u64,
+        1u64,
+        @unreachable_call[..],
+        0u64,
+        1u64,
+        @main_selected[..]
+    ) == |sa|::SEALED_STATUS_UNREACHABLE_CALLER);
+    let bad_selected_order: [u64; 2] = [2u64, 2u64];
+    mutable bad_sel_call: |sa|::SealedInvocationRow = main_call;
+    bad_sel_call.selected_count = 2u64;
+    let bad_sel_invocations: [|sa|::SealedInvocationRow; 1] = [bad_sel_call];
+    require_true(|sa|::validate_scope_summary(
+        1u64,
+        @main_roots[..],
+        0u64,
+        2u64,
+        @main_reached[..],
+        0u64,
+        2u64,
+        @bad_sel_invocations[..],
+        0u64,
+        1u64,
+        @bad_selected_order[..]
+    ) == |sa|::SEALED_STATUS_UNORDERED_SELECTED_MACHINES);
 }
