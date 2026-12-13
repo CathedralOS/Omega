@@ -245,6 +245,8 @@ data PopulatedModuleOffsets [copy] {
     first_table_offset: u64;
     types_offset: u64;
     referents_offset: u64;
+    domains_offset: u64;
+    services_offset: u64;
     machines_offset: u64;
     tail_offset: u64;
     total_length: u64;
@@ -258,6 +260,24 @@ machine put_populated_full_module(
     crashes? Trap
 {
     put_module_with_types(target, first_machine_id, second_machine_id, false)
+}
+
+machine put_domain(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    id: u64,
+    identity: u32
+)
+    crashes? Trap
+{
+    put_id(writer, target, id);
+    put_id(writer, target, id);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u32(writer, target, identity);
+    put_id(writer, target, 1); // carrier
+    put_u32(writer, target, 3); // shared subject
+    put_bytes(writer, target, "\0\0\0\0\0");
 }
 
 machine put_module_with_types(
@@ -335,13 +355,19 @@ machine put_module_with_types(
     put_bool(@mutable writer, target, false);
     put_bool(@mutable writer, target, false);
 
-    // Stage 5: structural_domains (0)
-    put_u32(@mutable writer, target, 0u32);
+    // Both tables reuse names in descending intern order. Declaration IDs
+    // stay ordered, while name uniqueness is local to each table.
+    let domains_offset: u64 = writer.offset;
+    put_u32(@mutable writer, target, 2);
+    put_domain(@mutable writer, target, 1, 4);
+    put_domain(@mutable writer, target, 2, 2);
 
-    // Stage 6: post_domain_service_reach: 0 changes, 1 service (id=3, ident=2, 0 parents),
-    //          root_service_reach: 1 concrete (id=3), 0 installation_dependencies
+    let services_offset: u64 = writer.offset;
     put_u32(@mutable writer, target, 0u32); // changes
-    put_u32(@mutable writer, target, 1u32); // services
+    put_u32(@mutable writer, target, 2u32); // services
+    put_id(@mutable writer, target, 1);
+    put_u32(@mutable writer, target, 4);
+    put_u32(@mutable writer, target, 0); // parents
     put_id(@mutable writer, target, 3u64);
     put_u32(@mutable writer, target, 2u32);
     put_u32(@mutable writer, target, 0u32); // parents
@@ -384,6 +410,8 @@ machine put_module_with_types(
         first_table_offset: first_table_offset,
         types_offset: types_offset,
         referents_offset: referents_offset,
+        domains_offset: domains_offset,
+        services_offset: services_offset,
         machines_offset: machines_offset,
         tail_offset: tail_offset,
         total_length: writer.offset
@@ -470,7 +498,7 @@ machine verify_populated_full_semantic_module(
             require_true(decoded.counts.folded_constant_has_target);
             require_true(decoded.counts.structural_type_count == 3u64);
             require_true(decoded.counts.structural_referent_count == 1u64);
-            require_true(decoded.counts.service_count == 1u64);
+            require_true(decoded.counts.structural_domain_count == 2 && decoded.counts.service_count == 2);
             require_true(decoded.counts.concrete_reach_count == 1u64);
             require_true(decoded.counts.declaration_contract_count == 1u64);
             require_true(decoded.counts.machine_count == 2u64);
@@ -674,6 +702,19 @@ public machine test_structural_catalog_links(
             require_true(short.next == offsets.first_table_offset);
             verify_zero_counts(short.counts);
 
+            // The second 39-byte domain starts after a four-byte count and
+            // the first domain. Its name and subject are at bytes 18 and 30.
+            let domains: u8 = |catalog|::SECTION_STRUCTURAL_DOMAINS;
+            bad_field(buffers, length, domains, offsets.domains_offset, 61, 0);
+            bad_field(buffers, length, domains, offsets.domains_offset, 61, 5);
+            bad_field(buffers, length, domains, offsets.domains_offset, 61, 4);
+            bad_field(buffers, length, domains, offsets.domains_offset, 73, 5);
+            // Two counts, one 16-byte service and the second service ID.
+            let services: u8 = |catalog|::SECTION_POST_DOMAIN_SERVICE_REACH;
+            bad_field(buffers, length, services, offsets.services_offset, 32, 0);
+            bad_field(buffers, length, services, offsets.services_offset, 32, 5);
+            bad_field(buffers, length, services, offsets.services_offset, 32, 4);
+
             // Names are 2, 3, 4, 1 across types and referents. Reuse across
             // the two lists must fail even when the duplicate is nonadjacent.
             bad_row(buffers, offsets, true, 13, 0);
@@ -746,7 +787,19 @@ public machine test_structural_catalog_links(
             true -> offsets.types_offset,
             false -> offsets.referents_offset
         };
-        let length: u64 = offsets.total_length;
+        bad_field(buffers, offsets.total_length, section, start, relative, replacement);
+    }
+
+    machine bad_field(
+        buffers: @mutable ModuleCatalogTestBuffers,
+        length: u64,
+        section: u8,
+        start: u64,
+        relative: u64,
+        replacement: u8
+    )
+        crashes? Trap
+    {
         let position: u64 = start +% relative;
         transition position >= start && position < length && position < 4096 && length <= 4096 {
             false -> {
