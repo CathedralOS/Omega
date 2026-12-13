@@ -1,7 +1,37 @@
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::engine::execution::TerminalExecution;
+use crate::engine::execution::{LiveClaim, TerminalExecution};
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::{StructuralMultiplicity, StructuralPathSegment};
+
+// A strict ancestor restores the whole-value lookup even if it is not
+// linear. Every overlapping claim otherwise lies under the component, so
+// the borrowed paths collected before a blocker remain valid afterwards.
+pub(super) fn component_claims<'claims, 'region>(
+    place: PlaceId,
+    region: &'region [StructuralPathSegment],
+    mut prefix: &'region [StructuralPathSegment],
+    claims: impl Iterator<Item = &'claims LiveClaim>,
+) -> (
+    &'region [StructuralPathSegment],
+    Vec<&'claims [StructuralPathSegment]>,
+) {
+    let mut held = Vec::new();
+    for claim in claims {
+        if claim.place != Some(place) {
+            continue;
+        }
+        let path = claim.path.as_slice();
+        if path.len() < prefix.len() && prefix.starts_with(path) {
+            prefix = &[];
+        }
+        if claim.multiplicity == Some(StructuralMultiplicity::Linear)
+            && (path.starts_with(region) || region.starts_with(path))
+        {
+            held.push(path);
+        }
+    }
+    (prefix, held)
+}
 
 impl TerminalExecution<'_> {
     pub(crate) fn validate_complete_owned_value_claims(
@@ -29,36 +59,20 @@ impl TerminalExecution<'_> {
             .range(super::affine_frontier::frontier_place_start(place)..)
             .take_while(|entry| entry.place == place)
             .find(|entry| region.starts_with(&entry.path));
-        let prefix = component
-            .filter(|entry| {
-                !self.live_claims.values().any(|claim| {
-                    claim.place == Some(place)
-                        && entry.path.starts_with(&claim.path)
-                        && entry.path != claim.path
-                })
-            })
-            .map_or(&[][..], |entry| entry.path.as_slice());
+        let (prefix, mut held) = component_claims(
+            place,
+            region,
+            component.map_or(&[], |entry| entry.path.as_slice()),
+            self.live_claims.values(),
+        );
         let selected = super::resolve_structural_path_type(&types, structural_type, prefix)?;
-        terminal_semantics::owned_structure::validate_complete_claim_frontier(
+        terminal_semantics::owned_structure::validate_complete_component_claims(
             &claim_types,
             selected,
-            &region[prefix.len()..],
-            self.live_claims.values().filter_map(|claim| {
-                (claim.place == Some(place)
-                    && claim.multiplicity == Some(StructuralMultiplicity::Linear))
-                .then(|| claim.path.strip_prefix(prefix))
-                .flatten()
-            }),
-            &|path, case| {
-                if prefix.is_empty() {
-                    self.stored_case_at_value(root, path) == Some(case)
-                } else {
-                    let mut original = Vec::with_capacity(prefix.len() + path.len());
-                    original.extend_from_slice(prefix);
-                    original.extend_from_slice(path);
-                    self.stored_case_at_value(root, &original) == Some(case)
-                }
-            },
+            prefix,
+            region,
+            &mut held,
+            &|path| self.stored_case_at_value(root, path),
         )
         .map_err(|reason| TerminalInterpretError::VerifiedOperationContractInvalid { reason })
     }

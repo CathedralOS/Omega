@@ -200,6 +200,43 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
 }
 
 #[test]
+fn component_claims_keep_only_overlapping_linear_paths_at_the_place() {
+    use super::complete_values::component_claims;
+
+    let region = [field("left"), field("middle")];
+    let prefix = &region[..1];
+    let exact = linear(4, region.to_vec());
+    let component = linear(4, prefix.to_vec());
+    let sibling = linear(4, vec![field("left"), field("right")]);
+    let other = linear(7, Vec::new());
+    let ancestor = LiveClaim {
+        multiplicity: Some(StructuralMultiplicity::Affine),
+        ..linear(4, Vec::new())
+    };
+
+    let claims = [&exact, &component, &sibling, &other];
+    let (selected, held) = component_claims(place(4), &region, prefix, claims.into_iter());
+    assert_eq!(selected, prefix);
+    assert_eq!(held, [&region[..], prefix]);
+
+    // A later non-linear ancestor blocks the component without contributing
+    // a linear path. The order in which claims arrive does not matter.
+    let (selected, held) = component_claims(
+        place(4),
+        &region,
+        prefix,
+        claims.into_iter().chain([&ancestor]),
+    );
+    assert!(selected.is_empty());
+    assert_eq!(held, [&region[..], prefix]);
+    let root_claim = linear(4, Vec::new());
+    let (selected, held) =
+        component_claims(place(4), &region, prefix, [&root_claim, &exact].into_iter());
+    assert!(selected.is_empty());
+    assert_eq!(held, [&[][..], &region[..]]);
+}
+
+#[test]
 fn projected_case_tags_follow_the_nested_storage_home() {
     use crate::boundary::structural_inputs::case_membership::{
         StructuralCaseContents, case_projection_in_value_is_active, stored_case_at_projection,

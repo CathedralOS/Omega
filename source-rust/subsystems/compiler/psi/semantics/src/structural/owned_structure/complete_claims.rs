@@ -1,6 +1,9 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
-use terminal_psi::{StructuralPathSegment as Path, StructuralTypeDeclaration, StructuralTypeShape};
+use terminal_psi::{
+    StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeDeclaration,
+    StructuralTypeShape,
+};
 
 pub fn validate_complete_claim_frontier<'a>(
     possible: &ClaimTypes<'_>,
@@ -13,15 +16,63 @@ pub fn validate_complete_claim_frontier<'a>(
         .into_iter()
         .filter(|path| path.starts_with(region) || region.starts_with(path))
         .collect();
+    check_frontier(possible, root, &[], region, &mut held, &|path, cases| {
+        exactly_one(cases.iter(), |case| selected(path, case.id))
+    })
+}
+
+/// Check a live component using root-relative paths for the region, its
+/// overlapping linear claims and case lookup. The caller resolves the type at
+/// the component prefix. The borrowed claim slots may be reordered.
+pub fn validate_complete_component_claims(
+    possible: &ClaimTypes<'_>,
+    component_type: StructuralTypeId,
+    prefix: &[Path],
+    region: &[Path],
+    held: &mut [&[Path]],
+    stored_case: &dyn Fn(&[Path]) -> Option<StructuralCaseId>,
+) -> Result<(), &'static str> {
+    let suffix = region
+        .strip_prefix(prefix)
+        .ok_or("complete value component does not cover the region")?;
+    check_frontier(
+        possible,
+        component_type,
+        prefix,
+        suffix,
+        held,
+        &|path, cases| {
+            let stored = stored_case(path)?;
+            exactly_one(cases.iter(), |case| case.id == stored)
+        },
+    )
+}
+
+type SelectCase<'a> = dyn for<'cases> Fn(
+        &[Path],
+        &'cases [StructuralCaseDeclaration],
+    ) -> Option<&'cases StructuralCaseDeclaration>
+    + 'a;
+
+fn check_frontier(
+    possible: &ClaimTypes<'_>,
+    root: StructuralTypeId,
+    prefix: &[Path],
+    region: &[Path],
+    held: &mut [&[Path]],
+    select_case: &SelectCase<'_>,
+) -> Result<(), &'static str> {
     let mut frontier =
-        super::ClaimFrontier::new(&mut held).ok_or("complete value repeats a live claim path")?;
+        super::ClaimFrontier::new(held).ok_or("complete value repeats a live claim path")?;
+    let mut path = Vec::with_capacity(prefix.len() + region.len());
+    path.extend_from_slice(prefix);
     visit(
         possible,
         root,
-        &mut Vec::new(),
+        &mut path,
         region,
         &mut frontier,
-        selected,
+        select_case,
     )?;
     if !frontier.is_complete() {
         return Err("complete value has a claim outside its declared frontier");
@@ -259,7 +310,7 @@ fn visit(
     path: &mut Vec<Path>,
     region: &[Path],
     frontier: &mut super::ClaimFrontier<'_>,
-    selected: &dyn Fn(&[Path], StructuralCaseId) -> bool,
+    select_case: &SelectCase<'_>,
 ) -> Result<(), &'static str> {
     let (row, contains_child_claim) = possible.claim_at(possible.claim_slot(current)?)?;
     if row.owns_linear_claim || super::unknown_owned_claims(row) {
@@ -280,7 +331,7 @@ fn visit(
                 Path::Field(_),
             ) => fields,
             (terminal_psi::sum_or_mixed_shape_pattern!(cases), Path::Case(case)) => {
-                let active = exactly_one(cases.iter(), |case| selected(path, case.id))
+                let active = select_case(path, cases)
                     .ok_or("complete value region has no unique established case")?;
                 if active.id != *case {
                     return Err("complete value region names an inactive case");
@@ -294,7 +345,7 @@ fn visit(
                 .ok_or("complete value region has no exact payload field")?;
                 path.extend([step.clone(), Path::Field(*field)]);
                 match member.field_type.as_structural() {
-                    Some(child) => visit(possible, child, path, rest, frontier, selected),
+                    Some(child) => visit(possible, child, path, rest, frontier, select_case),
                     None if rest.is_empty() => Ok(()),
                     None => Err("complete value region projects through a scalar"),
                 }?;
@@ -306,7 +357,7 @@ fn visit(
                     return Err("complete value region has no exact array element");
                 }
                 path.push(step.clone());
-                visit(possible, *element, path, tail, frontier, selected)?;
+                visit(possible, *element, path, tail, frontier, select_case)?;
                 path.pop();
                 return Ok(());
             }
@@ -321,7 +372,7 @@ fn visit(
         .ok_or("complete value region has no exact field")?;
         path.push(step.clone());
         match member.field_type.as_structural() {
-            Some(child) => visit(possible, child, path, tail, frontier, selected),
+            Some(child) => visit(possible, child, path, tail, frontier, select_case),
             None if tail.is_empty() => Ok(()),
             None => Err("complete value region projects through a scalar"),
         }?;
@@ -338,7 +389,7 @@ fn visit(
         path.push(Path::FixedIndex(0));
         for index in 0..length {
             *path.last_mut().expect("array path has its current index") = Path::FixedIndex(index);
-            visit(possible, *element, path, &[], frontier, selected)?;
+            visit(possible, *element, path, &[], frontier, select_case)?;
         }
         path.pop();
         return Ok(());
@@ -347,7 +398,7 @@ fn visit(
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             if let Some(child) = field.field_type.as_structural() {
                 path.push(Path::Field(field.identity));
-                visit(possible, child, path, &[], frontier, selected)?;
+                visit(possible, child, path, &[], frontier, select_case)?;
                 path.pop();
             }
         }
@@ -356,8 +407,8 @@ fn visit(
     match &row.shape {
         StructuralTypeShape::Record { fields: common, .. } => fields(common, path),
         terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
-            let case = exactly_one(cases.iter(), |case| selected(path, case.id))
-                .ok_or("complete value has no unique established case")?;
+            let case =
+                select_case(path, cases).ok_or("complete value has no unique established case")?;
             path.push(Path::Case(case.id));
             fields(&case.fields, path)?;
             path.pop();

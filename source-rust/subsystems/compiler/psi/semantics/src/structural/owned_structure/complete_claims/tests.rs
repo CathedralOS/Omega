@@ -153,3 +153,63 @@ fn complete_frontier_cannot_spend_one_claim_on_two_fields() {
         assert_eq!(validate(&root).is_ok(), first != last);
     }
 }
+
+#[test]
+fn a_component_reads_each_sum_tag_once_at_its_root_relative_path() {
+    use std::cell::Cell;
+    let mut leaf = empty(1);
+    leaf.owns_linear_claim = true;
+    leaf.multiplicity = StructuralMultiplicity::Linear;
+    let mut component = empty(2);
+    let active = StructuralCaseId::new(4).unwrap();
+    let member = TerminalIdentityIndex(9);
+    component.shape = StructuralTypeShape::Sum {
+        cases: (1..=8)
+            .map(|identity| {
+                let id = StructuralCaseId::new(identity).unwrap();
+                let mut fields = Vec::new();
+                if id == active {
+                    fields.push(terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                        identity: member,
+                        relevance: BindingRelevance::Relevant,
+                        storage: None,
+                        field_type: StructuralFieldType::Structural(leaf.id),
+                        inline_carrier: None,
+                    });
+                }
+                terminal_psi::StructuralCaseDeclaration {
+                    id,
+                    identity: TerminalIdentityIndex(u32::try_from(identity).unwrap()),
+                    declaration_identity: Default::default(),
+                    fields,
+                }
+            })
+            .collect(),
+    };
+    let types = ClaimTypes::new([&leaf, &component]).unwrap();
+    let claim = [Path::FixedIndex(7), Path::Case(active), Path::Field(member)];
+    let prefix = &claim[..1];
+    for region in [prefix, &claim[..]] {
+        let reads = Cell::new(0);
+        let validate = |stored| {
+            validate_complete_component_claims(
+                &types,
+                component.id,
+                prefix,
+                region,
+                &mut [&claim[..]],
+                &|path| {
+                    assert_eq!(path, prefix);
+                    reads.set(reads.get() + 1);
+                    stored
+                },
+            )
+        };
+        validate(Some(active)).unwrap();
+        assert_eq!(reads.get(), 1);
+        assert!(validate(None).is_err());
+        assert!(validate(StructuralCaseId::new(2)).is_err());
+    }
+}
