@@ -318,40 +318,141 @@ pub fn evaluate_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
     Ok(Some(paths))
 }
 
-fn compose_target<Field: Clone>(
-    caller_target: &WriteFrameTarget<Field>,
-    callee_target: &WriteFrameTarget<Field>,
-    max_depth: usize,
-) -> Option<WriteFrameTarget<Field>> {
-    match (caller_target, callee_target) {
-        (WriteFrameTarget::Opaque, _) | (_, WriteFrameTarget::Opaque) => {
-            Some(WriteFrameTarget::Opaque)
-        }
-        (WriteFrameTarget::Whole { formal, fields }, _) => Some(WriteFrameTarget::Whole {
+// Keep the two field runs borrowed until we know whether the binder is
+// forwarded, selected, or unused. A whole caller suppresses the inner fields.
+enum ComposedTarget<'a, Field> {
+    Opaque,
+    Located {
+        formal: u32,
+        outer: &'a [Field],
+        inner: &'a [Field],
+        whole: bool,
+    },
+}
+
+fn compose_target<'a, Field>(
+    caller: &'a WriteFrameTarget<Field>,
+    callee: &'a WriteFrameTarget<Field>,
+) -> ComposedTarget<'a, Field> {
+    match (caller, callee) {
+        (WriteFrameTarget::Opaque, _) | (_, WriteFrameTarget::Opaque) => ComposedTarget::Opaque,
+        (WriteFrameTarget::Whole { formal, fields }, _) => ComposedTarget::Located {
             formal: *formal,
-            fields: fields.clone(),
-        }),
+            outer: fields,
+            inner: &[],
+            whole: true,
+        },
         (
             WriteFrameTarget::Exact {
                 formal,
                 fields: outer,
             },
-            WriteFrameTarget::Whole { fields: inner, .. },
-        ) => {
-            let (formal, fields) = extend_path(*formal, outer, inner, max_depth)?;
-            Some(WriteFrameTarget::Whole { formal, fields })
-        }
-        (
-            WriteFrameTarget::Exact {
+            WriteFrameTarget::Exact { fields: inner, .. }
+            | WriteFrameTarget::Whole { fields: inner, .. },
+        ) => ComposedTarget::Located {
+            formal: *formal,
+            outer,
+            inner,
+            whole: matches!(callee, WriteFrameTarget::Whole { .. }),
+        },
+    }
+}
+
+impl<Field: Clone> ComposedTarget<'_, Field> {
+    fn into_owned(self) -> WriteFrameTarget<Field> {
+        match self {
+            Self::Opaque => WriteFrameTarget::Opaque,
+            Self::Located {
                 formal,
-                fields: outer,
-            },
-            WriteFrameTarget::Exact { fields: inner, .. },
-        ) => {
-            let (formal, fields) = extend_path(*formal, outer, inner, max_depth)?;
-            Some(WriteFrameTarget::Exact { formal, fields })
+                outer,
+                inner,
+                whole,
+            } => {
+                let fields = [outer, inner].concat();
+                if whole {
+                    WriteFrameTarget::Whole { formal, fields }
+                } else {
+                    WriteFrameTarget::Exact { formal, fields }
+                }
+            }
         }
     }
+}
+
+// Check all prefix depths before resolving the binder. An overlong
+// composition must widen the frame even if binder lookup would fail.
+fn composed_targets<'callee, 'caller: 'callee, Field: 'caller>(
+    callee: &'callee WriteFrameTarget<Field>,
+    arg_targets: &impl Fn(u32) -> &'caller [WriteFrameTarget<Field>],
+    max_depth: usize,
+) -> Option<impl Iterator<Item = ComposedTarget<'callee, Field>> + Clone> {
+    let callers = match callee {
+        WriteFrameTarget::Opaque => std::slice::from_ref(callee),
+        WriteFrameTarget::Exact { formal, fields } | WriteFrameTarget::Whole { formal, fields } => {
+            let callers = arg_targets(*formal);
+            for caller in callers {
+                if let WriteFrameTarget::Exact { fields: outer, .. } = caller
+                    && outer.len().checked_add(fields.len())? > max_depth
+                {
+                    return None;
+                }
+            }
+            callers
+        }
+    };
+    Some(
+        callers
+            .iter()
+            .map(move |caller| compose_target(caller, callee)),
+    )
+}
+
+// Scan the selection once even when a formal has many caller origins.
+// Cloning the iterator copies its slice cursor and the borrowed callee.
+fn apply_selected_writes<'a, Field: Clone + 'a>(
+    targets: impl Iterator<Item = ComposedTarget<'a, Field>> + Clone,
+    callee_formal: u32,
+    selected: &[(u32, Vec<Field>)],
+    max_depth: usize,
+    concrete: &mut Vec<(u32, Vec<Field>)>,
+) -> Option<()> {
+    let mut first_match = true;
+    for (owner, suffix) in selected {
+        if *owner != callee_formal {
+            continue;
+        }
+        let mut needs_suffix = false;
+        for target in targets.clone() {
+            let ComposedTarget::Located {
+                formal,
+                outer,
+                inner,
+                whole,
+            } = target
+            else {
+                return None;
+            };
+            if whole {
+                if first_match {
+                    concrete.push((formal, [outer, inner].concat()));
+                }
+            } else {
+                needs_suffix = true;
+                let remaining = max_depth
+                    .checked_sub(outer.len())?
+                    .checked_sub(inner.len())?;
+                if suffix.len() > remaining {
+                    return None;
+                }
+                concrete.push((formal, [outer, inner, suffix].concat()));
+            }
+        }
+        if !needs_suffix {
+            break;
+        }
+        first_match = false;
+    }
+    Some(())
 }
 
 /// Substitute a forwarded generic callee's write-frame dependency term into its
@@ -404,53 +505,29 @@ pub fn substitute_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
                 callee_formal,
                 target,
             } => {
-                let composed: Vec<WriteFrameTarget<Field>> = match target {
-                    WriteFrameTarget::Opaque => vec![WriteFrameTarget::Opaque],
-                    WriteFrameTarget::Exact { formal, .. }
-                    | WriteFrameTarget::Whole { formal, .. } => {
-                        let mut out = Vec::new();
-                        for caller_target in arg_targets(*formal) {
-                            let Some(next) = compose_target(caller_target, target, max_depth)
-                            else {
-                                return Ok(None);
-                            };
-                            out.push(next);
-                        }
-                        out
-                    }
+                let Some(composed) = composed_targets(target, &arg_targets, max_depth) else {
+                    return Ok(None);
                 };
                 match binder_map(*binder)? {
                     Ok(caller_binder) => {
-                        for target in composed {
-                            parameters.push(WriteFrameBinderMapping::Formal {
-                                binder: caller_binder,
-                                callee_formal: *callee_formal,
-                                target,
-                            });
-                        }
+                        parameters.extend(composed.map(|target| WriteFrameBinderMapping::Formal {
+                            binder: caller_binder,
+                            callee_formal: *callee_formal,
+                            target: target.into_owned(),
+                        }));
                     }
                     Err(None) => return Ok(None),
-                    Err(Some(selected_paths)) => {
-                        for (formal, suffix) in selected_paths {
-                            if *formal != *callee_formal {
-                                continue;
-                            }
-                            for target in &composed {
-                                match target {
-                                    WriteFrameTarget::Opaque => return Ok(None),
-                                    WriteFrameTarget::Whole { formal, fields } => {
-                                        concrete.push((*formal, fields.clone()));
-                                    }
-                                    WriteFrameTarget::Exact { formal, fields } => {
-                                        let Some(path) =
-                                            extend_path(*formal, fields, suffix, max_depth)
-                                        else {
-                                            return Ok(None);
-                                        };
-                                        concrete.push(path);
-                                    }
-                                }
-                            }
+                    Err(Some(selected)) => {
+                        if apply_selected_writes(
+                            composed,
+                            *callee_formal,
+                            selected,
+                            max_depth,
+                            &mut concrete,
+                        )
+                        .is_none()
+                        {
+                            return Ok(None);
                         }
                     }
                 }
