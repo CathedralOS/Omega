@@ -5,6 +5,8 @@ nested-match-fallback	exit	44
 nested-match-subject	exit	42
 match-in-boolean-operand	exit	42
 match-as-call-argument	exit	42
+calls-in-match-argument	exit	42
+invalid-call-in-match-argument	refuse	1
 match-as-transition-subject	exit	42
 constant	exit	42
 explicit-argument	exit	42

@@ -1162,6 +1162,7 @@ data OmegaMatchPosition {
 }
 
 data OmegaMatchExpressionFrame {
+    enclosing_call: OmegaCallParseFrame;
     consumer: OmegaExpressionConsumer;
     enclosing_has_subject: i32;
     start: i32;
