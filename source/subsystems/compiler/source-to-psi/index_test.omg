@@ -1245,6 +1245,71 @@ machine index_retries_unresolved_applied_field(
     require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
 }
 
+machine index_stream_data_types(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // No field in this batch names either type. Both imported declarations
+    // still need a local TypeEntry for borrows of individual slice elements.
+    let names: @[u8] = "ItemChoice";
+    let fid: u64 = |index|::begin_stream_file_batch(names, 0, 0, 0, 0, 0, names.length, prog);
+    |arena|::seed_builtin_types(prog);
+    let before: u64 = prog.type_count;
+    require_true(fid > 0 && |arena|::push_decl(
+        prog,
+        |tables|::Decl {
+            kind: |arena|::DECL_DATA,
+            flags: |arena|::FLAG_COPY,
+            file_id: fid,
+            name_len: 4,
+            copy_kind: |arena|::COPY_COPY,
+            byte_size: 24,
+            align: 8,
+            ..
+        },
+        0
+    ));
+    require_true(|arena|::push_decl(
+        prog,
+        |tables|::Decl {
+            kind: |arena|::DECL_DATA,
+            flags: |arena|::FLAG_IS_SUM,
+            file_id: fid,
+            name_start: 4,
+            name_len: 6,
+            copy_kind: |arena|::COPY_AFFINE,
+            byte_size: 12,
+            align: 4,
+            ..
+        },
+        4
+    ));
+    require_true(|index|::finish_stream_file_batch(names, fid, ts, prog));
+    require_true(before < |arena|::MAX_TYPES - 2 && prog.type_count == before + 2 && matches_entry(
+        prog.types[before + 1],
+        1,
+        |arena|::TYK_RECORD,
+        |arena|::COPY_COPY,
+        24,
+        8
+    ) && matches_entry(prog.types[before + 2], 2, |arena|::TYK_SUM, |arena|::COPY_AFFINE, 12, 4));
+
+    machine matches_entry(
+        entry: |tables|::TypeEntry,
+        did: u64,
+        kind: u8,
+        copy: u8,
+        size: u64,
+        alignment: u64
+    ) -> bool {
+        entry.decl_id == did && entry.kind == kind && entry.copy_kind == copy && entry.byte_size == size && entry.align == alignment && entry.layout_flags == 0
+    }
+}
+
 machine index_stream_cleanup_bindings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

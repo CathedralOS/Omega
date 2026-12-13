@@ -2379,7 +2379,7 @@ public machine resolve_base_tid(
         let is_atom_q: bool = did == 0 && cdid == 0 && adid == 0 && |icor|::span_eq_lit(src, ns, nl, "Atomic");
         let is_ext_imp: bool = did == 0 && cdid == 0 && adid == 0 && !is_atom_q && nl > 0 && has_import_alias(src, prog, qn.alias_s, qn.alias_l);
         transition {
-            did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
+            did > 0 && did < |arena|::MAX_DECLS -> intern_data_type(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
             adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
             is_atom_q -> 0,
@@ -2428,7 +2428,7 @@ public machine resolve_base_tid(
         let nl_q: u64 = qn.name_l;
         let is_ext_imp: bool = did == 0 && cdid == 0 && adid == 0 && !is_atom_q && nl > 0 && has_import_alias(src, prog, qn.alias_s, qn.alias_l);
         transition {
-            did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
+            did > 0 && did < |arena|::MAX_DECLS -> intern_data_type(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
             adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
             is_atom_q && na.args_l > 0 && ns_q < 1000000000 && ns_q < src.length && nl_q >= 8 && nl_q <= src.length - ns_q ->
@@ -2479,7 +2479,7 @@ public machine resolve_base_tid(
             _ -> 0
         };
         transition {
-            did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
+            did > 0 && did < |arena|::MAX_DECLS -> intern_data_type(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
             adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
             max_did > 0 && max_did < |arena|::MAX_DECLS && is_self_sum_ref(src, prog, start, len, max_did) -> intern_self_sum(prog, max_did),
@@ -2500,8 +2500,8 @@ public machine resolve_base_tid(
         transition {
             r.kind == 1 -> r.tid,
             r.kind == 2 && r.did < |arena|::MAX_DECLS -> intern_call_ty(prog, r.did),
-            r.did < |arena|::MAX_DECLS -> intern_rec(prog, r.did),
-            _ -> intern_rec(prog, adid)
+            r.did < |arena|::MAX_DECLS -> intern_data_type(prog, r.did),
+            _ -> intern_data_type(prog, adid)
         }
     }
     machine intern_call_ty(
@@ -2562,56 +2562,59 @@ public machine resolve_base_tid(
             }
         )
     }
-    machine intern_rec(
-        prog: @mutable |pops|::ProgramArena,
-        did: u64
-    ) -> u16
-        requires did < |arena|::MAX_DECLS
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let is_tpl_sum: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.byte_size == 0 && (d.flags & |arena|::FLAG_IS_SUM) != 0;
-        let al: u64 = match is_tpl_sum {
-            true -> 8,
-            _ ->
-                match d.align == 0 {
-                    true -> 1,
-                    _ -> d.align
-                }
-        };
-        let sz: u64 = match is_tpl_sum {
-            true -> 16,
-            _ -> d.byte_size
-        };
-        let kind: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 {
-            true -> |arena|::TYK_SUM,
-            _ -> |arena|::TYK_RECORD
-        };
-        let lfl: u8 = |icor|::lookup_decl_layout_flags(prog, did);
-        let eff_ck: u8 = match (d.flags & |arena|::FLAG_LINEAR) != 0 {
-            true -> |arena|::COPY_LINEAR,
-            _ ->
-                match (d.flags & |arena|::FLAG_COPY) != 0 {
-                    true -> |arena|::COPY_COPY,
-                    _ -> d.copy_kind
-                }
-        };
-        |arena|::intern_type(
-            prog,
-            |ptab|::TypeEntry {
-                kind: kind,
-                flags: 0,
-                layout_flags: lfl,
-                copy_kind: eff_ck,
-                lifetime_id: 0,
-                elem_ty: 0,
-                decl_id: did,
-                array_len: 0,
-                bit_width: 0,
-                byte_size: sz,
-                align: al
+}
+
+// Both ordinary type references and declarations restored from the stream
+// identify a concrete record or sum by its declaration in the current batch.
+public machine intern_data_type(
+    prog: @mutable |pops|::ProgramArena,
+    did: u64
+) -> u16
+    requires did < |arena|::MAX_DECLS
+{
+    let d: |ptab|::Decl = prog.decls[did];
+    let is_tpl_sum: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.byte_size == 0 && (d.flags & |arena|::FLAG_IS_SUM) != 0;
+    let al: u64 = match is_tpl_sum {
+        true -> 8,
+        _ ->
+            match d.align == 0 {
+                true -> 1,
+                _ -> d.align
             }
-        )
-    }
+    };
+    let sz: u64 = match is_tpl_sum {
+        true -> 16,
+        _ -> d.byte_size
+    };
+    let kind: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 {
+        true -> |arena|::TYK_SUM,
+        _ -> |arena|::TYK_RECORD
+    };
+    let lfl: u8 = |icor|::lookup_decl_layout_flags(prog, did);
+    let eff_ck: u8 = match (d.flags & |arena|::FLAG_LINEAR) != 0 {
+        true -> |arena|::COPY_LINEAR,
+        _ ->
+            match (d.flags & |arena|::FLAG_COPY) != 0 {
+                true -> |arena|::COPY_COPY,
+                _ -> d.copy_kind
+            }
+    };
+    |arena|::intern_type(
+        prog,
+        |ptab|::TypeEntry {
+            kind: kind,
+            flags: 0,
+            layout_flags: lfl,
+            copy_kind: eff_ck,
+            lifetime_id: 0,
+            elem_ty: 0,
+            decl_id: did,
+            array_len: 0,
+            bit_width: 0,
+            byte_size: sz,
+            align: al
+        }
+    )
 }
 
 data AliasTargetRes [copy] {

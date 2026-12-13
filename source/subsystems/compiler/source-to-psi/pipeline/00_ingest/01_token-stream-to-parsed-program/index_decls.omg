@@ -5000,7 +5000,11 @@ public machine layout_one_data(
     let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID | FIELD_LAYOUT_FIXED;
     let is_stub_data: bool = (d.member_count == 0 && d.byte_size > 0) || |icor|::has_stub_members(prog, d);
     transition {
-        d.mono_origin_decl > 0 || is_stub_data -> true,
+        d.mono_origin_decl > 0 -> true,
+        // Reuse the recorded layout. A slice can name this declaration without
+        // resolving a separate field or parameter whose type would intern it.
+        is_stub_data && d.byte_size > 0 && d.align > 0 -> |ityp|::intern_data_type(prog, did) > 0,
+        is_stub_data -> true,
         (d.flags & |arena|::FLAG_IS_SUM) != 0 -> layout_one_sum(src, prog, did),
         d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && d.first_member + d.member_count <= |arena|::MAX_MEMBERS ->
             walk(src, prog, did, d.first_member, d.member_count, 0, 0, 1, 0, init_lfl, 0, 0, 0),
