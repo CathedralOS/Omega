@@ -16,7 +16,13 @@ and produced identical 319,074-byte tapes. The application root was
 `source/application/build.omg`. Its [optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
 still needs pinned rule selections, platform providers and behavior checks.
 
-On Linux x86-64, the current three-package construction deployment at
+The [Linux x86-64 seed run](../../../wiki/development/bootstrap/linux-construction.md)
+built the construction application from 368 Product and three Build sources
+at `5f5d059a2e6`. The first Alpha compiler emitted a 320,069-byte tape
+when it rebuilt itself from the same deployment. Its successor reproduced
+every byte. Both compilers passed the fresh program and refusal controls.
+
+An earlier Linux x86-64 three-package construction deployment at
 `a675929dc4bc` contains 357 Product and three Build sources (3,730,624 bytes,
 SHA-256 `9b4ba2b43dec76555cbc8437cdb29efb6240f22d0dc2a3d4944ea9d6f6fb619e`).
 The Rust-built native construction application produced a 373,975-byte Alpha
