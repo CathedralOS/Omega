@@ -137,6 +137,12 @@ machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: 
         }
     }
     machine requirement(item: OmegaRequirementSyntax) {
+        transition (item.expression >= 0) && (item.expression < self.parser.expression_count) {
+            true -> direction(item)
+            _ -> return 0
+        }
+    }
+    machine direction(item: OmegaRequirementSyntax) {
         transition item.direction {
             OmegaPredicateDirection::Entry -> predicate(self.parser.expressions[item.expression])
             _ -> return 0

@@ -13927,6 +13927,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine maybe_reclaim_requirement(slot: i32) {
         transition self.requirement_owner {
+            // Build checks service signatures before Product bodies. A
+            // qualified view still needs its domain's predicate at that point.
+            OmegaRequirementOwner::Domain -> keep_requirement()
             OmegaRequirementOwner::Data -> maybe_keep_empty_record(slot, self.expressions[self.expression_result])
             _ -> reclaim_requirement_expression(slot)
         }
@@ -13942,12 +13945,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine check_empty_record_false(slot: i32, value: i32) {
         transition value {
-            0 -> keep_empty_record()
+            0 -> keep_requirement()
             _ -> reclaim_requirement_expression(slot)
         }
     }
 
-    machine keep_empty_record() {
+    machine keep_requirement() {
         self.deferred_expr_mark.active = 0;
         transition true { true -> after_retain_requirement() }
     }
