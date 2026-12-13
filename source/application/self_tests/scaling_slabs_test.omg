@@ -46,6 +46,7 @@ use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
 use cli/project_loader_stream.omg as paths;
+use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader_pool.omg as pl_pool;
 use app_test_fixtures.omg as fix;
 
@@ -1806,8 +1807,7 @@ machine g8_deterministic_blake3_fixed_point(
         transition {
             lim >= 8 && i <= lim - 8 -> step8(buf, i, lim, pat),
             i < lim -> step_f(buf, i, lim, pat),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step8(
@@ -1936,6 +1936,30 @@ machine m20_g2_neg_trait_520_decls(
     terminates?
 {
     |fix|::require_true(neg_trait_520_decls(ts, prog));
+}
+
+machine stream_parameter_stubs(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |pl_pool|::project_pool_init(@mutable pool);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let earlier: @[u8] = "machine choose(witness [erased]: u32, value: u64) -> u64 { value }";
+    |fix|::require_true(|index|::scan_file(earlier, ts, prog));
+    |arena|::stream_decl_record_batch(earlier, prog, |arena|::PKG_ROOT, 1, true, @mutable declarations);
+    let later: @[u8] = "machine caller(input: u64) -> u64 { choose(1u32, input) }";
+    |fix|::require_true(|index|::scan_file(later, ts, prog));
+    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, later, prog, @declarations, ts, |arena|::PKG_ROOT, 1, true);
+    |fix|::require_true(prog.ok && prog.decl_count == 2 && prog.param_count == 3);
+    |fix|::require_true(prog.decls[2].first_param == 2 && prog.decls[2].param_count == 2);
+    |fix|::require_true(prog.params[2].type_id == |psi|::TY_U32 && prog.param_flags[2] == |arena|::PARAM_ERASED);
+    |fix|::require_true(prog.params[3].type_id == |psi|::TY_U64 && prog.param_flags[3] == 0);
 }
 
 machine m20_g2_neg_stream_sat_sidx(

@@ -70,8 +70,7 @@ public machine index_decl(
                 prog.dirty_buckets[dc] = slot as u16;
                 prog.dirty_bucket_count = dc + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -120,8 +119,7 @@ public machine intern_type(
                     true -> {
                         prog.types[i] = entry;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 i as u16
             },
@@ -238,8 +236,7 @@ public machine push_domain(
     {
         match prog.domain_count < 3 {
             true -> |pops|::seed_builtin_domains(prog),
-            _ -> {
-            }
+            _ -> {}
         };
         prog.domains[next] = entry;
         prog.domain_count = next;
@@ -610,8 +607,7 @@ machine reset_program_ex(
     {
         transition i <= lim && i < |ptab|::MAX_DECLS {
             true -> step_rlm(prog, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_rlm(
@@ -638,8 +634,7 @@ machine reset_program_ex(
     {
         transition i <= lim && i < 64 {
             true -> step_dom(prog, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_dom(
@@ -668,8 +663,7 @@ machine reset_program_ex(
     {
         transition i < lim && i < |ptab|::MAX_DECLS {
             true -> step_d(prog, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -685,8 +679,7 @@ machine reset_program_ex(
             true -> {
                 prog.decl_buckets[b] = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> clear_dirty(prog, i + 1, lim)
@@ -819,12 +812,10 @@ public machine push_decl(
                     true -> {
                         prog.first_child_start[p] = d.name_start;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         prog.decl_count = next;
         true
@@ -1039,8 +1030,7 @@ public machine collect_trait_ancestors(
     {
         transition head < out.count && head < 8 {
             true -> step(prog, out, head),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1807,8 +1797,7 @@ public machine restore_stream_parameters(
     let base: u64 = program.param_count;
     transition {
         count == 0 -> 0,
-        start <= declarations.param_ty_count && count <= declarations.param_ty_count - start && declarations.param_ty_count <= |ptab|::MAX_STREAM_PARAMS
-                && base < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && base + count < |ptab|::MAX_PARAMS && copy_parameters(program, declarations, start, base + 1, count, 0) -> {
+        start <= declarations.param_ty_count && count <= declarations.param_ty_count - start && declarations.param_ty_count <= |ptab|::MAX_STREAM_PARAMS && base < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && base + count < |ptab|::MAX_PARAMS && copy_parameters(program, declarations, start, base + 1, count) -> {
             program.param_count = base + count;
             base + 1
         },
@@ -1822,25 +1811,23 @@ public machine restore_stream_parameters(
         declarations: @|pops|::StreamDeclIndex,
         start: u64,
         first: u64,
-        count: u64,
-        offset: u64
+        remaining: u64
     ) -> bool
-        requires offset <= count
-        terminates by count - offset
+        terminates by remaining
     {
         transition {
-            offset == count -> true,
-            start < |ptab|::MAX_STREAM_PARAMS && offset < |ptab|::MAX_STREAM_PARAMS && start + offset < |ptab|::MAX_STREAM_PARAMS && first < |ptab|::MAX_PARAMS && offset < count && offset < |ptab|::MAX_PARAMS && first + offset < |ptab|::MAX_PARAMS -> {
-                program.params[first + offset] = |ptab|::Param {
-                    type_id: declarations.param_tys[start + offset],
+            remaining == 0 -> true,
+            remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
+                program.params[first] = |ptab|::Param {
+                    type_id: declarations.param_tys[start],
                     lifetime_id: 0,
                     name_start: 0,
                     name_len: 0,
                     type_start: 0,
                     type_len: 0
                 };
-                program.param_flags[first + offset] = declarations.param_flags[start + offset];
-                copy_parameters(program, declarations, start, first, count, offset + 1)
+                program.param_flags[first] = declarations.param_flags[start];
+                copy_parameters(program, declarations, start + 1, first + 1, remaining - 1)
             },
             _ -> false
         }
@@ -1871,8 +1858,7 @@ public machine stream_decl_record_batch(
     {
         transition did <= prog.decl_count && did < |ptab|::MAX_DECLS {
             true -> step(src, prog, pkg_id, fhash, inc_priv, sidx, did),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -1898,8 +1884,7 @@ public machine stream_decl_record_batch(
                     true -> record_domain_one(src, prog, d, pkg_id, fhash, sidx),
                     _ -> record_one(src, prog, d, pkg_id, fhash, sidx)
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(src, prog, pkg_id, fhash, inc_priv, sidx, did + 1)
@@ -1912,8 +1897,7 @@ public machine stream_decl_record_batch(
             true -> {
                 sidx.overflow_count = sidx.overflow_count + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1930,8 +1914,7 @@ public machine stream_decl_record_batch(
             bit >= 4 && bit < |ptab|::MAX_DOMAINS && sidx.count < |ptab|::MAX_STREAM_DECLS - 1 ->
                 do_rec_dom(src, prog, d, prog.domains[bit], pkg_id, fhash, sidx),
             bit >= 4 && bit < |ptab|::MAX_DOMAINS -> note_overflow(sidx),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_rec_dom(
             src: @[u8],
@@ -2027,8 +2010,7 @@ public machine stream_decl_record_batch(
         let nh: u64 = |ptab|::fnv1a_span(src, d.name_start, d.name_len);
         let dup: u64 = |pops|::stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
         transition {
-            dup > 0 -> {
-            },
+            dup > 0 -> {},
             sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
             _ -> {
                 note_overflow(sidx);
@@ -2526,8 +2508,7 @@ public machine stream_decl_record_batch(
             };
             match valid_sd {
                 true -> push_t(src, prog, to, pkg_id, fhash, t_gps, t_gcnt, is_gen_trait, sidx),
-                _ -> {
-                }
+                _ -> {}
             };
             let nacc: u16 = match add_n > 0 && (acc as u64) + add_n <= 65535 {
                 true -> ((acc as u64) + add_n) as u16,
@@ -2722,9 +2703,15 @@ public machine stream_decl_record_batch(
         declarations: @mutable |pops|::StreamDeclIndex
     ) -> u16 {
         let start: u64 = declarations.param_ty_count;
-        transition first > 0 && first <= program.param_count && count <= program.param_count - (first - 1) && program.param_count < |ptab|::MAX_PARAMS
-                && start <= |ptab|::MAX_STREAM_PARAMS && count < |ptab|::MAX_PARAMS && start + count <= |ptab|::MAX_STREAM_PARAMS
-                && copy_parameters(src, program, first, declarations, start, count, 0) {
+        transition first > 0 && first < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && program.param_count < |ptab|::MAX_PARAMS && first + count <= program.param_count + 1
+                && start <= |ptab|::MAX_STREAM_PARAMS && start + count <= |ptab|::MAX_STREAM_PARAMS && copy_parameters(
+                src,
+                program,
+                first,
+                declarations,
+                start,
+                count
+            ) {
             true -> {
                 declarations.param_ty_count = start + count;
                 count as u16
@@ -2740,26 +2727,24 @@ public machine stream_decl_record_batch(
             first: u64,
             declarations: @mutable |pops|::StreamDeclIndex,
             start: u64,
-            count: u64,
-            offset: u64
+            remaining: u64
         ) -> bool
-            requires offset <= count
-            terminates by count - offset
+            terminates by remaining
         {
             transition {
-                offset == count -> true,
-                first < |ptab|::MAX_PARAMS && offset < count && offset < |ptab|::MAX_PARAMS && first + offset < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS && offset < |ptab|::MAX_STREAM_PARAMS && start + offset < |ptab|::MAX_STREAM_PARAMS -> {
-                    let parameter: |ptab|::Param = program.params[first + offset];
+                remaining == 0 -> true,
+                remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
+                    let parameter: |ptab|::Param = program.params[first];
                     let scalar: u16 = match parameter.type_id > 0 && parameter.type_id < 100 {
                         true -> parameter.type_id,
                         _ -> |ptab|::resolve_stream_scalar_ty(src, parameter.type_start, parameter.type_len)
                     };
-                    declarations.param_tys[start + offset] = match scalar == 0 && parameter.type_len > 0 {
+                    declarations.param_tys[start] = match scalar == 0 && parameter.type_len > 0 {
                         true -> 100,
                         _ -> scalar
                     };
-                    declarations.param_flags[start + offset] = program.param_flags[first + offset];
-                    copy_parameters(src, program, first, declarations, start, count, offset + 1)
+                    declarations.param_flags[start] = program.param_flags[first];
+                    copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1)
                 },
                 _ -> false
             }
@@ -3104,9 +3089,14 @@ public machine stream_decl_record_batch(
             },
             ret_le_mask: d_gmask
         };
-        sidx.next_chain[slot] = sidx.buckets[b];
-        sidx.buckets[b] = slot as u16;
-        sidx.count = slot;
+        match sidx.overflow_count == 0 {
+            true -> {
+                sidx.next_chain[slot] = sidx.buckets[b];
+                sidx.buckets[b] = slot as u16;
+                sidx.count = slot;
+            },
+            _ -> {}
+        };
     }
 }
 
