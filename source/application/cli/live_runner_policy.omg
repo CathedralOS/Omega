@@ -101,10 +101,9 @@ public machine handle_run(
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
-    mutable psi_buf: |pw_cod|::PsiBuffer;
     mutable exec_st: |pw_cod|::PsiExecState;
     |lr_hlp|::reset_err_state(ts, prog, ir, cs);
-    let res: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable psi_buf, @mutable exec_st);
+    let res: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable exec_st);
     transition res.outcome {
         1 -> ok_out(path, res.exit_code),
         2 -> |lr_hlp|::report_simple_fail("run", path, "psi_paused", "psi work budget exhausted"),

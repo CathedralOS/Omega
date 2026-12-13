@@ -4601,8 +4601,7 @@ machine remap_build_host_calls(
     }
 }
 
-// Compile `build.omg` (Pass 1â€“3) into `PsiModule`, round-trip wire encode/decode, and
-// execute on `psi_wire.omg` with activation-ticket-checked `HOST_BUILD_*` host callbacks.
+// Prepare the checked Build module for execution with ticket-checked host callbacks.
 public machine cli_eval_build_source(
     src: @[u8],
     budget: u64,
@@ -4612,7 +4611,6 @@ public machine cli_eval_build_source(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer,
     exec_st: @mutable |pw_cod|::PsiExecState,
     host: @mutable |pw_cod|::BuildPlanHost
 ) -> |pw_cod|::PsiExecResult
@@ -4621,7 +4619,7 @@ public machine cli_eval_build_source(
     |psi_wire|::reset_psi_module(psi_mod);
     |psi_wire|::reset_build_plan_host(host, ticket);
     transition |index|::scan_file(src, ts, prog) {
-        true -> walk(src, ts, prog, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
+        true -> walk(src, ts, prog, 1, 0, ir, cs, psi_mod, exec_st, host, budget, ticket),
         _ -> |pw_cod|::PsiExecResult {
                 outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,
@@ -4637,7 +4635,6 @@ public machine cli_eval_build_source(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState,
         host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64,
@@ -4646,10 +4643,10 @@ public machine cli_eval_build_source(
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, ts, prog, did, entry_id, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
+            true -> step(src, ts, prog, did, entry_id, ir, cs, psi_mod, exec_st, host, budget, ticket),
             _ ->
                 match |chk|::verify_program_termination(prog, cs) {
-                    true -> run_eval(src, prog, entry_id, psi_mod, psi_buf, exec_st, host, budget, ticket),
+                    true -> run_eval(src, prog, entry_id, psi_mod, exec_st, host, budget, ticket),
                     _ -> |pw_cod|::PsiExecResult {
                             outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                             exit_code: 0,
@@ -4667,7 +4664,6 @@ public machine cli_eval_build_source(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState,
         host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64,
@@ -4694,7 +4690,7 @@ public machine cli_eval_build_source(
             _ -> true
         };
         transition ok {
-            true -> walk(src, ts, prog, did + 1, next_entry, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
+            true -> walk(src, ts, prog, did + 1, next_entry, ir, cs, psi_mod, exec_st, host, budget, ticket),
             _ -> |pw_cod|::PsiExecResult {
                     outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
@@ -4707,7 +4703,6 @@ public machine cli_eval_build_source(
         prog: @|pops|::ProgramArena,
         entry_id: u64,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState,
         host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64,
@@ -4717,11 +4712,7 @@ public machine cli_eval_build_source(
     {
         remap_build_host_calls(src, prog, psi_mod);
         psi_mod.entry_machine_id = entry_id;
-        let ok: bool = entry_id > 0 && |psi_wire|::encode_psi_module(prog, psi_mod, psi_buf) && |psi_wire|::decode_psi_module(
-            psi_buf,
-            |psi_wire|::PSI_MAX_BYTES,
-            psi_mod
-        );
+        let ok: bool = entry_id > 0 && |psi_wire|::prepare_execution(prog, psi_mod);
         transition ok {
             true -> |psi_wire|::run_psi_build_module(psi_mod, budget, ticket, exec_st, host),
             _ -> |pw_cod|::PsiExecResult {

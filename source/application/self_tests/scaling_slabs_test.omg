@@ -631,7 +631,6 @@ machine pos_late_512(
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable pm: |pw_cod|::PsiModule;
-    mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
     let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
     let tail: [u8; 308] = "data LateBox<T> [copy] { item: T; } data LateRec [copy] { x: u64; y: u64; } machine take_rec(r: LateRec) -> u64 requires r.x <= 1000, r.y <= 1000 ensures result == r.x + r.y { r.x + r.y } machine main() -> u64 { let b: LateBox<u64> = LateBox::<u64> { item: 20 }; b.item + take_rec(LateRec { x: 10, y: 12 }) }";
@@ -648,7 +647,7 @@ machine pos_late_512(
     cs.err_kind = 0;
     cs.err_pos = 0;
     let r: |pw_cod|::PsiExecResult = match slen > 0 && slen <= 12288 {
-        true -> |cli|::cli_run_source_psi(@src[0..slen], 10000, ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable buf, @mutable st),
+        true -> |cli|::cli_run_source_psi(@src[0..slen], 10000, ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable st),
         _ -> |pw_cod|::PsiExecResult {
                 outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,

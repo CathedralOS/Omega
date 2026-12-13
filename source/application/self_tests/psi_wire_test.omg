@@ -268,10 +268,9 @@ machine test_group4_psi_interpreter(
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
-    mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
     let src: [u8; 106] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { add(20, 22) }";
-    let r_pos: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(@src[..], 1000, ts, prog, ir, cs, @mutable pm, @mutable buf, @mutable st);
+    let r_pos: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(@src[..], 1000, ts, prog, ir, cs, @mutable pm, @mutable st);
     let pos_ok: bool = r_pos.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42;
 
     // Negative twin: tiny work budget (2 steps) pauses instead of returning 0 or hanging
@@ -279,10 +278,14 @@ machine test_group4_psi_interpreter(
     let neg_ok: bool = r_neg.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && r_neg.steps_used == 2;
 
     let packed_literal: @[u8] = "machine main() -> u8 { let bytes: [u8; 16] = \"0123456789ABCDEF\"; bytes[15] }";
-    let packed_result: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(packed_literal, 1000, ts, prog, ir, cs, @mutable pm, @mutable buf, @mutable st);
+    let packed_result: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(packed_literal, 1000, ts, prog, ir, cs, @mutable pm, @mutable st);
     let packed_ok: bool = packed_result.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && packed_result.exit_code == 70;
 
-    pos_ok && neg_ok && packed_ok
+    // The command loop must select the same default entry as project execution.
+    let entry: @[u8] = "machine entry_start() -> u8 { later() } machine later() -> u8 { 41 }";
+    let selected: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(entry, 1000, ts, prog, ir, cs, @mutable pm, @mutable st);
+
+    pos_ok && neg_ok && packed_ok && selected.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && selected.exit_code == 41
 }
 
 // --- Group 5: AArch64 Instruction Encoding, Fixups, `x18` Safety & Refusal ---

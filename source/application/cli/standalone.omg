@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
@@ -4242,13 +4243,12 @@ public machine cli_eval_build_source(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer,
     exec_st: @mutable |pw_cod|::PsiExecState,
     host: @mutable |pw_cod|::BuildPlanHost
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
-    |sa_bld|::cli_eval_build_source(src, budget, ticket, ts, prog, ir, cs, psi_mod, psi_buf, exec_st, host)
+    |sa_bld|::cli_eval_build_source(src, budget, ticket, ts, prog, ir, cs, psi_mod, exec_st, host)
 }
 
 public machine cli_host_read_file(
@@ -4282,25 +4282,8 @@ public machine cli_missing_unsafe_std_mask(
     |sa_cor|::cli_missing_unsafe_std_mask(prov)
 }
 
-public machine cli_run_loaded_prog_psi(
-    src: @[u8],
-    entry_fid: u64,
-    entry_name_s: u64,
-    entry_name_l: u64,
-    budget: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer,
-    exec_st: @mutable |pw_cod|::PsiExecState
-) -> |pw_cod|::PsiExecResult
-    terminates?
-{
-    |sa_cor|::cli_run_loaded_prog_psi(src, entry_fid, entry_name_s, entry_name_l, budget, ts, prog, ir, cs, psi_mod, psi_buf, exec_st)
-}
-
+// The stdin protocol supplies one source buffer and no Build-selected
+// optimizations. Use the same publication and execution as a loaded project.
 public machine cli_run_source_psi(
     src: @[u8],
     budget: u64,
@@ -4309,12 +4292,37 @@ public machine cli_run_source_psi(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer,
     exec_st: @mutable |pw_cod|::PsiExecState
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
-    |sa_cor|::cli_run_source_psi(src, budget, ts, prog, ir, cs, psi_mod, psi_buf, exec_st)
+    mutable providers: |ptab|::ProviderTable;
+    mutable facts: |sa_cor|::ExclFacts;
+    mutable publication: PsiPublication;
+    |arena|::reset_providers(@mutable providers, TGT_NONE);
+    transition |index|::scan_file(src, ts, prog) && cli_publish_loaded_psi(
+            PsiDestination::Execution,
+            src,
+            0,
+            0,
+            0,
+            |popt|::OPT_ALL_MASK,
+            ts,
+            prog,
+            @providers,
+            @mutable facts,
+            ir,
+            cs,
+            psi_mod,
+            @mutable publication
+        ) {
+        true -> |psi_wire|::run_psi_module(psi_mod, budget, exec_st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
+    }
 }
 
 public machine cli_stream_find_item_end(
