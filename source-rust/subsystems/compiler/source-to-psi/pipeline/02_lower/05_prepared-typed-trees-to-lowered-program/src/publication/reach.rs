@@ -678,10 +678,12 @@ pub(crate) fn publish(
     // Identify the selected StaticInterruptWork machine for each
     // X86StaticInterruptScope::run boundary so its checked reach propagates
     // through the installer without adding InterruptControl when Work stays masked.
-    let install_work: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = install_work_machines
-        .iter()
-        .filter_map(|&(boundary_id, work_id)| Some((boundary_id, position(work_id).ok()?)))
-        .collect();
+    let install_work = InstallWorkIndex::new(
+        install_work_machines
+            .iter()
+            .filter_map(|&(boundary_id, work_id)| Some((boundary_id, position(work_id).ok()?)))
+            .collect(),
+    );
     let has_callable_calls = elaboration
         .module
         .machines
@@ -801,7 +803,7 @@ pub(crate) fn publish(
                     )
                 })?;
             union(row, &boundary.published_service_ceiling);
-            if let Some(&(_, work_pos)) = install_work.iter().find(|(id, _)| *id == call.boundary)
+            if let Some(work_pos) = install_work.first_work_position(call.boundary)
                 && work_pos < machine_count
             {
                 callers.record(caller, work_pos);
@@ -809,28 +811,35 @@ pub(crate) fn publish(
         }
     }
     callers.propagate(&mut published);
-    for &(boundary_id, work_pos) in &install_work {
+    let boundary_machine_lookup = BoundaryRowLookup::for_slice(
+        &elaboration.module.interfaces.boundary_machines,
+        install_work.entries.len(),
+        |row| row.id,
+    );
+    let boundary_envelope_lookup = BoundaryRowLookup::for_optional_slice(
+        &elaboration.module.execution.callables.boundary_envelopes,
+        install_work.entries.len(),
+        |row| row.boundary,
+    );
+    for &(boundary_id, work_pos) in &install_work.entries {
         if let Some(work_row) = published.get(work_pos) {
-            if let Some(boundary) = elaboration
-                .module
-                .interfaces
-                .boundary_machines
-                .iter_mut()
-                .find(|row| row.id == boundary_id)
-            {
+            if let Some(boundary_index) = boundary_machine_lookup.first_in_slice(
+                &elaboration.module.interfaces.boundary_machines,
+                boundary_id,
+                |row| row.id,
+            ) {
+                let boundary = &mut elaboration.module.interfaces.boundary_machines[boundary_index];
                 union(&mut boundary.published_service_ceiling, work_row);
                 if !boundary.service_reach_is_installation_bound {
                     union(&mut boundary.fixed_service_reach, work_row);
                 }
             }
-            if let Some(slot) = elaboration
-                .module
-                .execution
-                .callables
-                .boundary_envelopes
-                .iter_mut()
-                .flatten()
-                .find(|row| row.boundary == boundary_id)
+            if let Some(slot_index) = boundary_envelope_lookup.first_in_optional_slice(
+                &elaboration.module.execution.callables.boundary_envelopes,
+                boundary_id,
+                |row| row.boundary,
+            ) && let Some(slot) =
+                elaboration.module.execution.callables.boundary_envelopes[slot_index].as_mut()
             {
                 union(&mut slot.envelope.service_reach, work_row);
             }
@@ -887,6 +896,147 @@ pub(crate) fn publish(
     }
     Ok(())
 }
+struct InstallWorkIndex {
+    entries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)>,
+    first_by_boundary: Vec<(semantic_vocabulary::BoundaryMachineId, usize)>,
+}
+
+impl InstallWorkIndex {
+    const INLINE_LOOKUP_LIMIT: usize = 4;
+
+    fn new(entries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)>) -> Self {
+        let first_by_boundary = if entries.len() <= Self::INLINE_LOOKUP_LIMIT {
+            Vec::new()
+        } else {
+            let mut indexed: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = entries
+                .iter()
+                .enumerate()
+                .map(|(entry_index, &(boundary_id, _))| (boundary_id, entry_index))
+                .collect();
+            if !indexed.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                indexed
+                    .sort_unstable_by_key(|&(boundary_id, entry_index)| (boundary_id, entry_index));
+                indexed.dedup_by_key(|(boundary_id, _)| *boundary_id);
+            }
+            indexed
+        };
+        Self {
+            entries,
+            first_by_boundary,
+        }
+    }
+
+    fn first_work_position(
+        &self,
+        boundary_id: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<usize> {
+        if self.first_by_boundary.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|&&(id, _)| id == boundary_id)
+                .map(|&(_, work_pos)| work_pos);
+        }
+        let found_index = self
+            .first_by_boundary
+            .binary_search_by_key(&boundary_id, |&(id, _)| id)
+            .ok()?;
+        let entry_index = self.first_by_boundary[found_index].1;
+        Some(self.entries[entry_index].1)
+    }
+}
+
+enum BoundaryRowLookup {
+    Inline,
+    SortedDirect,
+    FirstByBoundary(Vec<(semantic_vocabulary::BoundaryMachineId, usize)>),
+}
+
+impl BoundaryRowLookup {
+    const INLINE_ROW_LIMIT: usize = 8;
+
+    fn for_slice<T>(
+        rows: &[T],
+        query_count: usize,
+        boundary_of: impl Fn(&T) -> semantic_vocabulary::BoundaryMachineId,
+    ) -> Self {
+        if query_count <= 1 || rows.len() <= Self::INLINE_ROW_LIMIT {
+            return Self::Inline;
+        }
+        if rows
+            .windows(2)
+            .all(|pair| boundary_of(&pair[0]) < boundary_of(&pair[1]))
+        {
+            return Self::SortedDirect;
+        }
+        let mut indexed: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (boundary_of(row), row_index))
+            .collect();
+        indexed.sort_unstable_by_key(|&(boundary_id, row_index)| (boundary_id, row_index));
+        indexed.dedup_by_key(|(boundary_id, _)| *boundary_id);
+        Self::FirstByBoundary(indexed)
+    }
+
+    fn first_in_slice<T>(
+        &self,
+        rows: &[T],
+        boundary_id: semantic_vocabulary::BoundaryMachineId,
+        boundary_of: impl Fn(&T) -> semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<usize> {
+        match self {
+            Self::Inline => rows.iter().position(|row| boundary_of(row) == boundary_id),
+            Self::SortedDirect => rows.binary_search_by_key(&boundary_id, boundary_of).ok(),
+            Self::FirstByBoundary(indexed) => indexed
+                .binary_search_by_key(&boundary_id, |&(id, _)| id)
+                .ok()
+                .map(|found_index| indexed[found_index].1),
+        }
+    }
+
+    fn for_optional_slice<T>(
+        rows: &[Option<T>],
+        query_count: usize,
+        boundary_of: impl Fn(&T) -> semantic_vocabulary::BoundaryMachineId,
+    ) -> Self {
+        if query_count <= 1 || rows.len() <= Self::INLINE_ROW_LIMIT {
+            return Self::Inline;
+        }
+        let mut indexed: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(slot_index, slot)| {
+                slot.as_ref().map(|row| (boundary_of(row), slot_index))
+            })
+            .collect();
+        if !indexed.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            indexed.sort_unstable_by_key(|&(boundary_id, slot_index)| (boundary_id, slot_index));
+            indexed.dedup_by_key(|(boundary_id, _)| *boundary_id);
+        }
+        Self::FirstByBoundary(indexed)
+    }
+
+    fn first_in_optional_slice<T>(
+        &self,
+        rows: &[Option<T>],
+        boundary_id: semantic_vocabulary::BoundaryMachineId,
+        boundary_of: impl Fn(&T) -> semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<usize> {
+        match self {
+            Self::Inline => rows.iter().position(|slot| {
+                slot.as_ref()
+                    .is_some_and(|row| boundary_of(row) == boundary_id)
+            }),
+            Self::SortedDirect => unreachable!("optional slices never select SortedDirect"),
+            Self::FirstByBoundary(indexed) => indexed
+                .binary_search_by_key(&boundary_id, |&(id, _)| id)
+                .ok()
+                .map(|found_index| indexed[found_index].1),
+        }
+    }
+}
+
 fn union<T: Ord + Clone>(to: &mut Vec<T>, from: &[T]) {
     if from.is_empty() {
         return;
@@ -1181,5 +1331,91 @@ mod tests {
             );
         }
         assert!(map.service(context_one, ServiceReachId::NULL).is_err());
+    }
+
+    #[test]
+    fn install_work_and_boundary_row_lookups_preserve_first_match() {
+        let make_boundary = |raw: u64| semantic_vocabulary::BoundaryMachineId::new(raw).unwrap();
+        let entries = vec![
+            (make_boundary(9), 10),
+            (make_boundary(3), 20),
+            (make_boundary(7), 30),
+            (make_boundary(3), 99),
+            (make_boundary(1), 40),
+            (make_boundary(5), 50),
+        ];
+        let install_work = InstallWorkIndex::new(entries.clone());
+        assert!(!install_work.first_by_boundary.is_empty());
+        for raw in 1u64..=12u64 {
+            let boundary_id = make_boundary(raw);
+            let expected = entries
+                .iter()
+                .find(|&&(id, _)| id == boundary_id)
+                .map(|&(_, work_pos)| work_pos);
+            assert_eq!(install_work.first_work_position(boundary_id), expected);
+        }
+
+        // Strictly sorted slice uses zero-allocation SortedDirect fast path.
+        let sorted_rows: Vec<semantic_vocabulary::BoundaryMachineId> =
+            (1u64..=12u64).map(make_boundary).collect();
+        let sorted_lookup = BoundaryRowLookup::for_slice(&sorted_rows, 3, |&id| id);
+        assert!(matches!(sorted_lookup, BoundaryRowLookup::SortedDirect));
+        for raw in 1u64..=15u64 {
+            let boundary_id = make_boundary(raw);
+            let expected = sorted_rows.iter().position(|&id| id == boundary_id);
+            assert_eq!(
+                sorted_lookup.first_in_slice(&sorted_rows, boundary_id, |&id| id),
+                expected
+            );
+        }
+
+        // Unsorted slice with duplicates preserves exact first-match index.
+        let unsorted_rows: Vec<semantic_vocabulary::BoundaryMachineId> =
+            [8, 2, 10, 2, 5, 1, 9, 5, 4, 7]
+                .into_iter()
+                .map(make_boundary)
+                .collect();
+        let unsorted_lookup = BoundaryRowLookup::for_slice(&unsorted_rows, 4, |&id| id);
+        assert!(matches!(
+            unsorted_lookup,
+            BoundaryRowLookup::FirstByBoundary(_)
+        ));
+        for raw in 1u64..=12u64 {
+            let boundary_id = make_boundary(raw);
+            let expected = unsorted_rows.iter().position(|&id| id == boundary_id);
+            assert_eq!(
+                unsorted_lookup.first_in_slice(&unsorted_rows, boundary_id, |&id| id),
+                expected
+            );
+        }
+
+        // Optional slice with None holes and duplicates preserves exact first-match slot.
+        let optional_rows: Vec<Option<semantic_vocabulary::BoundaryMachineId>> = vec![
+            None,
+            Some(make_boundary(6)),
+            None,
+            Some(make_boundary(2)),
+            Some(make_boundary(6)),
+            Some(make_boundary(9)),
+            None,
+            Some(make_boundary(4)),
+            Some(make_boundary(2)),
+            Some(make_boundary(1)),
+        ];
+        let optional_lookup = BoundaryRowLookup::for_optional_slice(&optional_rows, 3, |&id| id);
+        assert!(matches!(
+            optional_lookup,
+            BoundaryRowLookup::FirstByBoundary(_)
+        ));
+        for raw in 1u64..=10u64 {
+            let boundary_id = make_boundary(raw);
+            let expected = optional_rows
+                .iter()
+                .position(|slot| slot.is_some_and(|id| id == boundary_id));
+            assert_eq!(
+                optional_lookup.first_in_optional_slice(&optional_rows, boundary_id, |&id| id),
+                expected
+            );
+        }
     }
 }
