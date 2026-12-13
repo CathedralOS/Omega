@@ -319,11 +319,18 @@ pub fn capture(
     layout: &machine_code::TargetFrameLayoutPlan,
 ) -> Result<PhysicalForeignCallPlans, ForeignCallPlanError> {
     let target = selected.target;
-    let load64_frame = selected
-        .environment
-        .selected_keys()
-        .load64_frame
-        .and_then(|key| selected.environment.constraint(key));
+    let keys = selected.environment.selected_keys();
+    let rows = selected_instructions::calls::normalized_foreign::return_transport::SpillRows {
+        word: keys
+            .load64_frame
+            .and_then(|key| selected.environment.constraint(key)),
+        float_load: keys
+            .load_float64_frame
+            .and_then(|key| selected.environment.constraint(key)),
+        float_store: keys
+            .store_float64_frame
+            .and_then(|key| selected.environment.constraint(key)),
+    };
     let architecture = target.architecture;
     let mut custody = Vec::new();
     for function in selected.functions.iter() {
@@ -410,6 +417,7 @@ pub fn capture(
                 record,
                 instruction,
                 &home_offsets,
+                rows,
                 function.machine,
                 owner,
                 |operand, register| {
@@ -507,15 +515,8 @@ pub fn capture(
                 && record.invocation_site.operation().is_some()
             {
                 Some(
-                    floating_control::derive(
-                        function,
-                        block,
-                        frame,
-                        record,
-                        load64_frame,
-                        &mut spans,
-                    )
-                    .map_err(invalid)?,
+                    floating_control::derive(function, block, frame, record, rows, &mut spans)
+                        .map_err(invalid)?,
                 )
             } else {
                 if !record.call.callbacks.is_empty() {

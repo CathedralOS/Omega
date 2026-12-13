@@ -382,12 +382,19 @@ fn copy_result(
     Some(output.virtual_register)
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct SpillRows<'a> {
+    pub word: Option<&'a register_model::RegisterInstructionConstraint>,
+    pub float_load: Option<&'a register_model::RegisterInstructionConstraint>,
+    pub float_store: Option<&'a register_model::RegisterInstructionConstraint>,
+}
+
 pub fn save_position(
     function: &crate::SelectedFunctionContracts,
     block: &SelectedBlock,
     record: &SelectedNormalizedForeignCall,
     call_position: usize,
-    load64_frame: Option<&register_model::RegisterInstructionConstraint>,
+    rows: SpillRows<'_>,
 ) -> Option<usize> {
     let operation = record.invocation_site.operation()?;
     let slot = LocalStorageSlotId::Boundary { operation };
@@ -414,13 +421,7 @@ pub fn save_position(
         .enumerate()
     {
         if !instruction.provenance.operations.contains(&operation)
-            && !private_transport(
-                function,
-                block,
-                position + 1 + index,
-                instruction,
-                load64_frame,
-            )
+            && !private_transport(function, block, position + 1 + index, instruction, rows)
         {
             return None;
         }
@@ -428,12 +429,45 @@ pub fn save_position(
     Some(position)
 }
 
+/// A stack argument may be reloaded between computing its address and
+/// storing the value. Only a direct reload of that exact source can intervene.
+pub fn reloads_argument(
+    function: &crate::SelectedFunctionContracts,
+    block: &SelectedBlock,
+    position: usize,
+    rows: SpillRows<'_>,
+    source: semantic_vocabulary::ValueId,
+    scalar_type: semantic_vocabulary::ScalarType,
+) -> bool {
+    let Some(instruction) = block.instructions.get(position) else {
+        return false;
+    };
+    if !matches!(
+        instruction.kind,
+        SelectedInstructionKind::Load64Frame { .. }
+    ) || !private_transport(function, block, position, instruction, rows)
+    {
+        return false;
+    }
+    function
+        .virtual_register(instruction.operands[0].virtual_register)
+        .is_some_and(|value| {
+            value.entry_fixed_view.is_none()
+                && value.scalar_type == scalar_type
+                && value.origin
+                    == VirtualRegisterOrigin::InstructionResult {
+                        instruction: instruction.id,
+                        source_value: source,
+                    }
+        })
+}
+
 fn private_transport(
     function: &crate::SelectedFunctionContracts,
     block: &SelectedBlock,
     position: usize,
     instruction: &SelectedInstruction,
-    load64_frame: Option<&register_model::RegisterInstructionConstraint>,
+    rows: SpillRows<'_>,
 ) -> bool {
     let provenance = &instruction.provenance;
     if !provenance.operations.is_empty()
@@ -498,44 +532,53 @@ fn private_transport(
                     })
                 && word_spill(function, slot)
         }
-        SelectedInstructionKind::Load64Frame {
+        SelectedInstructionKind::StoreFloat64Frame {
+            slot: Local(slot @ LocalStorageSlotId::Spill { .. }),
+            byte_offset: 0,
+        } => {
+            float_transfer(
+                function,
+                instruction,
+                rows.float_store,
+                RegisterOperandAccess::Use,
+            ) && word_spill(function, slot)
+        }
+        SelectedInstructionKind::LoadFloat64Frame {
+            slot: Local(slot @ LocalStorageSlotId::Spill { register }),
+            byte_offset: 0,
+        }
+        | SelectedInstructionKind::Load64Frame {
             slot: Local(slot @ LocalStorageSlotId::Spill { register }),
             byte_offset: 0,
         } => {
-            let [output] = instruction.operands.as_slice() else {
-                return false;
+            let float = matches!(
+                instruction.kind,
+                SelectedInstructionKind::LoadFloat64Frame { .. }
+            );
+            let valid = if float {
+                float_transfer(
+                    function,
+                    instruction,
+                    rows.float_load,
+                    RegisterOperandAccess::Def,
+                )
+            } else {
+                matches!(instruction.operands.as_slice(), [_])
+                    && rows.word.is_some_and(|row| {
+                        matches_row(instruction, row, RegisterOperandAccess::Def)
+                    })
             };
-            let Some(row) = load64_frame else {
+            if !valid {
                 return false;
-            };
-            let [def] = row.operands.as_slice() else {
-                return false;
-            };
+            }
+            let output = &instruction.operands[0];
             let (Some(victim), Some(reloaded)) = (
-                spill_source(function, block, position, register),
+                spill_source(function, block, position, register, rows, float),
                 function.virtual_register(output.virtual_register),
             ) else {
                 return false;
             };
-            // Frame loads can read the stack pointer and clobber flags.
-            // Only the target's exact direct-load row authorizes those effects.
             provenance.values.is_empty()
-                && instruction.constraint == row.key
-                && instruction.implicit_uses == row.implicit_uses
-                && instruction.implicit_defs.is_empty()
-                && row.implicit_defs.is_empty()
-                && instruction.clobbers == row.clobbers
-                && def.operand == 0
-                && def.access == RegisterOperandAccess::Def
-                && def.fixed_view.is_none()
-                && def.tied_to.is_none()
-                && !def.early_clobber
-                && output.class == def.class
-                && output.operand == 0
-                && output.access == RegisterOperandAccess::Def
-                && output.fixed_view.is_none()
-                && output.tied_to.is_none()
-                && !output.early_clobber
                 && output.class == reloaded.class
                 && register != reloaded.id
                 && victim.id != reloaded.id
@@ -583,7 +626,7 @@ fn private_transport(
                     block,
                     address_position,
                     &block.instructions[address_position],
-                    load64_frame,
+                    rows,
                 )
         }
         _ => false,
@@ -598,6 +641,8 @@ fn spill_source<'function>(
     block: &SelectedBlock,
     position: usize,
     register: VirtualRegisterId,
+    rows: SpillRows<'_>,
+    float: bool,
 ) -> Option<&'function crate::VirtualRegister> {
     let original = function.virtual_register(register)?;
     let slot = Local(LocalStorageSlotId::Spill { register });
@@ -609,8 +654,11 @@ fn spill_source<'function>(
     else {
         return Some(original);
     };
-    if !matches!(store.kind, SelectedInstructionKind::Store64 { .. })
-        || !private_transport(function, block, index, store, None)
+    if !matches!(
+        (float, &store.kind),
+        (false, SelectedInstructionKind::Store64 { .. })
+            | (true, SelectedInstructionKind::StoreFloat64Frame { .. })
+    ) || !private_transport(function, block, index, store, rows)
         || function
             .memory_accesses
             .iter()
@@ -621,6 +669,74 @@ fn spill_source<'function>(
     let input = store.operands.first()?;
     let source = function.virtual_register(input.virtual_register)?;
     (input.class == source.class).then_some(source)
+}
+
+// Only the target row authorizes stack pointer reads and flag clobbers.
+fn matches_row(
+    instruction: &SelectedInstruction,
+    row: &register_model::RegisterInstructionConstraint,
+    data_access: RegisterOperandAccess,
+) -> bool {
+    instruction.constraint == row.key
+        && instruction.implicit_uses == row.implicit_uses
+        && instruction.implicit_defs.is_empty()
+        && row.implicit_defs.is_empty()
+        && instruction.clobbers == row.clobbers
+        && instruction.operands.len() == row.operands.len()
+        && instruction
+            .operands
+            .iter()
+            .zip(&row.operands)
+            .enumerate()
+            .all(|(index, (actual, expected))| {
+                actual.operand as usize == index
+                    && expected.operand == actual.operand
+                    && actual.access
+                        == if index == 0 {
+                            data_access
+                        } else {
+                            RegisterOperandAccess::Def
+                        }
+                    && expected.access == actual.access
+                    && expected.class == actual.class
+                    && actual.fixed_view.is_none()
+                    && expected.fixed_view.is_none()
+                    && actual.tied_to.is_none()
+                    && expected.tied_to.is_none()
+                    && !actual.early_clobber
+                    && !expected.early_clobber
+            })
+}
+
+fn float_transfer(
+    function: &crate::SelectedFunctionContracts,
+    instruction: &SelectedInstruction,
+    row: Option<&register_model::RegisterInstructionConstraint>,
+    access: RegisterOperandAccess,
+) -> bool {
+    let [data, scratch] = instruction.operands.as_slice() else {
+        return false;
+    };
+    let (Some(data_value), Some(temp)) = (
+        function.virtual_register(data.virtual_register),
+        function.virtual_register(scratch.virtual_register),
+    ) else {
+        return false;
+    };
+    instruction.provenance.values.is_empty()
+        && row.is_some_and(|row| matches_row(instruction, row, access))
+        && data_value.class == data.class
+        && temp.class == scratch.class
+        && matches!(
+            data_value.scalar_type,
+            semantic_vocabulary::ScalarType::IeeeFloat(_)
+        )
+        && data_value.id != temp.id
+        && matches!(temp.origin, VirtualRegisterOrigin::InstructionScratch { instruction: owner, operand: 1 } if owner == instruction.id)
+        && !function
+            .memory_accesses
+            .iter()
+            .any(|a| a.instruction == instruction.id)
 }
 
 fn word_spill(function: &crate::SelectedFunctionContracts, slot: LocalStorageSlotId) -> bool {

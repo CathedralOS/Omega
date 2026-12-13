@@ -154,7 +154,13 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     assert!(record.call.binding.same_stack_contribution().is_none());
     let transport = resolve(&function, &block, &record).unwrap();
     assert_eq!(
-        save_position(&function, &block, &record, transport.call_position, None),
+        save_position(
+            &function,
+            &block,
+            &record,
+            transport.call_position,
+            SpillRows::default()
+        ),
         Some(0)
     );
     assert_eq!(transport.restore_position, Some(2));
@@ -223,7 +229,16 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
     block.instructions.insert(0, first);
     block.instructions.insert(1, store.clone());
     let position = |function: &SelectedFunction, block: &SelectedBlock| {
-        save_position(function, block, &record, 4, Some(&row))
+        save_position(
+            function,
+            block,
+            &record,
+            4,
+            SpillRows {
+                word: Some(&row),
+                ..Default::default()
+            },
+        )
     };
     // The original value has already been overwritten.
     assert_eq!(position(&function, &block), None);
@@ -336,10 +351,22 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
     };
     let load = block.instructions[1].clone();
     let position = |function: &SelectedFunction, block: &SelectedBlock| {
-        save_position(function, block, &record, 2, Some(&row))
+        save_position(
+            function,
+            block,
+            &record,
+            2,
+            SpillRows {
+                word: Some(&row),
+                ..Default::default()
+            },
+        )
     };
     assert_eq!(position(&function, &block), Some(0));
-    assert_eq!(save_position(&function, &block, &record, 2, None), None);
+    assert_eq!(
+        save_position(&function, &block, &record, 2, SpillRows::default()),
+        None
+    );
     block.instructions[1]
         .clobbers
         .push(register_model::RegisterUnitId(6));
@@ -575,4 +602,130 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
         result_buffer_address(&function, &address, operation, source_value),
         None
     );
+}
+
+#[test]
+fn hosted_stack_argument_reload_requires_the_exact_source_and_type() {
+    let (function, mut block, _, row) = hosted_spill_reload();
+    let rows = SpillRows {
+        word: Some(&row),
+        ..Default::default()
+    };
+    let source = ValueId::new(17).unwrap();
+    let ty = function.virtual_registers[1].scalar_type;
+    assert!(reloads_argument(&function, &block, 1, rows, source, ty));
+    assert!(!reloads_argument(
+        &function,
+        &block,
+        1,
+        rows,
+        ValueId::new(18).unwrap(),
+        ty
+    ));
+    let other = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    assert!(!reloads_argument(&function, &block, 1, rows, source, other));
+    block.instructions[1].implicit_uses.clear();
+    assert!(!reloads_argument(&function, &block, 1, rows, source, ty));
+}
+
+#[test]
+fn hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+        let (mut function, mut block, record, mut row) = hosted_spill_reload();
+        let slot = Local(LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        });
+        let load = &mut block.instructions[1];
+        load.kind = SelectedInstructionKind::LoadFloat64Frame {
+            slot,
+            byte_offset: 0,
+        };
+        row.operands
+            .push(register_model::RegisterOperandConstraint {
+                operand: 1,
+                ..row.operands[0].clone()
+            });
+        row.operands[0].class = RegisterClassId(5);
+        load.operands.push(SelectedOperand {
+            operand: 1,
+            virtual_register: VirtualRegisterId(2),
+            ..load.operands[0]
+        });
+        load.operands[0].class = RegisterClassId(5);
+        let mut store_row = row.clone();
+        store_row.key = RegisterConstraintKey::instruction(8);
+        store_row.operands[0].access = RegisterOperandAccess::Use;
+        let mut store = load.clone();
+        store.id = SelectedInstructionId(5);
+        store.constraint = store_row.key;
+        store.kind = SelectedInstructionKind::StoreFloat64Frame {
+            slot,
+            byte_offset: 0,
+        };
+        store.operands[0].access = RegisterOperandAccess::Use;
+        store.operands[0].virtual_register = VirtualRegisterId(0);
+        store.operands[1].virtual_register = VirtualRegisterId(3);
+        let registers = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
+        let scratch = registers[0].clone();
+        for value in registers.iter_mut() {
+            value.class = RegisterClassId(5);
+            value.scalar_type = ScalarType::IeeeFloat(format);
+        }
+        for instruction in [&*load, &store] {
+            registers.push(VirtualRegister {
+                id: instruction.operands[1].virtual_register,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: instruction.id,
+                    operand: 1,
+                },
+                ..scratch.clone()
+            });
+        }
+        let rows = SpillRows {
+            word: None,
+            float_load: Some(&row),
+            float_store: Some(&store_row),
+        };
+        assert_eq!(save_position(&function, &block, &record, 2, rows), Some(0));
+        block.instructions.insert(0, store);
+        let check = |block: &SelectedBlock, rows| save_position(&function, block, &record, 3, rows);
+        assert_eq!(check(&block, rows), Some(1));
+        assert_eq!(
+            check(
+                &block,
+                SpillRows {
+                    float_store: None,
+                    ..rows
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            check(
+                &block,
+                SpillRows {
+                    float_load: None,
+                    ..rows
+                }
+            ),
+            None
+        );
+        for index in [0, 2] {
+            let mut bad = block.clone();
+            bad.instructions[index].operands[1].virtual_register = VirtualRegisterId(0);
+            assert_eq!(check(&bad, rows), None);
+            let mut bad = block.clone();
+            bad.instructions[index].clobbers.clear();
+            assert_eq!(check(&bad, rows), None);
+        }
+        let mut overwrite = block.instructions[0].clone();
+        overwrite.id = SelectedInstructionId(6);
+        overwrite.kind = SelectedInstructionKind::Store64 {
+            slot,
+            byte_offset: 0,
+        };
+        block.instructions.insert(1, overwrite);
+        assert_eq!(save_position(&function, &block, &record, 4, rows), None);
+    }
 }
