@@ -28,6 +28,7 @@ use loading_and_sections.omg as loading;
 use semantic_prefix.omg as prefix;
 use prelude_and_proof_scope_catalog.omg as prelude;
 use structural_catalog.omg as structural;
+use foundation_validation/foundation_validation.omg as foundation;
 use service_reach_catalog.omg as service_reach;
 use structural_domain_catalog.omg as domains;
 use access_and_calling_catalog.omg as access_calling;
@@ -660,6 +661,72 @@ machine decode_module_middle_stages(
     }
 }
 
+// Types and identity-only referents occupy a single namespace. Source
+// declaration indices can be absent or shared, but must resolve if present.
+machine structural_name_error(
+    tables: @ModuleCatalogTables,
+    type_count: u64,
+    referent_count: u64,
+    identity_count: u64
+) -> u8 {
+    // One index per structural type and referent slot in ModuleCatalogTables.
+    mutable names: [u64; 512];
+    mutable scratch: [u64; 512];
+    transition {
+        type_count > tables.structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
+        referent_count > tables.structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
+        _ -> {
+            let count: u64 = type_count + referent_count;
+            let section: u8 = collect_names(tables, @mutable names[..count], type_count, identity_count, 0);
+            transition {
+                section != SECTION_NONE -> section,
+                |foundation|::require_unique_nonempty_identities(@names[..count], @mutable scratch[..]) == |foundation|::ERR_OK -> SECTION_NONE,
+                // On failure only, locate whether the conflict precedes the referents.
+                referent_count == 0 || |foundation|::require_unique_nonempty_identities(@names[..type_count], @mutable scratch[..]) != |foundation|::ERR_OK ->
+                    SECTION_STRUCTURAL_TYPES,
+                _ -> SECTION_STRUCTURAL_REFERENTS
+            }
+        }
+    }
+
+    machine collect_names(
+        tables: @ModuleCatalogTables,
+        names: @mutable [u64],
+        type_count: u64,
+        identity_count: u64,
+        index: u64
+    ) -> u8
+        requires index <= names.length
+        terminates by names.length - index
+    {
+        transition {
+            index == names.length -> SECTION_NONE,
+            index < type_count -> {
+                transition {
+                    index >= tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
+                    (tables.structural_types[index].header.declaration_identity as u64) >= identity_count -> SECTION_STRUCTURAL_TYPES,
+                    (tables.structural_types[index].header.identity as u64) >= identity_count -> SECTION_STRUCTURAL_TYPES,
+                    _ -> {
+                        names[index] = tables.structural_types[index].header.identity as u64;
+                        collect_names(tables, names, type_count, identity_count, index + 1)
+                    }
+                }
+            },
+            _ -> {
+                let position: u64 = index - type_count;
+                transition {
+                    position >= tables.structural_referents.length -> SECTION_STRUCTURAL_REFERENTS,
+                    (tables.structural_referents[position].identity as u64) >= identity_count -> SECTION_STRUCTURAL_REFERENTS,
+                    _ -> {
+                        names[index] = tables.structural_referents[position].identity as u64;
+                        collect_names(tables, names, type_count, identity_count, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Decodes all 14 post-prefix catalog sections (stages 2-15) starting at
 // `first_table_offset` (immediately after `identities`) through exact EOF.
 // On any refusal, returns zero counts, `next == first_table_offset`, and
@@ -734,9 +801,18 @@ public machine decode_module_catalog(
                                 referents_offset,
                                 @mutable tables.structural_referents[..]
                             );
-                            match referents_result.status != |codec|::CODEC_OK {
-                                true -> failed_module_catalog(referents_result.status, SECTION_STRUCTURAL_REFERENTS, referents_offset, first_table_offset),
-                                false -> {
+                            let name_error: u8 = match referents_result.status == |codec|::CODEC_OK {
+                                true -> structural_name_error(tables, structural_result.type_count, referents_result.referent_count, identity_count),
+                                false -> SECTION_NONE
+                            };
+                            transition {
+                                referents_result.status != |codec|::CODEC_OK ->
+                                    failed_module_catalog(referents_result.status, SECTION_STRUCTURAL_REFERENTS, referents_offset, first_table_offset),
+                                name_error == SECTION_STRUCTURAL_TYPES ->
+                                    failed_module_catalog(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, name_error, structural_offset, first_table_offset),
+                                name_error == SECTION_STRUCTURAL_REFERENTS ->
+                                    failed_module_catalog(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, name_error, referents_offset, first_table_offset),
+                                _ -> {
                                     counts.structural_referent_count = referents_result.referent_count;
                                     let domains_offset: u64 = referents_result.next;
                                     // Stage 5: structural_domains (line 196)
