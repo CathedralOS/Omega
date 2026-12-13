@@ -642,10 +642,10 @@ machine OmegaScalarCompiler::bound_entry_matches(@mutable self, source: @[u8], t
 // the Product and Build separately, then rejoin each inert occurrence using
 // the ordinary Product visibility resolver in the Build's file scope.
 machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
-    entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
+    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, target: i32) -> i32 {
     self.build.checking_scope = 1;
     self.build.join_test_operands = 1;
-    let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application);
+    let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application, target);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
     self.parser.sources.demand_active = 0;
@@ -653,7 +653,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
 }
 
 machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
-    entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
+    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, selected_target: i32) -> i32 {
     self.construction.active = 0;
     self.build.is_application = application;
     self.build.preparing_stage = 0;
@@ -675,7 +675,8 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.slot_definition.end = 0;
     self.build.provider_definition.end = 0;
     self.build.primitive_definition.end = 0;
-    transition (config > 0) && (config < 1024) && (entry_unit >= 0) && (entry_unit < config) &&
+    transition (selected_target >= 0) && (selected_target <= 12) &&
+        (config > 0) && (config < 1024) && (entry_unit >= 0) && (entry_unit < config) &&
         (self.parser.sources.unit_count == config + 1) && (self.parser.sources.valid(source) == 1) {
         true -> products()
         _ -> return 0
@@ -782,11 +783,11 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     machine role() {
         // Every formation was joined in its original helper while validating
         // the Build. Only activated events occupy the typed registration rows.
-        transition application { 1 -> application_root() _ -> return self.build.bound_entries[0].end == 0 }
+        transition application { 1 -> application_root() _ -> return self.build.bound_entries[selected_target].end == 0 }
     }
     machine application_root() {
-        transition self.bound_entry_matches(source, 0, entry_unit, requested) {
-            1 -> bound(self.build.bound_entries[0])
+        transition self.bound_entry_matches(source, selected_target, entry_unit, requested) {
+            1 -> bound(self.build.bound_entries[selected_target])
             _ -> return 0
         }
     }

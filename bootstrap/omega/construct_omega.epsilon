@@ -22,12 +22,20 @@ data ConstructionBuildSource {
     path: OmegaRelativeSpan;
 }
 
+// Only the embedding chooses a purpose. The guest frame has no target or
+// authority switch. Planning stops after replay, before Product admission.
+data ConstructionPurpose {
+    case Alpha;
+    case Plan(target: i32);
+}
+
 data Main {
     console: Console;
     compiler: OmegaScalarCompiler;
     length: i32;
     entry_unit: i32;
     entry_name: OmegaRelativeSpan;
+    requested_target: i32;
     build_count: i32;
     has_builds: i32;
     // Build and Product file ordinals belong to separate scopes.
@@ -111,6 +119,17 @@ machine Main::construct_standalone(@mutable self, deployment: @[u8]) {
 // Roots are supplied by the embedding alongside the exact deployment. Each
 // root owns its verified Product and Build source bytes in the fixed snapshot.
 machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
+    self.run_deployment(deployment, roots, ConstructionPurpose::Alpha);
+}
+
+// On success the root Build's resolved declaration is in entry_definition.
+// Refusals use the same framing as construction. No tape is produced.
+machine Main::plan_deployment(@mutable self, deployment: @[u8], roots: @[u8], target: i32) -> OmegaRelativeSpan {
+    self.run_deployment(deployment, roots, ConstructionPurpose::Plan(target));
+    return self.compiler.build.entry_definition;
+}
+
+machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], purpose: ConstructionPurpose) {
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
     self.compiler.build.terminal_failure_code = 0;
@@ -122,9 +141,23 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     self.compiler.dependency_reach.invalid_formation = -1;
     self.has_builds = 0;
     self.build_count = 0;
-    transition deployment.len == 0 {
-        true -> guest_only()
-        _ -> custody(self.console.remaining_input)
+    transition purpose {
+        ConstructionPurpose::Alpha -> alpha()
+        ConstructionPurpose::Plan{target} -> plan(target)
+    }
+    machine plan(target_id: i32) {
+        self.requested_target = target_id;
+        transition (deployment.len > 0) && (target_id >= 0) && (target_id <= 12) {
+            true -> custody(self.console.remaining_input)
+            _ -> self.console.exit_process(3)
+        }
+    }
+    machine alpha() {
+        self.requested_target = 0;
+        transition deployment.len == 0 {
+            true -> guest_only()
+            _ -> custody(self.console.remaining_input)
+        }
     }
     machine guest_only() {
         transition roots.len == 0 { true -> frame() _ -> self.console.exit_process(3) }
@@ -318,8 +351,14 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     }
     machine activated(source: @[u8], requester: i32) {
         transition self.replay_deployment(source, requester, roots) {
-            1 -> service_files(source)
+            1 -> replayed(source)
             _ -> pending(requester)
+        }
+    }
+    machine replayed(source: @[u8]) {
+        transition purpose {
+            ConstructionPurpose::Alpha -> service_files(source)
+            ConstructionPurpose::Plan{target} -> return
         }
     }
     machine service_files(source: @[u8]) {
@@ -986,7 +1025,8 @@ machine Main::prepare_scoped_build(@mutable self, source: @[u8], row: Constructi
 
 machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) -> i32 {
     let count: i32 = self.enter_build_source(row);
-    let result: i32 = self.compiler.check_ground_application(source, count, self.entry_unit, self.entry_name, application);
+    let result: i32 = self.compiler.check_ground_application(source, count, self.entry_unit, self.entry_name,
+        application, self.requested_target);
     self.compiler.parser.sources.unit_count = count;
     transition (result == 1) && (application == 1) && (self.compiler.build.optimization_count > 0) {
         true -> retain_root_selection()
