@@ -142,13 +142,13 @@ public machine test_starts_positional_arm_and_parse(
     require_true(bufs.pos_out.status == |pos|::POS_ERR_REST_NOT_LAST);
 }
 
-public machine test_type_properties_and_binding_relevance(
+public machine test_type_properties(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
     crashes? Trap
 {
-    // 0..4: "copy", 4..10: "linear", 10..16: "erased", 16..20: "send"
+    // 0..4: "copy", 4..10: "linear", 10..14: "send"
     bufs.src[0u64] = 99u8;
     bufs.src[1u64] = 111u8;
     bufs.src[2u64] = 112u8;
@@ -159,16 +159,10 @@ public machine test_type_properties_and_binding_relevance(
     bufs.src[7u64] = 101u8;
     bufs.src[8u64] = 97u8;
     bufs.src[9u64] = 114u8;
-    bufs.src[10u64] = 101u8;
-    bufs.src[11u64] = 114u8;
-    bufs.src[12u64] = 97u8;
-    bufs.src[13u64] = 115u8;
-    bufs.src[14u64] = 101u8;
-    bufs.src[15u64] = 100u8;
-    bufs.src[16u64] = 115u8;
-    bufs.src[17u64] = 101u8;
-    bufs.src[18u64] = 110u8;
-    bufs.src[19u64] = 100u8;
+    bufs.src[10u64] = 115u8;
+    bufs.src[11u64] = 101u8;
+    bufs.src[12u64] = 110u8;
+    bufs.src[13u64] = 100u8;
 
     // `[copy]` -> Unrestricted
     bufs.stream.token_len = 0u64;
@@ -191,25 +185,8 @@ public machine test_type_properties_and_binding_relevance(
     // `[send]` -> retired error
     bufs.stream.token_len = 0u64;
     push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
-    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 16u32, 20u32);
-    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 20u32, 20u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 14u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 14u32, 14u32);
     let r_send: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(@bufs.stream, @bufs.src, 0u64);
     require_true(r_send.status == |prop|::PROP_ERR_RETIRED_SEND);
-
-    // `[erased]` -> Erased; `[erased, erased]` -> duplicate error
-    bufs.stream.token_len = 0u64;
-    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
-    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 16u32);
-    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 16u32, 16u32);
-    let r_erased: |prop|::BindingRelevanceResult = |prop|::parse_binding_relevance_brackets(@bufs.stream, @bufs.src, 0u64);
-    require_true(r_erased.status == |prop|::PROP_OK && r_erased.relevance == |prop|::REL_ERASED);
-
-    bufs.stream.token_len = 0u64;
-    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
-    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 16u32);
-    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 16u32, 16u32);
-    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 16u32);
-    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 16u32, 16u32);
-    let r_dup: |prop|::BindingRelevanceResult = |prop|::parse_binding_relevance_brackets(@bufs.stream, @bufs.src, 0u64);
-    require_true(r_dup.status == |prop|::PROP_ERR_DUPLICATE);
 }

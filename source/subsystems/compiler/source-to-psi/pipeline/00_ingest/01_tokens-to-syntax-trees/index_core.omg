@@ -109,18 +109,64 @@ public machine is_name_tok(
     k == |lex|::TOK_IDENT || (k >= 10 && k <= 39) || (k >= 103 && k <= 106)
 }
 
-// --- `use <path tokens...> [as <alias>];` -> returns next token index (0 = fail) ---
+// Use the same transitions for a complete header and for a local split
+// across body windows. The only property is erased, with an optional comma.
+const AFTER_ERASED: u8 = 8;
+const AFTER_ERASED_COMMA: u8 = 9;
 
-// True if tokens[i..i+3] are `[ erased ]` (contextual, zero reserved keywords).
-public machine is_erased_attr_at(
+machine property_step(
+    src: @[u8],
+    base: u64,
+    token: |lex|::Token,
+    state: u8
+) -> u8 {
+    transition {
+        token.kind == |lex|::TOK_RBRACKET -> LOCAL_TYPE_ONLY,
+        state == LOCAL_RELEVANCE && token.kind == |lex|::TOK_IDENT && base <= src.length && token.start <= src.length - base && span_eq_lit(src, base + token.start, token.len, "erased") ->
+            AFTER_ERASED,
+        state == AFTER_ERASED && token.kind == |lex|::TOK_COMMA -> AFTER_ERASED_COMMA,
+        _ -> 0
+    }
+}
+
+public data BindingProperties [copy] {
+    next: u64;
+    erased: bool;
+}
+
+// On malformed brackets leave a non-token index so the caller's colon
+// check fails. Lowering re-lexes body slices relative to base.
+public machine binding_properties(
     src: @[u8],
     ts: @|lex|::TokenStream,
-    i: u64
-) -> bool {
-    let k_er: [u8; 6] = "erased";
-    transition i < 4092 && tok_kind(ts, i) == |lex|::TOK_LBRACKET && tok_kind(ts, i + 1) == |lex|::TOK_IDENT && tok_kind(ts, i + 2) == |lex|::TOK_RBRACKET {
-        true -> span_eq_lit(src, tok_start(ts, i + 1), ts.tokens[i + 1].len, @k_er[..]),
-        _ -> false
+    start: u64,
+    base: u64
+) -> BindingProperties {
+    transition start < |lex|::TOK_LAST && tok_kind(ts, start) == |lex|::TOK_LBRACKET {
+        true -> read(src, ts, start + 1, base, LOCAL_RELEVANCE),
+        _ -> BindingProperties { next: start, erased: false }
+    }
+    machine read(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        state: u8
+    ) -> BindingProperties
+        requires cur <= |lex|::TOK_CAP
+        terminates by |lex|::TOK_CAP - cur
+    {
+        transition cur <= ts.count && cur < |lex|::TOK_CAP {
+            true -> {
+                let step: u8 = property_step(src, base, ts.tokens[cur], state);
+                transition {
+                    step == LOCAL_TYPE_ONLY -> BindingProperties { next: cur + 1, erased: state != LOCAL_RELEVANCE },
+                    step != 0 -> read(src, ts, cur + 1, base, step),
+                    _ -> BindingProperties { next: |lex|::TOK_CAP, erased: false }
+                }
+            },
+            _ -> BindingProperties { next: |lex|::TOK_CAP, erased: false }
+        }
     }
 }
 
@@ -650,6 +696,7 @@ public machine start_body(
 }
 
 public machine check_body_syntax(
+    src: @[u8],
     delimiters: @mutable BodyDelimiters,
     token: |lex|::Token,
     program: @mutable |pops|::ProgramArena
@@ -661,8 +708,14 @@ public machine check_body_syntax(
     let pattern_name: bool = binding == LOCAL_NAMED || binding == LOCAL_AMBIGUOUS_MUTABLE;
     let named: bool = pattern_name || binding == LOCAL_TYPE_ONLY;
     let pattern_start: bool = kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_LT;
+    let in_properties: bool = binding == LOCAL_RELEVANCE || binding == AFTER_ERASED || binding == AFTER_ERASED_COMMA;
     let path: bool = binding == LOCAL_PATH;
     transition {
+        in_properties -> {
+            let next: u8 = property_step(src, 0, token, binding);
+            delimiters.binding = next;
+            next != 0 || |arena|::fail_program(program, token.start)
+        },
         missing_operand(delimiters, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
         // "let mutable: T" names a local. A following name instead makes
         // mutable the retired modifier, even across a token window.
@@ -673,7 +726,7 @@ public machine check_body_syntax(
         path && ((previous == |lex|::TOK_COLON2 && !|lex|::is_word_token(kind)) || (previous != |lex|::TOK_COLON2 && kind != |lex|::TOK_COLON2 && !pattern_start)) ->
             |pops|::fail_program_span(program, |ptab|::CHK_MISSING_LOCAL_TYPE, delimiters.pending.start, delimiters.pending.len),
         // Inside a field list, "let as name" renames a field called let.
-        named && kind != |lex|::TOK_COLON && kind != |lex|::TOK_LBRACKET && !(pattern_name && (pattern_start || kind == |lex|::TOK_COLON2)) && !(delimiters.braces > 0 && previous == |lex|::TOK_AS && |lex|::is_word_token(kind)) ->
+        named && kind != |lex|::TOK_COLON && (kind != |lex|::TOK_LBRACKET || previous == |lex|::TOK_RBRACKET) && !(pattern_name && (pattern_start || kind == |lex|::TOK_COLON2)) && !(delimiters.braces > 0 && previous == |lex|::TOK_AS && |lex|::is_word_token(kind)) ->
             |pops|::fail_program_span(program, |ptab|::CHK_MISSING_LOCAL_TYPE, token.start, token.len),
         _ -> {
             delimiters.binding = match {
@@ -689,8 +742,6 @@ public machine check_body_syntax(
                 binding == LOCAL_LET && |lex|::is_word_token(kind) -> LOCAL_NAMED,
                 binding == LOCAL_MUTABLE && |lex|::is_word_token(kind) -> LOCAL_TYPE_ONLY,
                 named && kind == |lex|::TOK_LBRACKET -> LOCAL_RELEVANCE,
-                binding == LOCAL_RELEVANCE && kind == |lex|::TOK_RBRACKET -> LOCAL_TYPE_ONLY,
-                binding == LOCAL_RELEVANCE -> LOCAL_RELEVANCE,
                 starts_statement && kind == |lex|::TOK_LET -> LOCAL_LET,
                 starts_statement && kind == |lex|::TOK_MUTABLE -> LOCAL_MUTABLE,
                 _ -> 0
@@ -750,6 +801,7 @@ public machine accept_body_token(
 }
 
 public machine skip_braced_body(
+    src: @[u8],
     ts: @|lex|::TokenStream,
     lbrace_idx: u64,
     prog: @mutable |pops|::ProgramArena
@@ -759,9 +811,10 @@ public machine skip_braced_body(
     let b_start: u64 = tok_start(ts, lbrace_idx);
     mutable delimiters: BodyDelimiters;
     start_body(@mutable delimiters);
-    walk(ts, lbrace_idx + 1, @mutable delimiters, b_start, prog)
+    walk(src, ts, lbrace_idx + 1, @mutable delimiters, b_start, prog)
 
     machine walk(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
         delimiters: @mutable BodyDelimiters,
@@ -775,9 +828,9 @@ public machine skip_braced_body(
             true -> {
                 let kind: u16 = ts.tokens[i].kind;
                 transition {
-                    !check_body_syntax(delimiters, ts.tokens[i], prog) -> 0,
+                    !check_body_syntax(src, delimiters, ts.tokens[i], prog) -> 0,
                     kind == |lex|::TOK_RBRACE && delimiters.count == 0 -> i + 1,
-                    accept_body_token(delimiters, kind) -> walk(ts, i + 1, delimiters, b_start, prog),
+                    accept_body_token(delimiters, kind) -> walk(src, ts, i + 1, delimiters, b_start, prog),
                     _ -> fail_zero(prog, ts.tokens[i].start)
                 }
             },

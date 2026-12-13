@@ -1258,71 +1258,15 @@ public machine scan_data(
         transition {
             k == |lex|::TOK_RBRACE -> check_stable_ids(ts, i + 1, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             is_ret -> retired_parse(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            is_pre_sid -> field_parse_pre_sid(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            |icor|::is_name_tok(k) -> field_parse(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            is_pre_sid -> {
+                let id: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len);
+                transition id.ok {
+                    true -> field_parse(src, ts, i + 2, 1, id.val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                    _ -> |icor|::fail_zero(prog, ts.tokens[i].start)
+                }
+            },
+            |icor|::is_name_tok(k) -> field_parse(src, ts, i, 0, 0, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, ts.tokens[i].start)
-        }
-    }
-
-    machine field_parse_pre_sid(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        h_idx: u64,
-        name_idx: u64,
-        flags: u8,
-        first_m: u64,
-        m_cnt: u64,
-        fc_s: u64,
-        fc_n: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires h_idx < 4086
-        terminates?
-    {
-        let f_idx: u64 = h_idx + 2;
-        let sid_p: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, h_idx + 1), ts.tokens[h_idx + 1].len);
-        let is_er: bool = f_idx < 4088 && |icor|::is_erased_attr_at(src, ts, f_idx + 1);
-        let col_i: u64 = match is_er {
-            true -> f_idx + 4,
-            _ -> f_idx + 1
-        };
-        let mfl: u8 = match is_er {
-            true -> |arena|::MEMBER_ERASED,
-            _ -> 0
-        };
-        let has_sid: u8 = match sid_p.ok {
-            true -> 1,
-            _ -> 0
-        };
-        transition f_idx < 4086 && m_cnt < |arena|::MAX_MEMBERS && col_i < 4093 && |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON {
-            true ->
-                f_scan_ty(
-                    src,
-                    ts,
-                    f_idx,
-                    col_i + 1,
-                    col_i + 1,
-                    0,
-                    mfl,
-                    has_sid,
-                    sid_p.val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
-            _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, h_idx))
         }
     }
 
@@ -1356,6 +1300,8 @@ public machine scan_data(
         src: @[u8],
         ts: @|lex|::TokenStream,
         f_idx: u64,
+        has_sid: u8,
+        sid: u64,
         name_idx: u64,
         flags: u8,
         first_m: u64,
@@ -1371,52 +1317,14 @@ public machine scan_data(
         requires f_idx < |lex|::TOK_CAP
         terminates?
     {
-        let has_hash: bool = f_idx < 4086 && |icor|::tok_kind(ts, f_idx + 1) == |lex|::TOK_HASH && |icor|::tok_kind(ts, f_idx + 2) == |lex|::TOK_INT;
-        let after_id: u64 = match has_hash {
-            true -> f_idx + 3,
-            _ -> f_idx + 1
-        };
-        let is_er: bool = after_id < 4088 && |icor|::is_erased_attr_at(src, ts, after_id);
-        let col_i: u64 = match is_er {
-            true -> after_id + 3,
-            _ -> after_id
-        };
-        let mfl: u8 = match is_er {
+        let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, f_idx + 1, 0);
+        let col_i: u64 = props.next;
+        let mfl: u8 = match props.erased {
             true -> |arena|::MEMBER_ERASED,
             _ -> 0
         };
-        let sid_p: |lex|::ParsedInt = match has_hash {
-            true -> |lex|::parse_int_span(src, |icor|::tok_start(ts, f_idx + 2), ts.tokens[f_idx + 2].len),
-            _ -> |lex|::ParsedInt { val: 0, suf_kind: 0, ok: false }
-        };
-        let has_sid: u8 = match has_hash && sid_p.ok {
-            true -> 1,
-            _ -> 0
-        };
         transition f_idx < 4086 && m_cnt < |arena|::MAX_MEMBERS && col_i < 4093 && |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON {
-            true ->
-                f_scan_ty(
-                    src,
-                    ts,
-                    f_idx,
-                    col_i + 1,
-                    col_i + 1,
-                    0,
-                    mfl,
-                    has_sid,
-                    sid_p.val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
+            true -> f_scan_ty(src, ts, f_idx, col_i + 1, col_i + 1, 0, mfl, has_sid, sid, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, ts.tokens[f_idx].start)
         }
     }
@@ -1435,8 +1343,13 @@ public machine scan_data(
             kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_HASH -> true,
             |icor|::is_name_tok(kind) -> {
                 let next: u16 = |icor|::tok_kind(ts, cur + 1);
-                next == |lex|::TOK_COLON || next == |lex|::TOK_HASH || (next == |lex|::TOK_LBRACKET && cur < 4091 && |icor|::is_erased_attr_at(src, ts, cur + 1)
-                    && |icor|::tok_kind(ts, cur + 4) == |lex|::TOK_COLON)
+                transition next == |lex|::TOK_LBRACKET {
+                    true -> {
+                        let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, cur + 1, 0);
+                        |icor|::tok_kind(ts, props.next) == |lex|::TOK_COLON
+                    },
+                    _ -> next == |lex|::TOK_COLON || next == |lex|::TOK_HASH
+                }
             },
             _ -> false
         }
@@ -3794,6 +3707,7 @@ public machine scan_machine(
             |ityp|::retired_binding_suffix(src, ts, i) -> |icor|::fail_zero_kind(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, |icor|::tok_start(ts, i)),
             i < |lex|::TOK_LAST && k == |lex|::TOK_LBRACE ->
                 do_skip(
+                    src,
                     ts,
                     i,
                     name_idx,
@@ -3866,6 +3780,7 @@ public machine scan_machine(
         transition cs_res.next_tok > 0 {
             true ->
                 body_header(
+                    src,
                     ts,
                     cs_res.next_tok,
                     name_idx,
@@ -3893,6 +3808,7 @@ public machine scan_machine(
     }
 
     machine body_header(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         lb_idx: u64,
         name_idx: u64,
@@ -3920,7 +3836,7 @@ public machine scan_machine(
         let k: u16 = |icor|::tok_kind(ts, lb_idx);
         transition {
             lb_idx < |lex|::TOK_LAST && k == |lex|::TOK_LBRACE ->
-                do_skip(ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
+                do_skip(src, ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
             lb_idx < |lex|::TOK_LAST && k == |lex|::TOK_SEMI ->
                 finish_m_bodyless(ts, lb_idx + 1, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, lb_idx))
@@ -3965,6 +3881,7 @@ public machine scan_machine(
     }
 
     machine do_skip(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         lb_idx: u64,
         name_idx: u64,
@@ -3990,7 +3907,7 @@ public machine scan_machine(
         requires lb_idx < |lex|::TOK_LAST
         terminates?
     {
-        let next_i: u64 = |icor|::skip_braced_body(ts, lb_idx, prog);
+        let next_i: u64 = |icor|::skip_braced_body(src, ts, lb_idx, prog);
         transition next_i > 1 {
             true ->
                 finish_m(
@@ -4548,7 +4465,7 @@ public machine scan_trait_op(
         requires lb_idx < |lex|::TOK_LAST
         terminates?
     {
-        let next_i: u64 = |icor|::skip_braced_body(ts, lb_idx, prog);
+        let next_i: u64 = |icor|::skip_braced_body(src, ts, lb_idx, prog);
         let b_s: u64 = |icor|::tok_start(ts, lb_idx);
         let b_e: u64 = match next_i > 1 {
             true -> |icor|::tok_end(ts, next_i - 1),
@@ -7317,7 +7234,7 @@ public machine scan_measure(
     requires idx < 4093
     terminates?
 {
-    let last: u64 = walk(ts, idx + 1, prog);
+    let last: u64 = walk(src, ts, idx + 1, prog);
     let owned: bool = idx < 4089 && idx + 5 <= ts.count && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, idx + 2) == |lex|::TOK_COLON2
         && |icor|::tok_kind(ts, idx + 3) == |lex|::TOK_IDENT;
     transition owned && idx < 4089 && last > idx + 5 && last < |lex|::TOK_CAP {
@@ -7418,6 +7335,7 @@ public machine scan_measure(
         }
     }
     machine walk(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         cur: u64,
         prog: @mutable |pops|::ProgramArena
@@ -7426,9 +7344,9 @@ public machine scan_measure(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
-            k == |lex|::TOK_LBRACE && cur < |lex|::TOK_LAST -> |icor|::skip_braced_body(ts, cur, prog),
+            k == |lex|::TOK_LBRACE && cur < |lex|::TOK_LAST -> |icor|::skip_braced_body(src, ts, cur, prog),
             k == |lex|::TOK_SEMI && cur < |lex|::TOK_LAST -> (cur + 1),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> walk(ts, cur + 1, prog),
+            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> walk(src, ts, cur + 1, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }

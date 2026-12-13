@@ -1,5 +1,5 @@
-// Stage 01 type property brackets, binding relevance brackets, and structural machine contract rules.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{types/properties.rs,parameters/relevance.rs,parameters/requirements.rs}.
+// Stage 01 type property brackets and structural machine contract rules.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{types/properties.rs,parameters/requirements.rs}.
 
 public const TYPE_PROPERTY_UNKNOWN: u32 = 0u32;
 public const TYPE_PROPERTY_COPY: u32 = 1u32;
@@ -14,9 +14,6 @@ public const MULTIPLICITY_COPY: u32 = 1u32;
 public const MULTIPLICITY_LINEAR: u32 = 2u32;
 public const MULTIPLICITY_DUPLICATE: u32 = 3u32;
 public const MULTIPLICITY_CONFLICT: u32 = 4u32;
-
-public const RELEVANCE_PROPERTY_UNKNOWN: u32 = 0u32;
-public const RELEVANCE_PROPERTY_ERASED: u32 = 1u32;
 
 public const STRUCTURAL_CONTRACT_OK: u32 = 0u32;
 public const STRUCTURAL_CONTRACT_STACK_FORBIDDEN: u32 = 1u32;
@@ -114,23 +111,6 @@ public machine apply_multiplicity_property(
                 false -> MULTIPLICITY_CONFLICT
             }
         }
-    }
-}
-
-// Classify a binding relevance bracket word (`erased`).
-public machine classify_binding_relevance_word(
-    word_bytes: @[u8]
-) -> u32 {
-    transition word_bytes.length == 6u64 {
-        true -> {
-            let is_erased: bool = word_bytes[0u64] == 101u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8
-                && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 100u8;
-            match is_erased {
-                true -> RELEVANCE_PROPERTY_ERASED,
-                false -> RELEVANCE_PROPERTY_UNKNOWN
-            }
-        },
-        false -> RELEVANCE_PROPERTY_UNKNOWN
     }
 }
 
