@@ -198,6 +198,7 @@ public data SemanticModuleResult [copy] {
 }
 
 public data ModuleCatalogTables {
+    proof_scope_end: u64;
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
     param_types_scratch: [u32; 256];
     service_schema_identities: [|schema_wire|::ByteSpan; 256];
@@ -882,6 +883,7 @@ public machine decode_module_catalog(
                     counts.proof_call_summary_count = prelude_result.proof_call_summary_count;
                     counts.proof_pending_evaluation_condition_count = prelude_result.proof_pending_evaluation_condition_count;
                     counts.proof_recursive_component_count = prelude_result.proof_recursive_component_count;
+                    tables.proof_scope_end = prelude_result.next;
                     let structural_offset: u64 = prelude_result.next;
                     // Stage 3: structural_types (line 194)
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(

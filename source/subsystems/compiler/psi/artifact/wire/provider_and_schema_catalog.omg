@@ -133,6 +133,7 @@ public data OpaqueRepresentationRow [copy] {
 
 public data UnoptimizedBehaviorRow [copy] {
     start: u64;
+    operations_start: u64;
     end: u64;
     machine_id: u64;
     operation_count: u64;
@@ -1979,6 +1980,7 @@ machine decode_unoptimized_behavior_row(
     match operation_count.status == |codec|::CODEC_OK {
         false -> operation_count.status,
         true -> {
+            row.operations_start = wire_reader.offset;
             let operations_status: u8 = decode_unoptimized_operations(wire_reader, bytes, operation_count.value);
             match operations_status == |codec|::CODEC_OK {
                 false -> operations_status,
