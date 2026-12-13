@@ -84,25 +84,6 @@ impl ClaimRoster {
                 .collect(),
         })
     }
-
-    fn present(&self, identity: StructuralTypeId) -> Option<bool> {
-        let first = self.present.first()?.0.get();
-        let last = self.present.last()?.0.get();
-        let raw = identity.get();
-        if raw < first || raw > last {
-            return None;
-        }
-        if let Some(offset) = raw.checked_sub(first).and_then(|d| usize::try_from(d).ok())
-            && let Some(&(entry_id, has_claim)) = self.present.get(offset)
-            && entry_id == identity
-        {
-            return Some(has_claim);
-        }
-        self.present
-            .binary_search_by_key(&identity, |(id, _)| *id)
-            .ok()
-            .map(|slot| self.present[slot].1)
-    }
 }
 
 /// Claim queries over one declaration view: its declarations by identity
@@ -162,45 +143,49 @@ impl<'types> ClaimTypes<'types> {
     ) -> Option<&'types StructuralTypeDeclaration> {
         match &self.declarations {
             ClaimDeclarations::Rows(rows) => {
-                let first = rows.first()?.id.get();
-                let last = rows.last()?.id.get();
-                let raw = identity.get();
-                if raw < first || raw > last {
-                    return None;
-                }
-                if let Some(offset) = raw.checked_sub(first).and_then(|d| usize::try_from(d).ok())
-                    && let Some(&row) = rows.get(offset)
-                    && row.id == identity
-                {
-                    return Some(row);
-                }
-                rows.binary_search_by_key(&identity, |row| row.id)
-                    .ok()
-                    .map(|slot| rows[slot])
+                lookup_slot(rows, identity, |row| row.id).map(|slot| rows[slot])
             }
             ClaimDeclarations::Lookup(lookup) => lookup(identity),
         }
     }
+
+    pub(super) fn claim_slot(&self, identity: StructuralTypeId) -> Result<usize, &'static str> {
+        lookup_slot(&self.roster.present, identity, |entry| entry.0)
+            .ok_or("complete value type is absent")
+    }
+
+    // Owned declarations and their roster share the same sorted slot order.
+    // A prepared view resolves only the selected row through its provider.
+    pub(super) fn claim_at(
+        &self,
+        slot: usize,
+    ) -> Result<(&'types StructuralTypeDeclaration, bool), &'static str> {
+        let (identity, contains_child_claim) = self.roster.present[slot];
+        let row = match &self.declarations {
+            ClaimDeclarations::Rows(rows) => rows[slot],
+            ClaimDeclarations::Lookup(lookup) => {
+                lookup(identity).ok_or("complete value type is absent")?
+            }
+        };
+        Ok((row, contains_child_claim))
+    }
 }
 
-fn lookup_declaration_slot(
-    declarations: &[&StructuralTypeDeclaration],
+fn lookup_slot<T>(
+    rows: &[T],
     target: StructuralTypeId,
+    identity: impl Fn(&T) -> StructuralTypeId,
 ) -> Option<usize> {
-    let first = declarations.first()?.id.get();
-    let last = declarations.last()?.id.get();
-    let raw = target.get();
-    if raw < first || raw > last {
+    let first = identity(rows.first()?);
+    if target < first || target > identity(rows.last()?) {
         return None;
     }
-    if let Some(offset) = raw.checked_sub(first).and_then(|d| usize::try_from(d).ok())
-        && declarations.get(offset).is_some_and(|row| row.id == target)
+    if let Ok(offset) = usize::try_from(target.get() - first.get())
+        && rows.get(offset).is_some_and(|row| identity(row) == target)
     {
         return Some(offset);
     }
-    declarations
-        .binary_search_by_key(&target, |row| row.id)
-        .ok()
+    rows.binary_search_by_key(&target, identity).ok()
 }
 
 struct ClaimFrame<'a> {
@@ -229,7 +214,7 @@ fn compute_claim_slots(
         let mut frame = start(root);
         loop {
             if let Some(child) = frame.children.next() {
-                let slot = lookup_declaration_slot(declarations, child)
+                let slot = lookup_slot(declarations, child, |row| row.id)
                     .ok_or("complete value type is absent")?;
                 match states[slot] {
                     ClaimState::Unknown => {
@@ -263,13 +248,7 @@ pub(crate) fn contains_claim(
     current: StructuralTypeId,
     possible: &ClaimTypes<'_>,
 ) -> Result<bool, &'static str> {
-    let row = possible
-        .declaration(current)
-        .ok_or("complete value type is absent")?;
-    let present = possible
-        .roster
-        .present(current)
-        .ok_or("complete value type is absent")?;
+    let (row, present) = possible.claim_at(possible.claim_slot(current)?)?;
     Ok(row.owns_linear_claim || super::unknown_owned_claims(row) || present)
 }
 
@@ -281,9 +260,7 @@ fn visit(
     held: &[&[Path]],
     selected: &dyn Fn(&[Path], StructuralCaseId) -> bool,
 ) -> Result<usize, &'static str> {
-    let row = possible
-        .declaration(current)
-        .ok_or("complete value type is absent")?;
+    let (row, contains_child_claim) = possible.claim_at(possible.claim_slot(current)?)?;
     if row.owns_linear_claim || super::unknown_owned_claims(row) {
         return held
             .binary_search(&path.as_slice())
@@ -291,11 +268,7 @@ fn visit(
             .then_some(1)
             .ok_or("complete value is missing its declaration-owned claim");
     }
-    if !possible
-        .roster
-        .present(current)
-        .ok_or("complete value type is absent")?
-    {
+    if !contains_child_claim {
         return Ok(0);
     }
     if let Some((step, tail)) = region.split_first() {

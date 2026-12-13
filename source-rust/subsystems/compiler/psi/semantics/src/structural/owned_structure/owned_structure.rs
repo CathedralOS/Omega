@@ -235,66 +235,38 @@ pub fn claim_catalogue(
     Ok(paths)
 }
 
-/// Reports whether zero-initializing `root` would establish any active linear
-/// or unknown-claim leaf. Zero-initialization activates only each sum's first
-/// case, so a linear claim stored solely in a non-first variant is inactive in
-/// zero-filled storage.
+/// Zero-filled storage activates only the case selected by the zero tag.
+/// Common fields remain active even when the selected case has no payload.
 pub fn zero_establishes_linear_claim(
     possible: &ClaimTypes<'_>,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
-    if !complete_claims::contains_claim(root, possible)? {
-        return Ok(false);
-    }
-    let mut visited: arena::IdSet<StructuralTypeId> = arena::IdSet::new();
-    let mut pending = vec![root];
-    while let Some(current) = pending.pop() {
-        if !visited.insert(current) {
-            continue;
-        }
-        if !complete_claims::contains_claim(current, possible)? {
-            continue;
-        }
-        let row = possible
-            .declaration(current)
-            .ok_or("claim catalogue type is absent")?;
+    // A type identity may be arbitrarily sparse. Queue dense roster slots
+    // once, and visit the root directly so a leaf needs no heap scratch.
+    let root_slot = possible.claim_slot(root)?;
+    let mut pending = crate::slot_worklist::SlotWorklist::default();
+    let mut current = Some(root_slot);
+    while let Some(slot) = current {
+        let (row, contains_child_claim) = possible.claim_at(slot)?;
         if row.owns_linear_claim || unknown_owned_claims(row) {
             return Ok(true);
         }
-        match &row.shape {
-            StructuralTypeShape::FixedArray { element, length } => {
-                if length.literal() != Some(0) {
-                    pending.push(*element);
-                }
-            }
-            StructuralTypeShape::Record { fields, .. } => {
-                for field in fields {
-                    if !field.relevance.is_erased()
-                        && let Some(child) = field.field_type.as_structural()
-                    {
-                        pending.push(child);
-                    }
-                }
-            }
-            shape @ terminal_psi::sum_or_mixed_shape_pattern!() => {
-                let Some((selected, _)) = shape.zero_case() else {
+        if contains_child_claim {
+            let mut children = child_types(row);
+            if row.shape.sum_cases().is_some() {
+                let Some((selected, _)) = row.shape.zero_case() else {
                     return Ok(true);
                 };
-                for field in shape
-                    .direct_fields()
-                    .unwrap_or(&[])
-                    .iter()
-                    .chain(&selected.fields)
-                {
-                    if !field.relevance.is_erased()
-                        && let Some(child) = field.field_type.as_structural()
-                    {
-                        pending.push(child);
-                    }
+                children.cases = std::slice::from_ref(selected).iter();
+            }
+            for child in children {
+                let child_slot = possible.claim_slot(child)?;
+                if child_slot != root_slot {
+                    pending.enqueue_slot(child_slot);
                 }
             }
-            _ => {}
         }
+        current = pending.pop();
     }
     Ok(false)
 }
@@ -785,6 +757,62 @@ mod zero_claim_tests {
         assert_eq!(
             ClaimRoster::prepare(&declarations).unwrap_err(),
             "complete value has a cyclic by-value type"
+        );
+    }
+
+    #[test]
+    fn zero_claim_walk_uses_sparse_roster_slots_once() {
+        let leaf = decl(
+            u64::MAX - 1,
+            true,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let child = StructuralTypeId::new(7).unwrap();
+        let root = decl(
+            u64::MAX - 2,
+            false,
+            StructuralTypeShape::Record {
+                fields: (1..=512)
+                    .map(|id| StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex::ABSENT,
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(id).unwrap(),
+                        identity: TerminalIdentityIndex(id as u32),
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(child),
+                        storage: None,
+                    })
+                    .collect(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let array = decl(
+            child.get(),
+            false,
+            StructuralTypeShape::FixedArray {
+                element: leaf.id,
+                length: ArrayExtent::Literal(1),
+            },
+        );
+        let rows = [leaf, root, array];
+        let types = ClaimTypes::new(&rows).unwrap();
+        assert!(zero_establishes_linear_claim(&types, rows[1].id).unwrap());
+
+        let roster = ClaimRoster::prepare(&rows).unwrap();
+        let reads = std::cell::Cell::new(0);
+        let lookup = |identity| {
+            reads.set(reads.get() + 1);
+            rows.iter().find(|row| row.id == identity)
+        };
+        let prepared = ClaimTypes::prepared(&lookup, &roster);
+        assert!(zero_establishes_linear_claim(&prepared, rows[1].id).unwrap());
+        assert_eq!(reads.get(), rows.len());
+        assert_eq!(
+            zero_establishes_linear_claim(&prepared, StructuralTypeId::new(8).unwrap()),
+            Err("complete value type is absent")
         );
     }
 
