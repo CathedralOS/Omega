@@ -21,6 +21,7 @@ Mirrors `source-rust/` `#10731` (`cleanup_passes::eliminate_redundant_extensions
 */
 
 use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/value_ranges_extract.omg as vre;
 
@@ -131,21 +132,46 @@ public machine eliminate_redundant_extensions(
         _ -> run_elide(ir, ranges)
     }
 
+    machine all_ops_known(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
+                transition erased || ins.op == |psi|::OP_NOP || |intr|::op_is_known(ins.op) {
+                    true -> all_ops_known(ir, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
     machine run_elide(
         ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges
     ) -> u32 {
-        mutable cb: [u8; 1024];
-        mutable sb: [u8; 1024];
-        mutable raw_narrow: [u8; 1024];
-        mutable alias: [u16; 1024];
-        init_tables(@mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 0);
-        let elided: u32 = pass_insts(ir, ranges, @mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 1, 0u32);
-        match elided > 0u32 {
-            true -> rewrite_all_uses(ir, @alias, 1),
-            _ -> {}
-        };
-        elided
+        transition all_ops_known(ir, 1) {
+            true -> {
+                mutable cb: [u8; 1024];
+                mutable sb: [u8; 1024];
+                mutable raw_narrow: [u8; 1024];
+                mutable alias: [u16; 1024];
+                init_tables(@mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 0);
+                let elided: u32 = pass_insts(ir, ranges, @mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 1, 0u32);
+                match elided > 0u32 {
+                    true -> rewrite_all_uses(ir, @alias, 1),
+                    _ -> {}
+                };
+                elided
+            },
+            _ -> 0u32
+        }
     }
 
     machine init_tables(
@@ -298,14 +324,22 @@ public machine eliminate_redundant_extensions(
                 elided
             },
             179 -> {
-                // OP_INT_BIT_OP (clz/ctz/popcnt): 0..=64 fits in 7 unsigned bits (6 for 32-bit).
-                let w: u64 = |psi|::int_bit_width(ins.type_id);
-                let b: u8 = match w <= 32 {
-                    true -> 6u8,
-                    _ -> 7u8
+                // OP_INT_BIT_OP: only CTZ (0) and CLZ (1) produce a bit count in `0..=W`
+                // (6 unsigned bits for <= 32-bit, 7 for 64-bit). BSWAP (2) and
+                // ROR_IMM (3) preserve all value bits and must stay UNKNOWN_BITS.
+                let kind: u64 = ins.imm & 255;
+                match kind == |psi|::BITOP_CTZ || kind == |psi|::BITOP_CLZ {
+                    true -> {
+                        let w: u64 = |psi|::int_bit_width(ins.type_id);
+                        let b: u8 = match w <= 32 {
+                            true -> 6u8,
+                            _ -> 7u8
+                        };
+                        cb[d] = b;
+                        sb[d] = b + 1u8;
+                    },
+                    _ -> {}
                 };
-                cb[d] = b;
-                sb[d] = b + 1u8;
                 elided
             },
             25 -> {
@@ -759,6 +793,49 @@ public machine eliminate_redundant_extensions(
         }
     }
 
+    machine rewrite_imm_val(
+        alias: @[u16; 1024],
+        imm_kind: u8,
+        imm: u64
+    ) -> u64 {
+        transition imm_kind {
+            1 -> resolve_alias(alias, imm), // IMM_VAL
+            2 -> {
+                // IMM_VAL_HI8_OPT
+                let ohi: u64 = imm >> 8;
+                let nhi: u64 = resolve_alias(alias, ohi);
+                match nhi != ohi && nhi < 65536 {
+                    true -> ((nhi << 8) | (imm & 255)),
+                    _ -> imm
+                }
+            },
+            3 ->
+                match |psi|::simd_pk_shape(imm & 255) == 4 {
+                    true -> {
+                        let ohi: u64 = imm >> 8;
+                        let nhi: u64 = resolve_alias(alias, ohi);
+                        match nhi != ohi && nhi < 65536 {
+                            true -> ((nhi << 8) | (imm & 255)),
+                            _ -> imm
+                        }
+                    },
+                    _ -> imm
+                },
+            4 -> {
+                // IMM_SUBSLICE_VALS: `(imm >> 16) & 65535` and `imm & 65535`
+                let ohi: u64 = (imm >> 16) & 65535;
+                let olo: u64 = imm & 65535;
+                let nhi: u64 = resolve_alias(alias, ohi);
+                let nlo: u64 = resolve_alias(alias, olo);
+                match nhi != ohi || nlo != olo {
+                    true -> (((imm >> 32) << 32) | ((nhi & 65535) << 16) | (nlo & 65535)),
+                    _ -> imm
+                }
+            },
+            _ -> imm
+        }
+    }
+
     machine rewrite_one_inst(
         ir: @mutable |psi|::TerminalMachine,
         alias: @[u16; 1024],
@@ -767,17 +844,9 @@ public machine eliminate_redundant_extensions(
     )
         requires i < |psi|::MAX_INSTS
     {
-        let a0_is_val: bool = ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_RETURN || ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP
-            || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP
-            || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR
-            || ins.op == |psi|::OP_CMP_LT || ins.op == |psi|::OP_CMP_LE || ins.op == |psi|::OP_CMP_EQ || ins.op == |psi|::OP_CMP_NEQ || ins.op == |psi|::OP_CAST
-            || ins.op == |psi|::OP_SELECT || ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR || ins.op == |psi|::OP_LOG_NOT
-            || ins.op == |psi|::OP_NEG_TRAP || ins.op == |psi|::OP_BIT_NOT || ins.op == |psi|::OP_INT_BIT_OP || ins.op == |psi|::OP_PROCESS_EXIT;
-        let a1_is_val: bool = ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP
-            || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR
-            || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR || ins.op == |psi|::OP_CMP_LT || ins.op == |psi|::OP_CMP_LE
-            || ins.op == |psi|::OP_CMP_EQ || ins.op == |psi|::OP_CMP_NEQ || ins.op == |psi|::OP_SELECT || ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR;
-        let imm_is_val: bool = ins.op == |psi|::OP_SELECT;
+        let sh: |intr|::OpShape = |intr|::op_shape(ins.op);
+        let a0_is_val: bool = sh.arg0_kind == |intr|::OPD_VAL || sh.arg0_kind == |intr|::OPD_VAL_OPT;
+        let a1_is_val: bool = sh.arg1_kind == |intr|::OPD_VAL || sh.arg1_kind == |intr|::OPD_VAL_OPT;
         let na0: u64 = match a0_is_val {
             true -> resolve_alias(alias, ins.arg0),
             _ -> ins.arg0
@@ -786,10 +855,7 @@ public machine eliminate_redundant_extensions(
             true -> resolve_alias(alias, ins.arg1),
             _ -> ins.arg1
         };
-        let nimm: u64 = match imm_is_val {
-            true -> resolve_alias(alias, ins.imm),
-            _ -> ins.imm
-        };
+        let nimm: u64 = rewrite_imm_val(alias, sh.imm_kind, ins.imm);
         match na0 != ins.arg0 || na1 != ins.arg1 || nimm != ins.imm {
             true -> {
                 ir.insts[i] = |psi|::Inst {
@@ -804,8 +870,14 @@ public machine eliminate_redundant_extensions(
             },
             _ -> {}
         };
-        match ins.op == |psi|::OP_CALL {
-            true -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0),
+        match sh.arg0_kind == |intr|::OPD_CALL_ARGS_CASE {
+            true -> rewrite_call_args(ir, alias, ins.arg0, ins.arg1, 0),
+            _ -> {}
+        };
+        match sh.arg1_kind {
+            6 -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0), // OPD_CALL_ARGS_CALL
+            8 -> rewrite_call_args(ir, alias, ins.arg1, 2, 0), // OPD_CALL_ARGS_CAS
+            9 -> rewrite_call_args(ir, alias, ins.arg1, ins.imm & 255, 0), // OPD_CALL_ARGS_IND
             _ -> {}
         }
     }

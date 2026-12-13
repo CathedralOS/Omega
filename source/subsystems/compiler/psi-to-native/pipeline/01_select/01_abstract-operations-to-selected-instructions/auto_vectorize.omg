@@ -805,8 +805,10 @@ machine push_dag_binary(
 
 machine packed_int_op(
     op: u8,
+    imm: u64,
     elem_size: u8
 ) -> u8 {
+    let wrap_or_exact: bool = imm == |psi|::ARITH_EXACT || imm == |psi|::ARITH_WRAP;
     transition op {
         33 ->
             match elem_size { // OP_ADD_WRAP
@@ -816,10 +818,14 @@ machine packed_int_op(
                 _ -> 0u8
             },
         4 ->
-            match elem_size { // OP_ADD_TRAP
-                1u8 -> |psi|::SIMD_PK_VPADDB as u8,
-                2u8 -> |psi|::SIMD_PK_VPADDW as u8,
-                4u8 -> |psi|::SIMD_PK_VPADDD_I32 as u8,
+            match wrap_or_exact { // OP_ADD_TRAP (only ARITH_EXACT / ARITH_WRAP match wrapping SIMD)
+                true ->
+                    match elem_size {
+                        1u8 -> |psi|::SIMD_PK_VPADDB as u8,
+                        2u8 -> |psi|::SIMD_PK_VPADDW as u8,
+                        4u8 -> |psi|::SIMD_PK_VPADDD_I32 as u8,
+                        _ -> 0u8
+                    },
                 _ -> 0u8
             },
         34 ->
@@ -830,16 +836,24 @@ machine packed_int_op(
                 _ -> 0u8
             },
         5 ->
-            match elem_size { // OP_SUB_TRAP
-                1u8 -> |psi|::SIMD_PK_VPSUBB as u8,
-                2u8 -> |psi|::SIMD_PK_VPSUBW as u8,
-                4u8 -> |psi|::SIMD_PK_VPSUBD_I32 as u8,
+            match wrap_or_exact { // OP_SUB_TRAP (only ARITH_EXACT / ARITH_WRAP match wrapping SIMD)
+                true ->
+                    match elem_size {
+                        1u8 -> |psi|::SIMD_PK_VPSUBB as u8,
+                        2u8 -> |psi|::SIMD_PK_VPSUBW as u8,
+                        4u8 -> |psi|::SIMD_PK_VPSUBD_I32 as u8,
+                        _ -> 0u8
+                    },
                 _ -> 0u8
             },
         19 ->
-            match elem_size { // OP_MUL_TRAP (wrapping/exact i16/u16/i32/u32)
-                2u8 -> |psi|::SIMD_PK_VPMULLW as u8,
-                4u8 -> |psi|::SIMD_PK_VPMULLD as u8,
+            match wrap_or_exact { // OP_MUL_TRAP (only ARITH_EXACT / ARITH_WRAP match wrapping SIMD)
+                true ->
+                    match elem_size {
+                        2u8 -> |psi|::SIMD_PK_VPMULLW as u8,
+                        4u8 -> |psi|::SIMD_PK_VPMULLD as u8,
+                        _ -> 0u8
+                    },
                 _ -> 0u8
             },
         22 ->
@@ -1144,7 +1158,7 @@ machine analyze_body_chain(
                     _ -> {
                         let ln: u8 = st.dag_of[ins.arg0];
                         let rn: u8 = st.dag_of[ins.arg1];
-                        let pk: u8 = packed_int_op(ins.op, st.elem_size);
+                        let pk: u8 = packed_int_op(ins.op, ins.imm, st.elem_size);
                         match ln > 0u8 && rn > 0u8 && pk > 0u8 {
                             true -> {
                                 st.saw_int_op = true;
