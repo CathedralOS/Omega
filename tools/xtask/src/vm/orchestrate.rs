@@ -48,6 +48,9 @@ const DEFAULT_COMPLEXITY_ANALYSIS_LIMIT: u64 = 250_000;
 const DEFAULT_COMPLEXITY_TIMEOUT_SECONDS: u64 = 90;
 const DEFAULT_WASM_HOST: &str = "omega-linux";
 const DEFAULT_STATUS_HOSTS: &[&str] = &["omega-linux", "omega-win", "omega-mac"];
+/// Bound concurrent `sample-gate` workers on 11-16 GiB LAN VMs so unfiltered
+/// sweeps do not trigger OOM kills when all host cores are active.
+const DEFAULT_STATUS_JOBS: usize = 4;
 
 const COMPLEXITY_TRAVERSAL_PROJECT: &str =
     "source-rust/application/tests/fixtures/complexity/valid/traversal";
@@ -105,7 +108,7 @@ options:
   --filter <fragments>      Optional sample-gate --filter (for bounded smoke runs)
   --check-only              Pass --check-only to sample-gate
   --source-only             Pass --source-only to sample-gate
-  --jobs <n>                Pass --jobs <n> to sample-gate
+  --jobs <n>                Pass --jobs <n> to sample-gate (default: 4)
   --release-url <url>       Pass --release-url to status-pack
   --repo-checks-passed      Pass --repo-checks-passed to status-pack
   --allow-dirty             Pass --allow-dirty to status-pack
@@ -128,6 +131,7 @@ options:
   --runtime-runs <1..15>    Runtime repetitions forwarded to `bench all`
   --only <name>             Workload filter forwarded to `bench all`
   --skip-pillars            Pass --skip-pillars to `bench all`
+  --build-rust-lexer        Pass --build-rust-lexer to `bench all` (default unless --skip-rust-lexer)
   --skip-rust-lexer         Pass --skip-rust-lexer to `bench all`
   --skip-build              Reuse existing VM release binary (requires --build-wall-s)
   --build-wall-s <sec>      Explicit release build wall seconds
@@ -676,7 +680,7 @@ pub(super) struct StatusRefreshOptions {
     pub(super) filter: Option<String>,
     pub(super) check_only: bool,
     pub(super) source_only: bool,
-    pub(super) jobs: Option<usize>,
+    pub(super) jobs: usize,
     pub(super) release_url: Option<String>,
     pub(super) repo_checks_passed: bool,
     pub(super) allow_dirty: bool,
@@ -697,7 +701,7 @@ impl Default for StatusRefreshOptions {
             filter: None,
             check_only: false,
             source_only: false,
-            jobs: None,
+            jobs: DEFAULT_STATUS_JOBS,
             release_url: None,
             repo_checks_passed: false,
             allow_dirty: false,
@@ -744,12 +748,11 @@ pub(super) fn parse_status_refresh_args(
             "--source-only" => options.source_only = true,
             "--jobs" => {
                 let raw = next_value(&mut argument_index, flag)?;
-                options.jobs = Some(
-                    raw.parse::<usize>()
-                        .ok()
-                        .filter(|value| *value > 0)
-                        .ok_or_else(|| format!("invalid --jobs `{raw}`"))?,
-                );
+                options.jobs = raw
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .ok_or_else(|| format!("invalid --jobs `{raw}`"))?;
             }
             "--release-url" => options.release_url = Some(next_value(&mut argument_index, flag)?),
             "--repo-checks-passed" => options.repo_checks_passed = true,
@@ -810,10 +813,8 @@ pub(super) fn status_refresh_job_script(
     if options.source_only {
         gate_args.push("--source-only".to_owned());
     }
-    if let Some(jobs) = options.jobs {
-        gate_args.push("--jobs".to_owned());
-        gate_args.push(jobs.to_string());
-    }
+    gate_args.push("--jobs".to_owned());
+    gate_args.push(options.jobs.to_string());
     gate_args.push("--out".to_owned());
     gate_args.push("\"$artifacts/sample-gate.json\"".to_owned());
     let gate_command = gate_args.join(" ");
@@ -1003,6 +1004,7 @@ pub(super) struct BenchRefreshOptions {
     pub(super) runtime_runs: Option<u64>,
     pub(super) only: Option<String>,
     pub(super) skip_pillars: bool,
+    pub(super) build_rust_lexer: bool,
     pub(super) skip_rust_lexer: bool,
     pub(super) skip_build: bool,
     pub(super) build_wall_s: Option<String>,
@@ -1023,6 +1025,7 @@ pub(super) fn parse_bench_refresh_args(
     let mut runtime_runs = None;
     let mut only = None;
     let mut skip_pillars = false;
+    let mut explicit_build_rust_lexer = None;
     let mut skip_rust_lexer = false;
     let mut skip_build = false;
     let mut build_wall_s = None;
@@ -1068,6 +1071,7 @@ pub(super) fn parse_bench_refresh_args(
             }
             "--only" => only = Some(next_value(&mut argument_index, flag)?),
             "--skip-pillars" => skip_pillars = true,
+            "--build-rust-lexer" => explicit_build_rust_lexer = Some(true),
             "--skip-rust-lexer" => skip_rust_lexer = true,
             "--skip-build" => skip_build = true,
             "--build-wall-s" => build_wall_s = Some(next_value(&mut argument_index, flag)?),
@@ -1090,6 +1094,11 @@ pub(super) fn parse_bench_refresh_args(
     if skip_build && build_wall_s.is_none() {
         return Err("--skip-build requires --build-wall-s <sec>".to_owned());
     }
+    let build_rust_lexer = if skip_rust_lexer {
+        false
+    } else {
+        explicit_build_rust_lexer.unwrap_or(true)
+    };
     Ok(Some(BenchRefreshOptions {
         host,
         data_file,
@@ -1098,6 +1107,7 @@ pub(super) fn parse_bench_refresh_args(
         runtime_runs,
         only,
         skip_pillars,
+        build_rust_lexer,
         skip_rust_lexer,
         skip_build,
         build_wall_s,
@@ -1137,6 +1147,9 @@ pub(super) fn bench_refresh_job_script(commit_sha: &str, options: &BenchRefreshO
     }
     if options.skip_pillars {
         bench_args.push("--skip-pillars".to_owned());
+    }
+    if options.build_rust_lexer {
+        bench_args.push("--build-rust-lexer".to_owned());
     }
     if options.skip_rust_lexer {
         bench_args.push("--skip-rust-lexer".to_owned());

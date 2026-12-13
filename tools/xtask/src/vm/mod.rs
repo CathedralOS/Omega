@@ -100,6 +100,7 @@ const RUNNER: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 label=$(basename "$dir")
 . "$dir/env"
+ulimit -n 10240 2> /dev/null || ulimit -n 4096 2> /dev/null || true
 echo $$ > "$dir/runner"
 date +%s > "$dir/started"
 cd "$HOME"
@@ -533,14 +534,16 @@ fn parse_reports(text: &str) -> Result<(Option<String>, Vec<Report>), String> {
             "started" => report.started = Some(parse_number(key, value)?),
             "running" => report.running = Some(parse_number(key, value)?),
             "exit" => {
-                let (code, ended) = value
-                    .trim()
-                    .split_once(' ')
-                    .ok_or_else(|| format!("bad `exit` value `{value}` from the VM"))?;
-                let code = code
+                let trimmed = value.trim();
+                let (code_text, ended) = match trimmed.split_once(' ') {
+                    Some((code_text, ended_text)) => (code_text, parse_number(key, ended_text)?),
+                    // Older hand-written VM jobs recorded only the exit code without a timestamp.
+                    None => (trimmed, report.now),
+                };
+                let code = code_text
                     .parse()
-                    .map_err(|_| format!("bad exit code `{code}` from the VM"))?;
-                report.exit = Some((code, parse_number(key, ended)?));
+                    .map_err(|_| format!("bad exit code `{code_text}` from the VM"))?;
+                report.exit = Some((code, ended));
             }
             "alive" => report.alive = true,
             "log" => {

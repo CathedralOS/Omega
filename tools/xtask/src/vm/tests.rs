@@ -85,6 +85,7 @@ fn the_start_script_runs_the_job_under_vm_heavy_and_waits_for_its_verdict() {
     );
     assert!(script.contains("label='both-output'\n"));
     assert!(script.contains("\"$HOME/omega-agent/bin/vm-heavy\" \"$label\" sh -c"));
+    assert!(script.contains("ulimit -n 10240"));
     assert!(script.contains("mbx=\"$HOME/.cache/omega-mbx-bin/\"'1.29.2-omega.2'\n"));
     assert!(script.contains("nice -n 19 sh \"$dir/run.sh\""));
     assert!(script.contains("PriorityClass = [uint32]64"));
@@ -144,8 +145,11 @@ fn states_follow_the_runner_and_its_exit_record() {
         ..Report::default()
     };
     assert_eq!(failed.state(), State::Finished(75));
+    let legacy = report("label old\npath /j/old\nnow 50\nstarted 1\nrunning 2\nexit 143\n");
+    assert_eq!(legacy.state(), State::Finished(143));
     assert!(parse_reports("now 1\n").is_err());
     assert!(parse_reports("label a\nexit zero 1\n").is_err());
+    assert!(parse_reports("label a\nexit zero\n").is_err());
     assert!(parse_reports("label a\nsurprise\n").is_err());
 }
 
@@ -363,6 +367,7 @@ fn status_refresh_defaults_to_lan_fleet_and_preserves_exit_1_reports() {
         vec!["omega-linux", "omega-win", "omega-mac"]
     );
     assert_eq!(defaults.out_path, PathBuf::from("wiki/status/status.json"));
+    assert_eq!(defaults.jobs, 4);
 
     let custom = parse_status_refresh_args(&strings(&[
         "--host",
@@ -390,7 +395,7 @@ fn status_refresh_defaults_to_lan_fleet_and_preserves_exit_1_reports() {
         Some("/srv/Omega"),
     );
     assert!(script.contains("explicit_repo='/srv/Omega'"));
-    assert!(script.contains("mbx xtask sample-gate --filter 'samples/programs/basics/standalone' --out \"$artifacts/sample-gate.json\""));
+    assert!(script.contains("mbx xtask sample-gate --filter 'samples/programs/basics/standalone' --jobs 4 --out \"$artifacts/sample-gate.json\""));
     assert!(script.contains("if [ -s \"$artifacts/sample-gate.json\" ] && [ \"$code\" -le 1 ]"));
 }
 
@@ -430,8 +435,20 @@ fn bench_refresh_requires_host_and_safe_data_file() {
     .unwrap();
     let script = bench_refresh_job_script("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &options);
     assert!(script.contains("mbx build --release --locked -p omega"));
-    assert!(script.contains("mbx xtask bench all --out-dir \"$artifacts/bench-out\" --data-file 'wiki/benchmarks/data/macos_arm64--apple-m4-10c-16g.json' --build-wall-s \"$build_wall_s\" --runs 3 --skip-pillars"));
+    assert!(script.contains("mbx xtask bench all --out-dir \"$artifacts/bench-out\" --data-file 'wiki/benchmarks/data/macos_arm64--apple-m4-10c-16g.json' --build-wall-s \"$build_wall_s\" --runs 3 --skip-pillars --build-rust-lexer"));
     assert!(script.contains("cp \"$worktree_dir/$data_file\" \"$artifacts/host.json\""));
+
+    let skip_rust = parse_bench_refresh_args(&strings(&[
+        "--host",
+        "omega-mac",
+        "--data-file",
+        "wiki/benchmarks/data/macos_arm64--apple-m4-10c-16g.json",
+        "--skip-rust-lexer",
+    ]))
+    .unwrap()
+    .unwrap();
+    assert!(!skip_rust.build_rust_lexer);
+    assert!(skip_rust.skip_rust_lexer);
 }
 
 #[test]
