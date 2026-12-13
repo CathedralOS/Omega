@@ -9080,7 +9080,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::DotDot -> begin_index_range_without_start()
             OmegaPunctuationKind::DotDotEqual -> begin_index_range_without_start()
-            _ -> assignment_value_punctuation()
+            // A leading pipe can open a file alias. Resolve it in the
+            // shared operand grammar before classifying punctuation.
+            _ -> assignment_value_token()
         }
     }
 
