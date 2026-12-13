@@ -134,10 +134,12 @@ machine close_scalar(
             summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
             summary.count = graph.count;
-            mutable reach: Reachability;
+            mutable reach: Reachability = Reachability { .. };
             transition {
-                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, 0, 0, 0, 0) -> Inspection::UnsupportedShape,
-                !call_rows(@graph, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) -> Inspection::UnsupportedShape,
+                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                    Inspection::UnsupportedShape,
+                !call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) ->
+                    Inspection::UnsupportedShape,
                 _ -> Inspection::Program { summary: move summary }
             }
         }
@@ -293,6 +295,7 @@ machine bodies(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     summary: @mutable ScalarProgram,
+    heads: @mutable [u64],
     machine_index: u64,
     first_parameter: u64,
     first_operation: u64,
@@ -323,7 +326,8 @@ machine bodies(
                         @mutable operations[first_operation..oc],
                         arguments,
                         first_argument,
-                        @mutable summary.blocks
+                        @mutable summary.blocks,
+                        heads
                     );
                     transition {
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
@@ -347,6 +351,7 @@ machine bodies(
                                 operations,
                                 arguments,
                                 summary,
+                                heads,
                                 machine_index + 1,
                                 first_parameter + body.parameter_count,
                                 first_operation + body.operation_count,
@@ -370,10 +375,11 @@ machine checked_body(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     first_argument: u64,
-    blocks: @mutable |scalar|::ScalarBlocks
+    blocks: @mutable |scalar|::ScalarBlocks,
+    heads: @mutable [u64]
 ) -> |scalar|::ScalarBodyResult {
     mutable types: [u32; 1024];
-    mutable body: |scalar|::ScalarBodyResult = |scalar|::read(
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_for_linking(
         bytes,
         start,
         decl.machine,
@@ -385,7 +391,8 @@ machine checked_body(
         sites,
         arguments,
         first_argument,
-        blocks
+        blocks,
+        heads
     );
     let result: u64 = decl.result_type as u64;
     body.ok = body.ok && valid_termination(@body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
@@ -518,7 +525,14 @@ machine linked(
         machine_index >= summary.machines.length -> false,
         _ -> {
             let row: MachineSummary = summary.machines[machine_index];
-            transition row.first_operation <= ops.length && row.first_parameter <= params.length && check_calls(
+            transition row.first_operation <= ops.length && row.first_parameter <= params.length && (row.body.tail_count == 0 || linked_heads(
+                    graph,
+                    reach,
+                    summary,
+                    params,
+                    machine_index,
+                    row.body.block_count
+                )) && check_calls(
                     graph,
                     reach,
                     summary,
@@ -531,6 +545,53 @@ machine linked(
                 ) {
                 true -> linked(graph, reach, summary, params, ops, arguments, machine_index + 1),
                 _ -> false
+            }
+        }
+    }
+}
+
+// Each foreign head names one member of the owner's recursive component.
+// The wire reader checked jump arguments against the head. Compare the
+// head to the member after decoding even forward declarations.
+machine linked_heads(
+    graph: @|scope|::ScalarGraph,
+    reach: @Reachability,
+    summary: @ScalarProgram,
+    params: @[|scalar|::ScalarValue],
+    owner: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        owner >= summary.machines.length -> false,
+        _ -> {
+            let caller: MachineSummary = summary.machines[owner];
+            let base: u64 = caller.body.first_block;
+            transition {
+                base >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - base -> false,
+                _ -> {
+                    let slot: u64 = base + remaining - 1;
+                    let id: u64 = reach.heads[slot];
+                    let index: u64 = |scope|::machine_index(graph, id);
+                    transition {
+                        id == 0 -> linked_heads(graph, reach, summary, params, owner, remaining - 1),
+                        index >= summary.count || index >= graph.rows.length || index >= summary.machines.length -> false,
+                        graph.rows[index].decl.envelope_terminates || !reaches_machine(reach.rows[index], owner) -> false,
+                        _ -> {
+                            let callee: MachineSummary = summary.machines[index];
+                            let first: u64 = callee.first_parameter;
+                            transition {
+                                first > params.length || (caller.body.crash_mask & callee.body.crash_mask) != callee.body.crash_mask -> false,
+                                !|scalar|::same_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
+                                !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->
+                                    false,
+                                _ -> linked_heads(graph, reach, summary, params, owner, remaining - 1)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -601,6 +662,7 @@ data CallTargets [copy] {
 }
 
 data Reachability {
+    heads: [u64; 512];
     rows: [CallTargets; 128];
 }
 
@@ -617,6 +679,7 @@ machine reaches_machine(
 
 machine call_rows(
     graph: @|scope|::ScalarGraph,
+    summary: @ScalarProgram,
     reach: @mutable Reachability,
     index: u64
 ) -> bool
@@ -625,13 +688,57 @@ machine call_rows(
 {
     transition {
         index == graph.count -> close_paths(reach, graph.count, 0),
-        index >= 128 -> false,
+        index >= 128 || index >= summary.machines.length -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
-            reach.rows[index] = CallTargets { .. };
-            transition calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates) {
-                true -> call_rows(graph, reach, index + 1),
+            let body: |scalar|::ScalarBodyResult = summary.machines[index].body;
+            transition (body.tail_count == 0 || folded(graph, @reach.heads[..], @mutable reach.rows[index], body.first_block, body.block_count))
+                    && calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates) {
+                true -> call_rows(graph, summary, reach, index + 1),
                 _ -> false
+            }
+        }
+    }
+
+    // Build the folded part first. Two distinct heads for one member
+    // would give its parameters conflicting bindings in this frame.
+    machine folded(
+        graph: @|scope|::ScalarGraph,
+        heads: @[u64],
+        targets: @mutable CallTargets,
+        base: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            base >= heads.length || remaining > heads.length - base -> false,
+            heads[base + remaining - 1] == 0 -> folded(graph, heads, targets, base, remaining - 1),
+            _ -> {
+                let target: u64 = |scope|::machine_index(graph, heads[base + remaining - 1]);
+                transition {
+                    target >= graph.count || target >= 128 || reaches_machine(targets, target) -> false,
+                    _ -> {
+                        add_target(targets, target);
+                        folded(graph, heads, targets, base, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_target(
+        targets: @mutable CallTargets,
+        target: u64
+    ) {
+        let bit: u64 = 1u64 <<% target;
+        match target < 64 {
+            true -> {
+                targets.low = targets.low | bit;
+            },
+            _ -> {
+                targets.high = targets.high | bit;
             }
         }
     }
@@ -654,15 +761,7 @@ machine call_rows(
                     target >= graph.count || target >= graph.rows.length -> false,
                     needs_progress && !graph.rows[target].decl.envelope_terminates -> false,
                     _ -> {
-                        let bit: u64 = 1u64 <<% target;
-                        match target < 64 {
-                            true -> {
-                                targets.low = targets.low | bit;
-                            },
-                            _ -> {
-                                targets.high = targets.high | bit;
-                            }
-                        };
+                        add_target(targets, target);
                         calls(graph, targets, site + 1, remaining - 1, needs_progress)
                     }
                 }
