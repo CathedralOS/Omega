@@ -48,6 +48,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/arm64_test_fixture.omg as arm64_fixture;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use app_test_fixtures.omg as fix;
 
@@ -652,7 +653,7 @@ machine test_g10_arm64_neon_emit(
 {
     let src_a64: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_a64[..], ts, prog, mono, ir, cs, 1);
-    let ok_emit: bool = ok_chk && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
+    let ok_emit: bool = ok_chk && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
     let w_fadd_d: u32 = |a64|::enc_fadd_d(|a64|::REG_V0, |a64|::REG_V0, |a64|::REG_V1);
     let w_fadd_v4s: u32 = |a64|::enc_fadd_v4s(|a64|::REG_V0, |a64|::REG_V0, |a64|::REG_V1);
     let words_ok: bool = ok_emit && (out.len & 3) == 0 && has_a64_masked(out, 4292934656u32, 509618176u32) // fadd dD, dN, dM (0x1E602800)
@@ -662,12 +663,12 @@ machine test_g10_arm64_neon_emit(
 
     // Negative twin: unchecked IR (`cs.ok = false`) is refused by emit_arm64
     cs.ok = false;
-    let neg_un: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
+    let neg_un: bool = !|arm64_fixture|::single(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
 
     // Positive packed NEON: asm { vpaddw / vpsraw / vudot / vclmul_step } -> OP_SIMD_PACKED -> AArch64 NEON words
     let src_pk: [u8; 213] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
     let ok_pk_chk: bool = compile_and_check(@src_pk[..], ts, prog, mono, ir, cs, 1);
-    let ok_pk_emit: bool = ok_pk_chk && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
+    let ok_pk_emit: bool = ok_pk_chk && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
 
     // Negative twin: vpsraw shift count 16 >= 16 must be refused
     let src_pk_bad: [u8; 107] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); mutable c: i16x8 = a; asm { vpsraw c, a, 16 } 0 }";
@@ -677,7 +678,7 @@ machine test_g10_arm64_neon_emit(
     let src_fuse: [u8; 285] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); mutable p: i16x8 = a; mutable q: i16x8 = b; mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
     let ok_fuse_chk: bool = compile_and_check(@src_fuse[..], ts, prog, mono, ir, cs, 1);
     let fuse_st: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
-    let ok_fuse_emit: bool = ok_fuse_chk && fuse_st.ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
+    let ok_fuse_emit: bool = ok_fuse_chk && fuse_st.ok && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
 
     words_ok && neg_un && ok_pk_emit && neg_pk_bad && ok_fuse_emit
 }

@@ -16,6 +16,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/arm64_test_fixture.omg as arm64_fixture;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
@@ -1482,14 +1483,14 @@ machine compile_two_decl_arm64(
     |mono|::reset_mono(mono);
     let es: |mcor|::TypeSubst = |mono|::empty_subst();
     let ok0: bool = |index|::scan_file(src, ts, prog);
-    let ok1: bool = ok0 && |lower|::lower_machine_mono(src, prog, mono, 1, @es, 0, ts, ir) && |chk|::check_machine(prog, ir, cs) && |a64|::emit_arm64_append(
+    let ok1: bool = ok0 && |lower|::lower_machine_mono(src, prog, mono, 1, @es, 0, ts, ir) && |chk|::check_machine(prog, ir, cs) && |arm64_fixture|::append(
         prog,
         ir,
         cs,
         abi,
         out
     );
-    let ok2: bool = ok1 && |lower|::lower_machine_mono(src, prog, mono, 2, @es, 0, ts, ir) && |chk|::check_machine(prog, ir, cs) && |a64|::emit_arm64_append(
+    let ok2: bool = ok1 && |lower|::lower_machine_mono(src, prog, mono, 2, @es, 0, ts, ir) && |chk|::check_machine(prog, ir, cs) && |arm64_fixture|::append(
         prog,
         ir,
         cs,

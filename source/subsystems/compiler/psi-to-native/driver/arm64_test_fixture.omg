@@ -1,0 +1,75 @@
+use {compiler_foundation}/program_ops.omg as programs;
+use {compiler_foundation}/check_state.omg as checks;
+use {compiler_psi}/psi.omg;
+use driver/driver.omg;
+use representations/target_program.omg as targets;
+use representations/regalloc_plan.omg as allocation;
+use representations/output_buffer.omg as buffers;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as encoder;
+use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as debug;
+
+// The fixtures choose the ABI and whether to finish a single body. The
+// production driver owns admission, selection, allocation and emission.
+machine target(
+    abi: u8
+) -> u8 {
+    transition {
+        abi == |encoder|::ABI_AAPCS64 -> |targets|::TARGET_LINUX_ARM64,
+        abi == |encoder|::ABI_WIN_ARM64 -> |targets|::TARGET_WINDOWS_ARM64,
+        abi == |encoder|::ABI_MACOS_ARM64 -> |targets|::TARGET_MACOS_ARM64,
+        _ -> 0
+    }
+}
+
+public machine append(
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    state: @|checks|::CheckState,
+    abi: u8,
+    output: @mutable |buffers|::OutputBuffer
+) -> bool {
+    |driver|::emit_body(target (abi), program, body, state, output)
+}
+
+public machine single(
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    state: @|checks|::CheckState,
+    abi: u8,
+    output: @mutable |buffers|::OutputBuffer
+) -> bool {
+    |buffers|::reset_output(output);
+    transition append(program, body, state, abi, output) && |encoder|::patch_arm64_fixups_single(output) {
+        true -> true,
+        _ -> {
+            |buffers|::reset_output(output);
+            false
+        }
+    }
+}
+
+public machine append_debug(
+    source: @[u8],
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    state: @|checks|::CheckState,
+    abi: u8,
+    file_id: u16,
+    output: @mutable |buffers|::OutputBuffer,
+    unwind: @mutable |debug|::UnwindTable,
+    lines: @mutable |debug|::LineMapTable
+) -> bool {
+    let start: u64 = output.len;
+    mutable plan: |allocation|::RegAllocPlan;
+    |driver|::emit_body_with_plan(target (abi), program, body, state, @mutable plan, output) && |encoder|::record_arm64_debug(
+        source,
+        program,
+        body,
+        @plan,
+        file_id,
+        start,
+        output,
+        unwind,
+        lines
+    )
+}

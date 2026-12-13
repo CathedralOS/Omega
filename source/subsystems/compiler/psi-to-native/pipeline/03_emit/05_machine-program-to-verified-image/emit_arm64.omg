@@ -1,30 +1,9 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 /*
-Mechanism (Notes Last Updated: 2026-11-30)
-
-This file implements MARK III's AArch64 native instruction emitter
-(`pass4_emit/emit_arm64.omg`) supporting both AAPCS64 (`ABI_AAPCS64 = 3` for
-`linux_arm64` and `macos_arm64`) and Windows ARM64 (`ABI_WIN_ARM64 = 4`, which
-strictly reserves `x18` as the TEB pointer).
-
-Every instruction encoder packs a single fixed-width 32-bit little-endian
-AArch64 instruction word using `u32 in |numeric_policy|::Wrapping` so bit-packing never generates
-spurious overflow obligations. Scratch registers are strictly `x9`, `x10`,
-`x11`, `x12` — never `x18`, never `x29` (FP), and never `x30` (LR).
-
-Frame addressing uses positive scaled offsets from `SP`:
-  - `Place[p]` (1..=place_count) at `[sp + (p - 1) * 8]`
-  - `Val[v]`   (1..=val_count)   at `[sp + (place_count + v - 1) * 8]`
-with `frame_bytes` rounded up to a 16-byte multiple so `SP` stays 16-byte
-aligned at every `bl`/`blr` call site.
-*/
-
-/*
-Scope Boundary
-
-Owns ONLY AArch64 32-bit instruction encoders, `emit_arm64_append`,
-`emit_arm64`, and `patch_arm64_fixups` operating on `OutputBuffer`. Container
-headers (ELF64, Mach-O, PE32+) live in sibling files under `pass4_emit/`.
+AArch64 instruction encoding and call fixups for Linux, macOS and Windows.
+The hosted driver supplies the checked body and its verified register plan.
+The frame holds sized places, compacted spills and callee saves. Capture the
+actual aligned allocation and prologue boundary for unwind recording.
 */
 
 use {compiler_foundation}/program.omg as arena;
@@ -868,8 +847,7 @@ machine emit_parallel_copy_gpr_a64(
     {
         transition i < pc.count && i < 8 {
             true -> sd(pc, i, done),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine sd(
@@ -1058,8 +1036,7 @@ machine emit_parallel_copy_gpr_a64(
     {
         transition j < pc.count && j < 8 {
             true -> srw(pc, done, old_r, new_r, j),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine srw(
@@ -1140,8 +1117,7 @@ machine emit_parallel_copy_fp_a64(
     {
         transition i < pc.count && i < 8 {
             true -> sd(pc, i, done),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine sd(
@@ -1330,8 +1306,7 @@ machine emit_parallel_copy_fp_a64(
     {
         transition j < pc.count && j < 8 {
             true -> srw(pc, done, old_r, new_r, j),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine srw(
@@ -1382,171 +1357,6 @@ machine emit_parallel_copy_fp_a64(
         transition ok {
             true -> nonreg_m(pc, done, i + 1, out),
             _ -> false
-        }
-    }
-}
-
-// Count exact emitted callee-save instructions (pairing adjacent consecutive
-// x19..=x27 / d8..=d14 slots within `[sp, #0..=504]` into one `stp`/`ldp`).
-public machine callee_saved_inst_count_a64(
-    plan: @|ra|::RegAllocPlan,
-    cs_base: u64
-) -> u64 {
-    transition plan.callee_saved_count == 0 && plan.callee_saved_fp_count == 0 {
-        true -> 0,
-        _ ->
-            match cs_base <= 16384 && plan.callee_saved_count <= 32 {
-                true -> sum_counts(plan, cs_base),
-                _ -> 0
-            }
-    }
-    machine sum_counts(
-        plan: @|ra|::RegAllocPlan,
-        cs_base: u64
-    ) -> u64
-        requires cs_base <= 16384, plan.callee_saved_count <= 32
-    {
-        let g: u64 = cnt_gpr(plan, cs_base, 0, 0, 0);
-        let f: u64 = cnt_fp(plan, cs_base + (plan.callee_saved_count as u64) * 8, 0, 0, 0);
-        match g <= 16 && f <= 16 {
-            true -> (g + f),
-            _ -> 0
-        }
-    }
-    machine cnt_gpr(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64
-    ) -> u64
-        requires base <= 16384, i <= 10, acc <= 16
-        terminates by ((10u64 - i) * 4u64 + 3u64)
-    {
-        transition i < 10 && slot < 12 && acc < 12 {
-            true -> step_g(plan, base, i, slot, acc),
-            _ -> acc
-        }
-    }
-    machine step_g(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64
-    ) -> u64
-        requires base <= 16384, i < 10, slot < 12, acc < 12
-        terminates by ((10u64 - i) * 4u64 + 2u64)
-    {
-        let r1: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i);
-        let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r1)) != 0;
-        transition !u1 {
-            true -> cnt_gpr(plan, base, i + 1, slot, acc),
-            _ -> check_pair_g(plan, base, i, slot, acc, r1)
-        }
-    }
-    machine check_pair_g(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64,
-        r1: u8
-    ) -> u64
-        requires base <= 16384, i < 10, slot < 12, acc < 12
-        terminates by ((10u64 - i) * 4u64 + 1u64)
-    {
-        let off: u64 = base + slot * 8;
-        let can_pair: bool = i < 9 && slot < 11 && off <= 504 && (off & 7) == 0 && r1 >= 19 && r1 <= 27;
-        transition can_pair {
-            true -> try_pair_g(plan, base, i, slot, acc, r1),
-            _ -> cnt_gpr(plan, base, i + 1, slot + 1, acc + 1)
-        }
-    }
-    machine try_pair_g(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64,
-        r1: u8
-    ) -> u64
-        requires base <= 16384, i < 9, slot < 11, acc < 12, r1 >= 19, r1 <= 27
-        terminates by ((10u64 - i) * 4u64)
-    {
-        let r2: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i + 1);
-        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_mask & |ra|::bit_u32(r2)) != 0;
-        transition u2 {
-            true -> cnt_gpr(plan, base, i + 2, slot + 2, acc + 1),
-            _ -> cnt_gpr(plan, base, i + 1, slot + 1, acc + 1)
-        }
-    }
-    machine cnt_fp(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64
-    ) -> u64
-        requires base <= 16640, i <= 8, acc <= 16
-        terminates by ((8u64 - i) * 4u64 + 3u64)
-    {
-        transition i < 8 && slot < 8 && acc < 8 {
-            true -> step_f(plan, base, i, slot, acc),
-            _ -> acc
-        }
-    }
-    machine step_f(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64
-    ) -> u64
-        requires base <= 16640, i < 8, slot < 8, acc < 8
-        terminates by ((8u64 - i) * 4u64 + 2u64)
-    {
-        let r1: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i);
-        let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_fp_mask & |ra|::bit_u32(r1)) != 0;
-        transition !u1 {
-            true -> cnt_fp(plan, base, i + 1, slot, acc),
-            _ -> check_pair_f(plan, base, i, slot, acc, r1)
-        }
-    }
-    machine check_pair_f(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64,
-        r1: u8
-    ) -> u64
-        requires base <= 16640, i < 8, slot < 8, acc < 8
-        terminates by ((8u64 - i) * 4u64 + 1u64)
-    {
-        let off: u64 = base + slot * 8;
-        let can_pair: bool = i < 7 && slot < 7 && off <= 504 && (off & 7) == 0 && r1 >= 8 && r1 <= 14;
-        transition can_pair {
-            true -> try_pair_f(plan, base, i, slot, acc, r1),
-            _ -> cnt_fp(plan, base, i + 1, slot + 1, acc + 1)
-        }
-    }
-    machine try_pair_f(
-        plan: @|ra|::RegAllocPlan,
-        base: u64,
-        i: u64,
-        slot: u64,
-        acc: u64,
-        r1: u8
-    ) -> u64
-        requires base <= 16640, i < 7, slot < 7, acc < 8, r1 >= 8, r1 <= 14
-        terminates by ((8u64 - i) * 4u64)
-    {
-        let r2: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i + 1);
-        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_fp_mask & |ra|::bit_u32(r2)) != 0;
-        transition u2 {
-            true -> cnt_fp(plan, base, i + 2, slot + 2, acc + 1),
-            _ -> cnt_fp(plan, base, i + 1, slot + 1, acc + 1)
         }
     }
 }
@@ -4838,8 +4648,7 @@ machine emit_a64_inst(
             {
                 transition j < vpc.count && j < 8 {
                     true -> do_repl_v(vpc, old_r, new_r, j),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
             machine do_repl_v(
@@ -5536,46 +5345,6 @@ machine patch_arm64_block_fixups(
 
 // --- Public AArch64 Machine Emitters ---
 
-public machine emit_arm64_append(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    mutable plan: |ra|::RegAllocPlan;
-    emit_arm64_append_plan(prog, ir, cs, abi, @mutable plan, out)
-}
-
-public machine emit_arm64_append_plan(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
-    plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    transition ir.ok && |evidence|::target_publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root) && (abi == ABI_AAPCS64
-            || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) && ir.place_count < 128 && ir.val_count < 1024 {
-        true -> run_plan_and_emit(prog, ir, cs, abi, plan, out),
-        _ -> {
-            out.ok = false;
-            false
-        }
-    }
-    machine run_plan_and_emit(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|chk|::CheckState,
-        abi: u8,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool {
-        |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, plan);
-        emit_arm64_with_ready_plan(prog, ir, cs, abi, plan, out)
-    }
-}
-
 public machine emit_arm64_with_ready_plan(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -5628,16 +5397,21 @@ public machine emit_arm64_with_ready_plan(
         let raw_frame: u64 = cs_base + total_cs * 8 + 16;
         let frame_bytes: u64 = |psi|::align_up(raw_frame, 16);
         let ok_pro: bool = match plan.is_leaf_frameless != 0 {
-            true -> setup_params(ir, plan, out),
+            true -> true,
             _ ->
                 (emit_word(out, enc_stp_fp_lr_pre()) && emit_word(out, enc_add_imm(REG_FP, REG_SP, 0)) && emit_sub_sp(out, frame_bytes) && emit_callee_saved_a64(
                     plan,
                     cs_base,
                     false,
                     out
-                ) && setup_params(ir, plan, out))
+                ))
         };
-        transition ok_pro {
+        out.arm64_prologue_end = out.len;
+        out.arm64_stack_bytes = match plan.is_leaf_frameless != 0 {
+            true -> 0,
+            _ -> frame_bytes
+        };
+        transition ok_pro && setup_params(ir, plan, out) {
             true -> walk_blocks(prog, ir, plan, cs_base, abi, 1, out),
             _ -> fail_e(out)
         }
@@ -5958,34 +5732,28 @@ public machine emit_arm64_with_ready_plan(
     }
 }
 
-public machine emit_arm64(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
+public machine patch_arm64_fixups_single(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    |emit|::reset_output(out);
-    emit_arm64_append(prog, ir, cs, abi, out) && patch_arm64_fixups_mode(out, true)
+    patch_arm64_fixups_mode(out, true)
 }
 
-// --- M22 Debug & Unwind Recording Wrapper (`emit_arm64_append_debug`) ---
-
-public machine emit_arm64_append_debug(
+// Consume the driver's plan and the same body's recorded offsets while
+// they still refer to the current function in the append buffer.
+public machine record_arm64_debug(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
-    cs: @|chk|::CheckState,
-    abi: u8,
+    plan: @|ra|::RegAllocPlan,
     file_id: u16,
-    out: @mutable |obuf|::OutputBuffer,
+    start_off: u64,
+    out: @|obuf|::OutputBuffer,
     ut: @mutable |ud|::UnwindTable,
     lm: @mutable |ud|::LineMapTable
 ) -> bool {
-    let start_off: u64 = out.len;
-    let ok_emit: bool = emit_arm64_append(prog, ir, cs, abi, out);
-    transition ok_emit && out.len > start_off {
-        true -> record_meta(src, prog, ir, file_id, start_off, out, ut, lm),
+    transition plan.plan_ready != 0 && plan.arch == |ra|::ARCH_A64 && start_off <= out.arm64_prologue_end && out.arm64_prologue_end < out.len
+            && out.len <= 65536 && out.arm64_stack_bytes <= 4294967295 {
+        true -> record_meta(src, prog, ir, plan, file_id, start_off, out, ut, lm),
         _ -> false
     }
 
@@ -5993,58 +5761,19 @@ public machine emit_arm64_append_debug(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
         file_id: u16,
         start_off: u64,
         out: @|obuf|::OutputBuffer,
         ut: @mutable |ud|::UnwindTable,
         lm: @mutable |ud|::LineMapTable
     ) -> bool
-        requires out.len > start_off
+        requires start_off <= out.arm64_prologue_end, out.arm64_prologue_end < out.len, out.len <= 65536, out.arm64_stack_bytes <= 4294967295
     {
         let code_len: u64 = out.len - start_off;
-        transition ir.place_count <= 128 && ir.val_count <= 1024 && start_off <= 65536 && code_len <= 65536 {
-            true -> record_meta_bounded(src, prog, ir, file_id, start_off, code_len, out, ut, lm),
-            _ -> false
-        }
-    }
-
-    machine record_meta_bounded(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        file_id: u16,
-        start_off: u64,
-        code_len: u64,
-        out: @|obuf|::OutputBuffer,
-        ut: @mutable |ud|::UnwindTable,
-        lm: @mutable |ud|::LineMapTable
-    ) -> bool
-        requires ir.place_count <= 128, ir.val_count <= 1024, start_off <= 65536, code_len <= 65536
-    {
-        mutable plan: |ra|::RegAllocPlan;
-        |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
-        let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
-        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
-        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
-        let frame_bytes: u64 = |psi|::align_up(raw_frame, 16);
+        let prol_sz: u16 = (out.arm64_prologue_end - start_off) as u16;
+        let alloc_sz: u32 = out.arm64_stack_bytes as u32;
         let is_leaf: u8 = plan.is_leaf_frameless;
-        let sub_sz: u16 = match frame_bytes <= 4095 {
-            true -> 4,
-            _ -> 20
-        };
-        let cs_insts: u64 = callee_saved_inst_count_a64(@plan, cs_base);
-        let cs_bytes: u16 = match cs_insts <= 32 {
-            true -> (cs_insts as u16) * 4,
-            _ -> 128
-        };
-        let prol_sz: u16 = match is_leaf != 0 {
-            true -> 0,
-            _ -> (8 + sub_sz + cs_bytes)
-        };
-        let alloc_sz: u32 = match is_leaf != 0 {
-            true -> 0,
-            _ -> ((frame_bytes & 4294967295) as u32)
-        };
         let freg: u8 = match is_leaf != 0 {
             true -> |ud|::FRAME_REG_NONE,
             _ -> |ud|::FRAME_REG_A64_FP

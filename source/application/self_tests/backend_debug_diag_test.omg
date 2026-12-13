@@ -13,6 +13,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/arm64_test_fixture.omg as arm64_fixture;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64a;
@@ -221,7 +222,7 @@ machine test_g3_pe64_arm64_debug(
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_WIN_ARM64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
+        && |arm64_fixture|::append_debug(@src[..], prog, ir, cs, |a64|::ABI_WIN_ARM64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
     let pdb: [u8; 11] = "omega64.pdb";
     let neg: bool = !|pe64a|::emit_pe64_arm64_debug(out, 0, @ut, @lm, @pdb[..], @mutable img);
     let ok_pe: bool = ok_c && |pe64a|::emit_pe64_arm64_debug(out, 1, @ut, @lm, @pdb[..], @mutable img);
@@ -293,7 +294,7 @@ machine test_g4_elf64_arm64_part(
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
+        && |arm64_fixture|::append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_elf: bool = ok_c && |elf64a|::emit_elf64_arm64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
 
@@ -341,7 +342,7 @@ machine test_g5_macho64_debug(
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
+        && |arm64_fixture|::append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_m: bool = ok_c && |macho|::emit_macho64_arm64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
 
