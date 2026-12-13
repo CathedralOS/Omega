@@ -69,13 +69,33 @@ public machine test_completion_graph_and_cleanup_disposal()
         }
     ];
     let parents_ok: [u64; 2] = [10u64, 20u64];
-    require_true(completion_status(@occs_ok[..], @parents_ok[..]) == |rc|::ERR_OK);
+    // A successful traversal must not hide a missing parent on the next call.
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 77u64];
+    mutable closing: [bool; 4] = [false, false, false, true];
+    mutable stack: [|rc|::DfsFrame; 8];
+    require_true(|rc|::validate_reference_result_completion(
+        @occs_ok[..],
+        @parents_ok[..],
+        @mutable visited[..],
+        @mutable closing[..],
+        @mutable stack[..],
+        32u64
+    ) == |rc|::ERR_OK);
     let shuffled: [|rc|::OccurrenceRow; 3] = [occs_ok[1], occs_ok[2], occs_ok[0]];
     require_true(completion_status(@shuffled[..], @parents_ok[..]) == |rc|::ERR_OK);
     let returned_parent: [u64; 2] = [10u64, 30u64];
     require_true(completion_status(@occs_ok[..], @returned_parent[..]) == |rc|::ERR_UNDISPOSED_PARENT);
     let gap: [u64; 2] = [10u64, 25u64];
-    require_true(completion_status(@occs_ok[..], @gap[..]) == |rc|::ERR_MISSING_PARENT);
+    require_true(|rc|::validate_reference_result_completion(@occs_ok[..], @gap[..], @mutable visited[..], @mutable closing[..], @mutable stack[..], 32u64) == |rc|::ERR_MISSING_PARENT);
+    require_true(visited[3] == 77u64 && closing[3] && !closing[1]);
+    require_true(|rc|::validate_reference_result_completion(
+        @occs_ok[..],
+        @parents_ok[..],
+        @mutable visited[..],
+        @mutable closing[..1],
+        @mutable stack[..],
+        32u64
+    ) == |rc|::ERR_CAPACITY);
 
     // Reject duplicate identities before walking the broken parent edge.
     let duplicate: [|rc|::OccurrenceRow; 3] = [occs_ok[2], occs_ok[1], occs_ok[2]];

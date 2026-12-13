@@ -179,6 +179,7 @@ machine push_parents_loop(
     stack: @mutable [DfsFrame],
     sp: u64
 ) -> PushParentsResult
+    requires occs.length <= closing.length && any_closing.length > 0u64
     requires rem <= len && sp <= stack.length
     ensures result.sp <= stack.length
     terminates by rem
@@ -201,13 +202,8 @@ machine push_parents_loop(
                                 true -> PushParentsResult { status: ERR_UNDISPOSED_PARENT, sp: sp },
                                 false -> {
                                     let marks_closing: bool = !parent.in_caller_storage;
-                                    match parent_pos < closing.length {
-                                        true -> {
-                                            closing[parent_pos] = marks_closing;
-                                        },
-                                        false -> {}
-                                    };
-                                    match marks_closing && any_closing.length > 0u64 {
+                                    closing[parent_pos] = marks_closing;
+                                    match marks_closing {
                                         true -> {
                                             any_closing[0u64] = true;
                                         },
@@ -241,6 +237,7 @@ machine completion_dfs_loop(
     sp: u64,
     rem_unvisited: u64
 ) -> u64
+    requires occs.length <= visited.length && occs.length <= closing.length && any_closing.length > 0u64
     requires sp <= stack.length && stack.length <= 1000000u64 && rem_unvisited <= 1000000u64
     terminates by 1000001u64 * rem_unvisited + sp
 {
@@ -249,7 +246,7 @@ machine completion_dfs_loop(
         false -> {
             let top_idx: u64 = sp - 1u64;
             let frame: DfsFrame = stack[top_idx];
-            match frame.position < occs.length && frame.position < visited.length {
+            match frame.position < occs.length {
                 false -> ERR_CAPACITY,
                 true ->
                     match frame.completed {
@@ -324,6 +321,7 @@ machine walk_roots_loop(
     stack: @mutable [DfsFrame],
     idx: u64
 ) -> u64
+    requires occs.length <= visited.length && occs.length <= closing.length && any_closing.length > 0u64
     requires idx <= occs.length
     terminates by occs.length - idx
 {
@@ -413,13 +411,13 @@ machine check_closing_children_loop(
     closing: @[bool],
     idx: u64
 ) -> u64
-    requires idx <= occs.length
+    requires idx <= occs.length && occs.length <= closing.length
     terminates by occs.length - idx
 {
     match idx < occs.length {
         false -> ERR_OK,
         true ->
-            match idx < closing.length && closing[idx] {
+            match closing[idx] {
                 false -> check_closing_children_loop(occs, parents, closing, idx + 1u64),
                 true ->
                     match has_surviving_child_loop(occs, parents, occs[idx].identity, 0u64) {
@@ -427,6 +425,26 @@ machine check_closing_children_loop(
                         false -> check_closing_children_loop(occs, parents, closing, idx + 1u64)
                     }
             }
+    }
+}
+
+// Each validation owns just the active prefix of the caller's scratch.
+// Completed visits from a previous graph must never suppress a parent check.
+machine clear_completion_marks(
+    visited: @mutable [u64],
+    closing: @mutable [bool],
+    index: u64
+)
+    requires index <= visited.length && visited.length == closing.length
+    terminates by visited.length - index
+{
+    transition index < visited.length {
+        true -> {
+            visited[index] = 0u64;
+            closing[index] = false;
+            clear_completion_marks(visited, closing, index + 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -440,9 +458,11 @@ public machine validate_reference_result_completion(
 ) -> u64 {
     let _ignored_fuel: u64 = fuel;
     let ordered_count: u64 = ordered_prefix(occs, 0u64);
-    match unique_suffix(occs, ordered_count, ordered_count) {
-        false -> ERR_DUPLICATE_OCCURRENCE,
-        true -> {
+    transition {
+        !unique_suffix(occs, ordered_count, ordered_count) -> ERR_DUPLICATE_OCCURRENCE,
+        occs.length > visited.length || occs.length > closing.length -> ERR_CAPACITY,
+        _ -> {
+            clear_completion_marks(@mutable visited[..occs.length], @mutable closing[..occs.length], 0u64);
             mutable any_closing: [bool; 1] = [false];
             let st: u64 = walk_roots_loop(occs, ordered_count, parents, visited, closing, @mutable any_closing[..], stack, 0u64);
             match st == ERR_OK {
