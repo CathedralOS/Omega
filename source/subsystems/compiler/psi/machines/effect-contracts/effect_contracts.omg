@@ -564,24 +564,22 @@ public data SetEvaluation [copy] {
     status: u8;
 }
 
-machine evaluate_set_rows(
-    parameters: @[u32],
-    position: u64,
+// A missing selection is an error even if the output already covers
+// every service seen so far.
+machine merge_selected_set(
+    binder: u32,
     selections: @[SetSelection],
     items: @[u32],
     output: @mutable [u32],
-    accumulated: UnionSize
+    count: u64
 ) -> SetEvaluation
-    requires position <= parameters.length && accumulated.count <= output.length
+    requires count <= output.length
     ensures result.count <= output.length
-    terminates by parameters.length - position
 {
-    transition {
-        accumulated.overflow -> SetEvaluation { status: EC_ERR_CAPACITY, .. },
-        position >= parameters.length -> SetEvaluation { count: accumulated.count, status: EC_OK },
-        parameters[position] as u64 >= selections.length -> SetEvaluation { status: EC_ERR_OUT_OF_TELESCOPE, .. },
-        _ -> {
-            let selection: SetSelection = selections[parameters[position] as u64];
+    transition binder as u64 >= selections.length {
+        true -> SetEvaluation { status: EC_ERR_OUT_OF_TELESCOPE, .. },
+        false -> {
+            let selection: SetSelection = selections[binder as u64];
             transition selection.first == 0u64 || selection.first - 1u64 > items.length {
                 true -> SetEvaluation { status: EC_ERR_SELECTION, .. },
                 false -> {
@@ -589,11 +587,38 @@ machine evaluate_set_rows(
                     transition selection.count <= remaining.length {
                         false -> SetEvaluation { status: EC_ERR_SELECTION, .. },
                         true -> {
-                            let merged: UnionSize = merge_into_sorted_set(output, accumulated.count, @remaining[..selection.count]);
-                            evaluate_set_rows(parameters, position + 1u64, selections, items, output, merged)
+                            let merged: UnionSize = merge_into_sorted_set(output, count, @remaining[..selection.count]);
+                            transition merged.overflow {
+                                true -> SetEvaluation { status: EC_ERR_CAPACITY, .. },
+                                false -> SetEvaluation { count: merged.count, status: EC_OK }
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine evaluate_set_rows(
+    parameters: @[u32],
+    position: u64,
+    selections: @[SetSelection],
+    items: @[u32],
+    output: @mutable [u32],
+    count: u64
+) -> SetEvaluation
+    requires position <= parameters.length && count <= output.length
+    ensures result.count <= output.length
+    terminates by parameters.length - position
+{
+    transition position >= parameters.length {
+        true -> SetEvaluation { count: count, status: EC_OK },
+        false -> {
+            let merged: SetEvaluation = merge_selected_set(parameters[position], selections, items, output, count);
+            transition merged.status == EC_OK {
+                true -> evaluate_set_rows(parameters, position + 1u64, selections, items, output, merged.count),
+                false -> merged
             }
         }
     }
@@ -610,7 +635,114 @@ public machine set_dep_evaluate(
     ensures result.count <= output.length
 {
     let initial: UnionSize = merge_into_sorted_set(output, 0u64, concrete);
-    evaluate_set_rows(parameters, 0u64, selections, items, output, initial)
+    transition initial.overflow {
+        true -> SetEvaluation { status: EC_ERR_CAPACITY, .. },
+        false -> evaluate_set_rows(parameters, 0u64, selections, items, output, initial.count)
+    }
+}
+
+public data ForwardedSetResult [copy] {
+    concrete_count: u64;
+    parameter_count: u64;
+    status: u8;
+}
+
+machine join_forwarded_parameters(
+    parameters: @[u32],
+    position: u64,
+    sources: @[u32],
+    targets: @[u32],
+    selections: @[SetSelection],
+    items: @[u32],
+    concrete: @mutable [u32],
+    concrete_count: u64,
+    binders: @mutable [u32],
+    binder_count: u64
+) -> ForwardedSetResult
+    requires position <= parameters.length && sources.length == targets.length
+    requires concrete_count <= concrete.length && binder_count <= binders.length
+    ensures result.concrete_count <= concrete.length && result.parameter_count <= binders.length
+    terminates by parameters.length - position
+{
+    transition position >= parameters.length {
+        true -> ForwardedSetResult {
+                concrete_count: concrete_count,
+                parameter_count: binder_count,
+                status: EC_OK
+            },
+        false -> {
+            let binder: u32 = parameters[position];
+            let slot: u64 = sorted_lower_bound_u32(sources, binder, sources.length, 0u64, sources.length);
+            transition slot < sources.length && sources[slot] == binder {
+                true -> {
+                    let inserted: UnionSize = insert_unique_sorted_u32(binders, binder_count, targets[slot]);
+                    transition inserted.overflow {
+                        true -> ForwardedSetResult { status: EC_ERR_CAPACITY, .. },
+                        false ->
+                            join_forwarded_parameters(
+                                parameters,
+                                position + 1u64,
+                                sources,
+                                targets,
+                                selections,
+                                items,
+                                concrete,
+                                concrete_count,
+                                binders,
+                                inserted.count
+                            )
+                    }
+                },
+                false -> {
+                    let merged: SetEvaluation = merge_selected_set(binder, selections, items, concrete, concrete_count);
+                    transition merged.status == EC_OK {
+                        true ->
+                            join_forwarded_parameters(
+                                parameters,
+                                position + 1u64,
+                                sources,
+                                targets,
+                                selections,
+                                items,
+                                concrete,
+                                merged.count,
+                                binders,
+                                binder_count
+                            ),
+                        false -> ForwardedSetResult { status: merged.status, .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Forwarding pairs are sorted by callee binder. Unmapped binders select
+// concrete services. Discard both output rows on any error.
+public machine set_dep_join_forwarded(
+    caller_concrete: @mutable [u32],
+    concrete_count: u64,
+    caller_parameters: @mutable [u32],
+    parameter_count: u64,
+    callee_concrete: @[u32],
+    callee_parameters: @[u32],
+    sources: @[u32],
+    targets: @[u32],
+    selections: @[SetSelection],
+    items: @[u32]
+) -> ForwardedSetResult
+    requires concrete_count <= caller_concrete.length && parameter_count <= caller_parameters.length
+    requires sources.length == targets.length
+    ensures result.concrete_count <= caller_concrete.length && result.parameter_count <= caller_parameters.length
+{
+    let fixed: UnionSize = extend_sorted_dedup_u32(caller_concrete, concrete_count, callee_concrete, callee_concrete.length);
+    transition fixed.overflow {
+        true -> ForwardedSetResult { status: EC_ERR_CAPACITY, .. },
+        false -> {
+            let count: u64 = sort_and_dedup_u32(caller_parameters, parameter_count);
+            join_forwarded_parameters(callee_parameters, 0u64, sources, targets, selections, items, caller_concrete, fixed.count, caller_parameters, count)
+        }
+    }
 }
 
 public machine validate_published_set_dep(

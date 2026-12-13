@@ -109,6 +109,79 @@ machine test_overlap_at_exact_capacity(
     require_true(!absorbed.overflow && absorbed.concrete && absorbed.param_count == 0u64)
 }
 
+machine test_join_forwarded_reach(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    let concrete: [u32; 2] = [1u32, 2u32];
+    let parameters: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let sources: [u32; 3] = [0u32, 2u32, 3u32];
+    let targets: [u32; 3] = [4u32, 0u32, 4u32];
+    let items: [u32; 3] = [2u32, 3u32, 3u32];
+    mutable selections: [|ec|::SetSelection; 2];
+    selections[1u64] = |ec|::SetSelection { first: 1u64, count: 3u64 };
+    bufs.c1[0u64] = 0u32;
+    bufs.c1[1u64] = 1u32;
+    bufs.p1[0u64] = 4u32;
+    let joined: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
+        @mutable bufs.c1[..4u64],
+        2u64,
+        @mutable bufs.p1[..2u64],
+        1u64,
+        @concrete[..],
+        @parameters[..],
+        @sources[..],
+        @targets[..],
+        @selections[..],
+        @items[..]
+    );
+    require_true(joined.status == |ec|::EC_OK && joined.concrete_count == 4u64 && joined.parameter_count == 2u64);
+    require_true(bufs.c1[0u64] == 0u32 && bufs.c1[1u64] == 1u32 && bufs.c1[2u64] == 2u32 && bufs.c1[3u64] == 3u32);
+    require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 4u32);
+    let repeated: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
+        @mutable bufs.c1[..4u64],
+        4u64,
+        @mutable bufs.p1[..2u64],
+        2u64,
+        @concrete[..],
+        @parameters[..],
+        @sources[..],
+        @targets[..],
+        @selections[..],
+        @items[..]
+    );
+    require_true(repeated.status == |ec|::EC_OK && repeated.concrete_count == 4u64 && repeated.parameter_count == 2u64);
+    let short: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
+        @mutable bufs.c1[..4u64],
+        4u64,
+        @mutable bufs.p1[..1u64],
+        1u64,
+        @concrete[..],
+        @parameters[..],
+        @sources[..],
+        @targets[..],
+        @selections[..],
+        @items[..]
+    );
+    require_true(short.status == |ec|::EC_ERR_CAPACITY && short.concrete_count == 0u64 && short.parameter_count == 0u64);
+    selections[1u64] = |ec|::SetSelection { .. };
+    let missing: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
+        @mutable bufs.c1[..4u64],
+        0u64,
+        @mutable bufs.p1[..2u64],
+        0u64,
+        @concrete[..],
+        @parameters[..],
+        @sources[..],
+        @targets[..],
+        @selections[..],
+        @items[..]
+    );
+    require_true(missing.status == |ec|::EC_ERR_SELECTION && missing.concrete_count == 0u64 && missing.parameter_count == 0u64)
+}
+
 machine test_set_evaluation_with_shared_selections(
     bufs: @mutable TestBufs
 )

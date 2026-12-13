@@ -872,33 +872,19 @@ fn close_specialization_wave(
             for call in &staged[index].calls {
                 next_reach.insert_parameter(call.binder);
             }
-            for &(callee_idx, forwarded_pos) in &prepared.forwarded_reach_calls {
-                let bindings = &staged[index].forwarded_calls[forwarded_pos].bindings;
-                let substituted = staged[callee_idx]
-                    .reach
-                    .substitute(|callee_binder| {
-                        if let Ok(pos) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c)
-                        {
-                            Ok(terminal_psi::ContractDependency {
-                                concrete: Vec::new(),
-                                parameters: vec![bindings[pos].1],
-                            })
-                        } else {
-                            let Some(ClosedReachParameter::Machine(binding)) =
-                                staged[callee_idx].telescope.get(callee_binder as usize)
-                            else {
-                                return Err(
-                                    "forwarded reach dependency is outside callee telescope",
-                                );
-                            };
-                            Ok(terminal_psi::ContractDependency {
-                                concrete: binding.selected_reach.clone(),
-                                parameters: Vec::new(),
-                            })
-                        }
+            for &(callee_index, call_index) in &prepared.forwarded_reach_calls {
+                let callee = &staged[callee_index];
+                let bindings = &staged[index].forwarded_calls[call_index].bindings;
+                next_reach
+                    .join_forwarded(&callee.reach, bindings, |callee_binder| {
+                        let Some(ClosedReachParameter::Machine(binding)) =
+                            callee.telescope.get(callee_binder as usize)
+                        else {
+                            return Err("forwarded reach dependency is outside callee telescope");
+                        };
+                        Ok(binding.selected_reach.as_slice())
                     })
                     .map_err(|reason| (owner, reason))?;
-                next_reach.join(&substituted);
             }
         }
         let mut next_ops = prepared.base_ops.clone();
