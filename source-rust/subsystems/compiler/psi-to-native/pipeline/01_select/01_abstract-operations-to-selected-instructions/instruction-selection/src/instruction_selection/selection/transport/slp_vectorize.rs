@@ -630,6 +630,176 @@ pub(crate) fn vectorize(
     Ok(())
 }
 
+const SLP_LOOKUP_INLINE_THRESHOLD: usize = 16;
+
+fn slp_hash_u64(raw: u64) -> usize {
+    let mixed = raw
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .rotate_left(27)
+        .wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+struct SlpUniqueList<T> {
+    items: Vec<T>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<T> Default for SlpUniqueList<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<T: Copy + Eq> SlpUniqueList<T> {
+    fn insert(&mut self, value: T, key_of: impl Fn(T) -> u64) {
+        if self.slots.is_empty() {
+            if self.items.contains(&value) {
+                return;
+            }
+            self.items.push(value);
+            if self.items.len() > SLP_LOOKUP_INLINE_THRESHOLD {
+                let capacity = self
+                    .items
+                    .len()
+                    .saturating_mul(2)
+                    .max(SLP_LOOKUP_INLINE_THRESHOLD * 2)
+                    .next_power_of_two();
+                self.rebuild(capacity, &key_of);
+            }
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = slp_hash_u64(key_of(value)) & mask;
+        loop {
+            match self.slots[slot_position] {
+                None => {
+                    let entry_index = self.items.len();
+                    self.items.push(value);
+                    if self.items.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+                        self.rebuild(self.slots.len().saturating_mul(2), &key_of);
+                    } else {
+                        self.slots[slot_position] = Some(entry_index);
+                    }
+                    return;
+                }
+                Some(existing_index) if self.items[existing_index] == value => return,
+                Some(_) => {
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rebuild(&mut self, capacity: usize, key_of: &impl Fn(T) -> u64) {
+        let mask = capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        for (entry_index, &item) in self.items.iter().enumerate() {
+            let mut slot_position = slp_hash_u64(key_of(item)) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn into_vec(self) -> Vec<T> {
+        self.items
+    }
+}
+
+struct PackedRegisterTable {
+    entries: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl PackedRegisterTable {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, original: VirtualRegisterId, packed: VirtualRegisterId) {
+        let entry_index = self.entries.len();
+        self.entries.push((original, packed));
+        if self.entries.len() <= SLP_LOOKUP_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = self
+                .entries
+                .len()
+                .saturating_mul(2)
+                .max(SLP_LOOKUP_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild(capacity);
+        } else if self.entries.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            self.rebuild(self.slots.len().saturating_mul(2));
+        } else {
+            Self::insert_slot(&self.entries, &mut self.slots, original, entry_index);
+        }
+    }
+
+    fn insert_slot(
+        entries: &[(VirtualRegisterId, VirtualRegisterId)],
+        slots: &mut [Option<usize>],
+        original: VirtualRegisterId,
+        entry_index: usize,
+    ) {
+        let mask = slots.len() - 1;
+        let mut slot_position = slp_hash_u64(u64::from(original.0)) & mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+                Some(existing_index) if entries[existing_index].0 == original => {
+                    // Preserve first-match semantics.
+                    return;
+                }
+                Some(_) => {
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rebuild(&mut self, capacity: usize) {
+        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        for (entry_index, &(original, _)) in self.entries.iter().enumerate() {
+            Self::insert_slot(&self.entries, &mut slots, original, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn get(&self, original: VirtualRegisterId) -> Option<VirtualRegisterId> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|&&(existing, _)| existing == original)
+                .map(|&(_, packed)| packed);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = slp_hash_u64(u64::from(original.0)) & mask;
+        while let Some(entry_index) = self.slots[slot_position] {
+            let (existing, packed) = self.entries[entry_index];
+            if existing == original {
+                return Some(packed);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        None
+    }
+}
+
 fn apply(
     function: &mut SelectedFunction,
     block: usize,
@@ -640,22 +810,22 @@ fn apply(
         IntegerType::new(IntegerSign::Unsigned, 128)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
-    let mut regs = Vec::with_capacity(plan.packs.len());
+    let mut regs = PackedRegisterTable::with_capacity(plan.packs.len());
     let mut output = Vec::with_capacity(plan.packs.len());
     let mut memory = Vec::new();
-    let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
+    let mut provenance_operations = SlpUniqueList::default();
+    let mut provenance_values = SlpUniqueList::default();
     for r in &function.blocks[block].instructions[plan.start..plan.end] {
-        for op in &r.provenance.operations {
-            if !provenance.operations.contains(op) {
-                provenance.operations.push(*op);
-            }
+        for &op in &r.provenance.operations {
+            provenance_operations.insert(op, |id| id.get());
         }
-        for v in &r.provenance.values {
-            if !provenance.values.contains(v) {
-                provenance.values.push(*v);
-            }
+        for &v in &r.provenance.values {
+            provenance_values.insert(v, |id| id.get());
         }
     }
+    let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
+    provenance.operations = provenance_operations.into_vec();
+    provenance.values = provenance_values.into_vec();
     for p in plan.packs {
         let r = &function.blocks[block].instructions[p.scalar];
         let id = r.id;
@@ -663,8 +833,8 @@ fn apply(
         let mut input_count = p.input_count;
         for slot_index in 0..input_count {
             let mut register = p.inputs[slot_index];
-            if let Some((_, packed)) = regs.iter().find(|(old, _)| *old == register) {
-                register = *packed;
+            if let Some(packed) = regs.get(register) {
+                register = packed;
             }
             inputs[slot_index] = register;
         }
@@ -691,7 +861,7 @@ fn apply(
             });
             inputs[input_count] = reg;
             input_count += 1;
-            regs.push((old, reg));
+            regs.insert(old, reg);
         }
         output.push(instruction(
             id,
@@ -1061,5 +1231,30 @@ mod tests {
         assert!(!set.contains(register_model::RegisterUnitId(64)));
         assert!(!set.contains(unit_missing));
         assert_eq!(set.overflow_units, vec![unit_high_b, unit_high_a]);
+    }
+
+    #[test]
+    fn packed_register_table_and_unique_list_promote_cleanly() {
+        let mut unique = SlpUniqueList::default();
+        for value in 0u64..32 {
+            unique.insert(value, |item| item);
+            unique.insert(value, |item| item);
+        }
+        assert!(!unique.slots.is_empty());
+        assert_eq!(unique.into_vec(), (0u64..32).collect::<Vec<_>>());
+
+        let mut regs = PackedRegisterTable::with_capacity(32);
+        for raw in 0u32..32 {
+            regs.insert(VirtualRegisterId(raw), VirtualRegisterId(raw + 100));
+            regs.insert(VirtualRegisterId(raw), VirtualRegisterId(raw + 900));
+        }
+        assert!(!regs.slots.is_empty());
+        for raw in 0u32..32 {
+            assert_eq!(
+                regs.get(VirtualRegisterId(raw)),
+                Some(VirtualRegisterId(raw + 100))
+            );
+        }
+        assert_eq!(regs.get(VirtualRegisterId(999)), None);
     }
 }

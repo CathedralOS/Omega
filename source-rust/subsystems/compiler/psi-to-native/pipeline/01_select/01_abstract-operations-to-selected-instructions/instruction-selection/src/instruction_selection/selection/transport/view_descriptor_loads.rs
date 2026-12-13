@@ -1515,12 +1515,149 @@ fn reuse_in_block(
     }
 }
 
+#[derive(Clone, Copy)]
+enum StructuralTypeDeclarationIndex<'a> {
+    SortedUnique(&'a [terminal_psi::StructuralTypeDeclaration]),
+    Indexed {
+        sorted: &'a [&'a terminal_psi::StructuralTypeDeclaration],
+        raw: &'a [terminal_psi::StructuralTypeDeclaration],
+    },
+}
+
+struct StructuralTypeDeclarationTable<'a> {
+    raw: &'a [terminal_psi::StructuralTypeDeclaration],
+    sorted: Vec<&'a terminal_psi::StructuralTypeDeclaration>,
+}
+
+impl<'a> StructuralTypeDeclarationTable<'a> {
+    fn new(raw: &'a [terminal_psi::StructuralTypeDeclaration]) -> Self {
+        let strictly_sorted = raw.windows(2).all(|pair| pair[0].id < pair[1].id);
+        let sorted = if strictly_sorted {
+            Vec::new()
+        } else {
+            let mut entries: Vec<&'a terminal_psi::StructuralTypeDeclaration> =
+                raw.iter().collect();
+            entries.sort_by_key(|row| row.id);
+            entries
+        };
+        Self { raw, sorted }
+    }
+
+    fn as_lookup(&self) -> StructuralTypeDeclarationIndex<'_> {
+        if self.sorted.is_empty() {
+            StructuralTypeDeclarationIndex::SortedUnique(self.raw)
+        } else {
+            StructuralTypeDeclarationIndex::Indexed {
+                sorted: &self.sorted,
+                raw: self.raw,
+            }
+        }
+    }
+}
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for StructuralTypeDeclarationIndex<'a> {
+    fn find_declaration(
+        &self,
+        id: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        match *self {
+            Self::SortedUnique(rows) => rows
+                .binary_search_by_key(&id, |row| row.id)
+                .ok()
+                .map(|row_index| &rows[row_index]),
+            Self::Indexed { sorted, .. } => {
+                let start = sorted.partition_point(|row| row.id < id);
+                sorted.get(start).copied().filter(|row| row.id == id)
+            }
+        }
+    }
+
+    fn any_with_id(
+        &self,
+        id: semantic_vocabulary::StructuralTypeId,
+        predicate: impl Fn(&terminal_psi::StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        match *self {
+            Self::SortedUnique(rows) => rows
+                .binary_search_by_key(&id, |row| row.id)
+                .ok()
+                .is_some_and(|row_index| predicate(&rows[row_index])),
+            Self::Indexed { sorted, .. } => {
+                let start = sorted.partition_point(|row| row.id < id);
+                sorted[start..]
+                    .iter()
+                    .take_while(|row| row.id == id)
+                    .any(|row| predicate(row))
+            }
+        }
+    }
+
+    fn unique(
+        &self,
+        id: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        match *self {
+            Self::SortedUnique(rows) => rows
+                .binary_search_by_key(&id, |row| row.id)
+                .ok()
+                .map(|row_index| &rows[row_index]),
+            Self::Indexed { sorted, .. } => {
+                let start = sorted.partition_point(|row| row.id < id);
+                let first = sorted.get(start).copied().filter(|row| row.id == id)?;
+                if sorted.get(start + 1).is_some_and(|row| row.id == id) {
+                    return None;
+                }
+                Some(first)
+            }
+        }
+    }
+
+    fn representation_view(
+        &self,
+        view: semantic_vocabulary::StructuralTypeId,
+        stored: Option<semantic_vocabulary::ScalarType>,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let declaration = self.unique(view)?;
+        terminal_psi::types::representation_views::declaration(
+            std::iter::once(declaration),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if field.relevance.is_erased() {
+            return None;
+        }
+        let carrier = self.unique(field.inline_carrier?)?;
+        terminal_semantics::inline_carrier_declaration(std::iter::once(carrier), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &terminal_psi::StructuralFieldType,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let terminal_psi::StructuralFieldType::Structural(id) = field_type {
+            return self.unique(*id);
+        }
+        match *self {
+            Self::SortedUnique(rows) => field_type.leaf_declaration(rows.iter()),
+            Self::Indexed { raw, .. } => field_type.leaf_declaration(raw.iter()),
+        }
+    }
+}
+
 fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
     let mut places = Vec::new();
     let Some(structural) = function.structural.as_ref() else {
         return places;
     };
     let types = &structural.structural_types;
+    let type_table = StructuralTypeDeclarationTable::new(types);
+    let type_lookup = type_table.as_lookup();
     let mut borrowed_descriptor_types: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
     for decl in types {
         if matches!(
@@ -1539,14 +1676,13 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
     }
 
     for param in &structural.parameters {
-        if terminal_semantics::descriptor_parameter_access(&param.semantic, types.iter()).is_some()
-        {
+        if terminal_semantics::descriptor_parameter_access(&param.semantic, type_lookup).is_some() {
             places.push(param.semantic.place);
         }
     }
     for (_, params) in &function.structural_block_parameters {
         for param in params.iter() {
-            if terminal_semantics::descriptor_parameter_access(param, types.iter()).is_some() {
+            if terminal_semantics::descriptor_parameter_access(param, type_lookup).is_some() {
                 places.push(param.place);
             }
         }
@@ -1841,7 +1977,10 @@ impl RegisterUsage {
         for op in operands {
             self.record_op(op);
             if let Some(tied_idx) = op.tied_to
-                && let Some(target) = operands.iter().find(|other| other.operand == tied_idx)
+                && let Some(target) = operands
+                    .get(tied_idx as usize)
+                    .filter(|other| other.operand == tied_idx)
+                    .or_else(|| operands.iter().find(|other| other.operand == tied_idx))
             {
                 let idx = target.virtual_register.0 as usize;
                 if idx < self.tied_use.len() {
@@ -3557,6 +3696,52 @@ mod euler_dominator_tests {
                 Some(r(i + 100))
             );
         }
+    }
+
+    #[test]
+    fn structural_type_declaration_index_handles_sorted_unsorted_and_duplicate_ids() {
+        use terminal_semantics::StructuralDeclarations;
+
+        let make_decl = |raw: u64| terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            id: semantic_vocabulary::StructuralTypeId::new(raw).unwrap(),
+            identity: terminal_psi::TerminalIdentityIndex(raw as u32),
+            shape: terminal_psi::StructuralTypeShape::Sum { cases: Vec::new() },
+        };
+        let sorted_rows = vec![make_decl(1), make_decl(3), make_decl(7)];
+        let sorted_table = super::StructuralTypeDeclarationTable::new(&sorted_rows);
+        assert!(sorted_table.sorted.is_empty());
+        let sorted_lookup = sorted_table.as_lookup();
+        assert_eq!(
+            sorted_lookup
+                .unique(semantic_vocabulary::StructuralTypeId::new(3).unwrap())
+                .map(|row| row.id),
+            Some(semantic_vocabulary::StructuralTypeId::new(3).unwrap())
+        );
+        assert!(
+            sorted_lookup
+                .unique(semantic_vocabulary::StructuralTypeId::new(2).unwrap())
+                .is_none()
+        );
+
+        let unsorted_dup_rows = vec![make_decl(7), make_decl(2), make_decl(7), make_decl(5)];
+        let dup_table = super::StructuralTypeDeclarationTable::new(&unsorted_dup_rows);
+        assert!(!dup_table.sorted.is_empty());
+        let dup_lookup = dup_table.as_lookup();
+        let id7 = semantic_vocabulary::StructuralTypeId::new(7).unwrap();
+        let id5 = semantic_vocabulary::StructuralTypeId::new(5).unwrap();
+        assert!(dup_lookup.unique(id7).is_none());
+        assert_eq!(dup_lookup.find_declaration(id7).map(|r| r.id), Some(id7));
+        assert_eq!(dup_lookup.unique(id5).map(|r| r.id), Some(id5));
     }
 }
 
